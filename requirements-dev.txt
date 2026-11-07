@@ -1,0 +1,5 @@
+# Pinned so CI and local runs produce identical findings. A clang major bump changes
+# which diagnostics fire; that should be a deliberate commit, not a surprise.
+platformio==6.1.19
+clang-format==20.1.8
+pymarkdownlnt==0.9.41

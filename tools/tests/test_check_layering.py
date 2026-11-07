@@ -1,0 +1,122 @@
+"""Tests for the layering check.
+
+Run from the repository root as
+`python -m unittest discover -s tools/tests -t tools -p "test_check_layering.py"`.
+"""
+
+import unittest
+
+import check_layering as layering
+
+
+class Classify(unittest.TestCase):
+    def test_platform_sources(self):
+        self.assertEqual(layering.classify("src/platform/esp32s3/Pins.hpp"), ("platform", None))
+
+    def test_layer_sources_in_src_and_include(self):
+        self.assertEqual(layering.classify("src/motion/Planner.cpp"), ("layer", "motion"))
+        self.assertEqual(layering.classify("include/vertex/web/Routes.hpp"), ("layer", "web"))
+
+    def test_composition_roots_tests_and_sim_are_unrestricted(self):
+        for path in ("main/main_esp32s3.cpp", "test/test_x.cpp", "sim/main_sim.cpp"):
+            self.assertEqual(layering.classify(path), ("unrestricted", None))
+
+
+class CheckInclude(unittest.TestCase):
+    def test_vendor_header_outside_platform_is_reported(self):
+        problems = layering.check_include("src/motion/Planner.cpp", 3, "freertos/FreeRTOS.h")
+        self.assertEqual(len(problems), 1)
+        self.assertIn("vendor header", problems[0])
+
+    def test_vendor_header_inside_platform_is_allowed(self):
+        self.assertEqual(
+            layering.check_include("src/platform/esp32s3/X.cpp", 3, "driver/gpio.h"), []
+        )
+
+    def test_stm32_headers_are_vendor(self):
+        self.assertTrue(layering.is_vendor("stm32g0xx_hal.h"))
+
+    def test_our_hal_is_not_vendor_but_a_bare_hal_is(self):
+        self.assertFalse(layering.is_vendor("vertex/hal/IClock.hpp"))
+        self.assertTrue(layering.is_vendor("hal/gpio_ll.h"))
+
+    def test_upward_dependency_is_reported(self):
+        problems = layering.check_include("src/motion/Planner.cpp", 4, "vertex/web/Routes.hpp")
+        self.assertEqual(len(problems), 1)
+        self.assertIn("upward dependency", problems[0])
+
+    def test_downward_dependencies_are_allowed(self):
+        self.assertEqual(
+            layering.check_include("src/web/Routes.cpp", 1, "vertex/app/Controller.hpp"), []
+        )
+        self.assertEqual(
+            layering.check_include("src/motion/A.cpp", 1, "vertex/hal/IClock.hpp"), []
+        )
+        self.assertEqual(
+            layering.check_include("src/toolhead/A.cpp", 1, "vertex/thermal/Pid.hpp"), []
+        )
+
+    def test_a_layer_may_include_itself(self):
+        self.assertEqual(layering.check_include("src/motion/A.cpp", 1, "vertex/motion/B.hpp"), [])
+
+    def test_sibling_modules_do_not_include_each_other(self):
+        problems = layering.check_include("src/motion/A.cpp", 1, "vertex/thermal/Pid.hpp")
+        self.assertEqual(len(problems), 1)
+        self.assertIn("sibling dependency", problems[0])
+
+    def test_composition_layers_do_not_include_each_other(self):
+        problems = layering.check_include("src/toolhead/A.cpp", 1, "vertex/app/Controller.hpp")
+        self.assertEqual(len(problems), 1)
+        self.assertIn("sibling dependency", problems[0])
+
+    def test_core_is_a_layer_and_cannot_reach_up(self):
+        problems = layering.check_include("include/vertex/core/Ring.hpp", 1, "vertex/hal/IClock.hpp")
+        self.assertEqual(len(problems), 1)
+        self.assertIn("upward dependency", problems[0])
+
+    def test_unknown_layer_directory_is_reported(self):
+        problems = layering.check_include("src/widgets/A.cpp", 1, "vertex/core/Ring.hpp")
+        self.assertEqual(len(problems), 1)
+        self.assertIn("not a layer", problems[0])
+
+    def test_include_of_unknown_layer_is_reported(self):
+        problems = layering.check_include("src/app/A.cpp", 1, "vertex/config/Limits.hpp")
+        self.assertEqual(len(problems), 1)
+        self.assertIn("not in LAYER_RANKS", problems[0])
+
+    def test_a_layer_may_not_include_one_its_image_does_not_compile(self):
+        # toolhead is only in the stm32g0 image, which has no motion.
+        problems = layering.check_include("src/toolhead/A.cpp", 1, "vertex/motion/Planner.hpp")
+        self.assertEqual(len(problems), 1)
+        self.assertIn("not every image", problems[0])
+
+    def test_a_shared_layer_may_not_include_a_main_board_only_layer(self):
+        # proto is in both images; storage only in esp32s3.
+        problems = layering.check_include("src/proto/A.cpp", 1, "vertex/storage/Blob.hpp")
+        self.assertEqual(len(problems), 1)
+
+    def test_thermal_may_not_depend_on_the_bus(self):
+        for header in ("vertex/proto/Frame.hpp", "vertex/hal/ICanBus.hpp"):
+            problems = layering.check_include("src/thermal/Guard.cpp", 1, header)
+            self.assertTrue(problems, header)
+        self.assertEqual(
+            layering.check_include("src/thermal/Guard.cpp", 1, "vertex/hal/IHeater.hpp"), []
+        )
+
+    def test_targets_only_list_known_layers(self):
+        for layers in layering.TARGETS.values():
+            self.assertLessEqual(layers, set(layering.LAYER_RANKS))
+
+    def test_reaching_into_a_platform_is_reported_outside_roots(self):
+        problems = layering.check_include("src/app/Controller.cpp", 2, "platform/esp32s3/X.hpp")
+        self.assertEqual(len(problems), 1)
+        self.assertIn("reaches into a platform", problems[0])
+
+    def test_a_composition_root_may_reach_into_a_platform(self):
+        self.assertEqual(
+            layering.check_include("main/main_esp32s3.cpp", 2, "platform/esp32s3/X.hpp"), []
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()

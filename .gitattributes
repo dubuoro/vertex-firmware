@@ -1,0 +1,10 @@
+# One line ending in the repository and in every checkout. The tools/ checks and the markdown
+# formatter preserve whatever a file has, so a CRLF checkout would silently diverge from CI.
+* text=auto eol=lf
+
+*.png binary
+*.jpg binary
+*.gif binary
+*.ico binary
+*.bin binary
+*.elf binary

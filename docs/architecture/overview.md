@@ -1,0 +1,49 @@
+# Overview
+
+Firmware for a two-board 3D printer: an ESP32-S3 main board and an STM32G0B1 toolhead (BTT
+EBB42 v1.2) joined by CAN. One repository builds both firmware images and a host build used for
+tests and simulation. Rules that bind every change are in `CLAUDE.md`; code conventions are in
+[conventions](conventions.md).
+
+## 1. Images
+
+| Image   | Board              | Compiles                                                               |
+| ------- | ------------------ | ---------------------------------------------------------------------- |
+| esp32s3 | Main board         | Motion, G-code, storage, web, the thermal control of the bed           |
+| stm32g0 | Toolhead           | The thermal control of the hotend, the CAN client                      |
+| host    | The development PC | Every portable layer, against a simulated platform and virtual CAN bus |
+
+The bed heater belongs to the main board and the hotend heater to the toolhead, so `thermal`
+runs on both.
+
+## 2. Layers
+
+Dependencies point strictly downward; a layer includes itself or a lower rank, and the layers
+of one rank never include each other.
+
+| Rank | Layer                                            | Role                                                |
+| ---- | ------------------------------------------------ | --------------------------------------------------- |
+| 4    | `web`                                            | HTTP and WebSocket front end                        |
+| 3    | `app`, `toolhead`                                | Composition: wire the modules of one board          |
+| 2    | `motion`, `thermal`, `gcode`, `proto`, `storage` | Independent modules                                 |
+| 1    | `hal`                                            | Hardware interfaces (`I`-prefixed, abstract)        |
+| 0    | `core`                                           | Types, containers and constants; depends on nothing |
+
+`app` is the composition layer of the main board and `toolhead` that of the toolhead. A
+coupling between two modules is an interface owned by the consumer and implemented by the
+composition layer, never an include between siblings.
+
+Each image compiles only the layers it lists. A layer may include another only when every
+image that contains it also contains the other.
+
+| Image   | Layers                                                                        |
+| ------- | ----------------------------------------------------------------------------- |
+| esp32s3 | `core`, `hal`, `proto`, `thermal`, `motion`, `gcode`, `storage`, `app`, `web` |
+| stm32g0 | `core`, `hal`, `proto`, `thermal`, `toolhead`                                 |
+
+`thermal` includes neither `proto` nor the CAN interface of `hal`. The toolhead cuts its own
+heater without asking the main board, so the protection is local; losing the bus is handled in
+`toolhead`, which calls into `thermal`, never the other way round.
+
+Vendor headers are legal only in `src/platform/`. `tools/check_layering.py` holds the same
+table and fails the build on a violation; the two are changed together.

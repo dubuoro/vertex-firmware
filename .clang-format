@@ -1,0 +1,113 @@
+Language: Cpp
+BasedOnStyle: LLVM
+Standard: c++17
+
+# --- Basic Layout & Indentation ---
+
+ColumnLimit: 100
+IndentWidth: 4
+TabWidth: 4
+UseTab: Never
+
+# --- Embedded Specific Alignment ---
+
+AlignConsecutiveMacros:
+  Enabled: true
+  AcrossEmptyLines: false
+  AcrossComments: false
+
+AlignConsecutiveBitFields:
+  Enabled: true
+  AcrossEmptyLines: false
+  AcrossComments: false
+
+AlignEscapedNewlines: Right
+AlignOperands: Align
+AlignTrailingComments: true
+
+# --- Brace Wrapping ---
+
+BreakBeforeBraces: Custom
+BraceWrapping:
+  AfterCaseLabel: false
+  AfterClass: true
+  AfterControlStatement: Never
+  AfterEnum: false
+  AfterFunction: true
+  AfterNamespace: true
+  AfterStruct: true
+  AfterUnion: true
+  AfterExternBlock: false
+  BeforeCatch: false
+  BeforeElse: false
+  IndentBraces: false
+  SplitEmptyFunction: true
+  SplitEmptyRecord: true
+  SplitEmptyNamespace: true
+
+InsertBraces: true
+
+# --- Namespaces ---
+
+CompactNamespaces: false
+FixNamespaceComments: true
+NamespaceIndentation: None
+
+# --- Pointers & References ---
+
+DerivePointerAlignment: false
+PointerAlignment: Left
+ReferenceAlignment: Left
+
+# --- Preprocessor Directives ---
+
+IndentPPDirectives: AfterHash
+
+# --- Functions & Control Flow ---
+
+AllowShortIfStatementsOnASingleLine: Never
+AllowShortLoopsOnASingleLine: false
+AllowShortFunctionsOnASingleLine: Inline
+AllowShortBlocksOnASingleLine: false
+AllowShortCaseLabelsOnASingleLine: false
+AlwaysBreakTemplateDeclarations: Yes
+AllowAllParametersOfDeclarationOnNextLine: false
+BinPackArguments: true
+BinPackParameters: true
+
+# --- Spacing ---
+
+SpacesInParens: Never
+SpacesInSquareBrackets: false
+SpaceBeforeAssignmentOperators: true
+SpaceBeforeParens: ControlStatements
+SpacesInCStyleCastParentheses: false
+SpaceAfterCStyleCast: false
+BitFieldColonSpacing: Both
+
+# --- Includes Sorting ---
+
+SortIncludes: CaseSensitive
+IncludeBlocks: Regroup
+IncludeIsMainRegex: "([-_](test|unittest))?$"
+
+IncludeCategories:
+  # C system headers
+  - Regex: '^<(stdint|stddef|stdbool|inttypes|string|stdlib|stdio|math|limits)\.h>'
+    Priority: 2
+  # ESP-IDF / vendor headers reached with angle brackets
+  - Regex: "^<(driver|freertos|esp_|soc|hal|nvs|sdmmc)"
+    Priority: 3
+  # C++ standard library
+  - Regex: "^<.*>"
+    Priority: 2
+  # Vendor / HAL / RTOS headers reached with quotes
+  - Regex: '^"(stm32|nrf|esp|hal|FreeRTOS|task|queue|semphr)'
+    Priority: 3
+  # Other local includes
+  - Regex: ".*"
+    Priority: 4
+
+# --- Line Endings ---
+
+UseCRLF: false

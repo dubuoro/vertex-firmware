@@ -1,0 +1,9 @@
+# Functions that must live in internal RAM (read by tools/check_iram.py).
+#
+# One demangled name per line, for example `vertex::motion::StepSolver::nextStep`.
+# List everything reachable per step buffer: code a step-timing interrupt or the buffer
+# filler calls, including libm functions it uses (`sqrtf`, `floorf`, ...). Init-time code
+# stays out; it belongs in flash.
+#
+# Empty until the motion path exists. check_iram.py refuses an empty list rather than
+# passing on it.

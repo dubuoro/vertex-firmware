@@ -1,0 +1,43 @@
+"""Tests for the IRAM placement check.
+
+Run from the repository root as
+`python -m unittest discover -s tools/tests -t tools -p "test_check_iram.py"`.
+"""
+
+import tempfile
+import unittest
+from pathlib import Path
+
+import check_iram
+
+
+class RequiredSymbols(unittest.TestCase):
+    def test_comments_and_blank_lines_are_ignored(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "iram_symbols.txt"
+            path.write_text("# header\n\nsqrtf  # libm\nvertex::A::b\n", encoding="utf-8")
+            self.assertEqual(check_iram.required_symbols(path), ["sqrtf", "vertex::A::b"])
+
+
+class Misplaced(unittest.TestCase):
+    INSIDE = check_iram.IRAM_LOW + 0x100
+
+    def test_a_symbol_in_iram_passes(self):
+        self.assertEqual(check_iram.misplaced(["f"], {"f": self.INSIDE}), [])
+
+    def test_a_symbol_in_flash_is_reported(self):
+        failures = check_iram.misplaced(["f"], {"f": 0x42000000})
+        self.assertEqual(len(failures), 1)
+        self.assertIn("outside IRAM", failures[0])
+
+    def test_a_symbol_missing_from_the_image_is_reported(self):
+        failures = check_iram.misplaced(["f"], {})
+        self.assertEqual(len(failures), 1)
+        self.assertIn("not in the image", failures[0])
+
+    def test_the_upper_bound_is_exclusive(self):
+        self.assertEqual(len(check_iram.misplaced(["f"], {"f": check_iram.IRAM_HIGH})), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()
