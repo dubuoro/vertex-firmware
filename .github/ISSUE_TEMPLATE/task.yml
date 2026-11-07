@@ -1,0 +1,41 @@
+name: Task
+description: A piece of work, a feature or a deferred item
+labels: ["task"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        One issue per open piece of work. A code marker such as `TODO(#123)` points here, so
+        state the outcome, not the plan. Add one of `main-board`, `toolhead`, `host` after
+        filing; add `hardware` if it needs the bench and `safety` if it blocks a release.
+  - type: dropdown
+    id: area
+    attributes:
+      label: Where
+      options:
+        - main-board
+        - toolhead
+        - host
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: Outcome
+      description: What is true when this is done.
+    validations:
+      required: true
+  - type: textarea
+    id: verification
+    attributes:
+      label: How it is verified
+      description: The host test that passes, and for a bench item the check to run and where its result is written.
+    validations:
+      required: true
+  - type: checkboxes
+    id: flags
+    attributes:
+      label: Flags
+      options:
+        - label: Safety related (blocks the next release)
+        - label: Needs the bench (hardware)

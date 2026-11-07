@@ -1,0 +1,47 @@
+name: Bug
+description: Something does not behave as specified
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        One issue per bug. Diagnosis goes in the thread, not in this description.
+        Add one of `main-board`, `toolhead`, `host` after filing; add `hardware` if it needs the
+        bench and `safety` if it can hurt the machine or the user.
+  - type: dropdown
+    id: area
+    attributes:
+      label: Where
+      options:
+        - main-board
+        - toolhead
+        - host
+    validations:
+      required: true
+  - type: textarea
+    id: symptom
+    attributes:
+      label: Symptom
+      description: What goes wrong, with the exact output or measurement.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: How to reproduce
+      description: A host test (command and test name) or the bench steps. Include the commit.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected
+    validations:
+      required: true
+  - type: checkboxes
+    id: flags
+    attributes:
+      label: Flags
+      options:
+        - label: Safety related (thermal protection, watchdog, e-stop, motion near limits)
+        - label: Needs the bench (hardware)
