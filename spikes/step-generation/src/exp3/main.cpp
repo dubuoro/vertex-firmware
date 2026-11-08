@@ -434,6 +434,19 @@ void tcpSinkTask(void*)
 }
 
 #if EXP3_CAN
+twai_frame_t g_can_frame{};
+volatile bool g_can_chain_active = false;
+
+bool onCanTxDone(twai_node_handle_t node, const twai_tx_done_event_data_t*, void*)
+{
+    g_can_frames = g_can_frames + 1U;
+    if ((g_loads & LOAD_CAN) != 0 && twai_node_transmit(node, &g_can_frame, 0) == ESP_OK) {
+        return false;
+    }
+    g_can_chain_active = false;
+    return false;
+}
+
 void canTask(void*)
 {
     twai_onchip_node_config_t cfg{};
@@ -450,32 +463,28 @@ void canTask(void*)
     cfg.flags.enable_loopback = 1;
     twai_node_handle_t node = nullptr;
     ESP_ERROR_CHECK(twai_new_node_onchip(&cfg, &node));
-    ESP_ERROR_CHECK(twai_node_enable(node));
     static uint8_t data[8] = {1, 2, 3, 4, 5, 6, 7, 8};
-    twai_frame_t frame{};
-    frame.header.id = 0x555;
-    frame.header.dlc = 8;
-    frame.buffer = data;
-    frame.buffer_len = 8;
+    g_can_frame.header.id = 0x555;
+    g_can_frame.header.dlc = 8;
+    g_can_frame.buffer = data;
+    g_can_frame.buffer_len = 8;
+    // Queueing from a task raced with the transmit-done interrupt inside the driver (assert
+    // "should always get frame at this moment", with the jumper in place and no bus-off), and
+    // waiting for each frame from the task kept the bus at about 2% load. Chaining the next
+    // frame from the transmit-done callback has no task in the loop and keeps the bus busy.
+    twai_event_callbacks_t cbs{};
+    cbs.on_tx_done = onCanTxDone;
+    ESP_ERROR_CHECK(twai_node_register_event_callbacks(node, &cbs, nullptr));
+    ESP_ERROR_CHECK(twai_node_enable(node));
     for (;;) {
-        if ((g_loads & LOAD_CAN) == 0) {
-            vTaskDelay(pdMS_TO_TICKS(50));
+        if ((g_loads & LOAD_CAN) == 0 || g_can_chain_active) {
+            vTaskDelay(pdMS_TO_TICKS(20));
             continue;
         }
-        // The driver asserts if a frame is queued while the node is bus-off, so look first.
-        twai_node_status_t status{};
-        twai_node_get_info(node, &status, nullptr);
-        if (status.state == TWAI_ERROR_BUS_OFF) {
-            g_can_busoff = g_can_busoff + 1U;
-            twai_node_recover(node);
-            vTaskDelay(pdMS_TO_TICKS(5));
-            continue;
-        }
-        if (twai_node_transmit(node, &frame, 20) == ESP_OK) {
-            g_can_frames = g_can_frames + 1U;
-        } else {
+        g_can_chain_active = true;  // the callback keeps it going until the load is switched off
+        if (twai_node_transmit(node, &g_can_frame, 20) != ESP_OK) {
+            g_can_chain_active = false;
             g_can_failures = g_can_failures + 1U;
-            twai_node_recover(node);  // no effect unless bus-off
             vTaskDelay(pdMS_TO_TICKS(10));
         }
     }
