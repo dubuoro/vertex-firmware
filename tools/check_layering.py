@@ -10,10 +10,13 @@ Three halves, all mechanical; the table they read is docs/architecture/overview.
      sibling modules of the same rank never include each other and the composition layers
      (app, toolhead) never include each other. Only a composition root reaches into a platform.
 
-  3. An image compiles only the layers its target lists. A layer may include another only if
+  3. An image compiles only the layers its target lists, and platformio.ini says the same. A layer may include another only if
      every target that contains it also contains the other; without this the toolhead could
      include motion, and the mistake would surface as a link error on the other board, not
-     here. Separately, a few edges are forbidden outright (FORBIDDEN_EDGES).
+     here. Separately, a few edges are forbidden outright (FORBIDDEN_EDGES). The `lib_ignore`
+     of each firmware environment in platformio.ini must be exactly the layers outside its row
+     of TARGETS, and the host environments must ignore none: the build and this table state
+     one fact twice, and nothing else makes them agree (ADR 0001).
 
 The vendor-header patterns deliberately mirror the include groups in .clang-format, so a
 header the formatter treats as vendor is one this check treats as vendor too. Project
@@ -24,10 +27,11 @@ A directory under src/ or include/vertex/ that is not in LAYER_RANKS is an error
 unchecked layer: a new layer is an architecture decision and starts in the table.
 """
 
+import configparser
 import re
 import sys
 
-from _common import iter_cxx_files, read_lines, relative, report
+from _common import REPO_ROOT, iter_cxx_files, read_lines, relative, report
 
 # A file may include from its own layer or a strictly lower rank.
 LAYER_RANKS = {
@@ -50,6 +54,9 @@ TARGETS = {
     },
     "stm32g0": {"core", "hal", "proto", "thermal", "toolhead"},
 }
+
+# Environments that compile every layer (the host runs both boards against a simulated bus).
+HOST_ENVIRONMENTS = ("native", "native-test")
 
 # (layer, include pattern) pairs that are never allowed, whatever the ranks say. thermal is
 # the heater protection on both boards and must not depend on the bus (overview §2): the
@@ -151,8 +158,53 @@ def check_include(rel: str, number: int, header: str):
     return problems
 
 
+def parse_lib_ignore(text: str):
+    """Map environment name to the set of layers its `lib_ignore` lists.
+
+    An environment without the option maps to the empty set. Values may be comma- or
+    newline-separated, as PlatformIO allows both.
+    """
+    parser = configparser.ConfigParser(interpolation=None, strict=False)
+    parser.read_string(text)
+    ignored = {}
+    for section in parser.sections():
+        if not section.startswith("env:"):
+            continue
+        value = parser[section].get("lib_ignore", "")
+        items = re.split(r"[,\n]", value)
+        ignored[section[len("env:") :]] = {item.strip() for item in items if item.strip()}
+    return ignored
+
+
+def lib_ignore_problems(text: str):
+    """Disagreements between platformio.ini's `lib_ignore` and the TARGETS table."""
+    ignored = parse_lib_ignore(text)
+    problems = []
+
+    for image, layers in TARGETS.items():
+        if image not in ignored:
+            problems.append(f"platformio.ini: no [env:{image}] for the {image} image")
+            continue
+        expected = set(LAYER_RANKS) - layers
+        actual = ignored[image]
+        for layer in sorted(expected - actual):
+            problems.append(f"platformio.ini: [env:{image}] compiles {layer}/, which TARGETS leaves out")
+        for layer in sorted(actual - expected):
+            problems.append(f"platformio.ini: [env:{image}] ignores {layer}/, which TARGETS includes")
+
+    for name in HOST_ENVIRONMENTS:
+        for layer in sorted(ignored.get(name, set())):
+            problems.append(f"platformio.ini: [env:{name}] ignores {layer}/; the host compiles every layer")
+
+    return problems
+
+
 def main() -> int:
     failures = []
+
+    ini = REPO_ROOT / "platformio.ini"
+    if ini.is_file():
+        failures.extend(lib_ignore_problems(ini.read_text(encoding="utf-8-sig")))
 
     for path in iter_cxx_files():
         rel = relative(path)

@@ -123,5 +123,77 @@ class CheckInclude(unittest.TestCase):
         )
 
 
+AGREEING_INI = """
+[platformio]
+default_envs = native
+
+[env]
+extra_scripts =
+    pre:tools/pio_language_subset.py
+
+[env:native]
+platform = native
+
+[env:native-test]
+platform = native
+
+[env:esp32s3]
+platform   = espressif32
+lib_ignore = toolhead
+
+[env:stm32g0]
+platform   = ststm32
+lib_ignore = motion, gcode, storage, app, web
+"""
+
+
+class LibIgnore(unittest.TestCase):
+    def test_an_agreeing_file_is_clean(self):
+        self.assertEqual(layering.lib_ignore_problems(AGREEING_INI), [])
+
+    def test_a_layer_the_image_does_not_list_but_the_build_compiles_is_reported(self):
+        ini = AGREEING_INI.replace("motion, gcode, storage, app, web", "gcode, storage, app, web")
+        problems = layering.lib_ignore_problems(ini)
+        self.assertEqual(len(problems), 1)
+        self.assertIn("stm32g0", problems[0])
+        self.assertIn("motion/", problems[0])
+        self.assertIn("leaves out", problems[0])
+
+    def test_a_layer_the_table_includes_but_the_build_ignores_is_reported(self):
+        ini = AGREEING_INI.replace("lib_ignore = toolhead", "lib_ignore = toolhead, app")
+        problems = layering.lib_ignore_problems(ini)
+        self.assertEqual(len(problems), 1)
+        self.assertIn("ignores app/", problems[0])
+
+    def test_a_missing_lib_ignore_is_reported(self):
+        ini = AGREEING_INI.replace("lib_ignore = toolhead\n", "")
+        problems = layering.lib_ignore_problems(ini)
+        self.assertEqual(len(problems), 1)
+        self.assertIn("toolhead/", problems[0])
+
+    def test_multiline_lib_ignore_is_read(self):
+        ini = AGREEING_INI.replace(
+            "lib_ignore = motion, gcode, storage, app, web",
+            "lib_ignore =\n    motion\n    gcode\n    storage\n    app\n    web",
+        )
+        self.assertEqual(layering.lib_ignore_problems(ini), [])
+
+    def test_a_host_environment_that_ignores_a_layer_is_reported(self):
+        ini = AGREEING_INI.replace("[env:native]\nplatform = native", "[env:native]\nplatform = native\nlib_ignore = web")
+        problems = layering.lib_ignore_problems(ini)
+        self.assertEqual(len(problems), 1)
+        self.assertIn("host compiles every layer", problems[0])
+
+    def test_an_image_without_an_environment_is_reported(self):
+        ini = AGREEING_INI.split("[env:stm32g0]")[0]
+        problems = layering.lib_ignore_problems(ini)
+        self.assertEqual(len(problems), 1)
+        self.assertIn("[env:stm32g0]", problems[0])
+
+    def test_comments_and_interpolation_do_not_break_parsing(self):
+        ini = AGREEING_INI + "\n; a comment\n[env:extra]\nbuild_flags = -DX=${platformio.src_dir}\n"
+        self.assertEqual(layering.lib_ignore_problems(ini), [])
+
+
 if __name__ == "__main__":
     unittest.main()
