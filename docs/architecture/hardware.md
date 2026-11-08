@@ -65,8 +65,8 @@ stay free so a serial fallback exists.
 
 ## 2. Toolhead board
 
-A BTT EBB42 CAN v1.2. The vendor publishes its schematic, and the owner has tested the pinout
-on the board. The MCU is an STM32G0B1CBT6, the CB suffix (128 KB flash, LQFP48), not RE; the
+A BTT EBB42 CAN v1.2. The vendor's schematic is kept in [references](../references/README.md),
+and the owner has tested the pinout on the board. The MCU is an STM32G0B1CBT6, the CB suffix (128 KB flash, LQFP48), not RE; the
 pins that exist follow the package.
 
 | Signal          | Pin                         | Status   |
