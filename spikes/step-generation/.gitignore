@@ -1,1 +1,4 @@
 captures/
+
+# Wi-Fi credentials for experiment 3, filled in locally
+src/exp3/wifi_credentials.h
