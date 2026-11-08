@@ -23,6 +23,41 @@ jobs:
       - run: pip install -r requirements-dev.txt
       - run: python tools/check_all.py
 
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: requirements-dev.txt
+      - run: pip install -r requirements-dev.txt
+      - run: pio test -e native-test
+
+  build:
+    # Each firmware image builds from the same lib/ layers; a layer included by an image that
+    # does not compile it fails here (ADR 0001).
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        env: [native, stm32g0, esp32s3]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: requirements-dev.txt
+      - uses: actions/cache@v4
+        with:
+          path: ~/.platformio
+          key: pio-${{ runner.os }}-${{ matrix.env }}-${{ hashFiles('platformio.ini') }}
+          restore-keys: pio-${{ runner.os }}-${{ matrix.env }}-
+      - run: pip install -r requirements-dev.txt
+      - run: pio run -e ${{ matrix.env }}
+
   issues:
     # Separate from `checks` because it needs the network; a marker that cites a closed or
     # missing issue is a real finding, but not one that should hide a failing offline check.

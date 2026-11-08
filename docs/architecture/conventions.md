@@ -100,7 +100,7 @@ mismatch is a boot failure), so splitting would create skew. Why this shape:
 
 ```none
 .
-├── platformio.ini        # envs: esp32s3, esp32s3-dev, stm32g0, native, native-test
+├── platformio.ini        # envs: esp32s3, stm32g0, native, native-test
 ├── sdkconfig.defaults    # deliberate ESP-IDF settings (sdkconfig.<env> is generated)
 ├── CLAUDE.md  README.md
 ├── lib/<layer>/          # one PlatformIO library per layer of overview §2

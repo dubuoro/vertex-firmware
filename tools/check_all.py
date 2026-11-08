@@ -16,6 +16,7 @@ from pathlib import Path
 CHECKS = (
     ("check_format.py",),
     ("check_layering.py",),
+    ("check_libraries.py",),
     ("check_markers.py",),
     ("check_markdown.py",),
     # pymarkdownlnt 0.9.41 lists md060 (table alignment) as enabled but never reports it,
