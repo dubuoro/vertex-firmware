@@ -26,11 +26,18 @@ out = out_dir / f"{name}-{stamp}-{rate // 1000}kHz.bin"
 samples = int(seconds * rate)
 print(f"recording {samples} samples ({seconds} s at {rate} Hz) to {out}", flush=True)
 print("reset the board now", flush=True)
+import time
+t_start = time.time()
 subprocess.run(
     [SIGROK, "-d", "fx2lafw", "--config", f"samplerate={rate}",
      "--samples", str(samples), "-O", "binary", "-o", str(out)],
     check=True,
 )
+wall = time.time() - t_start
+# sigrok counts samples, not time: if the analyser drops USB buffers the run takes longer than
+# the samples it delivers. Experiment 3's first captures lost whole seconds without any error.
+print(f"wall clock {wall:.1f} s for {seconds:.1f} s of samples"
+      + ("" if wall < seconds + 4 else "  <-- LONGER THAN THE SAMPLES, data was dropped"))
 size = out.stat().st_size
 # fx2lafw delivers whole USB buffers, so a few bytes more than asked is normal; fewer is a loss.
 print(f"done: {size} bytes, asked {samples}"

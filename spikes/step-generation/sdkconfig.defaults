@@ -1,3 +1,21 @@
 # The board's USB port (GPIO 19/20) is the console; UART0 pins stay free (hardware.md 1.1).
 CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
 CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
+
+# Module as read by esptool on the bench board (2026-11-08): 16 MB quad flash, 8 MB embedded
+# octal PSRAM (ESP32-S3R8).
+CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
+CONFIG_SPIRAM=y
+CONFIG_SPIRAM_MODE_OCT=y
+
+# Experiment 3: the fill path runs in the GDMA end-of-buffer interrupt on core 1, and the
+# network stack stays on core 0. The interrupt handler has to be IRAM-safe.
+CONFIG_GDMA_ISR_HANDLER_IN_IRAM=y
+CONFIG_GDMA_CTRL_FUNC_IN_IRAM=y
+CONFIG_FREERTOS_HZ=1000
+CONFIG_LWIP_TCPIP_TASK_AFFINITY_CPU0=y
+CONFIG_ESP_WIFI_TASK_CORE_ID_0=y
+CONFIG_LWIP_MAX_SOCKETS=24
+# The network load deliberately saturates core 0; its idle watchdog is not what this
+# experiment measures (the stream runs on core 1).
+CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU0=n

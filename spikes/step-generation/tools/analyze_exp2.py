@@ -21,6 +21,11 @@ AXES = "XYZ"
 
 path = sys.argv[1]
 fs = float(sys.argv[2]) if len(sys.argv) > 2 else 24e6
+if len(sys.argv) > 3 and sys.argv[3] == "acc":
+    # Experiment 3, plan 2: a 5 s constant warm-up (skipped), then three trapezoids at 2 MHz.
+    CLOCKS, MOVES, SKIP_FIRST = [2_000_000], [(True, 40_000)] * 3, True
+else:
+    SKIP_FIRST = False
 d = np.memmap(path, dtype=np.uint8, mode="r")
 n = len(d)
 print(f"{path}: {n} samples, {n / fs:.2f} s at {fs / 1e6:g} MHz")
@@ -51,7 +56,10 @@ if len(m_fall) and len(m_rise) and m_fall[0] < m_rise[0]:
 runs = [(r, f) for r, f in zip(m_rise, m_fall) if (f - r) / fs > 0.05]
 total = len(CLOCKS) * len(MOVES)
 print(f"marker: {len(runs)} runs of more than 50 ms, expecting {total}; using the last {total}")
-runs = runs[-total:]
+if SKIP_FIRST:
+    runs = runs[-(total + 1):][1:]
+else:
+    runs = runs[-total:]
 
 idx = 0
 for clock in CLOCKS:

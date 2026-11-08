@@ -11,13 +11,16 @@ Each table row carries a status. **Verified**: the owner has checked it on the b
 
 Home-built, around an ESP32-S3 module. There is no schematic; the board as wired is the
 reference, and the owner has verified its pinout on the working board.
+The module was read with `esptool flash_id`: ESP32-S3 (QFN56) revision v0.2, 16 MB quad flash
+at 3.3 V, 8 MB embedded PSRAM.
 
-| Item       | Value                                         | Status            |
-| ---------- | --------------------------------------------- | ----------------- |
-| MCU module | ESP32-S3, 16 MB flash, 8 MB octal PSRAM       | Previous codebase |
-| Drivers    | 3 x TMC2209 (X, Y, Z), one shared enable line | Verified          |
-| Driver bus | Single-wire UART shared by the three drivers  | Verified          |
-| Bed heater | External MOSFET, gate on GPIO 38              | Verified          |
+| Item       | Value                                         | Status   |
+| ---------- | --------------------------------------------- | -------- |
+| MCU module | ESP32-S3R8, 16 MB flash, 8 MB octal PSRAM     | Verified |
+| Drivers    | 3 x TMC2209 (X, Y, Z), one shared enable line | Verified |
+| Driver bus | Single-wire UART shared by the three drivers  | Verified |
+| Bed heater | External MOSFET, gate on GPIO 38              | Verified |
+| CAN        | SN65HVD230 transceiver module on GPIO 14 / 21 | Verified |
 
 ### 1.1 Pinout
 
@@ -33,7 +36,7 @@ reference, and the owner has verified its pinout on the working board.
 | TOOLHEAD_CONSOLE_TX_PARK  | 10                | Parks the unused transmitter of that UART off the shared line |
 | X_MIN / Y_MIN             | 11 / 12           | Normally closed to ground, or DIAG                            |
 | Z_MIN                     | 13                | Normally closed to ground, or a probe                         |
-| CAN_TX / CAN_RX           | 14 / 21           | To the transceiver                                            |
+| CAN_TX / CAN_RX           | 14 / 21           | To the SN65HVD230 transceiver module                          |
 | BED_HEATER                | 38                | External MOSFET gate, pull-down mandatory                     |
 | BED_THERM                 | 1                 | ADC1                                                          |
 | NEOPIXEL                  | 48                | Status indicator                                              |
@@ -60,6 +63,9 @@ stay free so a serial fallback exists.
 - ADC2 is unusable while WiFi is active, so the bed thermistor is on an ADC1 channel.
 - GPIO 33 to 37 go to the octal PSRAM, 26 to 32 to flash, and 22 to 25 do not exist on this
   package. Usable: GPIO 0 to 21 and 38 to 48, minus the strapping pins and the USB data lines.
+- The TWAI controller reads its own bits back on RX, even in self-test mode. With GPIO 14 and 21
+  unconnected (no transceiver on the bench board) the node reaches bus-off after about 32 frames;
+  a jumper from 14 to 21 stands in for the transceiver.
 - The TWAI controller is CAN 2.0B without FD, so the toolhead's FDCAN runs in classic mode with
   8-byte payloads.
 
