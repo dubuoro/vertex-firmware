@@ -8,7 +8,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
 # Directories that hold hand-written source. Anything outside these is not ours.
-SOURCE_DIRS = ("include", "src", "main", "sim", "test", "tools")
+SOURCE_DIRS = ("lib", "targets", "test", "tools")
 
 CXX_SUFFIXES = (".cpp", ".hpp", ".c", ".h", ".cc", ".cxx")
 
