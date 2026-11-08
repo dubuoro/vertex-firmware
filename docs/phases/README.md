@@ -3,8 +3,9 @@
 Phases are ordered by the risk they retire, not by how visible the output is. A report is
 append-only history: what was built, measured, and broke, and which architecture text changed.
 
-| Phase | Name | Goal | Report |
-| ----- | ---- | ---- | ------ |
+| Phase | Name   | Goal                                               | Report                    |
+| ----- | ------ | -------------------------------------------------- | ------------------------- |
+| 0     | Spikes | Retire the largest risks with measured experiments | [00-spikes](00-spikes.md) |
 
 ## Report skeleton
 
