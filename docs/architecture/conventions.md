@@ -132,3 +132,30 @@ excluded one fails to link: loud, not early. The language subset and warnings ar
   code carry the issue number (`// TODO(#123): ...`); one issue per bug or open piece of work,
   labelled as in `CLAUDE.md`. History is `git log` and closed issues.
 - **`CLAUDE.md`** is short: pointers, the non-negotiables and working rules.
+
+## 11. Design principles
+
+SOLID as the project applies it. The constraints (no heap, no exceptions, no virtual call in
+the per-step loop) decide how, so each principle is stated as a rule that can be reviewed or
+tested, not as a slogan.
+
+- **Single responsibility.** A module, class or file has one reason to change, written as one
+  sentence in its header comment; a sentence that needs "and" is two things. Review signals,
+  not CI gates: a class with more than about seven public functions, or a file over about 400
+  lines, needs a stated reason or a split. Both numbers are starting values to revise after
+  the first phase.
+- **Open for extension at seams.** New behaviour arrives as a new implementation of an
+  interface (module and hardware seams) or as a template parameter bound at the composition
+  root (per-step code). Adding a variant does not edit a `switch` on a type tag in several
+  files.
+- **Substitutability is a contract.** Every `hal/` interface states its contract in its header:
+  preconditions, postconditions, whether it blocks, whether it is interrupt-safe, and its
+  timing. A contract test suite is instantiated against the simulator's fake and, on the bench,
+  against the real driver. A fake more forgiving than the hardware is a bug in the fake.
+- **Small interfaces.** An interface carries what one consumer needs. A consumer that uses two
+  of eight functions gets a narrower interface from its owner (§5), not the wide one.
+- **Depend on abstractions, wired at the root.** Layers and their direction are in
+  [overview](overview.md) §2; a module receives its collaborators by reference from the
+  composition root (§5) and never constructs them.
+- **Composition over inheritance.** Inheritance models "is a" at a seam only, from a pure
+  interface. It is never used to share code; shared code is a free function or a member.
