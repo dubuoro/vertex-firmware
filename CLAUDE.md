@@ -43,8 +43,9 @@ A change that violates one is wrong regardless of what else it achieves.
   must outlive a phase goes in an ADR; history goes in the phase report.
 - **Measurements are not inherited.** A number from other hardware or another phase is
   re-measured before it is relied on.
-- **Pins and part numbers are checked against the schematic** before anything is built on
-  them. A wrong one looks like a dead peripheral with every voltage correct.
+- **Pins and part numbers come from `docs/architecture/hardware.md`**, whose main-board table
+  the owner has verified on the built board. Anything not listed there is checked before
+  anything is built on it. A wrong one looks like a dead peripheral with every voltage correct.
 - **Confirm before touching the physical machine.** Flashing, heating and moving the bench
   printer need the owner's go-ahead. Size motion tests for the mechanics, not only for
   detecting the fault: few long moves, not thousands of short reversals.
