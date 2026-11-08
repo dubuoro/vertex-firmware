@@ -11,13 +11,15 @@ Each table row carries a status. **Verified**: the owner has checked it on the b
 
 Home-built, around an ESP32-S3 module. There is no schematic; the board as wired is the
 reference, and the owner has verified its pinout on the working board.
+The module was read with `esptool flash_id`: ESP32-S3 (QFN56) revision v0.2, 16 MB quad flash
+at 3.3 V, 8 MB embedded PSRAM.
 
-| Item       | Value                                         | Status            |
-| ---------- | --------------------------------------------- | ----------------- |
-| MCU module | ESP32-S3, 16 MB flash, 8 MB octal PSRAM       | Previous codebase |
-| Drivers    | 3 x TMC2209 (X, Y, Z), one shared enable line | Verified          |
-| Driver bus | Single-wire UART shared by the three drivers  | Verified          |
-| Bed heater | External MOSFET, gate on GPIO 38              | Verified          |
+| Item       | Value                                         | Status   |
+| ---------- | --------------------------------------------- | -------- |
+| MCU module | ESP32-S3R8, 16 MB flash, 8 MB octal PSRAM     | Verified |
+| Drivers    | 3 x TMC2209 (X, Y, Z), one shared enable line | Verified |
+| Driver bus | Single-wire UART shared by the three drivers  | Verified |
+| Bed heater | External MOSFET, gate on GPIO 38              | Verified |
 
 ### 1.1 Pinout
 
