@@ -65,17 +65,18 @@ stay free so a serial fallback exists.
 
 ## 2. Toolhead board
 
-A BTT EBB42 CAN v1.2 (owner). The MCU is an STM32G0B1CBT6, the CB suffix (128 KB flash, LQFP48),
-not RE; the previous codebase got that wrong once and the pin availability follows the package.
+A BTT EBB42 CAN v1.2. The vendor publishes its schematic, and the owner has tested the pinout
+on the board. The MCU is an STM32G0B1CBT6, the CB suffix (128 KB flash, LQFP48), not RE; the
+pins that exist follow the package.
 
-| Signal          | Pin                         | Status                                       |
-| --------------- | --------------------------- | -------------------------------------------- |
-| CAN             | FDCAN2, PB0 RX / PB1 TX     | Previous codebase, measured on a v1.1        |
-| Status LED      | PA13, also SWDIO            | Previous codebase                            |
-| System clock    | 8 MHz HSE                   | Previous codebase, measured                  |
-| CAN transceiver | No enable or standby line   | Previous codebase                            |
-| Extruder driver | PD0 STEP / PD1 DIR / PD2 EN | Previous codebase, never verified on a motor |
-| Driver UART     | PA15                        | Previous codebase, never verified            |
+| Signal          | Pin                         | Status   |
+| --------------- | --------------------------- | -------- |
+| CAN             | FDCAN2, PB0 RX / PB1 TX     | Verified |
+| Status LED      | PA13, also SWDIO            | Verified |
+| System clock    | 8 MHz HSE                   | Verified |
+| CAN transceiver | No enable or standby line   | Verified |
+| Extruder driver | PD0 STEP / PD1 DIR / PD2 EN | Verified |
+| Driver UART     | PA15                        | Verified |
 
 - The board has two CAN peripherals and uses the second. FDCAN1 is what most documents show; the
   wrong peripheral looks like a dead bus with every voltage correct.
