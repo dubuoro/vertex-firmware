@@ -8,3 +8,4 @@
 *.ico binary
 *.bin binary
 *.elf binary
+*.pdf binary

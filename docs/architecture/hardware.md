@@ -65,8 +65,8 @@ stay free so a serial fallback exists.
 
 ## 2. Toolhead board
 
-A BTT EBB42 CAN v1.2. The vendor publishes its schematic, and the owner has tested the pinout
-on the board. The MCU is an STM32G0B1CBT6, the CB suffix (128 KB flash, LQFP48), not RE; the
+A BTT EBB42 CAN v1.2. The vendor's schematic is kept in [references](../references/README.md),
+and the owner has tested the pinout on the board. The MCU is an STM32G0B1CBT6, the CB suffix (128 KB flash, LQFP48), not RE; the
 pins that exist follow the package.
 
 | Signal          | Pin                         | Status   |
@@ -85,17 +85,21 @@ pins that exist follow the package.
 
 ## 3. TMC2209 STEP and DIR timing
 
-From the datasheet (rev 1.09, as cited by the previous codebase; re-read before relying on it):
+From the TMC2209 datasheet, rev 1.09 (2023-02-16), section 13.1, page 63; the copy is in
+[references](../references/README.md). Only rising STEP edges are active (`DEDGE` = 0).
 
-| Parameter         | Datasheet                          |
-| ----------------- | ---------------------------------- |
-| STEP minimum high | max(t_FILTSD, t_CLK + 20) ~ 103 ns |
-| STEP minimum low  | as above                           |
-| DIR to STEP setup | 20 ns                              |
-| DIR hold          | 20 ns                              |
-| Spike filter      | 30 ns maximum                      |
+| Parameter         | Datasheet                                         |
+| ----------------- | ------------------------------------------------- |
+| STEP minimum high | max(t_FILTSD, t_CLK + 20), typical 100 ns         |
+| STEP minimum low  | max(t_FILTSD, t_CLK + 20), typical 100 ns         |
+| DIR to STEP setup | 20 ns                                             |
+| DIR hold          | 20 ns                                             |
+| Spike filter      | 13 ns minimum, 20 ns typical, 30 ns maximum       |
+| STEP frequency    | At most f_CLK / 2 at maximum microstep resolution |
+| Full-step rate    | At most f_CLK / 512                               |
 
-- The STEP bound depends on the driver's own clock; 103 ns assumes the internal 12 MHz
-  oscillator, and an externally clocked driver changes it.
-- The driver, not the step generator, bounds the step rate: f_CLK/512, about 23.4 kHz at full
-  step and 375 k microsteps/s at 1/16.
+- t_CLK is the driver's clock period. The internal oscillator is factory-trimmed to 12 MHz
+  (page 74), which gives a minimum of about 103 ns; an external clock of 8 to 13.4 MHz changes
+  it.
+- The driver, not the step generator, bounds the step rate: at 12 MHz, 23.4 kHz at full step
+  and 375 k microsteps/s at 1/16.
