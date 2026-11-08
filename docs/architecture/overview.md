@@ -3,7 +3,8 @@
 Firmware for a two-board 3D printer: an ESP32-S3 main board and an STM32G0B1 toolhead (BTT
 EBB42 v1.2) joined by CAN. One repository builds both firmware images and a host build used for
 tests and simulation. Rules that bind every change are in `CLAUDE.md`; code conventions are in
-[conventions](conventions.md).
+[conventions](conventions.md); the boards, their pinouts and the silicon limits are in
+[hardware](hardware.md).
 
 ## 1. Images
 
