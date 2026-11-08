@@ -79,7 +79,8 @@ newest `toolchain-gccarmnoneeabi` is `1.140201.0` (Arm GNU Toolchain 14.2.Rel1, 
 
 ## Architecture changes
 
-None yet. `conventions.md` section 9 is not changed until the layout is decided.
+`conventions.md` section 9 and `overview.md` were rewritten for `lib/<layer>` and
+`targets/<image>` after this report; the reasoning is in ADR 0001.
 
 ## Carried forward
 
