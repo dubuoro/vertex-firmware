@@ -54,17 +54,35 @@ Criteria from #2:
   `-std=gnu++17`, so the layers compiled as C++26. Repeating `-std=gnu++17` in a library's flags
   is dropped as a duplicate; `-std=c++17` (distinct spelling) lands last and holds. For the
   target's own sources `target_compile_options` in `targets/CMakeLists.txt` does it.
-- **Toolhead compiler is GCC 7.2.1** against GCC 15.2 elsewhere (#3).
+- **Toolhead compiler is GCC 7.2.1** against GCC 15.2 elsewhere (#3, see below).
 - SCons decides rebuilds by content, not timestamp: touching a file does not recompile it.
 - `pio_warnings.py` fires `-Wsign-conversion` inside Unity's `unity_config.c` in the test
   environment: noise, not a failure.
 
+## Toolhead compiler (#3)
+
+Same sources, `stm32g0` environment, `ststm32@19.7.0`, Windows, clean builds. The registry's
+newest `toolchain-gccarmnoneeabi` is `1.140201.0` (Arm GNU Toolchain 14.2.Rel1, GCC 14.2.1);
+`1.120301.0` (12.3.1) was not tried.
+
+| Toolchain  | Root image (empty `main`) | Link warnings         | Layered spike image |
+| ---------- | ------------------------- | --------------------- | ------------------- |
+| GCC 7.2.1  | 256 B flash, 28 B RAM     | 0                     | not measured        |
+| GCC 14.2.1 | 336 B flash, 28 B RAM     | 4 (newlib-nano stubs) | 408 B flash         |
+
+- The layered spike code (six layers, `-Wall -Wextra -Wconversion -Wdouble-promotion` on the
+  target's sources) builds with no compiler warning under 14.2.1.
+- New with 14.2.1: four `_close`/`_lseek`/`_read` "not implemented" warnings from newlib-nano
+  (`-specs=nosys.specs` did not remove them) and a linker warning about a LOAD segment with RWX
+  permissions from the framework's linker script. Neither changes the image.
+- The root `platformio.ini` pins `1.140201.0`.
+
 ## Architecture changes
 
-None yet. `conventions.md` section 9 is not changed until the layout is decided.
+`conventions.md` section 9 and `overview.md` were rewritten for `lib/<layer>` and
+`targets/<image>` after this report; the reasoning is in ADR 0001.
 
 ## Carried forward
 
-- Issue #2: decide the layout (`lib/<layer>` and `targets/<image>`) from this report, then
-  write the ADR and update `conventions.md` section 9 and `overview.md`.
-- Issue #3: toolhead compiler version.
+- Issue #5: compare `lib_ignore` in `platformio.ini` with the `TARGETS` table in
+  `tools/check_layering.py`.
