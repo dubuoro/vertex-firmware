@@ -45,5 +45,7 @@ image that contains it also contains the other.
 heater without asking the main board, so the protection is local; losing the bus is handled in
 `toolhead`, which calls into `thermal`, never the other way round.
 
-Vendor headers are legal only in `src/platform/`. `tools/check_layering.py` holds the same
-table and fails the build on a violation; the two are changed together.
+Each layer is one library under `lib/<layer>/` and each image has a directory under
+`targets/`; [conventions](conventions.md) §9 gives the layout. Vendor headers are legal only in
+`targets/<image>/platform/`. `tools/check_layering.py` holds the same table and fails the
+build on a violation; the two are changed together.

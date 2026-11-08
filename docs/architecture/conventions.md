@@ -90,36 +90,54 @@ and is open.
 ## 8. Include order
 
 Own header; C/C++ standard; vendor and RTOS; project. Vendor includes are legal only in
-`platform/`.
+`targets/<image>/platform/`.
 
 ## 9. Repository layout
 
 One repository builds both firmwares and the host tests; the boards version together (a
-mismatch is a boot failure), so splitting would create skew.
+mismatch is a boot failure), so splitting would create skew. Why this shape:
+[ADR 0001](../adr/0001-repository-layout.md).
 
 ```none
 .
 ├── platformio.ini        # envs: esp32s3, esp32s3-dev, stm32g0, native, native-test
-├── CMakeLists.txt        # ESP-IDF entry point
 ├── sdkconfig.defaults    # deliberate ESP-IDF settings (sdkconfig.<env> is generated)
 ├── CLAUDE.md  README.md
-├── include/vertex/       # core (depends on nothing), hal (interfaces), motion, thermal,
-│                         # gcode, proto, app, toolhead, storage, web
-├── src/                  # motion thermal gcode proto app storage web; platform/{esp32s3,stm32g0,sim}
-├── main/                 # main_esp32s3.cpp, main_stm32g0.cpp
-├── sim/                  # host composition roots, virtual bus
-├── test/                 # native unit tests
+├── lib/<layer>/          # one PlatformIO library per layer of overview §2
+│   ├── library.json      # name and this layer's strict-warning flags
+│   ├── include/vertex/<layer>/
+│   └── src/
+├── targets/              # src_dir: one directory per image
+│   ├── esp32s3/          # main.cpp, platform/, CMakeLists.txt
+│   ├── stm32g0/          # main.cpp, platform/
+│   └── host/             # main.cpp, platform/ (fakes, virtual bus)
+├── test/                 # Unity tests (native-test)
+├── spikes/               # throwaway experiments, outside every check
 ├── tools/                # CI checks and shared build scripts
 └── docs/                 # architecture/, adr/, phases/
 ```
 
-**Each image compiles the portable layers, one `platform/` directory and one composition
-root**, expressed twice because the toolchains disagree: `build_src_filter` in
-`platformio.ini` for toolhead and host, `src/CMakeLists.txt` for the main board (ESP-IDF
-ignores `build_src_filter`). Nothing checks they agree; the layering check reads includes,
-not build config. A wrongly included file fails to compile (missing vendor header), a wrongly
-excluded one fails to link: loud, not early. The language subset and warnings are applied by
-`tools/` scripts, since `build_flags` cannot tell C from C++ or our code from a vendor SDK's.
+**The module is the unit.** A layer's headers and sources sit under one `lib/<layer>/`, and
+its public headers are included as `vertex/<layer>/...`. `targets/<image>/` holds that image's
+composition root and its `platform/` directory, the only place vendor headers are legal.
+
+**What an image compiles** is stated once, in `platformio.ini`: each firmware environment lists
+in `lib_ignore` the layers outside its row of the table in [overview](overview.md) §2, so an
+include of an absent layer fails the build of that image. Its own sources come from
+`targets/<image>/`. ESP-IDF ignores `build_src_filter`, so `targets/CMakeLists.txt` names the
+ESP32-S3 entry point; the other targets use `build_src_filter`. Nothing yet checks that
+`lib_ignore` and the table in `tools/check_layering.py` agree (#5).
+
+**What `library.json` does not do:** its `dependencies` do not isolate layers, since all
+libraries share one include path. Rank and the forbidden edges are enforced by
+`tools/check_layering.py`.
+
+**Compiler flags.** The language subset (`-fno-exceptions`, `-fno-rtti`) comes from
+`tools/pio_language_subset.py` for every environment. Strict warnings apply to a layer through
+`build.flags` in its `library.json`, because `tools/pio_warnings.py` reaches only `targets/`.
+On the ESP32-S3 ESP-IDF appends its own `-std` after the project's, so a layer's flags carry
+`-std=c++17` (a spelling the build does not drop as a duplicate of `-std=gnu++17`) and
+`targets/CMakeLists.txt` repeats `-std=gnu++17` last for the entry point.
 
 ## 10. Documentation and tracking
 

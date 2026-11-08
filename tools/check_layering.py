@@ -2,7 +2,7 @@
 
 Three halves, all mechanical; the table they read is docs/architecture/overview.md §2:
 
-  1. Vendor headers appear only inside src/platform/. This keeps the control code portable
+  1. Vendor headers appear only inside targets/<image>/platform/. This keeps the control code portable
      enough to run on the host, which is the reason the safety-critical parts are testable
      without hardware.
 
@@ -60,8 +60,9 @@ FORBIDDEN_EDGES = (
     ("thermal", re.compile(r"^vertex/hal/I?[Cc]an")),
 )
 
-# Composition roots, the host simulator, tests and the checks themselves may reach anywhere.
-UNRESTRICTED_DIRS = ("main", "sim", "test", "tools")
+# Tests and the checks themselves may reach anywhere. So may the composition root of each image
+# (targets/<image>/ outside its platform/ directory), handled in classify().
+UNRESTRICTED_DIRS = ("test", "tools")
 
 VENDOR_PATTERNS = (
     re.compile(r"^(driver|freertos|esp_|esp32|soc|hal|nvs|sdmmc|xtensa|rom)/"),
@@ -84,12 +85,12 @@ def classify(rel_path: str):
 
     if top in UNRESTRICTED_DIRS:
         return "unrestricted", None
-    if top == "src" and len(parts) > 1 and parts[1] == "platform":
+    if top == "targets" and len(parts) > 2 and parts[2] == "platform":
         return "platform", None
-    if top == "src" and len(parts) > 1:
+    if top == "targets":
+        return "unrestricted", None
+    if top == "lib" and len(parts) > 2:
         return "layer", parts[1]
-    if top == "include" and len(parts) > 2 and parts[1] == "vertex":
-        return "layer", parts[2]
     return "other", None
 
 
@@ -115,7 +116,7 @@ def check_include(rel: str, number: int, header: str):
     problems = []
 
     if is_vendor(header) and kind != "platform":
-        problems.append(f"{rel}:{number}: vendor header '{header}' outside src/platform/")
+        problems.append(f"{rel}:{number}: vendor header '{header}' outside targets/<image>/platform/")
 
     if "platform/" in header and kind not in ("platform", "unrestricted"):
         problems.append(f"{rel}:{number}: '{header}' reaches into a platform")
