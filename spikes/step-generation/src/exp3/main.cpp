@@ -58,6 +58,11 @@
 #ifndef SOAK_S
 #define SOAK_S 1800
 #endif
+// 0: the fill runs in the end-of-buffer interrupt (integer maths only). 1: the interrupt wakes a
+// task on core 1 that does the fill, so the float solver can be used.
+#ifndef FILL_TASK
+#define FILL_TASK 0
+#endif
 
 namespace
 {
@@ -149,6 +154,9 @@ volatile uint64_t g_isr_cycles_at_end = 0;  // fill cost up to the last step, be
 volatile int64_t g_t_first_us = 0;
 volatile int64_t g_t_end_us = 0;
 volatile uint32_t g_active_eofs = 0;
+volatile uint32_t g_entry_cycle = 0;
+volatile uint32_t g_wake_max = 0;  // fill in a task: longest wait from interrupt to refill start
+TaskHandle_t g_filler = nullptr;
 volatile uint32_t g_last_entry = 0;
 uint64_t g_next_abs = 0;
 
@@ -325,6 +333,14 @@ bool IRAM_ATTR onEof(gdma_channel_handle_t, gdma_event_data_t*, void*)
     if (owned < g_min_owned) {
         g_min_owned = owned;
     }
+#if FILL_TASK
+    // The fill needs the FPU (trapezoid), which an interrupt may not use on this core: the
+    // first accuracy run took a coprocessor exception here. The interrupt only wakes a task.
+    g_entry_cycle = t0;
+    BaseType_t woken = pdFALSE;
+    vTaskNotifyGiveFromISR(g_filler, &woken);
+    return woken == pdTRUE;
+#else
     refill();
     const uint32_t spent = esp_cpu_get_cycle_count() - t0;
     g_isr_cycles = g_isr_cycles + spent;
@@ -336,7 +352,32 @@ bool IRAM_ATTR onEof(gdma_channel_handle_t, gdma_event_data_t*, void*)
         g_isr_max = spent;
     }
     return false;
+#endif
 }
+
+#if FILL_TASK
+void IRAM_ATTR fillerTask(void*)
+{
+    for (;;) {
+        ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+        const uint32_t t0 = esp_cpu_get_cycle_count();
+        const uint32_t wake = t0 - g_entry_cycle;
+        if (wake > g_wake_max) {
+            g_wake_max = wake;
+        }
+        refill();
+        const uint32_t spent = esp_cpu_get_cycle_count() - t0;
+        g_isr_cycles = g_isr_cycles + spent;
+        if (g_consumed >= g_active_eofs && g_isr_cycles_at_end == 0) {
+            g_isr_cycles_at_end = g_isr_cycles;
+            g_t_end_us = esp_timer_get_time();
+        }
+        if (spent > g_isr_max) {
+            g_isr_max = spent;
+        }
+    }
+}
+#endif
 
 bool IRAM_ATTR onDescrErr(gdma_channel_handle_t, gdma_event_data_t*, void*)
 {
@@ -679,6 +720,10 @@ void setupStreamCore1(void* done_task)
             lcd_ll_reset_register(0);
         }
     }
+#if FILL_TASK
+    xTaskCreatePinnedToCore(fillerTask, "filler", 4096, nullptr, configMAX_PRIORITIES - 1,
+                            &g_filler, 1);
+#endif
     gdma_channel_alloc_config_t alloc{};
     // Without this the interrupt is not allocated in the cache-safe region and a flash
     // operation on core 0 blocked it for up to 25.7 ms (first NVS run of this experiment).
@@ -739,6 +784,7 @@ void runPhase(int index, const Phase& ph)
     g_isr_max = 0;
     g_isr_cycles = 0;
     g_isr_cycles_at_end = 0;
+    g_wake_max = 0;
     g_t_first_us = 0;
     g_t_end_us = 0;
     g_active_eofs = static_cast<uint32_t>(g_end_tick / BUF_BYTES);
@@ -802,6 +848,10 @@ void runPhase(int index, const Phase& ph)
                 active_us > 0
                     ? static_cast<double>(g_isr_cycles_at_end) / CPU_MHZ * 100.0 / active_us
                     : 0.0);
+#if FILL_TASK
+    std::printf("  fill in a task: longest wait from the interrupt to the refill %.1f us\n",
+                static_cast<double>(g_wake_max) / CPU_MHZ);
+#endif
     const char* name = "XYZ";
     bool all_ok = true;
     for (int a = 0; a < AXES; ++a) {
