@@ -125,8 +125,9 @@ composition root and its `platform/` directory, the only place vendor headers ar
 in `lib_ignore` the layers outside its row of the table in [overview](overview.md) §2, so an
 include of an absent layer fails the build of that image. Its own sources come from
 `targets/<image>/`. ESP-IDF ignores `build_src_filter`, so `targets/CMakeLists.txt` names the
-ESP32-S3 entry point; the other targets use `build_src_filter`. Nothing yet checks that
-`lib_ignore` and the table in `tools/check_layering.py` agree (#5).
+ESP32-S3 entry point; the other targets use `build_src_filter`. `tools/check_layering.py` fails
+when an environment's `lib_ignore` differs from the complement of its row in the table, and
+when a host environment ignores any layer.
 
 **What `library.json` does not do:** its `dependencies` do not isolate layers, since all
 libraries share one include path. Rank and the forbidden edges are enforced by
