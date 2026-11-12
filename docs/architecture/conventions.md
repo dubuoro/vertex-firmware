@@ -92,6 +92,11 @@ and is open.
 Own header; C/C++ standard; vendor and RTOS; project. Vendor includes are legal only in
 `targets/<image>/platform/`.
 
+A file in a layer includes only `vertex/<layer>/...`, its own layer's private headers by
+relative path, and the standard headers listed in `ALLOWED_STD_HEADERS` in
+`tools/check_layering.py`. Anything else fails the check, so a new standard header is a
+reviewed change to that list, and the headers §2 rules out are refused by name.
+
 ## 9. Repository layout
 
 One repository builds both firmwares and the host tests; the boards version together (a
