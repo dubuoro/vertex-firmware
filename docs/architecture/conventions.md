@@ -141,6 +141,10 @@ libraries share one include path. Rank and the forbidden edges are enforced by
 **Compiler flags.** The language subset (`-fno-exceptions`, `-fno-rtti`) comes from
 `tools/pio_language_subset.py` for every environment. Strict warnings apply to a layer through
 `build.flags` in its `library.json`, because `tools/pio_warnings.py` reaches only `targets/`.
+Warnings are errors in project code: `-Werror` sits beside the warnings in each of those
+places, on C++ only in `pio_warnings.py` so that the C file PlatformIO generates for Unity
+stays a warning. `tools/check_no_double.py` reads the linked toolhead image and fails on any
+double-precision routine, which a warning cannot see.
 On the ESP32-S3 ESP-IDF appends its own `-std` after the project's, so a layer's flags carry
 `-std=c++17` (a spelling the build does not drop as a duplicate of `-std=gnu++17`) and
 `targets/CMakeLists.txt` repeats `-std=gnu++17` last for the entry point.

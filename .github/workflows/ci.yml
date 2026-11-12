@@ -57,6 +57,10 @@ jobs:
           restore-keys: pio-${{ runner.os }}-${{ matrix.env }}-
       - run: pip install -r requirements-dev.txt
       - run: pio run -e ${{ matrix.env }}
+      # The toolhead has no FPU: -Wdouble-promotion misses an explicit `double`, the linked image
+      # does not. The ESP32-S3 image is exempt, since IDF links double routines of its own.
+      - if: matrix.env == 'stm32g0'
+        run: python tools/check_no_double.py .pio/build/stm32g0/firmware.elf
 
   issues:
     # Separate from `checks` because it needs the network; a marker that cites a closed or

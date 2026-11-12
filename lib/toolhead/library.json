@@ -2,6 +2,6 @@
   "name": "toolhead",
   "version": "0.0.0",
   "build": {
-    "flags": ["-std=c++17", "-Wall", "-Wextra", "-Wshadow", "-Wdouble-promotion", "-Wconversion", "-Wsign-conversion", "-Wnon-virtual-dtor"]
+    "flags": ["-std=c++17", "-Wall", "-Wextra", "-Wshadow", "-Wdouble-promotion", "-Wconversion", "-Wsign-conversion", "-Wnon-virtual-dtor", "-Werror"]
   }
 }
