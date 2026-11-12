@@ -123,6 +123,100 @@ class CheckInclude(unittest.TestCase):
         )
 
 
+def exists_in(*paths):
+    return lambda rel: rel in paths
+
+
+class LayerAllowlist(unittest.TestCase):
+    def test_an_unlisted_third_party_header_in_a_layer_is_reported(self):
+        for header in ("lwip/sockets.h", "ff.h", "cJSON.h", "sys/socket.h", "pthread.h", "tusb.h"):
+            problems = layering.check_include("lib/web/src/A.cpp", 1, header)
+            self.assertEqual(len(problems), 1, header)
+            self.assertIn("not on the allowlist", problems[0])
+            self.assertIn("ALLOWED_STD_HEADERS", problems[0])
+
+    def test_allowed_standard_headers_pass(self):
+        for header in ("cstdint", "array", "string.h", "stdint.h"):
+            self.assertEqual(layering.check_include("lib/motion/src/A.cpp", 1, header), [], header)
+
+    def test_forbidden_standard_headers_get_the_language_subset_message(self):
+        for header in ("vector", "string", "functional"):
+            problems = layering.check_include("lib/motion/src/A.cpp", 1, header)
+            self.assertEqual(len(problems), 1, header)
+            self.assertIn("forbidden by the language subset", problems[0])
+
+    def test_the_two_standard_sets_do_not_overlap(self):
+        self.assertFalse(layering.ALLOWED_STD_HEADERS & layering.FORBIDDEN_STD_HEADERS)
+
+    def test_a_quoted_private_header_of_the_same_layer_passes(self):
+        exists = exists_in("lib/motion/src/SolverDetail.hpp")
+        self.assertEqual(
+            layering.check_include(
+                "lib/motion/src/Solver.cpp", 1, "SolverDetail.hpp", quoted=True, exists=exists
+            ),
+            [],
+        )
+
+    def test_the_same_name_in_angle_brackets_is_reported(self):
+        exists = exists_in("lib/motion/src/SolverDetail.hpp")
+        problems = layering.check_include(
+            "lib/motion/src/Solver.cpp", 1, "SolverDetail.hpp", quoted=False, exists=exists
+        )
+        self.assertEqual(len(problems), 1)
+        self.assertIn("not on the allowlist", problems[0])
+
+    def test_a_quoted_header_that_does_not_exist_is_reported(self):
+        problems = layering.check_include(
+            "lib/motion/src/Solver.cpp", 1, "Missing.hpp", quoted=True, exists=exists_in()
+        )
+        self.assertEqual(len(problems), 1)
+
+    def test_a_quoted_path_that_escapes_the_layer_is_reported(self):
+        exists = exists_in("lib/motion/src/X.hpp")
+        problems = layering.check_include(
+            "lib/thermal/src/A.cpp", 1, "../../motion/src/X.hpp", quoted=True, exists=exists
+        )
+        self.assertEqual(len(problems), 1)
+
+    def test_a_quoted_relative_path_inside_the_layer_passes(self):
+        exists = exists_in("lib/motion/src/detail/X.hpp")
+        self.assertEqual(
+            layering.check_include(
+                "lib/motion/src/A.cpp", 1, "detail/X.hpp", quoted=True, exists=exists
+            ),
+            [],
+        )
+
+    def test_a_quoted_project_include_still_obeys_the_ranks(self):
+        problems = layering.check_include(
+            "lib/motion/src/A.cpp", 1, "vertex/web/Routes.hpp", quoted=True
+        )
+        self.assertEqual(len(problems), 1)
+        self.assertIn("upward dependency", problems[0])
+
+    def test_third_party_headers_are_free_in_a_platform_directory(self):
+        self.assertEqual(
+            layering.check_include("targets/esp32s3/platform/Net.cpp", 1, "lwip/sockets.h"), []
+        )
+
+    def test_outside_layers_the_denylist_alone_applies(self):
+        self.assertEqual(layering.check_include("test/test_x.cpp", 1, "lwip/sockets.h"), [])
+        self.assertEqual(layering.check_include("test/test_x.cpp", 1, "vector"), [])
+        problems = layering.check_include("test/test_x.cpp", 1, "freertos/FreeRTOS.h")
+        self.assertEqual(len(problems), 1)
+        self.assertIn("vendor header", problems[0])
+
+    def test_a_vendor_header_in_a_layer_keeps_the_vendor_message_only(self):
+        problems = layering.check_include("lib/motion/src/A.cpp", 1, "freertos/FreeRTOS.h")
+        self.assertEqual(len(problems), 1)
+        self.assertIn("vendor header", problems[0])
+        self.assertIn("outside targets/<image>/platform/", problems[0])
+
+    def test_include_regex_carries_the_delimiter(self):
+        self.assertEqual(layering.INCLUDE_RE.match('#include "A.hpp"').groups(), ('"', "A.hpp"))
+        self.assertEqual(layering.INCLUDE_RE.match("#include <cmath>").groups(), ("<", "cmath"))
+
+
 AGREEING_INI = """
 [platformio]
 default_envs = native

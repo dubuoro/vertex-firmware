@@ -4,7 +4,14 @@ Three halves, all mechanical; the table they read is docs/architecture/overview.
 
   1. Vendor headers appear only inside targets/<image>/platform/. This keeps the control code portable
      enough to run on the host, which is the reason the safety-critical parts are testable
-     without hardware.
+     without hardware. Inside lib/<layer>/ this is an allowlist, not a denylist: the denylist
+     only held for vendors someone had thought of, and lwip, mbedtls, FatFs, cJSON or POSIX
+     headers passed as if portable. A layer file may include only vertex/<layer>/... (subject to
+     half 2), a header in ALLOWED_STD_HEADERS, or a private header of its own layer by a
+     relative quoted path. Anything else is reported. Standard headers that conventions §2
+     rules out (heap containers, iostreams, exceptions, RTTI, blocking primitives) get their
+     own message; adding a standard header to the allowlist is a deliberate reviewed change.
+     Files outside the layers keep the denylist alone.
 
   2. Dependencies point strictly downward. A layer includes only itself or a lower rank, so
      sibling modules of the same rank never include each other and the composition layers
@@ -23,11 +30,12 @@ header the formatter treats as vendor is one this check treats as vendor too. Pr
 includes are matched in their canonical `vertex/<layer>/...` form; a bare `hal/...` is
 vendor (ESP-IDF has one), ours is `vertex/hal/...`.
 
-A directory under src/ or include/vertex/ that is not in LAYER_RANKS is an error, not an
+A directory under lib/ that is not in LAYER_RANKS is an error, not an
 unchecked layer: a new layer is an architecture decision and starts in the table.
 """
 
 import configparser
+import posixpath
 import re
 import sys
 
@@ -78,7 +86,27 @@ VENDOR_PATTERNS = (
     re.compile(r"^(FreeRTOS|task|queue|semphr|portmacro)\.h$"),
 )
 
-INCLUDE_RE = re.compile(r'^\s*#\s*include\s*[<"]([^>"]+)[>"]')
+# Standard headers a layer may use: none allocates, throws or needs RTTI, and none blocks
+# (conventions §2). Both the C++ and the C spellings are listed because either may be used.
+ALLOWED_STD_HEADERS = frozenset({
+    "algorithm", "array", "atomic", "bitset", "cfloat", "climits", "cmath", "cstddef",
+    "cstdint", "cstring", "initializer_list", "iterator", "limits", "new", "numeric",
+    "optional", "string_view", "tuple", "type_traits", "utility", "variant",
+    "float.h", "inttypes.h", "limits.h", "math.h", "stdarg.h", "stdbool.h", "stddef.h",
+    "stdint.h", "string.h",
+})
+
+# Standard headers the language subset rules out; listed apart so the message can say why
+# rather than only "not on the allowlist".
+FORBIDDEN_STD_HEADERS = frozenset({
+    "string", "vector", "functional", "memory", "iostream", "istream", "ostream", "sstream",
+    "fstream", "iomanip", "map", "set", "list", "deque", "forward_list", "queue", "stack",
+    "unordered_map", "unordered_set", "any", "regex", "exception", "stdexcept", "typeinfo",
+    "typeindex", "thread", "mutex", "shared_mutex", "condition_variable", "future",
+})
+
+# Group 1 is the delimiter, group 2 the header; only a quoted include can be a private header.
+INCLUDE_RE = re.compile(r'^\s*#\s*include\s*([<"])([^>"]+)[>"]')
 
 
 def is_vendor(header: str) -> bool:
@@ -117,8 +145,26 @@ def shares_every_target(layer: str, target: str) -> bool:
     return all(target in layers for layers in TARGETS.values() if layer in layers)
 
 
-def check_include(rel: str, number: int, header: str):
-    """Problems with one `#include` in the file at `rel`; the unit the tests exercise."""
+def file_exists(rel: str) -> bool:
+    return (REPO_ROOT / rel).is_file()
+
+
+def is_private_header(rel: str, layer: str, header: str, exists) -> bool:
+    """True if a quoted `header` in the file at `rel` names an existing file of the same layer.
+
+    The layout keeps a layer's private headers beside its sources, so `"Detail.hpp"` is legal;
+    a path that climbs out of lib/<layer>/ is not, or it would reach another layer unchecked.
+    """
+    resolved = posixpath.normpath(posixpath.join(posixpath.dirname(rel), header))
+    return resolved.startswith(f"lib/{layer}/") and exists(resolved)
+
+
+def check_include(rel: str, number: int, header: str, quoted: bool = False, exists=file_exists):
+    """Problems with one `#include` in the file at `rel`; the unit the tests exercise.
+
+    `quoted` says whether the include used "" rather than <>; `exists` answers whether a
+    repository-relative path is a file, and is a parameter so tests need no files on disk.
+    """
     kind, layer = classify(rel)
     problems = []
 
@@ -140,7 +186,11 @@ def check_include(rel: str, number: int, header: str):
             problems.append(f"{rel}:{number}: {layer}/ must not include '{header}'")
 
     target = included_layer(header)
-    if target is None or target == layer:
+    if target is None:
+        if not problems and not is_allowed_in_layer(rel, layer, header, quoted, exists):
+            problems.append(not_allowed_message(rel, number, header))
+        return problems
+    if target == layer:
         return problems
 
     if target not in LAYER_RANKS:
@@ -156,6 +206,22 @@ def check_include(rel: str, number: int, header: str):
         )
 
     return problems
+
+
+def is_allowed_in_layer(rel: str, layer: str, header: str, quoted: bool, exists) -> bool:
+    """Allowlist for a non-project include in a layer file."""
+    if header in ALLOWED_STD_HEADERS:
+        return True
+    return quoted and is_private_header(rel, layer, header, exists)
+
+
+def not_allowed_message(rel: str, number: int, header: str) -> str:
+    if header in FORBIDDEN_STD_HEADERS:
+        return f"{rel}:{number}: '{header}' is forbidden by the language subset (conventions §2)"
+    return (
+        f"{rel}:{number}: '{header}' is not on the allowlist for a layer; adding a standard "
+        f"header to ALLOWED_STD_HEADERS is a deliberate reviewed change"
+    )
 
 
 def parse_lib_ignore(text: str):
@@ -211,7 +277,9 @@ def main() -> int:
         for number, line in enumerate(read_lines(path), start=1):
             match = INCLUDE_RE.match(line)
             if match:
-                failures.extend(check_include(rel, number, match.group(1)))
+                failures.extend(
+                    check_include(rel, number, match.group(2), quoted=match.group(1) == '"')
+                )
 
     return report("layering", failures)
 
