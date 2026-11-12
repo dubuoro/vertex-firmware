@@ -75,8 +75,10 @@ the constrained target). A value comes back through an output parameter:
   reasoned about rather than exercised.
 - `std::atomic` with explicit ordering on hot paths.
 - No blocking call, logging or flash access on any path feeding a step output.
-- Interrupt-reachable code is placed in RAM by a portable attribute and carries `// ISR-SAFE`
-  (a CI grep target). Such functions do not allocate, log, block or touch flash.
+- Interrupt-reachable code is placed in RAM by the portable attribute `VERTEX_RAM_CODE` and
+  carries `// ISR-SAFE` on the declaration or just above it; `tools/check_isr_safe.py` fails
+  when one appears without the other. Such functions do not allocate, log, block or touch
+  flash.
 
 ## 7. Comments
 
