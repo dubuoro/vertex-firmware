@@ -1,17 +1,25 @@
 # Phase 0: Spikes
 
-Status: IN PROGRESS        Verdict: build-system spike PASS with caveats (decision pending)
+Status: IN PROGRESS
+Verdict: build system PASS (ADR 0001); step generation measured, no verdict yet
 
 ## Scope
 
 Retire the largest risks with measured, throwaway experiments, each with its question and pass
-criteria fixed in an issue before measuring. So far: the build-system layout (#2).
+criteria fixed in an issue before measuring. So far: the build-system layout (#2), step
+generation on the ESP32-S3 (#12) and CAN on the main board (#17). Spikes still to run, with
+their issues: the TWAI to EBB42 link (#19), the motion architecture (#20) and the hotend
+control cost on the STM32G0 (#21).
 
 ## Built
 
 - `spikes/build-system/`: six layers (`core`, `hal`, `thermal`, `motion`, `toolhead`, `app`) as
   one PlatformIO library each under `lib/`, a target per image under `targets/`, built for
   `native`, `esp32s3` (ESP-IDF) and `stm32g0` (stm32cube), and a Unity test.
+- `spikes/step-generation/` (#12): LCD_CAM i80 fed by GDMA from a circular ring of bytes, one
+  byte per step-clock tick with STEP and DIR as bit lanes. One environment per experiment
+  (`exp1`, `exp2`, `exp3`), the capture and analysis scripts under `tools/`, and the network
+  load generator for the PC (`load_pc.py`). Code in #15, #16 and #18.
 
 ## Measurements
 
@@ -77,12 +85,172 @@ newest `toolchain-gccarmnoneeabi` is `1.140201.0` (Arm GNU Toolchain 14.2.Rel1, 
   permissions from the framework's linker script. Neither changes the image.
 - The root `platformio.ini` pins `1.140201.0`.
 
+## Step generation on the ESP32-S3 (#12)
+
+Status: experiments 1 to 3 measured, 4 to 7 not run, no verdict. The pass criteria, the method
+and the owner's inputs are in the issue; the measurements below are copied from its thread.
+
+Conditions: home-built main board, ESP32-S3 QFN56 v0.2 (16 MB quad flash, 8 MB embedded
+PSRAM), ESP-IDF 6.0.1, mechanism A (LCD_CAM i80 with GDMA, not a documented use of the
+peripheral). No motors, drivers disabled (GPIO 8 high). Analyser: a clone Logic at 24 MHz
+through `sigrok-cli`; PCNT on the three STEP pins as the independent count. STEP and DIR on
+GPIO 15/16, 6/7, 4/5, marker on GPIO 2. R = 40,000 steps/s per axis, stress case 80,000.
+Raw captures are not in the repository.
+
+### Experiment 1: bring-up (code in #15)
+
+| Item               | Result                                                              |
+| ------------------ | ------------------------------------------------------------------- |
+| Step clock         | 10, 5, 4, 2.5, 2, 1 MHz and 500 kHz reachable with exact dividers   |
+| STEP pulse         | 2000 ns min and mean, 2042 ns max (one sample), at every rate       |
+| PCNT against count | Equal on all three axes at all seven rates (21 of 21)               |
+| Pulse period       | 100.008 / 200.016 / 400.033 us for 100 / 200 / 400 nominal, ~80 ppm |
+
+- The firmware's rate estimate reads +0.4 to +0.5% because the DMA end-of-frame arrives about
+  170 ticks before the last byte is clocked out. It is not a rate error.
+- The ~80 ppm offset is the same at every rate, so it is the analyser or the ESP32 crystal,
+  not the mechanism.
+- Idle (1 MHz, 8 cases): STEP rests low after the stream ends or starves. DIR falls to 0 about
+  30 us after the last byte, so `motion` must re-assert DIR at every restart. A last byte with
+  STEP high at a normal end gives a 1 us pulse on all three STEP lines, so the ring must never
+  end that way. After a starvation (descriptor owned by the CPU) the pins go to 0 on their own
+  and that final pulse did not appear (cause not investigated). With output-always-on off,
+  nothing came out in this configuration (cases 2, 4, 6, 8; not investigated).
+
+### Experiment 2: ring and edge accuracy (code in #16)
+
+Ring of 64 x 1 KB buffers, one end-of-frame per buffer, refilled on core 1 from a closed-form
+generator (float on segment-relative time, integer tick base). 12 runs: 1, 2 and 4 MHz by
+constant and trapezoid profiles at 40,000 and 80,000 steps/s on X, Y at 80%, Z at 60%.
+
+- Ring: the end-of-frame count equals the refill count in every run, no descriptor error, no
+  late pulse, up to 8,000 buffers per run. Fewest DMA-owned buffers at an end-of-frame: 63 of 64.
+- Edges: exactly the commanded count on every axis (up to 120,000 per axis).
+
+Edge error against the ideal double-precision times, after fitting offset and scale:
+
+| Clock | Max error | RMS     |
+| ----- | --------- | ------- |
+| 1 MHz | 0.66 us   | 0.30 us |
+| 2 MHz | 0.32 us   | 0.13 us |
+| 4 MHz | 0.19 us   | 0.07 us |
+
+- All under the 1 us criterion, also at 80,000. At 1 MHz the quantisation dominates. STEP
+  width 1958 to 2042 ns. The fitted scale is +82 ppm in every run (analyser against ESP32
+  clock, not separable). The stream starts 4 to 15 us after the marker rises.
+- Fill cost of `refill()` alone, unloaded, from flash, not optimised, as a share of the
+  buffer's playing time: 10 / 12 / 15% at 40,000 and 20 / 23 / 28% at 80,000 for 1 / 2 / 4 MHz.
+  The cost per buffer scales with steps per buffer, so a faster clock costs more CPU.
+- PCNT wrapped at 32,767 (40,000 read as 7,233). Fixed with watch points; after the fix PCNT
+  equals the commanded count in all 36 axis-runs.
+
+### Experiment 3: the ring under load (code in #18)
+
+Step clock 2 MHz, ring 64 x 1 KB (32.8 ms), three axes. Load on core 0: the board as a WiFi
+station on the owner's 2.4 GHz router (power save off), an HTTP server, UDP and TCP sinks
+driven from a PC on Ethernet (paced UDP at 4 MB/s, a TCP stream, two HTTP loops), PSRAM
+copies, NVS writes, and a CAN node at saturation (GPIO 14 jumpered to 21, see below). The fill
+runs in the GDMA end-of-frame interrupt on core 1, from IRAM and internal RAM only.
+
+Four 20 s phases, network load throughout:
+
+| Phase | Steps/s per axis | Extra load    | Lookahead floor | Fill interrupt max / mean | Core 1 |
+| ----- | ---------------- | ------------- | --------------- | ------------------------- | ------ |
+| 0     | 40,000           | none          | 63 of 64        | 66 / 61 us                | 11.8%  |
+| 1     | 40,000           | PSRAM copies  | 63 of 64        | 66 / 61 us                | 11.8%  |
+| 2     | 80,000           | PSRAM copies  | 63 of 64        | 114 / 107 us              | 20.9%  |
+| 3     | 40,000           | PSRAM and NVS | 63 of 64        | 85 / 62 us                | 12.0%  |
+
+PCNT equals the commanded count in every phase (up to 1,600,000 steps per axis), with no
+descriptor error and no late pulse. The gap between interrupts stayed at 475 to 550 us. With
+CAN at saturation (about 7,100 frames/s of 8 bytes, 143,084 frames in 20 s) the results are
+unchanged.
+
+**Edge accuracy under load** (24 MHz, trapezoids at 40,000, Y 80%, Z 60%, full load including
+CAN): max 0.33 us, rms 0.13 us in three runs, against 0.32 and 0.13 us unloaded. Exact edge
+counts, STEP width 1958 to 2042 ns.
+
+**30-minute soaks**, three axes, full load (network flood, PSRAM copies, CAN at saturation
+with 0 failed frames and 0 bus-off), no flash writes, 2 MHz capture of 3.79 GB each:
+
+| Item                           | 40,000 steps/s (R) | 80,000 steps/s     |
+| ------------------------------ | ------------------ | ------------------ |
+| Steps per axis                 | 72,000,000         | 144,000,000        |
+| PCNT against command           | Equal, all axes    | Equal, all axes    |
+| Analyser rising edges per STEP | Equal to command   | Equal to command   |
+| Descriptor errors, late pulses | 0, 0               | 0, 0               |
+| Lookahead floor                | 63 of 64 (32.3 ms) | 63 of 64 (32.3 ms) |
+| Gap between interrupts         | 474 to 550 us      | 476 to 548 us      |
+| Fill interrupt max / mean      | 66.7 / 60.5 us     | 114.4 / 106.8 us   |
+| Core 1 load                    | 11.8%              | 20.9%              |
+| Edge gap                       | 25 to 25.5 us      | 12.5 to 13 us      |
+| CAN frames, failed, bus-off    | 12,303,650, 0, 0   | 12,404,909, 0, 0   |
+
+- No edge gap above 1.5x or below 0.5x the nominal in 216 and 432 million steps. DIR changed
+  only at the start and the end, ENABLE never. Capture wall clock 1894.8 s for 1895.0 s of
+  samples.
+- Load scales linearly with the step rate (11.8% at 40,000, 20.9% at 80,000). Extrapolated,
+  30% of core 1 is near 110,000 steps/s per axis on three axes. **That extrapolation is not
+  measured.**
+- Fill in a task (interrupt wakes a high-priority task on core 1) with the float solver:
+  longest wait from the interrupt to the start of the refill 53 us, fill 11.6% of core 1 at R,
+  same lookahead floor. It was not run through a flash operation.
+
+**What the soaks do not cover:** flash writes during the run, CAN together with flash writes,
+the toolhead on the bus, the real transceiver, WiFi in AP mode, and mechanics.
+
+### Bugs and constraints found
+
+- **No float in the interrupt.** The trapezoid fill inside the interrupt took a `Coprocessor
+  exception` on core 1: the FPU cannot be used from an interrupt on this chip. Integer maths
+  (Bresenham-style remainder, exact over any length) runs fine in the interrupt. Either the
+  step maths in the interrupt is integer or fixed point, or the interrupt wakes a task.
+- **The GDMA interrupt must be cache-safe.** Without `alloc.flags.isr_cache_safe = 1` and IRAM
+  callbacks, the NVS phase gave a lookahead floor of 14 of 64 buffers (7.2 ms) and a 25.7 ms
+  gap between interrupts, the flash sector erase time. With the flag set, the NVS phase
+  matches the others. This supports non-negotiable 2; it holds for this setup (cache-safe
+  interrupt, data in internal RAM) and does not remove the rule.
+- **The first NVS run also stopped the network receive path** (the sinks stopped counting and
+  did not recover). It did not reproduce with the cache-safe interrupt. Cause not isolated.
+- **Core 0 starved its own idle watchdog and the polling task** under the flood. The idle
+  watchdog on core 0 was disabled for the spike. The stream on core 1 was not affected. This
+  is a spike setting, not a design: non-negotiable 1 still binds the product.
+- **The analyser capture is cut short after a flash** (3 s of 62 s, 3 s of 32 s) and once lost
+  about 14 s without a sigrok error. `capture.py` checks the size against the wall clock and a
+  capture is trusted only when they match.
+- **PulseView open blocks `sigrok-cli`** (`LIBUSB_ERROR_ACCESS`).
+
+## CAN on the main board (#17)
+
+Status: cause found; transceiver, toolhead and an interrupt safe through flash still open.
+
+- With GPIO 14 and 21 unconnected (the SN65HVD230 module was not attached to the bench
+  board), the TWAI controller reads its own bits back on RX even in self-test mode, so a
+  floating RX counts every bit as an error and the node is bus-off after about 32 frames. A
+  jumper from GPIO 14 to 21 stands in for the transceiver and there is no bus-off.
+- Queueing frames from a task asserted in `_node_queue_tx` ("should always get frame at this
+  moment"): a frame queued while the hardware looked idle had already been taken by the
+  transmit-done interrupt. Waiting for each frame from the task avoided the assert but kept
+  the bus near 2% load. Chaining the next frame from the `on_tx_done` callback gave about
+  7,100 frames/s of 8 bytes at 1 Mbit/s with no failure and no bus-off.
+- The TWAI interrupt is not cache-safe in this build: in the NVS phase the frame chain
+  stopped while the step stream was unaffected. `CONFIG_TWAI_ISR_IRAM_SAFE` is not tried.
+
 ## Architecture changes
 
 `conventions.md` section 9 and `overview.md` were rewritten for `lib/<layer>` and
 `targets/<image>` after this report; the reasoning is in ADR 0001.
 
+`hardware.md` records the main-board module as read with `esptool` (ESP32-S3 QFN56 v0.2, 16 MB
+quad flash, 8 MB embedded PSRAM), the SN65HVD230 on GPIO 14 / 21, and the TWAI behaviour with
+no transceiver. No ADR yet for step generation; it waits for the verdict.
+
 ## Carried forward
 
-- Issue #5: compare `lib_ignore` in `platformio.ini` with the `TARGETS` table in
-  `tools/check_layering.py`.
+- Issue #5 (closed): `lib_ignore` against the `TARGETS` table.
+- Issue #9: the `stm32g0` link prints newlib stub and RWX segment warnings.
+- Issue #12: experiments 4 (fail-safe: underrun and e-stop), 5 (cost and RAM beside the network
+  stack), 6 (flash write during motion, interrupt against task fill) and 7 (three drivers and
+  motors, with the owner's go-ahead); the clock and ring decision; the ADR.
+- Issue #17: the real transceiver, the toolhead on the bus, `CONFIG_TWAI_ISR_IRAM_SAFE`.
+- Issues #19, #20, #21: the link, motion architecture and hotend control spikes, not started.
