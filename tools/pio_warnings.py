@@ -21,7 +21,12 @@ WARNINGS = [
     "-Wsign-conversion",
 ]
 
-# C++-only; on a C source these produce a "not valid for C" warning of their own.
+# C++-only; on a C source -Wnon-virtual-dtor produces a "not valid for C" warning of its own.
+#
+# -Werror is here for a different reason: in the test environment `projenv` also compiles the
+# C file PlatformIO generates for Unity (`unity_config.c`), which trips -Wsign-conversion
+# (`putchar(unsigned int)`, phase 0 report). The project has no C sources of its own, so
+# keeping -Werror out of the C flags exempts that generated file and nothing of ours.
 #
 # -Wold-style-cast is deliberately absent:
 # as a compiler flag it fires inside Unity's assertion macros, which are C and expand into
@@ -29,6 +34,7 @@ WARNINGS = [
 # item.
 CXX_ONLY_WARNINGS = [
     "-Wnon-virtual-dtor",
+    "-Werror",
 ]
 
 projenv.Append(CCFLAGS=WARNINGS, CXXFLAGS=CXX_ONLY_WARNINGS)  # noqa: F821

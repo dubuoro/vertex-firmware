@@ -28,6 +28,7 @@ LAYER_FLAGS = [
     "-Wconversion",
     "-Wsign-conversion",
     "-Wnon-virtual-dtor",
+    "-Werror",
 ]
 
 
