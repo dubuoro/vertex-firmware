@@ -1,0 +1,27 @@
+// CAN link spike (issue #19), toolhead entry (EBB42 CAN v1.2). Throwaway.
+// Mode (L1 link, L2 clock, L4 loss) is chosen at build time by the environment.
+//
+// No heater, thermistor or fan pin is configured anywhere in this image: they are not in
+// docs/architecture/hardware.md, so they stay in their reset state.
+
+#include "board.hpp"
+#include "can_driver.hpp"
+#include "can_link_config.hpp"
+#include "modes.hpp"
+
+int main()
+{
+    // Before anything else: the extruder driver off, STEP and DIR low, the marker low.
+    board::enterSafeState();
+    if (!board::initClocks()) {
+        board::fatalBlink(100);  // fast blink: the crystal did not start
+    }
+    board::initTimer();
+    board::initWatchdog();
+
+    switch (can_link::MODE) {
+    case can_link::MODE_LINK: modes::runLink();
+    case can_link::MODE_CLOCK: modes::runClock();
+    default: modes::runLoss();
+    }
+}

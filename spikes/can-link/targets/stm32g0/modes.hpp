@@ -1,0 +1,11 @@
+// The three experiments of the toolhead. Each is defined in its own file, empty unless its mode
+// is the one this image was built for. None returns.
+#pragma once
+
+namespace modes {
+
+[[noreturn]] void runLink();   // L1, link_tool.cpp
+[[noreturn]] void runClock();  // L2, clock_tool.cpp
+[[noreturn]] void runLoss();   // L4, loss_tool.cpp
+
+}  // namespace modes

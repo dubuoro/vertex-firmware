@@ -1,0 +1,406 @@
+# CAN link spike (issue #19)
+
+Throwaway bench firmware for both boards. It answers three of the four questions of issue #19:
+can the main board (ESP32-S3, on-chip TWAI, ESP-IDF 6.0.1) and the toolhead (BTT EBB42 CAN v1.2,
+STM32G0B1, FDCAN2) exchange frames reliably at 1 Mbit/s classic CAN (L1), can they share a time
+base (L2, evidence for #33), and what does the toolhead do when frames stop (L4). Question 3
+(extruder step delivery) is not in this round; see "What L3 will need".
+
+**Heaters stay physically disconnected and no motor is needed.** The extruder driver pins are
+driven to their disabled state and never toggled. No heater, thermistor or fan pin is configured
+anywhere: they are not in `docs/architecture/hardware.md`, so they stay in their reset state.
+
+**Flashing needs the owner's go-ahead for each run.** Building is always allowed
+(`pio run -e <env>`); `pio run -t upload` and a monitor on either board touch the physical
+machine and are not done without it.
+
+**Nothing in this directory is a measurement.** The firmware prints counters and the script
+prints statistics when the bench has run; the criteria values are the issue's proposals (bracketed
+in the issue) and the owner has not confirmed them. Every number the code explains in a comment is
+an expectation or a design figure, and the list under "Assumptions the bench has to confirm" is
+what stands between this code and a result.
+
+## Environments
+
+One environment per experiment and board. The two boards' environments of an experiment have
+matching names and must be flashed as a pair.
+
+| Experiment | Main board (ESP32-S3) | Toolhead (EBB42)  |
+| ---------- | --------------------- | ----------------- |
+| L1 link    | `main_link`           | `toolhead_link`   |
+| L2 clock   | `main_clock`          | `toolhead_clock`  |
+| L4 loss    | `main_loss`           | `toolhead_loss`   |
+
+Build from this directory, in PowerShell:
+
+```text
+C:\Users\edubu\.platformio\penv\Scripts\pio.exe run -e main_link
+C:\Users\edubu\.platformio\penv\Scripts\pio.exe run -e toolhead_link
+```
+
+Image sizes of the toolhead builds, as the build prints them (flash 128 KB, the CB part; RAM as
+the board definition declares it, 144 KB; for issue #24):
+
+| Environment      | Flash used | RAM used (static) |
+| ---------------- | ---------- | ----------------- |
+| `toolhead_link`  | 7,248 B    | 200 B             |
+| `toolhead_clock` | 9,184 B    | 296 B             |
+| `toolhead_loss`  | 7,196 B    | 216 B             |
+
+These are static sizes; stack is not included. The linker also reports that the ELF has a LOAD
+segment with RWX permissions (the vendor linker script); the newlib stubs warn that `_write` and
+the like are not implemented, because nothing here uses stdio on the toolhead.
+
+## Layout
+
+| Path                                  | What                                                                  |
+| ------------------------------------- | --------------------------------------------------------------------- |
+| `platformio.ini`                      | The six environments                                                  |
+| `CMakeLists.txt`, `targets/CMakeLists.txt`, `sdkconfig.defaults` | ESP-IDF project for the main board         |
+| `shared/can_link_wire.hpp`            | Wire format: identifiers, payload structs, `static_assert` on sizes   |
+| `shared/can_link_config.hpp`          | Run parameters and the issue's criteria values, all named constants   |
+| `shared/link_stats.hpp`               | Sequence accounting (lost, gaps, duplicates, out of order, corrupt)   |
+| `shared/sync_estimator.hpp`           | Integer offset and rate estimator (toolhead)                          |
+| `targets/esp32s3/`                    | `can_node` (TWAI), one file per mode: `link_main`, `clock_main`, `loss_main` |
+| `targets/stm32g0/`                    | `board`, `can_driver` (FDCAN2), one file per mode: `link_tool`, `clock_tool`, `loss_tool` |
+| `tools/capture.py`                    | Record the analyser with `sigrok-cli`                                 |
+| `tools/analyze_clock.py`              | Offset and jitter (L2) and stop latency (L4) from a capture           |
+| `tools/pio_flags.py`                  | C++17 and no-exceptions flags for the toolhead's C++ only             |
+| `sim/estimator_sim.cpp`               | Host simulation of the estimator, see below                           |
+
+## Wire format
+
+Classic CAN, 11-bit identifiers, at most 8 bytes of payload. Fields are little-endian, which is
+how both CPUs lay out a struct, and a `static_assert` on `__BYTE_ORDER__` stops that from
+silently becoming false. Every payload struct has a `static_assert` on its size and explicit
+underlying types. Identifier order is arbitration priority: SYNC and FOLLOW_UP first, then control,
+then the planned streams, then status, and the saturation stream last so the toolhead's frames and
+status still win the bus while the main board floods it.
+
+The toolhead has no console pin in `hardware.md`, so it reports through CAN: status frames that
+the main board prints on its USB console.
+
+## Bench wiring
+
+All of this is to be checked on the bench; none of it has been connected by this work.
+
+**Main board.** SN65HVD230 transceiver module: TXD (CTX) to GPIO 14, RXD (CRX) to GPIO 21, VCC to
+3.3 V, GND to GND. The TWAI controller reads its own bits back, so RX must be connected to the
+transceiver (or jumpered to TX); with RX floating the controller sees no acknowledgement and
+goes error-passive (#17). Check the module's Rs pin (slope control) is in the state its
+documentation says for high speed; this is not in `hardware.md`. GPIO 2 is the marker output to
+the analyser. GPIO 8 (`DRIVER_ENABLE`) is driven high first and stays high; it is not wired to
+anything needed here. The board's USB port (GPIO 19/20, USB Serial/JTAG) is the console and the
+upload path.
+
+**Bus.** CAN_H of the module to CAN_H of the EBB42, CAN_L to CAN_L, twisted pair, as short as the
+bench allows. Common ground: the module's GND to the EBB42's GND (the EBB42's transceiver is not
+isolated), and the analyser's ground to the same point. Whether the PC's USB ground and the EBB42's
+supply ground may be joined is the owner's call.
+
+**Termination.** A classic CAN bus wants 120 ohm at each end, which reads 60 ohm between CAN_H and
+CAN_L with everything powered off. Check with a multimeter, power off, both boards connected:
+about 60 ohm is both ends terminated; about 120 ohm is one end only; open is none; a few ohm is a
+short. Whether the SN65HVD230 module carries a 120 ohm resistor (and whether it is selectable) is
+not in `hardware.md`: read the module. Whether the EBB42 has a termination jumper: the schematic
+could not be rendered in the session that wrote this, but text extracted from the PDF shows a
+jumper `JP1` between the CAN_P and CAN_N nets next to resistor `R23` and the transceiver
+(`SN65HVD1050DR`, U7). That is consistent with a termination jumper but is not confirmed;
+treat it as unchecked and rely on the multimeter reading.
+
+**EBB42 power.** The extracted schematic text contains the labels "Power&CAN Input",
+"Buck,24 0.5A" and "Input,5V 1.5A Output"; what they mean for the bench is not confirmed. Which
+supply the bench uses, and whether USB alone powers the CAN transceiver (a 5 V part), is
+unchecked. Heaters, fan and the motor stay disconnected either way. The
+firmware flashes over USB DFU, so the USB-C cable is needed at flash time in any case.
+
+**Analyser channels** (same file format as the step-generation scripts, one byte per sample):
+
+| Channel | Signal                                 |
+| ------- | -------------------------------------- |
+| D0      | main marker, GPIO 2                    |
+| D1      | toolhead marker / pulse train, PA13    |
+| D2      | CAN_TX, GPIO 14                        |
+| D3      | CAN_RX, GPIO 21                        |
+| GND     | common ground                          |
+
+PA13 is the LED pin and also SWDIO. It is reachable on the board's SWD header. This spike uses
+it as the analyser marker, so SWD is not available and the EBB42 is flashed over USB DFU.
+
+## Flashing
+
+Main board: `pio run -e main_<x> -t upload` over its USB port.
+
+EBB42 over DFU (`upload_protocol = dfu`; needs `dfu-util` and a WinUSB driver for the STM32
+bootloader on Windows, neither checked here):
+
+1. Unplug the EBB42's USB-C.
+2. Hold the BOOT button (the schematic text names `BOOT` and `RST` buttons; not confirmed on the
+   board), plug in USB-C, release, or press RST while holding BOOT.
+3. `dfu-util -l` should list an STM32 bootloader device (VID:PID 0483:df11).
+4. `pio run -e toolhead_<x> -t upload`, then reset the board (unplug and replug, or RST). The
+   `.pio\build\<env>\firmware.bin` is flashed at the start of flash; if the PlatformIO DFU upload
+   does not start the program afterwards, a manual `dfu-util -a 0 -s 0x08000000:leave -D
+   .pio\build\<env>\firmware.bin` does.
+
+After a reset the toolhead's marker pin shows the SWDIO level (high) until the firmware takes
+it; see the assumptions.
+
+## L1 link (question 1, criterion 1)
+
+**What it does.** Both directions at once, sequence-numbered 8-byte frames (the payload is
+the sequence number and its bitwise inverse, so corruption shows even without the CAN CRC).
+Phase 1 is the planned load, 1,000 frames/s each way (`L1_PLANNED_FRAMES_PER_S`), for 600 s
+(`L1_PLANNED_RUN_S`). Phase 2 is saturation from the main board at the lowest-priority
+identifier, back to back, for 600 s (`L1_SATURATION_RUN_S`) while the toolhead still sends at
+the planned load. Each side counts received frames, sequence gaps (and the number of frames they
+skipped), duplicates, out-of-order frames and payloads that fail the inverse check, and reads its
+controller's transmit and receive error counters and error state. The toolhead sends its numbers in a
+four-frame status set once a second. No gap is smoothed over; the books are also closed against
+what each side says it sent, so a frame lost at the very end of a stream shows as `unaccounted`.
+Bus-off is recorded with its time on both boards; the recovery is started explicitly after
+`L1_BUS_OFF_RECOVERY_DELAY_MS` and announced, never automatic and silent.
+
+**Procedure.** Run time about 21 minutes. Flash `toolhead_link` and `main_link` (owner's
+go-ahead). Power the toolhead, then reset the main board. Open the main board's monitor.
+Nothing else is needed; no capture is required. The main board resets the toolhead's counters
+over the bus first.
+
+**What the main board prints.**
+
+- A start line with the parameters and thresholds.
+- `L1 toolhead reset acknowledged ...` once the toolhead has confirmed zero counters, or
+  `L1 waiting for the toolhead's reset status (attempt n/30 ...)` while it has not. If it never
+  confirms, `L1 WARNING` says the counters are not comparable.
+- One line per second, starting `L1 <phase> <s>/<s> s |`, with the main board's side (frames
+  issued, rate, received, lost, gaps, duplicates, out of order, bad payloads, its error counters
+  and state, bus-off events and recoveries, queue-full and not-submitted counts, bus errors) and
+  the toolhead's side (its issued and received frames, lost, gaps, duplicates, out of order, bad
+  payloads, error counters and state, bus-off count, queue-full, receive-FIFO-lost events, and
+  `age`, the milliseconds since the toolhead's last status set).
+- `BUSOFF ...` lines if either node goes bus-off, with the time, and when the recovery starts.
+- After each phase, `draining` lines and a `L1 SUMMARY phase=<name>` block: per direction sent,
+  received, lost, gap events, duplicates, out of order, corrupt, and `unaccounted`; the error
+  counters at the end; bus-off counts; and one line that compares the lost and bus-off totals with
+  criterion 1 as proposed.
+- `L1 DONE` after both phases.
+
+**Paste into the issue:** the two `L1 SUMMARY` blocks (each is five lines), plus any `BUSOFF` or
+`WARNING` lines and the last per-second line of each phase.
+
+## L2 clock (question 2, criterion 2; evidence for #33)
+
+**Design.**
+
+- Main board local clock: GPTimer 0, 64-bit up counter, clock source XTAL (40 MHz crystal)
+  divided to a 1 us tick. A GPTimer rather than `esp_timer` because its alarm interrupt can be
+  placed on core 1, and because the same counter is what the SYNC timestamp reads, so the pin and
+  the timestamp share one time base. Time zero is the moment the mode starts.
+- Two-step sync: the main board sends SYNC (ID 0x001), reads the counter in the transmit-done
+  interrupt of that frame, and sends the value in FOLLOW_UP (ID 0x002). Period `L2_SYNC_PERIOD_MS`,
+  default 100 ms. For 10 ms or 1 s change `CAN_LINK_SYNC_PERIOD_MS`'s default in
+  `shared/can_link_config.hpp` and rebuild `main_clock`.
+- Toolhead local clock: TIM2, 32 bit, 1 MHz tick (prescaler 63 on the 64 MHz timer clock),
+  wraps every 4295 s, extended to 64 bits in software.
+- Toolhead timestamp of the SYNC: the TIM2 counter read as the first thing in the FDCAN receive
+  interrupt, not the FDCAN's own timestamp counter. The M_CAN timestamp is taken at the start
+  of the frame, while the main board stamps the end of its transmission; the frame length
+  varies with bit stuffing, so the start stamp would carry a variation that the receiver cannot
+  correct. Added error: interrupt entry latency (16 cycles plus the prologue, a fraction of a
+  microsecond at 64 MHz), jitter from a higher-priority TIM2 interrupt in progress, 1 us tick
+  quantisation, and a constant that is the difference between the two controllers' "frame done"
+  instants. The constant is not estimated by the firmware: it shows as the mean offset on the
+  analyser, and `L2_SYNC_BIAS_NS` (zero) removes it once known. The same applies on the main
+  board: the transmit-done interrupt's latency, including the core's other work, is on that
+  stamp.
+- Estimator (`shared/sync_estimator.hpp`, integer only): an alpha-beta filter on offset and rate.
+  A prediction `p = offset + skew * dt` and a residual `r = measured - p`; then
+  `offset <- p + r/a`, `skew <- skew + (r/dt)/b`, with `a = min(n, 8)` and `b = min(n, 128)` for
+  the n-th pair (`L2_ALPHA_DIV`, `L2_BETA_DIV`). A pair more than `L2_OUTLIER_NS` off the
+  prediction is dropped and counted once the filter reports locked. The gains are not tuned; they
+  were chosen for a 100 ms period, and at 10 ms the rate term is noisier because `r/dt` has
+  a smaller `dt`.
+- Markers: both boards raise a pin for `L2_MARKER_PULSE_US` (100 us) at every multiple of 10 ms
+  of shared (main board) time. The ESP32-S3 has no event task matrix (no ETM in its `soc` headers),
+  so there is no hardware path from the timer to GPIO 2. The main board's GPTimer alarm fires
+  `MARKER_LEAD_US` (20 us) before the edge on core 1; the interrupt spins on the counter until it
+  reaches the target and writes the GPIO register. What is left is the spin loop's step (one
+  counter read), the 1 us counter quantisation, and the register write; an interrupt entered after
+  its target is counted (`marker_late`, `marker_max_late_us`). On the toolhead PA13 has no timer
+  output function, so a TIM2 compare interrupt (highest priority) writes the pin: entry latency is
+  a constant that adds to the offset, its jitter is a few cycles of flash wait state, and the
+  compare quantisation is 1 us. The toolhead arms each edge from the current estimate after the
+  previous pulse ended, so an edge uses the freshest estimate available at that time.
+
+**Procedure.** Run time at least 12 minutes (600 s for the criterion plus the estimator's
+warm-up). Flash `toolhead_clock` and `main_clock`. Wire the analyser (D0, D1, GND at least).
+Start the capture, power the toolhead, then reset the main board.
+
+**What each board prints.** The main board prints one line per second, starting `L2 <s> s |`:
+SYNCs and FOLLOW_UPs sent, rejected FOLLOW_UPs, failed SYNCs, the last stamp, marker edges and
+late edges, its error counters and state, and the toolhead's view from its status frames: pairs
+used, pairs dropped (saturates at 255), `locked`, `markers` (started), the estimated rate in ppb
+(`skew`, main time minus toolhead time), the estimated offset in us, the last residual in ns, and the
+mean absolute residual in ns. The toolhead prints nothing.
+
+**Capture and analysis.**
+
+```text
+C:\Users\edubu\AppData\Local\Programs\Python\Python313\python.exe tools\capture.py 700 8000000 clock
+C:\Users\edubu\AppData\Local\Programs\Python\Python313\python.exe tools\analyze_clock.py captures\<file>.bin 8000000 --skip-s 30
+```
+
+`capture.py` takes the seconds, the sample rate and a name, and writes under `captures/` (not
+committed). It uses `sigrok-cli` with the `fx2lafw` driver as the step-generation spike does, and
+warns when the wall clock exceeds the samples (data dropped, see #12). 8 MHz gives 0.125 us per
+sample and 4.8 GB for 10 minutes; 24 MHz gives 0.04 us but 14 GB. The analyser's own crystal is
+not locked to either board, and its error appears as drift.
+
+`analyze_clock.py` pairs each rising edge on D0 with the nearest rising edge on D1 and prints the
+offset (D1 minus D0, positive means the toolhead is later): min, mean, max, standard deviation,
+peak to peak, drift (linear fit, in us/s and ppm), the offset about its trend, a per-60-s mean
+table, and the comparison with criterion 2 as proposed (offset at most 50 us, jitter at most 20
+us, 600 s; read from `shared/can_link_config.hpp`). It tells you how many D0 edges had no partner
+(toolhead markers missing). Run without a capture it prints its usage and exits with status 1.
+Before the owner's capture exists it has been exercised only on a synthetic file generated for the
+test, which says nothing about the hardware.
+
+**Paste into the issue:** the full `analyze_clock.py` output; the main board's `L2` line at the
+start, at about 60 s and at the end; and the analyser's sample rate.
+
+## L4 loss (question 4, criterion 4)
+
+**What it does.** The toolhead acts alone: the main board only produces traffic. In this mode
+the main board sends a RUN frame every 5 ms (`L4_RUN_PERIOD_MS`) that commands pulses, and the
+toolhead plays a steady 500 us train on PA13 as a stand-in for extruder activity (`L4_PULSE_PERIOD_US`,
+50 us wide; the real STEP pin, PD0, is untouched). A TIM2 compare deadline, moved by every valid
+frame to now plus `L4_TIMEOUT_MS` (20 ms), latches the stop in an interrupt when nothing arrives,
+counts it, and discards the pulses still pending. A latched toolhead ignores RUN frames and plays
+nothing; only an explicit RESUME frame clears the latch, and it discards whatever was still
+pending, so pulses commanded before the loss are never played late. At power-up the toolhead is
+latched, so the script's first act is a RESUME.
+
+The main board's script, per cycle: A, RUN frames for 5 s; the last frame commands 100 pulses
+(`L4_BATCH_BEFORE_LOSS`), far more than 20 ms can play, so any pulse after the latch would be
+stale; GPIO 2 rises in the transmit-done interrupt of that last frame. B, silence for 2 s with the
+marker high. C, the marker falls and RUN frames resume for 2 s without a RESUME (the toolhead must
+stay stopped). D, RESUME. Repeated `L4_CYCLES` (3) times, then a closing 2 s run so the last
+resume is visible, then silence again.
+
+**Procedure.** Run time about 45 s. Flash `toolhead_loss` and `main_loss`. Capture D0 and D1
+(D2 and D3 are useful to see the frames). Start the capture, power the toolhead, then reset the
+main board. For the cable-pull variant, after a run is going, unplug CAN_H or CAN_L (or both)
+between the boards: expect the pulse train to stop within the timeout, the toolhead to stay
+stopped with the cable restored and the main board's frames flowing again, and `stops` to rise
+by one; only a RESUME sent by the script (or a later reset of the main board in this mode, which
+sends one at its start) restarts the train. A single-wire pull may instead produce bus errors and
+error-passive or bus-off states before the frames stop; the error counters in the printed lines
+show which.
+
+**What the main board prints.** A start line, `L4 cycle n phase X: ...` lines, and one line per
+second starting `L4 cycle n/N <phase> <s> s |`: frames sent and rejected, its error counters and
+state, and from the toolhead `stops`, `resumes`, `ignored_runs`, `latched`, `pulsing`, pulses
+emitted, RUN frames received, `last_stop_gap` (microseconds on the toolhead's timer from the last
+valid frame to the latch) and `discarded` pulses. At the end `L4 DONE` with the counts to
+expect: `stops` equal to the cycle count plus one for the end of the script, `resumes` equal to
+the cycle count plus one. Those are the script's design, not a result.
+
+**Capture and analysis.**
+
+```text
+C:\Users\edubu\AppData\Local\Programs\Python\Python313\python.exe tools\capture.py 60 24000000 loss
+C:\Users\edubu\AppData\Local\Programs\Python\Python313\python.exe tools\analyze_clock.py captures\<file>.bin 24000000 --mode loss
+```
+
+For each D0 rising edge it reports the time to the last pulse on D1 (the stop latency from the
+last frame sent, against criterion 4 as proposed: 20 ms), the number of pulses that came after
+the stop, and whether the train stayed off during phase C. The proposed limit equals the timeout,
+so the result is decided by microseconds; the printed text says so.
+
+**Paste into the issue:** the script's output, and the toolhead counters from the last `L4` line
+before and after `L4 DONE`.
+
+## sim/estimator_sim.cpp
+
+A host simulation of the L2 estimator against a synthetic clock pair, and a check of the
+sequence tracker on a fixed input. **It is a simulation, not a measurement:** the clock rate,
+the latencies and the noise are made-up inputs. It checks the arithmetic (no overflow, 64-bit
+extension across a 32-bit wrap, convergence of the rate) so that the first bench run is not spent
+on an arithmetic mistake. Build and run on any host with a C++17 compiler:
+
+```text
+g++ -std=c++17 -Wall -Wextra -Wconversion -DCAN_LINK_MODE=2 -Ishared sim/estimator_sim.cpp -o estimator_sim
+estimator_sim [period_ms] [skew_ppm] [noise_us] [seconds]
+```
+
+It exits 0 when the sequence tracker's expected counts match. It uses `double` because it is host
+code outside the firmware images.
+
+## Not in this round: what L3 will need
+
+L3 compares extruder step delivery mechanisms (issue question 3). It needs from L2 the measured
+offset and jitter and the sync period that achieves them, from L1 the measured frame rate and
+latency under load, and from L4 the stop latency. It also needs a decision on what is delivered
+(step times against a shared clock, or a rate), and the real STEP pin (PD0) with the driver
+enabled and a motor on the bench. None of that is built here.
+
+## Assumptions the bench has to confirm
+
+Nothing below has been checked on hardware.
+
+1. **System clock and crystal.** The toolhead's PLL set-up assumes the 8 MHz crystal on HSE
+   (hardware.md) and reaches 64 MHz: VCO 8 / 1 x 16 = 128 MHz, PLLR / 2 = 64 MHz, flash latency 2.
+   The board definition (`btt_ebb42_v1_1`) names the RE part and 64 MHz; the firmware sets the
+   clock itself and does not use the definition's. If the crystal is not 8 MHz, the bit rate, the
+   timer tick and every number here is wrong, and the toolhead blinks PA13 fast if the oscillator
+   does not start.
+2. **FDCAN kernel clock.** The bit timing assumes the kernel clock is PCLK1 = 64 MHz (selected
+   explicitly in `board.cpp`). Bit timing: prescaler 2, 32 quanta (1 + 26 + 5), sample point
+   84.4%, SJW 4. The main board's driver chooses 20 quanta at 80 MHz (prescaler 4) and a sample
+   point of 85%, read from the driver's source, not from the registers. Neither is measured on
+   the wire; D2/D3 on the analyser can show it.
+3. **Alternate function for PB0 and PB1.** AF3 on both, as `GPIO_AF3_FDCAN2` in the STM32G0 HAL's
+   `stm32g0xx_hal_gpio_ex.h` (framework-stm32cubeg0). That it is the function routed to those
+   pins is from the datasheet's alternate-function table, which is not in the repository. A
+   wrong one looks like a dead bus with every voltage correct.
+4. **Enable polarity for PD2.** The firmware drives PD2 high as the first thing, assuming it is
+   the TMC2209's ENN (active low), so high disables the driver. The schematic has a net named
+   `E0_ENN`; the polarity and the external pull direction are not confirmed. If the
+   polarity is the other way, the first instruction of the firmware would enable the driver; no
+   motor is connected, but verify with the multimeter before powering with a motor attached.
+5. **PA13 at reset.** It resets as SWDIO (alternate function, pull-up), so it reads high from
+   reset until the firmware takes it; the firmware then drives it low. The analyser will see this.
+   Whether the status LED on PA13 lights during that time is not known.
+6. **Termination.** Whether the EBB42 has a termination jumper, and whether the SN65HVD230 module
+   has a 120 ohm resistor, are unchecked (see "Bench wiring"). The EBB42's transceiver appears
+   to be an SN65HVD1050 (5 V part); its supply from USB or the 24 V input is unchecked.
+7. **Receive pin on the main board.** The TWAI RX must really reach the transceiver (or be
+   jumpered), because the controller reads its own bits back.
+8. **ESP32-S3 timers.** The 40 MHz XTAL clock source of the GPTimer and the 1 us divider; that two
+   cores reading and the interrupt on core 1 writing the same GPTimer (the read of the counter
+   writes an update register) do not disturb each other; that GPTimer alarm values in the past still
+   raise the interrupt (the marker's `late` counter should show whether it matters).
+9. **Latencies.** The stated interrupt latencies and their jitter (both boards) are design
+   estimates, not measurements. The mean offset on the analyser is where the fixed part shows;
+   `L2_SYNC_BIAS_NS` is zero until then.
+10. **FDCAN interrupt timing.** That the FDCAN new-message interrupt rises at the end of the SYNC
+    frame, close enough to the main board's transmit-done interrupt that the difference is a
+    constant; that a SYNC and a following frame are not sometimes handled in one interrupt (the
+    firmware discards the pair when more than one frame was waiting and counts it as dropped).
+11. **Frame counts.** The saturation phase queues two frames at a time from the transmit-done
+    interrupt; whether the bus actually stays busy, and the rate it achieves, is read from the
+    summary (about 7,100 8-byte frames/s was the figure found for the main board in #17; here
+    1 Mbit/s with the toolhead also transmitting is expected to be lower than the theoretical
+    bit rate allows, and that is to be measured).
+12. **LSI and the watchdog.** The independent watchdog (about 1 s, LSI nominally 32 kHz) is in
+    all three toolhead images, kicked from the main loop, and is not behind a flag. The loss
+    stop does not depend on it: the latch is made by a timer interrupt. The actual timeout depends on
+    the LSI, which is not measured.
+13. **DFU.** The BOOT and RST button procedure, the DFU device id and that PlatformIO's `dfu`
+    upload reaches the board and starts the program.
+14. **Criteria.** The thresholds in `shared/can_link_config.hpp` are the issue's proposals, not
+    confirmed by the owner. Criterion 4's 20 ms equals the 20 ms timeout, so by construction it
+    passes or fails by microseconds.
+15. **Console.** The main board's output reaches the host through USB Serial/JTAG at the
+    monitor's settings, and prints at one line per second in each mode do not disturb the
+    experiments (the transmit paths do not call `printf`).
