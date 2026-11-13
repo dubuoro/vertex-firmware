@@ -46,5 +46,28 @@ class Misplaced(unittest.TestCase):
         self.assertEqual(len(check_iram.misplaced(["vertex::f(float)"], found)), 1)
 
 
+class BareName(unittest.TestCase):
+    def test_a_plain_function_loses_its_parameters(self):
+        self.assertEqual(check_iram.bare_name("vertex::f(int, float)"), "vertex::f")
+
+    def test_an_anonymous_namespace_is_kept(self):
+        full = "(anonymous namespace)::fillBuffer(unsigned long long, unsigned char*)"
+        self.assertEqual(check_iram.bare_name(full), "(anonymous namespace)::fillBuffer")
+
+    def test_operator_call_and_const_are_handled(self):
+        self.assertEqual(check_iram.bare_name("A::operator()(int) const"), "A::operator()")
+
+    def test_nested_parentheses_in_parameters_are_skipped(self):
+        self.assertEqual(check_iram.bare_name("g(void (*)(int))"), "g")
+
+    def test_a_name_without_parameters_is_unchanged(self):
+        self.assertEqual(check_iram.bare_name("sqrtf"), "sqrtf")
+
+    def test_an_anonymous_namespace_function_can_be_looked_up_by_bare_name(self):
+        nm = f"{check_iram.IRAM_LOW + 0x10:08x} t (anonymous namespace)::fillBuffer(unsigned char*)\n"
+        found = check_iram.parse_nm(nm)
+        self.assertEqual(check_iram.misplaced(["(anonymous namespace)::fillBuffer"], found), [])
+
+
 if __name__ == "__main__":
     unittest.main()

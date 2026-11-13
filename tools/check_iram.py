@@ -56,6 +56,23 @@ def required_symbols(path: Path = SYMBOLS_FILE) -> list[str]:
     return names
 
 
+def bare_name(full: str) -> str:
+    """`full` without its trailing parameter list, so `(anonymous namespace)::f(int) const`
+    becomes `(anonymous namespace)::f` and `A::operator()(int)` becomes `A::operator()`."""
+    name = re.sub(r"(?:\s+(?:const|volatile|noexcept|&&|&))+$", "", full)
+    if not name.endswith(")"):
+        return name
+    depth = 0
+    for index in range(len(name) - 1, -1, -1):
+        if name[index] == ")":
+            depth += 1
+        elif name[index] == "(":
+            depth -= 1
+            if depth == 0:
+                return name[:index]
+    return name
+
+
 def parse_nm(text: str) -> dict[str, list[int]]:
     """Every address per name. Overloads share a stripped name, so one address would let an
     overload left in flash hide behind one in IRAM."""
@@ -67,7 +84,7 @@ def parse_nm(text: str) -> dict[str, list[int]]:
             full = match.group(2)
             # Listed under both forms: a bare name covers every overload, a full signature
             # names one.
-            for key in {full, full.split("(")[0]}:
+            for key in {full, bare_name(full)}:
                 found.setdefault(key, []).append(address)
     return found
 
