@@ -108,14 +108,16 @@ mismatch is a boot failure), so splitting would create skew. Why this shape:
 ```none
 .
 ├── platformio.ini        # envs: esp32s3, stm32g0, native, native-test
-├── sdkconfig.defaults    # deliberate ESP-IDF settings (sdkconfig.<env> is generated)
+├── sdkconfig.defaults    # deliberate ESP-IDF settings, created with the first one
+│                         # (sdkconfig.<env> is generated)
 ├── CLAUDE.md  README.md
 ├── lib/<layer>/          # one PlatformIO library per layer of overview §2
 │   ├── library.json      # name and this layer's strict-warning flags
 │   ├── include/vertex/<layer>/
 │   └── src/
 ├── targets/              # src_dir: one directory per image
-│   ├── esp32s3/          # main.cpp, platform/, CMakeLists.txt
+│   ├── CMakeLists.txt    # names the esp32s3 entry point for ESP-IDF
+│   ├── esp32s3/          # main.cpp, platform/
 │   ├── stm32g0/          # main.cpp, platform/
 │   └── host/             # main.cpp, platform/ (fakes, virtual bus)
 ├── test/                 # Unity tests (native-test)
