@@ -17,9 +17,12 @@ from _common import CXX_SUFFIXES, iter_files, read_lines, relative, report
 
 SCANNED_DIRS = ("lib", "targets")
 
-# Alternation order matters: a `//` inside a string is text, not a comment.
+# Alternation order matters: a `//` inside a string is text, not a comment. A quote after a
+# letter or digit is a C++14 digit separator (1'000) or an encoding prefix (L'a'), not the start
+# of a char literal; leaving the latter unblanked is harmless, only `double` matters here.
 NOISE_RE = re.compile(
-    r"//[^\n]*|/\*.*?\*/|\"(?:\.|[^\"\\n])*\"|'(?:\.|[^'\\n])*'", re.DOTALL
+    r"//[^\n]*|/\*.*?\*/|\"(?:\\.|[^\"\\\n])*\"|(?<![0-9A-Za-z_])'(?:\\.|[^'\\\n])*'",
+    re.DOTALL,
 )
 DOUBLE_RE = re.compile(r"\bdouble\b")
 

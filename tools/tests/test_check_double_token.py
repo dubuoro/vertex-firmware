@@ -28,6 +28,18 @@ class DoubleProblems(unittest.TestCase):
     def test_a_slash_slash_inside_a_string_does_not_hide_code(self):
         self.assertEqual(len(problems('f("//"); double x;')), 1)
 
+    def test_a_string_containing_the_letter_n_is_blanked(self):
+        self.assertEqual(problems('puts("an double");'), [])
+
+    def test_slashes_in_a_string_with_an_n_do_not_hide_code(self):
+        self.assertEqual(len(problems('const char* u = "unit://x"; double d;')), 1)
+
+    def test_an_escaped_quote_stays_inside_the_string(self):
+        self.assertEqual(problems('const char* s = "say \\"double\\" now";'), [])
+
+    def test_digit_separators_do_not_hide_code(self):
+        self.assertEqual(len(problems("x = 1'000; double y; z = 2'000;")), 1)
+
     def test_part_of_another_identifier_is_not_reported(self):
         self.assertEqual(problems("int double_buffer; int redoubled; int x_double;"), [])
 
