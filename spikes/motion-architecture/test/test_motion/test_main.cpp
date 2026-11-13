@@ -1,0 +1,55 @@
+// Runs every test of the spike. The environment variable SPIKE_TESTS (for example "AB" or "D")
+// selects the questions to run while developing; unset, everything runs.
+#include <cstdlib>
+#include <cstring>
+
+#include "harness.h"
+
+void setUp() {}
+void tearDown() {}
+
+namespace vertex::spike
+{
+void testAExactness();
+void testBPauseResume();
+void testCAbortPosition();
+void testCHoming();
+void testDLongMoves();
+void testDTenHours();
+void testEShaper();
+void testEPressureAdvance();
+void testFCost();
+void testFPlannerCost();
+}  // namespace vertex::spike
+
+namespace
+{
+bool selected(char question)
+{
+    const char* env = std::getenv("SPIKE_TESTS");
+    return env == nullptr || std::strchr(env, question) != nullptr;
+}
+}  // namespace
+
+#define RUN_IF(q, fn)      \
+    do {                   \
+        if (selected(q)) { \
+            RUN_TEST(fn);  \
+        }                  \
+    } while (0)
+
+int main()
+{
+    UNITY_BEGIN();
+    RUN_IF('A', vertex::spike::testAExactness);
+    RUN_IF('B', vertex::spike::testBPauseResume);
+    RUN_IF('C', vertex::spike::testCAbortPosition);
+    RUN_IF('C', vertex::spike::testCHoming);
+    RUN_IF('D', vertex::spike::testDLongMoves);
+    RUN_IF('D', vertex::spike::testDTenHours);
+    RUN_IF('E', vertex::spike::testEShaper);
+    RUN_IF('E', vertex::spike::testEPressureAdvance);
+    RUN_IF('F', vertex::spike::testFCost);
+    RUN_IF('F', vertex::spike::testFPlannerCost);
+    return UNITY_END();
+}
