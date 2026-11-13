@@ -23,10 +23,10 @@ class Misplaced(unittest.TestCase):
     INSIDE = check_iram.IRAM_LOW + 0x100
 
     def test_a_symbol_in_iram_passes(self):
-        self.assertEqual(check_iram.misplaced(["f"], {"f": self.INSIDE}), [])
+        self.assertEqual(check_iram.misplaced(["f"], {"f": [self.INSIDE]}), [])
 
     def test_a_symbol_in_flash_is_reported(self):
-        failures = check_iram.misplaced(["f"], {"f": 0x42000000})
+        failures = check_iram.misplaced(["f"], {"f": [0x42000000]})
         self.assertEqual(len(failures), 1)
         self.assertIn("outside IRAM", failures[0])
 
@@ -36,7 +36,14 @@ class Misplaced(unittest.TestCase):
         self.assertIn("not in the image", failures[0])
 
     def test_the_upper_bound_is_exclusive(self):
-        self.assertEqual(len(check_iram.misplaced(["f"], {"f": check_iram.IRAM_HIGH})), 1)
+        self.assertEqual(len(check_iram.misplaced(["f"], {"f": [check_iram.IRAM_HIGH]})), 1)
+
+    def test_an_overload_in_flash_is_not_masked_by_one_in_iram(self):
+        nm = f"{check_iram.IRAM_LOW + 0x10:08x} T vertex::f(int)\n42000020 T vertex::f(float)\n"
+        found = check_iram.parse_nm(nm)
+        self.assertEqual(len(check_iram.misplaced(["vertex::f"], found)), 1)
+        self.assertEqual(check_iram.misplaced(["vertex::f(int)"], found), [])
+        self.assertEqual(len(check_iram.misplaced(["vertex::f(float)"], found)), 1)
 
 
 if __name__ == "__main__":

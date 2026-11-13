@@ -22,6 +22,7 @@ empty until the motion path exists, and an empty list is reported, not passed si
 from __future__ import annotations
 
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -35,7 +36,15 @@ IRAM_HIGH = 0x403E0000
 SYMBOLS_FILE = Path(__file__).resolve().parent / "iram_symbols.txt"
 
 TOOLCHAIN = Path.home() / ".platformio/packages/toolchain-xtensa-esp-elf/bin"
-NM = TOOLCHAIN / "xtensa-esp32s3-elf-nm.exe"
+
+
+def find_nm() -> str:
+    """The PlatformIO package's `nm`, else `xtensa-esp32s3-elf-nm` on PATH (Linux CI)."""
+    suffix = ".exe" if sys.platform == "win32" else ""
+    packaged = TOOLCHAIN / f"xtensa-esp32s3-elf-nm{suffix}"
+    if packaged.exists():
+        return str(packaged)
+    return shutil.which("xtensa-esp32s3-elf-nm") or "xtensa-esp32s3-elf-nm"
 
 
 def required_symbols(path: Path = SYMBOLS_FILE) -> list[str]:
@@ -47,27 +56,37 @@ def required_symbols(path: Path = SYMBOLS_FILE) -> list[str]:
     return names
 
 
-def symbols(elf: Path) -> dict[str, int]:
-    nm = NM if NM.exists() else Path("xtensa-esp32s3-elf-nm")
-    out = subprocess.run([str(nm), "-C", str(elf)], capture_output=True, text=True, check=True)
-
-    found: dict[str, int] = {}
-    for line in out.stdout.splitlines():
+def parse_nm(text: str) -> dict[str, list[int]]:
+    """Every address per name. Overloads share a stripped name, so one address would let an
+    overload left in flash hide behind one in IRAM."""
+    found: dict[str, list[int]] = {}
+    for line in text.splitlines():
         match = re.match(r"^([0-9a-f]{8}) [TtWw] (.+)$", line)
         if match:
-            # Strip the argument list: the check names functions, not overloads.
-            found[match.group(2).split("(")[0]] = int(match.group(1), 16)
+            address = int(match.group(1), 16)
+            full = match.group(2)
+            # Listed under both forms: a bare name covers every overload, a full signature
+            # names one.
+            for key in {full, full.split("(")[0]}:
+                found.setdefault(key, []).append(address)
     return found
 
 
-def misplaced(required: list[str], found: dict[str, int]) -> list[str]:
+def symbols(elf: Path) -> dict[str, list[int]]:
+    out = subprocess.run([find_nm(), "-C", str(elf)], capture_output=True, text=True, check=True)
+    return parse_nm(out.stdout)
+
+
+def misplaced(required: list[str], found: dict[str, list[int]]) -> list[str]:
     failures = []
     for name in required:
-        address = found.get(name)
-        if address is None:
+        addresses = found.get(name)
+        if not addresses:
             failures.append(f"{name}: not in the image (renamed, or inlined away?)")
-        elif not IRAM_LOW <= address < IRAM_HIGH:
-            failures.append(f"{name}: at 0x{address:08x}, outside IRAM")
+            continue
+        for address in addresses:
+            if not IRAM_LOW <= address < IRAM_HIGH:
+                failures.append(f"{name}: at 0x{address:08x}, outside IRAM")
     return failures
 
 
