@@ -19,6 +19,7 @@ CHECKS = (
     ("check_libraries.py",),
     ("check_markers.py",),
     ("check_isr_safe.py",),
+    ("check_double_token.py",),
     ("check_markdown.py",),
     # pymarkdownlnt 0.9.41 lists md060 (table alignment) as enabled but never reports it,
     # so the formatter's --check is what enforces aligned tables. Re-test when upgrading.

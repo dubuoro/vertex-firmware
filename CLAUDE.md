@@ -92,7 +92,8 @@ GitHub Issues are the only tracker. There is no `TODO.md` and no identifier sche
 ## Before committing
 
 - `python tools/check_all.py` and `pio test -e native-test`. The first runs format, layering,
-  markers, markdown and sdkconfig, then the checks' own tests. Run it with the interpreter
+  libraries, markers, ISR-safe, the `double` token, markdown, table alignment and sdkconfig,
+  then the checks' own tests. Run it with the interpreter
   that has `requirements-dev.txt` installed; on the owner's Windows PC `python` on PATH can
   be another program's bundled one, so use `C:\Python313\python.exe` or the project venv, and
   run `pio` from PowerShell.
