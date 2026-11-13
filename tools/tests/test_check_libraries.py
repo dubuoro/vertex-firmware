@@ -54,5 +54,24 @@ class LibraryProblems(unittest.TestCase):
         self.assertNotIn("-std=gnu++17", libraries.LAYER_FLAGS)
 
 
+class CmakeProblems(unittest.TestCase):
+    FLAGS = " ".join(f for f in libraries.LAYER_FLAGS if f.startswith("-W"))
+
+    def test_the_same_warnings_are_clean(self):
+        self.assertEqual(libraries.cmake_problems(f"target_compile_options(x PRIVATE {self.FLAGS})"), [])
+
+    def test_a_genex_wrapped_flag_counts(self):
+        text = self.FLAGS.replace("-Wnon-virtual-dtor", "$<$<COMPILE_LANGUAGE:CXX>:-Wnon-virtual-dtor>")
+        self.assertEqual(libraries.cmake_problems(text), [])
+
+    def test_a_missing_flag_is_reported(self):
+        problems = libraries.cmake_problems(self.FLAGS.replace("-Wnon-virtual-dtor", ""))
+        self.assertEqual(problems, ["targets/CMakeLists.txt: missing -Wnon-virtual-dtor"])
+
+    def test_an_extra_flag_is_reported(self):
+        problems = libraries.cmake_problems(self.FLAGS + " -Wpedantic")
+        self.assertEqual(problems, ["targets/CMakeLists.txt: -Wpedantic is not in LAYER_FLAGS"])
+
+
 if __name__ == "__main__":
     unittest.main()
