@@ -1,0 +1,5 @@
+# Experiment 6: FreeRTOS functions in IRAM. IDF 6.0.1 places them in flash by default
+# (CONFIG_FREERTOS_IN_IRAM is off), and an interrupt that calls a queue or notify function
+# (the GDMA end-of-frame interrupt in the task-fill variant, the TWAI interrupt) would run
+# flash code with the cache disabled. Selected by the exp6_task and exp6_*_can environments.
+CONFIG_FREERTOS_IN_IRAM=y

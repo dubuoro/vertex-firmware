@@ -1,0 +1,7 @@
+# Experiment 6: the TWAI interrupt and the transmit path stay executable while the cache is
+# off (issue #17: without this the frame chain stopped during NVS writes). The callbacks and
+# the frame they use are in IRAM/DRAM in exp6/main.cpp. Needs exp6_rtos_iram.defaults too.
+# TWAI_ISR_CACHE_SAFE selects TWAI_ISR_IN_IRAM and TWAI_OBJ_CACHE_SAFE; TWAI_IO_FUNC_IN_IRAM
+# places twai_node_transmit, which the on_tx_done callback calls.
+CONFIG_TWAI_ISR_CACHE_SAFE=y
+CONFIG_TWAI_IO_FUNC_IN_IRAM=y
