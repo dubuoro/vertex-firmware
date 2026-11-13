@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   checks:
-    # Linux on purpose: the host tests will need sanitizers, which the Windows MinGW toolchain
+    # Linux on purpose: the host tests run with sanitizers, which the Windows MinGW toolchain
     # does not have. The same checks run locally with `python tools/check_all.py`.
     runs-on: ubuntu-latest
     steps:
