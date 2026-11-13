@@ -17,6 +17,20 @@ class HeapSymbols(unittest.TestCase):
         for name in ("_Znwj", "_Znaj", "_ZdlPv", "_ZdaPv", "_ZdlPvj"):
             self.assertEqual(no_heap.heap_symbols([name]), [name])
 
+    def test_aligned_sized_and_nothrow_forms_are_caught(self):
+        for name in (
+            "_ZnwjSt11align_val_t", "_ZnajSt11align_val_t", "_ZdlPvSt11align_val_t",
+            "_ZdlPvjSt11align_val_t", "_ZnwmSt11align_val_t", "_ZnwjRKSt9nothrow_t",
+        ):
+            self.assertEqual(no_heap.heap_symbols([name]), [name])
+
+    def test_other_c_allocators_are_caught(self):
+        for name in ("posix_memalign", "valloc", "pvalloc", "_memalign_r"):
+            self.assertEqual(no_heap.heap_symbols([name]), [name])
+
+    def test_a_class_scope_operator_is_not_a_global_allocator(self):
+        self.assertEqual(no_heap.heap_symbols(["_ZN6Buffer3newEv"]), [])
+
     def test_repeats_collapse_and_the_list_is_sorted(self):
         self.assertEqual(no_heap.heap_symbols(["malloc", "free", "malloc"]), ["free", "malloc"])
 
