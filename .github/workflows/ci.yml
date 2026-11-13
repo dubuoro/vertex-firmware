@@ -61,6 +61,9 @@ jobs:
       # does not. The ESP32-S3 image is exempt, since IDF links double routines of its own.
       - if: matrix.env == 'stm32g0'
         run: python tools/check_no_double.py .pio/build/stm32g0/firmware.elf
+      # No heap after initialisation: the toolhead has none, so no allocator may be linked.
+      - if: matrix.env == 'stm32g0'
+        run: python tools/check_no_heap.py .pio/build/stm32g0/firmware.elf
 
   issues:
     # Separate from `checks` because it needs the network; a marker that cites a closed or
