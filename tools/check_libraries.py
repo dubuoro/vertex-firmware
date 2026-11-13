@@ -62,7 +62,9 @@ def cmake_problems(text: str):
     would drift silently. Only `-W` flags are compared: `-std` is spelled differently on purpose.
     """
     wanted = {flag for flag in LAYER_FLAGS if flag.startswith("-W")}
-    found = set(re.findall(r"-W[\w-]+", text))
+    # Comments are dropped, and so are -Wl, -Wa, -Wp: those pass options to other tools.
+    code = re.sub(r"#[^\n]*", "", text)
+    found = set(re.findall(r"-W(?![lap],)[\w-]+", code))
     return [f"targets/CMakeLists.txt: missing {flag}" for flag in sorted(wanted - found)] + [
         f"targets/CMakeLists.txt: {flag} is not in LAYER_FLAGS" for flag in sorted(found - wanted)
     ]

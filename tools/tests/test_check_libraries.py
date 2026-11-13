@@ -68,6 +68,12 @@ class CmakeProblems(unittest.TestCase):
         problems = libraries.cmake_problems(self.FLAGS.replace("-Wnon-virtual-dtor", ""))
         self.assertEqual(problems, ["targets/CMakeLists.txt: missing -Wnon-virtual-dtor"])
 
+    def test_a_comment_naming_a_flag_is_ignored(self):
+        self.assertEqual(libraries.cmake_problems(f"# -Wpedantic breaks headers\n{self.FLAGS}"), [])
+
+    def test_linker_and_assembler_options_are_ignored(self):
+        self.assertEqual(libraries.cmake_problems(f"{self.FLAGS} -Wl,--gc-sections -Wa,-mtext"), [])
+
     def test_an_extra_flag_is_reported(self):
         problems = libraries.cmake_problems(self.FLAGS + " -Wpedantic")
         self.assertEqual(problems, ["targets/CMakeLists.txt: -Wpedantic is not in LAYER_FLAGS"])
