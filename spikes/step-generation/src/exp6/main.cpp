@@ -182,7 +182,10 @@ uint64_t g_next_abs = 0;
 
 volatile bool g_flash_busy = false;  // a flash operation is in progress (set by the flash task)
 volatile uint8_t g_flash_mode = F_NONE;
-volatile bool g_flash_idle = true;
+// End-of-phase handshake with the flash task (#62, checked in tools/test_flash_handshake.py):
+// the task counts its loop iterations before it reads the mode.
+volatile uint32_t g_flash_loops = 0;
+volatile uint32_t g_flash_active_iters = 0;  // iterations that ran a flash operation
 volatile uint32_t g_tick_gap_max = 0;  // core-1 ticker: longest interval between two runs, cycles
 
 struct Axis
@@ -524,13 +527,13 @@ void flashTask(void*)
     uint32_t n = 0;
     uint32_t it = 0;
     for (;;) {
+        g_flash_loops = g_flash_loops + 1U;  // before the read: see runPhase()
         const uint8_t mode = g_flash_mode;
         if (mode == F_NONE || (mode != F_NVS && scratch == nullptr) || (mode == F_NVS && !nvs_ok)) {
-            g_flash_idle = true;
             vTaskDelay(pdMS_TO_TICKS(20));
             continue;
         }
-        g_flash_idle = false;
+        g_flash_active_iters = g_flash_active_iters + 1U;
         if (mode == F_NVS) {
             blob[0] = static_cast<uint8_t>(n++);
             esp_err_t err;
@@ -903,17 +906,24 @@ void runPhase(int index, const Phase& ph)
     const uint32_t can_busoff = g_can_busoff;
     const uint32_t can_errors = g_can_errors;
 #endif
-    // The flag is cleared here, before the mode: the flash task sets it again only after it has
-    // read F_NONE, so a stale true from before cannot end the wait while an operation that
-    // started under the old mode is still to run (#62).
-    g_flash_idle = false;
+    // Write NONE, then wait until the flash task has begun one more loop iteration: that
+    // iteration reads the mode after the write, and it begins only after the previous one, with
+    // its operation, has finished. An idle flag cannot do this: it can be stale-true, and the
+    // task can hold a mode it read before the write (#62; the interleavings are enumerated in
+    // tools/test_flash_handshake.py).
     g_flash_mode = F_NONE;
+    const uint32_t loops_at_write = g_flash_loops;
     int idle_wait = 0;
-    while (idle_wait < 600 && !g_flash_idle) {  // an operation in flight may take 100s of ms
+    while (idle_wait < 600 && g_flash_loops < loops_at_write + 1U) {  // an operation in flight may take 100s of ms
         vTaskDelay(pdMS_TO_TICKS(10));
         ++idle_wait;
     }
-    const bool flash_settled = g_flash_idle;
+    const bool flash_settled = g_flash_loops >= loops_at_write + 1U;
+    // Held here, and not after the report as before, so a flash operation that starts after the
+    // wait is seen: the count of active iterations must not move.
+    const uint32_t active_at_settle = g_flash_active_iters;
+    vTaskDelay(pdMS_TO_TICKS(1500));
+    const uint32_t late_ops = g_flash_active_iters - active_at_settle;
 
     int counts[AXES] = {};
     for (int a = 0; a < AXES; ++a) {
@@ -973,10 +983,12 @@ void runPhase(int index, const Phase& ph)
     if (!flash_settled) {
         std::printf("  FLASH TASK STILL BUSY after the 6 s wait: its statistics and the next phase are unreliable\n");
     }
-    std::printf("  RESULT %s\n",
-                (all_ok && g_errors == 0 && g_late == 0 && flash_settled && g_flash_errors == 0) ? "PASS" : "FAIL");
+    std::printf("  flash iterations that ran an operation after the phase had settled: %" PRIu32 "\n", late_ops);
+    std::printf("  RESULT %s\n", (all_ok && g_errors == 0 && g_late == 0 && flash_settled &&
+                                  g_flash_errors == 0 && late_ops == 0)
+                                     ? "PASS"
+                                     : "FAIL");
     std::fflush(stdout);
-    vTaskDelay(pdMS_TO_TICKS(1500));
 }
 
 void printConfig()
