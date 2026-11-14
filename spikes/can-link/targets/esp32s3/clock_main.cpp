@@ -67,6 +67,9 @@ uint64_t g_next_edge_us = can_link::L2_MARKER_PERIOD_US;
 // The alarm fires this long before the edge; the interrupt must be entered before the target for
 // the edge to be on time. Core 1 is idle, so the margin is generous.
 constexpr uint64_t MARKER_LEAD_US = 20;
+// The soonest an alarm is set ahead of the counter, so that it is still in the future when the
+// write takes effect. An assumption, not a measurement.
+constexpr uint64_t MARKER_MIN_ALARM_US = 5;
 constexpr int SPIN_LIMIT = 400;  // reads; a stuck counter must not hang the interrupt
 
 struct ToolClock {
@@ -102,8 +105,18 @@ bool IRAM_ATTR onMarkerAlarm(gptimer_handle_t timer, const gptimer_alarm_event_d
     }
     g_edge_is_rising = !g_edge_is_rising;
     g_next_edge_us = next;
+    // An interrupt that ran later than the pulse or the lead leaves this alarm behind the counter,
+    // where it never fires and the marker stops for good (#60). Fire as soon as the timer allows:
+    // that edge is late, counted as such by the next entry, and the schedule goes on from the
+    // nominal edge times.
+    uint64_t alarm_at = next - MARKER_LEAD_US;
+    uint64_t now_set = 0;
+    gptimer_get_raw_count(timer, &now_set);
+    if (alarm_at < now_set + MARKER_MIN_ALARM_US) {
+        alarm_at = now_set + MARKER_MIN_ALARM_US;
+    }
     gptimer_alarm_config_t alarm{};
-    alarm.alarm_count = next - MARKER_LEAD_US;
+    alarm.alarm_count = alarm_at;
     alarm.reload_count = 0;
     alarm.flags.auto_reload_on_alarm = false;
     gptimer_set_alarm_action(timer, &alarm);

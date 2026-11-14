@@ -135,10 +135,8 @@ void runLink()
                 // The planned load is one frame per millisecond. After a stall longer than 2 ms
                 // the missed slots are not made up: a burst would be a different load. The rate
                 // shows in the tx counter.
-                next_data_us += 1000U;
-                if (static_cast<int32_t>(now - next_data_us) > 2000) {
-                    next_data_us = now + 1000U;
-                }
+                const bool stalled = static_cast<int32_t>(now - next_data_us) > 2000;
+                next_data_us = stalled ? now + 1000U : next_data_us + 1000U;
                 const wire::LinkPayload p{tx_seq, ~tx_seq};
                 uint8_t buf[wire::MAX_PAYLOAD];
                 wire::pack(p, buf);

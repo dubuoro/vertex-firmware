@@ -198,7 +198,11 @@ void tickLoop(const PhaseSpec& spec, uint32_t seconds, uint32_t& tx_last)
                 topUpSaturation(false);
             }
         }
-        can_node::serviceBusOff(can_link::L1_BUS_OFF_RECOVERY_DELAY_MS);
+        if (can_node::serviceBusOff(can_link::L1_BUS_OFF_RECOVERY_DELAY_MS)) {
+            // The recovery waits 100 ms or more: without this the next ticks run back to back to
+            // catch up, a burst the planned load is not and that trips the full-queue refusal.
+            wake = xTaskGetTickCount();
+        }
         sendControl(spec.phase);
         printLine(spec.name, sec, seconds, tx_last);
         tx_last = snapshot().main_tx;
