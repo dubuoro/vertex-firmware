@@ -23,6 +23,49 @@ double uniform()  // host only: the repository's no-double rule is for firmware
     g_rng = g_rng * 1664525U + 1013904223U;
     return static_cast<double>(g_rng >> 8) / static_cast<double>(1U << 24);
 }
+
+// #50: a persistent offset step re-locks; one bad pair does not. Noise-free stream, 100 ms
+// period, 37 ppm. Returns the number of failed checks.
+int relockCases()
+{
+    using namespace can_link;
+    int bad = 0;
+    auto check = [&](bool ok, const char* what) {
+        std::printf("relock: %-62s %s\n", what, ok ? "ok" : "FAILED");
+        bad += ok ? 0 : 1;
+    };
+    auto feed = [](SyncEstimator& e, int from, int to, int64_t shift_us) {
+        for (int k = from; k < to; ++k) {
+            const int64_t local = 50'000'000 + static_cast<int64_t>(k) * 100'000;
+            const int64_t main_us = 1'000'000'000 + static_cast<int64_t>(k) * 100'000 +
+                                    static_cast<int64_t>(k) * 100'000 * 37 / 1'000'000 + shift_us;
+            e.update(local, main_us);
+        }
+    };
+    const SyncEstimator::Params prm{L2_ALPHA_DIV, L2_BETA_DIV, L2_LOCK_PAIRS, L2_LOCK_RESIDUAL_NS,
+                                    L2_OUTLIER_NS, L2_SYNC_BIAS_NS, L2_RELOCK_OUTLIERS};
+
+    SyncEstimator step(prm);
+    feed(step, 0, 400, 0);
+    check(step.locked(), "locked on a clean stream");
+    feed(step, 400, 400 + static_cast<int>(L2_RELOCK_OUTLIERS) - 1, 1000);
+    check(step.locked() && step.relocks() == 0, "7 pairs after a 1 ms step: still on the old baseline");
+    feed(step, 400 + static_cast<int>(L2_RELOCK_OUTLIERS) - 1, 700, 1000);
+    check(step.relocks() == 1, "the 8th starts over, once");
+    check(step.locked(), "locked again on the new baseline");
+    const int64_t local = 50'000'000 + 700LL * 100'000;
+    const int64_t truth = 1'000'000'000 + 700LL * 100'000 + 700LL * 100'000 * 37 / 1'000'000 + 1000;
+    const int64_t err = step.localToSharedUs(local) - truth;
+    check(err > -5 && err < 5, "main time estimate within 5 us of the truth");
+
+    SyncEstimator one(prm);
+    feed(one, 0, 400, 0);
+    feed(one, 400, 401, 1000);  // one pair off by 1 ms
+    feed(one, 401, 500, 0);
+    check(one.relocks() == 0 && one.pairsDropped() == 1 && one.locked(),
+          "one bad pair is dropped and the lock stays");
+    return bad;
+}
 }  // namespace
 
 int main(int argc, char** argv)
@@ -33,7 +76,7 @@ int main(int argc, char** argv)
     const double noise_us = argc > 3 ? std::atof(argv[3]) : 1.0;
     const int seconds = argc > 4 ? std::atoi(argv[4]) : 600;
 
-    SyncEstimator est({L2_ALPHA_DIV, L2_BETA_DIV, L2_LOCK_PAIRS, L2_LOCK_RESIDUAL_NS, L2_OUTLIER_NS, L2_SYNC_BIAS_NS});
+    SyncEstimator est({L2_ALPHA_DIV, L2_BETA_DIV, L2_LOCK_PAIRS, L2_LOCK_RESIDUAL_NS, L2_OUTLIER_NS, L2_SYNC_BIAS_NS, L2_RELOCK_OUTLIERS});
     // True relation: main = (local * (1 + skew)) + start offset (several minutes, to exercise
     // 64-bit handling), local starts at an arbitrary value near the 32-bit wrap.
     const double start_off_us = 1234567.0 * 1000.0;
@@ -82,5 +125,6 @@ int main(int argc, char** argv)
     std::printf("tracker: received=%u lost=%u gaps=%u dup=%u ooo=%u (expect received 6, lost 2, gaps 1, dup 1, ooo 1)\n", t.received, t.lost,
                 t.gap_events, t.duplicates, t.out_of_order);
     // 5,6,7 ok; 10: gap of 2 (lost 2, received); 10 again: dup; 9: ooo; 11, 12 ok -> received 6.
-    return (t.lost == 2 && t.gap_events == 1 && t.duplicates == 1 && t.out_of_order == 1 && t.received == 6) ? 0 : 1;
+    const int relock_bad = relockCases();
+    return (t.lost == 2 && t.gap_events == 1 && t.duplicates == 1 && t.out_of_order == 1 && t.received == 6 && relock_bad == 0) ? 0 : 1;
 }

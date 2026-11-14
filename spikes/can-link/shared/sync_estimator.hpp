@@ -42,6 +42,7 @@ public:
         int32_t lock_residual_ns;
         int32_t outlier_ns;
         int32_t bias_ns;
+        uint32_t relock_outliers;  // consecutive outliers after which the baseline is taken as moved
     };
 
     explicit SyncEstimator(const Params& params) : p_(params) {}
@@ -52,10 +53,7 @@ public:
     {
         const int64_t meas_ns = (shared_us - t_us) * 1000 + p_.bias_ns;
         if (n_ == 0) {
-            off_ns_ = meas_ns;
-            t_ref_us_ = t_us;
-            skew_ppb_ = 0;
-            n_ = 1;
+            restart(t_us, meas_ns);
             return true;
         }
         const int64_t dt_us = t_us - t_ref_us_;
@@ -69,8 +67,17 @@ public:
             // A pair this far off is a missed or misordered frame, not the clock. Dropping it
             // and counting it keeps one bad exchange from steering the rate.
             ++dropped_;
-            return false;
+            if (++outlier_run_ < p_.relock_outliers) {
+                return false;
+            }
+            // Every pair for this long is off by about the same: the main board restarted its
+            // counter or a stamp shifted the baseline, not a frame lost or misordered (#50).
+            // Starting over loses the rate estimate, which the filter learns again.
+            ++relocks_;
+            restart(t_us, meas_ns);
+            return true;
         }
+        outlier_run_ = 0;
         ++n_;
         const int64_t a = (n_ < static_cast<uint32_t>(p_.alpha_div)) ? n_ : p_.alpha_div;
         const int64_t b = (n_ < static_cast<uint32_t>(p_.beta_div)) ? n_ : p_.beta_div;
@@ -107,15 +114,29 @@ public:
 
     uint32_t pairsUsed() const { return n_; }
     uint32_t pairsDropped() const { return dropped_; }
+    uint32_t relocks() const { return relocks_; }
     int64_t offsetNs() const { return off_ns_; }
     int64_t skewPpb() const { return skew_ppb_; }
     int64_t lastResidualNs() const { return resid_ns_; }
     int64_t meanAbsResidualNs() const { return mean_abs_ns_; }
 
 private:
+    void restart(int64_t t_us, int64_t meas_ns)
+    {
+        off_ns_ = meas_ns;
+        t_ref_us_ = t_us;
+        skew_ppb_ = 0;
+        resid_ns_ = 0;
+        mean_abs_ns_ = 0;
+        outlier_run_ = 0;
+        n_ = 1;
+    }
+
     Params p_;
     uint32_t n_ = 0;
     uint32_t dropped_ = 0;
+    uint32_t outlier_run_ = 0;
+    uint32_t relocks_ = 0;
     int64_t off_ns_ = 0;
     int64_t t_ref_us_ = 0;
     int64_t skew_ppb_ = 0;

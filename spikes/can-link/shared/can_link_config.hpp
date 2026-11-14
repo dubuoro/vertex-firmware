@@ -66,6 +66,11 @@ inline constexpr int32_t L2_BETA_DIV = 128;
 inline constexpr uint32_t L2_LOCK_PAIRS = 16;
 inline constexpr int32_t L2_LOCK_RESIDUAL_NS = 5000;  // mean absolute residual under which it reports "locked"
 inline constexpr int32_t L2_OUTLIER_NS = 200'000;     // a pair this far off the prediction is dropped once locked
+// Consecutive outliers after which the estimator starts over (#50). Not derived from a
+// measurement: no run recorded how long outliers last on a healthy link. 8 pairs is 0.8 s at the
+// 100 ms period, long enough that a few misordered frames never trigger it, and about 2.4 s
+// (with the 16 pairs of lock) before the markers are trusted again.
+inline constexpr uint32_t L2_RELOCK_OUTLIERS = 8;
 
 // ---- L4: loss ------------------------------------------------------------------------------
 inline constexpr uint32_t L4_RUN_PERIOD_MS = 5;      // "run" frame period

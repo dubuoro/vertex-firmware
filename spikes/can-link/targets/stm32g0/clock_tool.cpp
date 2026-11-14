@@ -64,7 +64,7 @@ volatile uint32_t g_marker_count = 0;
 bool g_markers_started = false;
 
 can_link::SyncEstimator g_est({can_link::L2_ALPHA_DIV, can_link::L2_BETA_DIV, can_link::L2_LOCK_PAIRS, can_link::L2_LOCK_RESIDUAL_NS,
-                               can_link::L2_OUTLIER_NS, can_link::L2_SYNC_BIAS_NS});
+                               can_link::L2_OUTLIER_NS, can_link::L2_SYNC_BIAS_NS, can_link::L2_RELOCK_OUTLIERS});
 uint32_t g_unpaired = 0;
 int64_t g_last_shared_us = 0;
 bool g_first_pair = true;

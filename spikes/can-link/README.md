@@ -217,7 +217,10 @@ over the bus first.
   A prediction `p = offset + skew * dt` and a residual `r = measured - p`; then
   `offset <- p + r/a`, `skew <- skew + (r/dt)/b`, with `a = min(n, 8)` and `b = min(n, 128)` for
   the n-th pair (`L2_ALPHA_DIV`, `L2_BETA_DIV`). A pair more than `L2_OUTLIER_NS` off the
-  prediction is dropped and counted once the filter reports locked. The gains are not tuned; they
+  prediction is dropped and counted once the filter reports locked; `L2_RELOCK_OUTLIERS` (8)
+  of them in a row mean the baseline moved, and the estimator starts over (#50). The 8 is not
+  measured: no run has recorded how long outliers last on a healthy link, so the first bench run
+  should note the longest run. The gains are not tuned; they
   were chosen for a 100 ms period, and at 10 ms the rate term is noisier because `r/dt` has
   a smaller `dt`.
 - Markers: both boards raise a pin for `L2_MARKER_PULSE_US` (100 us) at every multiple of 10 ms
