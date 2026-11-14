@@ -52,6 +52,10 @@ A change that violates one is wrong regardless of what else it achieves.
   detecting the fault: few long moves, not thousands of short reversals.
 - **Comments say why, not what.** Hardware workarounds cite the measurement or erratum that
   justifies them.
+- **Write documents impersonally.** Phase reports, ADRs, architecture documents, issues and
+  their comments use no first person and name no role (owner, user, assistant). A decision reads
+  "it was decided that ...", a result "was measured" or "is fixed in `<commit>`", an open point
+  "is not decided". Commit messages keep the Conventional Commits form.
 
 ## Conventions
 
