@@ -88,8 +88,8 @@ newest `toolchain-gccarmnoneeabi` is `1.140201.0` (Arm GNU Toolchain 14.2.Rel1, 
 ## Step generation on the ESP32-S3 (#12)
 
 Status: experiments 1 to 3 measured, 4 part B run under a flash load, 6 run with the CAN chain
-(CAN section), 5 and 7 not run, no verdict. The pass criteria, the method and the owner's inputs are in the issue; the
-measurements below are copied from its thread.
+(CAN section), 5 and 7 not run, no verdict. The pass criteria, the method and the inputs are in
+the issue; the measurements below are copied from its thread.
 
 Conditions: home-built main board, ESP32-S3 QFN56 v0.2 (16 MB quad flash, 8 MB embedded
 PSRAM), ESP-IDF 6.0.1, mechanism A (LCD_CAM i80 with GDMA, not a documented use of the
@@ -148,7 +148,7 @@ Edge error against the ideal double-precision times, after fitting offset and sc
 ### Experiment 3: the ring under load (code in #18)
 
 Step clock 2 MHz, ring 64 x 1 KB (32.8 ms), three axes. Load on core 0: the board as a WiFi
-station on the owner's 2.4 GHz router (power save off), an HTTP server, UDP and TCP sinks
+station on a 2.4 GHz router (power save off), an HTTP server, UDP and TCP sinks
 driven from a PC on Ethernet (paced UDP at 4 MB/s, a TCP stream, two HTTP loops), PSRAM
 copies, NVS writes, and a CAN node at saturation (GPIO 14 jumpered to 21, see below). The fill
 runs in the GDMA end-of-frame interrupt on core 1, from IRAM and internal RAM only.
@@ -355,6 +355,22 @@ experiment 6 phases, IRAM-safe TWAI, fill in the interrupt, console only, one ru
   operation. The bench cannot provoke the race: 0 late operations in 15 phases is the absence of
   a failure, not a proof.
 
+## Spikes and the `double` rule (#52)
+
+Non-negotiable 4 forbids `double`, and `tools/check_double_token.py` scans `lib/` and `targets/`
+only. It was decided that the spikes are exempt, for these reasons:
+
+- The step-generation firmware (`exp2`, `exp3`, `exp4`, `exp6`, `main.cpp`) has 42 uses, all in
+  report code: `printf` arguments, averages and cycle-to-microsecond conversions, run in a task
+  after the measurement. None is in the fill path or in an interrupt, where the code uses
+  integers and `float`. The printed figures are the same to the print precision.
+- The `can-link` firmware has none (its comments say so, even in prints). `motion-architecture`
+  uses `double` only in its host test harness for reference values, not in firmware.
+- Code moved from a spike into `lib/` or `targets/` loses its `double`. A new spike avoids it
+  in firmware where that costs nothing, as `can-link` does.
+- Not done: converting the 42 uses, which would need `exp2`, `exp3`, `exp4` and `exp6` run again
+  on the bench, and scanning the spikes in CI.
+
 ## Architecture changes
 
 `conventions.md` section 9 and `overview.md` were rewritten for `lib/<layer>` and
@@ -369,7 +385,7 @@ no transceiver. No ADR yet for step generation; it waits for the verdict.
 - Issue #5 (closed): `lib_ignore` against the `TARGETS` table.
 - Issue #9: the `stm32g0` link prints newlib stub and RWX segment warnings.
 - Issue #12: experiment 4 parts A and C and part B without a flash load, 5 (cost and RAM beside
-  the network stack) and 7 (three drivers and motors, with the owner's go-ahead); the clock and
-  ring decision; the ADR. Experiment 6 is run (CAN section); 4 part B under a flash load too.
+  the network stack) and 7 (three drivers and motors, once approved); the clock and ring
+  decision; the ADR. Experiment 6 is run (CAN section); 4 part B under a flash load too.
 - Issue #17: the toolhead powered on the bus (#19) and a bus-off recovery.
 - Issues #19, #20, #21: the link, motion architecture and hotend control spikes, not started.
