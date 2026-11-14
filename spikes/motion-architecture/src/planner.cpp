@@ -70,8 +70,8 @@ Profile makeProfile(float length, float v_in, float v_nom, float v_out, float a)
 void Planner::init(const PlannerConfig& config)
 {
     config_ = config;
-    if (config_.depth > CAPACITY) {
-        config_.depth = CAPACITY;
+    if (config_.depth > MAX_DEPTH) {
+        config_.depth = MAX_DEPTH;
     }
     clear();
     for (int a = 0; a < AXES; ++a) {
@@ -85,6 +85,7 @@ void Planner::clear()
 {
     head_ = 0;
     count_ = 0;
+    held_reserve_ = 0;
     have_last_ = false;
     front_lock_v2_ = 0.0F;
 }
@@ -131,7 +132,7 @@ Status Planner::addMove(const float target_mm[AXES], float e_mm, float feed)
     if (config_.max_block_mm > 0.0F && length > config_.max_block_mm) {
         chunks = static_cast<size_t>(std::ceil(length / config_.max_block_mm));
     }
-    if (count_ + chunks > config_.depth) {
+    if (count_ + chunks > limit()) {
         return Status::QueueFull;
     }
     int32_t done[AXES] = {};
@@ -231,7 +232,7 @@ Status Planner::pushSteps(const int32_t delta[AXES], int32_t e_delta, float feed
     }
     b.max_entry_v2 = max_entry_v2;
     b.entry_v2 = 0.0F;
-    if (count_ >= config_.depth) {
+    if (count_ >= limit()) {
         return Status::QueueFull;
     }
     slot(count_) = b;

@@ -41,6 +41,10 @@ public:
     /// Abort at `at_tick`: the stream ends there (see RingSink::abortAt) and everything not yet
     /// emitted is dropped. Returns the tick the stream ended at.
     Tick abort(Tick at_tick);
+    /// After `abort`: a new stream from the next buffer boundary and the planner position taken
+    /// from the steps actually emitted. Moves added after this one run from where it stopped.
+    /// Returns the tick the new stream starts at. Without it the sink stays closed.
+    Tick restartAfterAbort();
 
     Planner planner;
     Generator generator;

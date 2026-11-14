@@ -77,7 +77,7 @@ struct PlannerConfig
     float accel = 5000.0F;           // mm/s^2
     float junction_dev = 0.05F;      // mm
     float max_axis_rate = 40000.0F;  // steps/s per axis (R)
-    size_t depth = 256;              // queue depth in use, at most Planner::CAPACITY
+    size_t depth = 256;              // queue depth in use, at most Planner::MAX_DEPTH
     float max_block_mm = 0.0F;       // 0: moves are not split
     float e_steps_per_mm = 400.0F;   // assumption, not measured
 };
@@ -86,6 +86,10 @@ class Planner
 {
 public:
     static constexpr size_t CAPACITY = 256;
+    // Pause holds the generator's window plus the queue and resume pushes it all back, so the
+    // queue never takes more than what leaves room for the window (#48).
+    static_assert(WINDOW_PARTS < CAPACITY, "the window must be smaller than the planner");
+    static constexpr size_t MAX_DEPTH = CAPACITY - WINDOW_PARTS;
 
     void init(const PlannerConfig& config);
     void setPositionSteps(const int32_t steps[AXES]);
@@ -104,6 +108,8 @@ public:
     /// Drops the queued blocks but keeps the junction memory, so blocks added later still
     /// corner against the last one added (pause moves the queue elsewhere).
     void discardQueue();
+    /// Places a paused generator is holding for `resume`: addMove leaves them free.
+    void setHeldReserve(size_t places) { held_reserve_ = places; }
     size_t size() const { return count_; }
     bool empty() const { return count_ == 0; }
     const Block& at(size_t i) const { return q_[(head_ + i) % CAPACITY]; }
@@ -121,6 +127,8 @@ private:
     Block q_[CAPACITY];
     size_t head_ = 0;
     size_t count_ = 0;
+    size_t held_reserve_ = 0;
+    size_t limit() const { return config_.depth < CAPACITY - held_reserve_ ? config_.depth : CAPACITY - held_reserve_; }
     int32_t pos_steps_[AXES] = {};
     int32_t pos_e_ = 0;
     float last_unit_[AXES] = {};

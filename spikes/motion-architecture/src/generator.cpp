@@ -71,7 +71,7 @@ void Generator::restart(Tick tick)
     }
 }
 
-void Generator::abortAll()
+void Generator::abortAll(Tick restart_tick)
 {
     window_count_ = 0;
     window_head_ = 0;
@@ -80,6 +80,7 @@ void Generator::abortAll()
     held_count_ = 0;
     paused_ = false;
     planner_->clear();
+    restart(restart_tick);
 }
 
 void Generator::pushDir(int a, Tick tick, uint8_t level)
@@ -342,6 +343,14 @@ Status Generator::pause(PauseReport* rep)
     }
 
     const float v_hold = v;
+    // Nothing but these three is touched before the reset below, so a failure clears them and
+    // leaves the generator as it was (#48).
+    const auto fail = [this]() {
+        held_count_ = 0;
+        inject_count_ = 0;
+        inject_head_ = 0;
+        return Status::QueueFull;
+    };
     // Controlled deceleration along the path.
     held_count_ = 0;
     inject_head_ = 0;
@@ -396,17 +405,23 @@ Status Generator::pause(PauseReport* rep)
             decel_mm += len;
             v = pb.v_out;
             if (inject_count_ >= INJECT_CAP) {
-                return Status::QueueFull;
+                return fail();
             }
         }
     }
     for (; j < n; ++j) {
         if (held_count_ >= HELD_CAP) {
-            return Status::QueueFull;
+            return fail();
         }
         if (hasSteps(seq[j]) || seq[j].partLength() > 0.0F) {
             held_[held_count_++] = seq[j];
         }
+    }
+
+    // Resume pushes every held block back into an empty planner, so more than it holds would
+    // pause for good (#48). The window of parts loaded ahead is what can push a full planner over.
+    if (held_count_ > Planner::CAPACITY) {
+        return fail();
     }
 
     // Reset the generator to "nothing loaded" at the hold tick. The direction state goes back to
@@ -426,6 +441,7 @@ Status Generator::pause(PauseReport* rep)
     continuing_ = true;
     paused_ = true;
     planner_->discardQueue();
+    planner_->setHeldReserve(held_count_);
     if (rep != nullptr) {
         rep->hold_tick = hold;
         rep->speed_at_hold = v_hold;
@@ -441,6 +457,10 @@ Status Generator::resume()
     if (!paused_ || !stopped()) {
         return Status::Busy;
     }
+    // Checked first so that a failure changes nothing: pushFront cannot be undone (#48).
+    if (planner_->size() + held_count_ > Planner::CAPACITY) {
+        return Status::QueueFull;
+    }
     for (size_t i = held_count_; i > 0; --i) {
         const Status st = planner_->pushFront(held_[i - 1]);
         if (st != Status::Ok) {
@@ -448,6 +468,7 @@ Status Generator::resume()
         }
     }
     held_count_ = 0;
+    planner_->setHeldReserve(0);
     paused_ = false;
     continuing_ = false;
     return Status::Ok;

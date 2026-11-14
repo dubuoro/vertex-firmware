@@ -27,6 +27,7 @@ void RingSink::init(size_t depth)
     committed_ = 0;
     finished_ = 0;
     aborted_ = false;
+    cut_ = 0;
     rec_overflow_ = false;
     rec_bytes_ = 0;
     total_ = StreamCounts{};
@@ -99,6 +100,7 @@ Tick RingSink::abortAt(Tick at_tick)
         ++c;
     }
     aborted_ = true;
+    cut_ = c;
     if (rec_bytes_ > c) {
         rec_bytes_ = static_cast<size_t>(c);
     }
@@ -111,6 +113,29 @@ Tick RingSink::abortAt(Tick at_tick)
     }
     total_ = cut;
     return c;
+}
+
+Tick RingSink::restart()
+{
+    if (!aborted_) {
+        return committedTick();
+    }
+    const uint64_t b = cut_ / BUF_BYTES;
+    const size_t off = static_cast<size_t>(cut_ % BUF_BYTES);
+    prev_byte_ = cut_ > 0 ? byteAt(cut_ - 1) : 0;  // STEP is low there, by the abort rule
+    if (off != 0) {
+        const size_t pad = BUF_BYTES - off;
+        std::memset(&ring_[b % RING_BUFS][off], prev_byte_, pad);
+        if (rec_bytes_ + pad <= RECORD_CAP) {
+            std::memset(rec_ + rec_bytes_, prev_byte_, pad);
+            rec_bytes_ += pad;
+        } else {
+            rec_overflow_ = true;
+        }
+    }
+    committed_ = off != 0 ? b + 1 : b;
+    aborted_ = false;
+    return committed_ * BUF_BYTES;
 }
 
 }  // namespace vertex::spike

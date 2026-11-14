@@ -20,6 +20,8 @@ void testEShaper();
 void testEPressureAdvance();
 void testFCost();
 void testFPlannerCost();
+void testGPauseWithFullPlanner();
+void testGAbortContinue();
 }  // namespace vertex::spike
 
 namespace
@@ -51,5 +53,7 @@ int main()
     RUN_IF('E', vertex::spike::testEPressureAdvance);
     RUN_IF('F', vertex::spike::testFCost);
     RUN_IF('F', vertex::spike::testFPlannerCost);
+    RUN_IF('G', vertex::spike::testGPauseWithFullPlanner);
+    RUN_IF('G', vertex::spike::testGAbortContinue);
     return UNITY_END();
 }

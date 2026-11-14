@@ -46,6 +46,10 @@ public:
     /// nothing after it is emitted. Returns the tick the stream ends at.
     Tick abortAt(Tick at_tick);
     bool aborted() const { return aborted_; }
+    /// Starts a new stream after an abort: the rest of the buffer the cut fell in is idle (STEP
+    /// low, DIR as at the cut) and emission resumes at the next buffer boundary. Returns that
+    /// tick; the generator restarts there. Counts and recording carry on from the cut.
+    Tick restart();
 
     const uint8_t* record() const { return rec_; }
     size_t recordedBytes() const { return rec_bytes_; }
@@ -60,6 +64,7 @@ private:
     uint64_t committed_ = 0;
     uint64_t finished_ = 0;
     bool aborted_ = false;
+    Tick cut_ = 0;
     bool rec_overflow_ = false;
     size_t rec_bytes_ = 0;
     uint8_t ring_[RING_BUFS][BUF_BYTES] = {};

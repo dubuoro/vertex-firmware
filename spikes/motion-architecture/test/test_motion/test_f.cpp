@@ -113,7 +113,7 @@ void testFCost()
 
 void testFPlannerCost()
 {
-    const size_t depths[6] = {8, 16, 32, 64, 128, 256};
+    const size_t depths[6] = {8, 16, 32, 64, 128, Planner::MAX_DEPTH};
     constexpr double SEG = 0.1;
     constexpr double A = 5000.0;
     for (size_t depth : depths) {
@@ -164,8 +164,8 @@ void testFPlannerCost()
                 "20 / 40 / 80 cycles (assumed, not measured): %.1f%% / %.1f%% / %.1f%%",
                 depth, visits * 5000.0 * 20.0 / 240.0e6 * 100.0, visits * 5000.0 * 40.0 / 240.0e6 * 100.0,
                 visits * 5000.0 * 80.0 / 240.0e6 * 100.0);
-        if (depth == 256) {
-            TEST_ASSERT_TRUE(plateau >= 499.0);
+        if (depth == Planner::MAX_DEPTH) {
+            TEST_ASSERT_TRUE(plateau >= 0.98 * ceiling);
         }
         if (depth == 8) {
             TEST_ASSERT_TRUE(plateau <= ceiling + 1.0);

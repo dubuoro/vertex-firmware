@@ -40,7 +40,7 @@ struct PauseReport
 class Generator
 {
 public:
-    static constexpr size_t WINDOW = 16;
+    static constexpr size_t WINDOW = WINDOW_PARTS;
     static constexpr size_t INJECT_CAP = 512;
     static constexpr size_t HELD_CAP = 320;
     static constexpr size_t DIR_QUEUE = 16;
@@ -82,8 +82,9 @@ public:
                cursor_tick_ <= next_fill_tick_;
     }
 
-    /// Drops everything (abort): the stream is restarted by `restart`.
-    void abortAll();
+    /// Drops everything (abort) and restarts the stream at `restart_tick`: the pulse spacing,
+    /// the carry and the DIR levels of the dropped motion must not leak into what follows.
+    void abortAll(Tick restart_tick);
 
     OpCounts& ops() { return ops_; }
     const uint64_t* placed() const { return placed_; }

@@ -51,7 +51,7 @@ Modelling choices:
 - Cornering is junction deviation (Grbl form, 0.05 mm): one angle, one square root and one
   divide per block, no per-axis jerk table, high speed through the small angles of a polyline
   that approximates a curve and zero at a reversal.
-- Acceleration 5,000 mm/s^2, planner queue 256 blocks, generator window 16 parts.
+- Acceleration 5,000 mm/s^2, planner queue 256 blocks, generator window 16 parts (`WINDOW_PARTS`), so the planner uses at most `Planner::MAX_DEPTH` = 240.
 - Step time of step k is `stepTick(part, axis, k)`: closed form in the accel, cruise and decel
   phase (a square root in accel and decel, a multiply in cruise). Timeline is an integer tick
   plus a Q32 fraction that is carried across parts.
