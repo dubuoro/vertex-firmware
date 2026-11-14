@@ -490,9 +490,8 @@ void setupAxes(uint32_t v, uint32_t steps)
 
 /// Tick of step j (1-based) of axis a: the closed form of what advance() accumulates, with the
 /// first step at the base. Used only after the fact, for the position model.
-int64_t edgeTick(int a, uint32_t j)
+int64_t edgeTickOf(const Axis& ax, uint32_t j)
 {
-    const Axis& ax = g_axis[a];
     if (j == 0) {
         return INT64_MIN;
     }
@@ -503,10 +502,16 @@ int64_t edgeTick(int a, uint32_t j)
     return static_cast<int64_t>(ax.base + n / ax.v);
 }
 
-/// Number of steps of axis a whose rising edge is at a byte index below p.
-uint32_t countBefore(int a, int64_t p)
+/// The same for the move that is set up now. The position model must not use this after the move
+/// has been replaced by the restart move: it works on the copy kept in RepData (#32).
+int64_t edgeTick(int a, uint32_t j)
 {
-    const Axis& ax = g_axis[a];
+    return edgeTickOf(g_axis[a], j);
+}
+
+/// Number of steps of the axis `ax` whose rising edge is at a byte index below p.
+uint32_t countBefore(const Axis& ax, int64_t p)
+{
     if (p <= static_cast<int64_t>(ax.base)) {
         return 0;
     }
@@ -514,10 +519,10 @@ uint32_t countBefore(int a, int64_t p)
     if (j > ax.n_total) {
         j = ax.n_total;
     }
-    while (j < ax.n_total && edgeTick(a, static_cast<uint32_t>(j) + 1U) < p) {
+    while (j < ax.n_total && edgeTickOf(ax, static_cast<uint32_t>(j) + 1U) < p) {
         ++j;
     }
-    while (j > 0 && edgeTick(a, static_cast<uint32_t>(j)) >= p) {
+    while (j > 0 && edgeTickOf(ax, static_cast<uint32_t>(j)) >= p) {
         --j;
     }
     return static_cast<uint32_t>(j);
@@ -886,6 +891,11 @@ struct RepData
     uint32_t stop_cycles;
     uint32_t irq_ticks;
     uint32_t step_high;
+    // The generator of the aborted move and the ring's own step count at the descriptor start,
+    // both taken at the abort: the group is evaluated after its last restart, which has replaced
+    // g_axis and overwritten the ring, so the model cannot read either at that point (#32).
+    Axis axis[AXES];
+    int ring_bmin[AXES];
 };
 
 struct Fit
@@ -925,6 +935,7 @@ struct EvalStat
     uint32_t exact_window;   // the computed range is a single count
     uint32_t exact_equal;    // ... and PCNT equals it
     uint32_t diff_hist[7];   // PCNT - computed (mid), -3 .. +3; the ends collect the tails
+    uint32_t ring_checked;   // axis-counts whose ring scan was available
     uint32_t ring_mismatch;  // ring scan and generator count disagree
 };
 
@@ -936,12 +947,15 @@ void evalRep(const RepData& r, int64_t lag, bool use_fifo, EvalStat& st, int (&m
     const int64_t p_hi = p_lo + static_cast<int64_t>(DESC_BYTES);
     const int64_t p_mid = p_lo + static_cast<int64_t>(DESC_BYTES / 2);
     for (int a = 0; a < AXES; ++a) {
-        lo[a] = static_cast<int>(countBefore(a, p_lo));
-        hi[a] = static_cast<int>(countBefore(a, p_hi));
-        mid[a] = static_cast<int>(countBefore(a, p_mid));
-        const int ring = ringCountBefore(a, p_mid);
-        if (ring >= 0 && ring != mid[a]) {
-            ++st.ring_mismatch;
+        lo[a] = static_cast<int>(countBefore(r.axis[a], p_lo));
+        hi[a] = static_cast<int>(countBefore(r.axis[a], p_hi));
+        mid[a] = static_cast<int>(countBefore(r.axis[a], p_mid));
+        // Ring against generator, at the descriptor start (the only point the ring was read at).
+        if (r.ring_bmin[a] >= 0) {
+            ++st.ring_checked;
+            if (r.ring_bmin[a] != static_cast<int>(countBefore(r.axis[a], r.bmin))) {
+                ++st.ring_mismatch;
+            }
         }
         ++st.n;
         const bool in_range = r.counts[a] >= lo[a] && r.counts[a] <= hi[a];
@@ -1045,6 +1059,10 @@ void runAbortRep(bool isr_ctx, uint32_t rate, uint32_t mode, int rep, RepData& r
     rd.irq_ticks = s.irq_ticks;
     rd.step_high = s.step_high;
     rd.stop_cycles = s.t_ret - s.t_req;
+    for (int a = 0; a < AXES; ++a) {
+        rd.axis[a] = g_axis[a];
+        rd.ring_bmin[a] = ringCountBefore(a, rd.bmin);
+    }
     int64_t plo = 0;
     int64_t phi = INT64_MAX;
     for (int a = 0; a < AXES; ++a) {
@@ -1148,9 +1166,9 @@ void runPartB(int group_index, bool isr_ctx, uint32_t rate, uint32_t mode)
         (use_fifo ? gs.held_b : gs.held_a) = held;
         std::printf("  model %c, held-out reps: %" PRIu32 " axis-counts, PCNT inside the computed range %" PRIu32
                     ", computed range a single count %" PRIu32 " (PCNT equal in %" PRIu32 "), ring scan"
-                    " disagrees with the generator %" PRIu32 " times; PCNT - computed ",
+                    " checked %" PRIu32 " times and disagrees with the generator %" PRIu32 " times; PCNT - computed ",
                     use_fifo ? 'B' : 'A', held.n, held.in_range, held.exact_window, held.exact_equal,
-                    held.ring_mismatch);
+                    held.ring_checked, held.ring_mismatch);
         printHist(held);
         std::printf("\n  model %c, fit set: PCNT inside the range %" PRIu32 " of %" PRIu32 " ; PCNT - computed ",
                     use_fifo ? 'B' : 'A', all.in_range, all.n);
