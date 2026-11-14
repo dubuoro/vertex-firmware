@@ -22,10 +22,11 @@ empty until the motion path exists, and an empty list is reported, not passed si
 from __future__ import annotations
 
 import re
-import shutil
 import subprocess
 import sys
 from pathlib import Path
+
+from _common import find_nm
 
 # ESP32-S3 internal instruction RAM (TRM, hardware section on memory map). Code anywhere
 # else is fetched through the flash cache, which is unavailable while flash is written.
@@ -34,18 +35,6 @@ IRAM_LOW = 0x40370000
 IRAM_HIGH = 0x403E0000
 
 SYMBOLS_FILE = Path(__file__).resolve().parent / "iram_symbols.txt"
-
-TOOLCHAIN = Path.home() / ".platformio/packages/toolchain-xtensa-esp-elf/bin"
-
-
-def find_nm() -> str:
-    """The PlatformIO package's `nm`, else `xtensa-esp32s3-elf-nm` on PATH (Linux CI)."""
-    suffix = ".exe" if sys.platform == "win32" else ""
-    packaged = TOOLCHAIN / f"xtensa-esp32s3-elf-nm{suffix}"
-    if packaged.exists():
-        return str(packaged)
-    return shutil.which("xtensa-esp32s3-elf-nm") or "xtensa-esp32s3-elf-nm"
-
 
 def required_symbols(path: Path = SYMBOLS_FILE) -> list[str]:
     names = []
@@ -90,7 +79,7 @@ def parse_nm(text: str) -> dict[str, list[int]]:
 
 
 def symbols(elf: Path) -> dict[str, list[int]]:
-    out = subprocess.run([find_nm(), "-C", str(elf)], capture_output=True, text=True, check=True)
+    out = subprocess.run([find_nm("toolchain-xtensa-esp-elf", "xtensa-esp32s3-elf"), "-C", str(elf)], capture_output=True, text=True, check=True)
     return parse_nm(out.stdout)
 
 

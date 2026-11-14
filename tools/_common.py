@@ -3,6 +3,8 @@
 Each check is runnable on its own; this only holds what more than one of them needs.
 """
 
+import shutil
+import sys
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -60,3 +62,13 @@ def report(check_name: str, failures) -> int:
     for failure in failures:
         print(f"  {failure}")
     return 1
+
+
+def find_nm(package: str, prefix: str) -> str:
+    """The PlatformIO toolchain package's `<prefix>-nm`, else the same name on PATH (Linux CI,
+    where PlatformIO's package is not installed)."""
+    name = f"{prefix}-nm" + (".exe" if sys.platform == "win32" else "")
+    packaged = Path.home() / ".platformio/packages" / package / "bin" / name
+    if packaged.exists():
+        return str(packaged)
+    return shutil.which(name) or name

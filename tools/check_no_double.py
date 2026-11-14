@@ -24,10 +24,11 @@ The routines are data, not code: exact names in `DOUBLE_ROUTINES`, the compariso
 from __future__ import annotations
 
 import re
-import shutil
 import subprocess
 import sys
 from pathlib import Path
+
+from _common import find_nm
 
 # ARM EABI helpers and the generic libgcc names behind them. The conversions are listed in both
 # directions: `__aeabi_f2d` is what a float passed to a variadic function pulls in.
@@ -67,8 +68,6 @@ DOUBLE_ROUTINES = (
 # `__eqdf2`, `__ltdf2`, `__gtdf2`, `__unorddf2`, `__negdf2` and so on.
 DOUBLE_FAMILY = re.compile(r"^(__aeabi_dcmp\w+|__aeabi_c(?:d|dr)cmp\w+|__\w+df2)$")
 
-TOOLCHAIN = Path.home() / ".platformio/packages/toolchain-gccarmnoneeabi/bin"
-
 
 def double_routines(names) -> list[str]:
     """The double-precision routines among `names`, sorted and without repeats."""
@@ -76,17 +75,8 @@ def double_routines(names) -> list[str]:
     return sorted({name for name in names if name in exact or DOUBLE_FAMILY.match(name)})
 
 
-def find_nm() -> str:
-    """The PlatformIO package's `nm`, else `arm-none-eabi-nm` on PATH."""
-    suffix = ".exe" if sys.platform == "win32" else ""
-    packaged = TOOLCHAIN / f"arm-none-eabi-nm{suffix}"
-    if packaged.exists():
-        return str(packaged)
-    return shutil.which("arm-none-eabi-nm") or "arm-none-eabi-nm"
-
-
 def symbol_names(elf: Path) -> list[str]:
-    out = subprocess.run([find_nm(), str(elf)], capture_output=True, text=True, check=True)
+    out = subprocess.run([find_nm("toolchain-gccarmnoneeabi", "arm-none-eabi"), str(elf)], capture_output=True, text=True, check=True)
     names = []
     for line in out.stdout.splitlines():
         # "<address> <type> <name>", or "<type> <name>" for an undefined symbol.
