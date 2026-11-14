@@ -257,10 +257,16 @@ phase at 80,000, 12 MHz capture of 150 s):
   every phase, 0 failed, 0 bus-off, in repeated runs. The step fill is unchanged: PCNT equal
   to the command, lookahead floor 63 of 64, core 1 at 11% and 19.5%.
 - Fill in a task (`exp6_task_can`): the baseline passes (longest wait from the interrupt to the
-  refill 17.9 us) and every flash phase underruns. The wait was 8.1 ms (NVS), 41.4 ms (sector),
-  114.5 ms (64 KB) and 63.9 ms (sector at 80,000) against 32.8 ms of lookahead; floor 0, one
-  descriptor error, and the PCNT stops at 800 to 2,200 steps. The NVS phase waited less than
-  the lookahead and still failed; not understood. CAN stayed alive (0 failed, 0 bus-off).
+  refill 17.9 us) and every flash phase underruns: floor 0, one descriptor error 0.04 to 0.07 s
+  after the start, and the PCNT stops at 800 to 2,200 steps. CAN stayed alive (0 failed, 0
+  bus-off). The task stalls for longer than the 32.8 ms of lookahead during a flash operation.
+  The first run reported waits of 8.1 ms (NVS), 41.4 ms (sector), 114.5 ms (64 KB) and 63.9 ms
+  (sector at 80,000), and the NVS value looked shorter than the lookahead. That wait is
+  measured from the last interrupt, which stops once the DMA hits a descriptor error, so it
+  under-reports the stall by up to the lookahead (#64). A second run measured the gap between
+  refill starts: 34.8 ms (NVS), 74.7 ms (sector), 145.6 ms (64 KB) and 109.0 ms (sector at
+  80,000), all longer than the lookahead. In the NVS and 64 KB phases the old wait plus the
+  lookahead matches that gap within 11 us. The longest NVS commit was 54.9 ms. Single runs.
 - STEP width at 24 MHz, 10 s windows (baseline, 4 KB erase, 64 KB erase): every pulse between
   1.958 and 2.042 us, mean 1.9995 to 2.0000 us on all three axes.
 - STEP Y showed a few missing or extra edges in two 12 MHz captures, as bursts of pulses of
@@ -273,7 +279,8 @@ phase at 80,000, 12 MHz capture of 150 s):
   flaws that touch the flash-operation durations and the end-of-phase gaps above: the open gap
   measured after the wait for the flash task, a stale idle flag that can let an operation run
   after the phase, and failed NVS operations timed into the statistics. PCNT, the pulse widths
-  and the frame counts do not depend on them. The NVS underrun of the fill in a task is #64.
+  and the frame counts do not depend on them. The NVS underrun of the fill in a task is
+  explained in #64.
 
 ## Architecture changes
 
