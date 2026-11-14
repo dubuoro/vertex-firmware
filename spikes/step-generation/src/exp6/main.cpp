@@ -168,6 +168,11 @@ volatile uint32_t g_active_eofs = 0;
 volatile uint32_t g_entry_cycle = 0;
 volatile uint32_t g_wake_max = 0;  // task fill: longest wait from interrupt to refill start
 volatile uint32_t g_wake_max_busy = 0;
+// Task fill: longest time between two refill starts. g_wake_max is measured from the last
+// interrupt, which stops once the DMA hits a descriptor error, so it under-reports a stall of
+// the task by up to the lookahead (#64). This one is the stall itself.
+volatile uint32_t g_refill_last = 0;
+volatile uint32_t g_refill_gap_max = 0;
 #if FILL_TASK
 TaskHandle_t g_filler = nullptr;
 #endif
@@ -400,6 +405,10 @@ void IRAM_ATTR fillerTask(void*)
         if (g_flash_busy && wake > g_wake_max_busy) {
             g_wake_max_busy = wake;
         }
+        if (g_refill_last != 0 && t0 - g_refill_last > g_refill_gap_max) {
+            g_refill_gap_max = t0 - g_refill_last;
+        }
+        g_refill_last = t0;
         refill();
         const uint32_t spent = esp_cpu_get_cycle_count() - t0;
         g_isr_cycles = g_isr_cycles + spent;
@@ -820,6 +829,8 @@ void runPhase(int index, const Phase& ph)
     g_isr_cycles_at_end = 0;
     g_wake_max = 0;
     g_wake_max_busy = 0;
+    g_refill_last = 0;
+    g_refill_gap_max = 0;
     g_tick_gap_max = 0;
     g_t_first_us = 0;
     g_t_end_us = 0;
@@ -894,6 +905,8 @@ void runPhase(int index, const Phase& ph)
                 " during a flash operation %.1f us (lookahead %.1f us)\n",
                 static_cast<double>(g_wake_max) / CPU_MHZ, static_cast<double>(g_wake_max_busy) / CPU_MHZ,
                 RING_BUFS * buf_us);
+    std::printf("  fill in a task: longest gap between two refill starts %.1f us (a stall of the task)\n",
+                static_cast<double>(g_refill_gap_max) / CPU_MHZ);
 #endif
     std::printf("  core 1 ticker (1 ms tick): longest interval between two runs %.2f ms\n",
                 static_cast<double>(g_tick_gap_max) / CPU_MHZ / 1000.0);
