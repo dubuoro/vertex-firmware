@@ -269,6 +269,11 @@ phase at 80,000, 12 MHz capture of 150 s):
   isolated.
 - The captures were cut short again because the drive was full (1.8 GB each); the size check
   in `capture.py` caught it.
+- A code review of the experiment 6 code (#62, read from the code, not reproduced) lists
+  flaws that touch the flash-operation durations and the end-of-phase gaps above: the open gap
+  measured after the wait for the flash task, a stale idle flag that can let an operation run
+  after the phase, and failed NVS operations timed into the statistics. PCNT, the pulse widths
+  and the frame counts do not depend on them. The NVS underrun of the fill in a task is #64.
 
 ## Architecture changes
 
