@@ -45,10 +45,10 @@ A change that violates one is wrong regardless of what else it achieves.
 - **Measurements are not inherited.** A number from other hardware or another phase is
   re-measured before it is relied on.
 - **Pins and part numbers come from `docs/architecture/hardware.md`**, whose main-board table
-  the owner has verified on the built board. Anything not listed there is checked before
+  was verified on the built board. Anything not listed there is checked before
   anything is built on it. A wrong one looks like a dead peripheral with every voltage correct.
 - **Confirm before touching the physical machine.** Flashing, heating and moving the bench
-  printer need the owner's go-ahead. Size motion tests for the mechanics, not only for
+  printer need explicit approval. Size motion tests for the mechanics, not only for
   detecting the fault: few long moves, not thousands of short reversals.
 - **Comments say why, not what.** Hardware workarounds cite the measurement or erratum that
   justifies them.
@@ -98,7 +98,7 @@ GitHub Issues are the only tracker. There is no `TODO.md` and no identifier sche
 - `python tools/check_all.py` and `pio test -e native-test`. The first runs format, layering,
   libraries, markers, ISR-safe, the `double` token, markdown, table alignment and sdkconfig,
   then the checks' own tests. Run it with the interpreter
-  that has `requirements-dev.txt` installed; on the owner's Windows PC `python` on PATH can
+  that has `requirements-dev.txt` installed; on the Windows PC `python` on PATH can
   be another program's bundled one, so use `C:\Python313\python.exe` or the project venv, and
   run `pio` from PowerShell.
 - Markers must match `\(#\d+\)`; this is checked offline. `python tools/check_issues.py`

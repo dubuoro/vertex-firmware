@@ -4,13 +4,13 @@ What is on the two boards, how they are wired, and what the silicon allows. Pin 
 here are the authority for the firmware; a header that disagrees with a table is fixed before
 anything is built on it.
 
-Each table row carries a status. **Verified**: the owner has checked it on the built board.
+Each table row carries a status. **Verified**: checked on the built board.
 **Previous codebase**: taken from the earlier firmware and not yet checked on this hardware.
 
 ## 1. Main board
 
 Home-built, around an ESP32-S3 module marked `ESP32-S3-N16R8`. There is no schematic; the
-board as wired is the reference, and the owner has verified its pinout on the working board.
+board as wired is the reference, and its pinout was verified on the working board.
 The module was read with `esptool flash_id`: ESP32-S3 (QFN56) revision v0.2, 16 MB quad flash
 at 3.3 V, 8 MB embedded PSRAM. The marking gives no module family (for example WROOM-1), so
 none is recorded.
@@ -73,7 +73,7 @@ stay free so a serial fallback exists.
 ## 2. Toolhead board
 
 A BTT EBB42 CAN v1.2. The vendor's schematic is kept in [references](../references/README.md),
-and the owner has tested the pinout on the board. The MCU is an STM32G0B1CBT6, the CB suffix (128 KB flash, LQFP48), not RE; the
+and the pinout was tested on the board. The MCU is an STM32G0B1CBT6, the CB suffix (128 KB flash, LQFP48), not RE; the
 pins that exist follow the package.
 
 | Signal          | Pin                         | Status   |

@@ -1,6 +1,6 @@
 # Scope
 
-What the firmware is for. It records the owner's choices; anything not decided here is an open
+What the firmware is for. It records the choices made; anything not decided here is an open
 issue, not an assumption.
 
 ## 1. In scope now, and planned later

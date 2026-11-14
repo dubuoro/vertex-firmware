@@ -5,7 +5,7 @@ in the phase 0 report. One PlatformIO environment per experiment, outside `tools
 
 ## Experiment 1: LCD_CAM i80 bring-up (`pio run -e exp1`)
 
-Prints over the board's USB console. Needs the owner's go-ahead to flash.
+Prints over the board's USB console. Needs approval to flash.
 
 - Lanes: STEP X/Y/Z on GPIO 15/6/4, DIR X/Y/Z on 16/7/5 (`docs/architecture/hardware.md` 1.1).
   GPIO 8 (DRIVER_ENABLE) is held high, so the drivers stay disabled. GPIO 2 is the marker.
@@ -35,7 +35,7 @@ Three axes at a 2 MHz step clock, ring 64 x 1 KB, integer fill in the cache-safe
 on core 1, no network and no CAN. GPIO 8 is driven high first and stays high, and the only pins
 configured are the ones listed for experiment 1 (STEP/DIR 15/16, 6/7, 4/5, GPIO 8, marker GPIO 2).
 The idle watchdog setting is the one already in `sdkconfig.defaults`; nothing else is disabled.
-Needs the owner's go-ahead to flash. Wiring and analyser channels are those of experiment 1; no
+Needs approval to flash. Wiring and analyser channels are those of experiment 1; no
 jumper is needed. Start the capture when the board prints "capture starts in 10 s".
 
 What the run does (the console prints one block per repetition, then a summary):
@@ -104,7 +104,7 @@ what a write costs so the rule rests on a number; it does not change the rule. T
 40,000 steps/s (one phase at 80,000), 2 MHz, ring 64 x 1 KB. No WiFi and no credentials. GPIO 8
 high first and for the whole run; the pins are those of experiment 1 plus GPIO 14 and 21 in the CAN
 environments. The idle watchdog setting is that of `sdkconfig.defaults`; nothing else is disabled.
-Needs the owner's go-ahead to flash.
+Needs approval to flash.
 
 Phases of 20 s (`EXP6_PHASE_S`), each started by a burst of phase number + 1 marker pulses, and the
 marker is high for the duration of every flash operation:

@@ -10,13 +10,13 @@ base (L2, evidence for #33), and what does the toolhead do when frames stop (L4)
 driven to their disabled state and never toggled. No heater, thermistor or fan pin is configured
 anywhere: they are not in `docs/architecture/hardware.md`, so they stay in their reset state.
 
-**Flashing needs the owner's go-ahead for each run.** Building is always allowed
+**Flashing needs approval for each run.** Building is always allowed
 (`pio run -e <env>`); `pio run -t upload` and a monitor on either board touch the physical
 machine and are not done without it.
 
 **Nothing in this directory is a measurement.** The firmware prints counters and the script
 prints statistics when the bench has run; the criteria values are the issue's proposals (bracketed
-in the issue) and the owner has not confirmed them. Every number the code explains in a comment is
+in the issue) and they are not confirmed. Every number the code explains in a comment is
 an expectation or a design figure, and the list under "Assumptions the bench has to confirm" is
 what stands between this code and a result.
 
@@ -96,7 +96,7 @@ upload path.
 **Bus.** CAN_H of the module to CAN_H of the EBB42, CAN_L to CAN_L, twisted pair, as short as the
 bench allows. Common ground: the module's GND to the EBB42's GND (the EBB42's transceiver is not
 isolated), and the analyser's ground to the same point. Whether the PC's USB ground and the EBB42's
-supply ground may be joined is the owner's call.
+supply ground may be joined is still to be decided.
 
 **Termination.** A classic CAN bus wants 120 ohm at each end, which reads 60 ohm between CAN_H and
 CAN_L with everything powered off. Check with a multimeter, power off, both boards connected:
@@ -161,8 +161,8 @@ what each side says it sent, so a frame lost at the very end of a stream shows a
 Bus-off is recorded with its time on both boards; the recovery is started explicitly after
 `L1_BUS_OFF_RECOVERY_DELAY_MS` and announced, never automatic and silent.
 
-**Procedure.** Run time about 21 minutes. Flash `toolhead_link` and `main_link` (owner's
-go-ahead). Power the toolhead, then reset the main board. Open the main board's monitor.
+**Procedure.** Run time about 21 minutes. Flash `toolhead_link` and `main_link` (after
+approval). Power the toolhead, then reset the main board. Open the main board's monitor.
 Nothing else is needed; no capture is required. The main board resets the toolhead's counters
 over the bus first.
 
@@ -265,7 +265,7 @@ peak to peak, drift (linear fit, in us/s and ppm), the offset about its trend, a
 table, and the comparison with criterion 2 as proposed (offset at most 50 us, jitter at most 20
 us, 600 s; read from `shared/can_link_config.hpp`). It tells you how many D0 edges had no partner
 (toolhead markers missing). Run without a capture it prints its usage and exits with status 1.
-Before the owner's capture exists it has been exercised only on a synthetic file generated for the
+Before a capture from the bench exists it has been exercised only on a synthetic file generated for the
 test, which says nothing about the hardware.
 
 **Paste into the issue:** the full `analyze_clock.py` output; the main board's `L2` line at the
@@ -402,7 +402,7 @@ Nothing below has been checked on hardware.
 13. **DFU.** The BOOT and RST button procedure, the DFU device id and that PlatformIO's `dfu`
     upload reaches the board and starts the program.
 14. **Criteria.** The thresholds in `shared/can_link_config.hpp` are the issue's proposals, not
-    confirmed by the owner. Criterion 4's 20 ms equals the 20 ms timeout, so by construction it
+    confirmed. Criterion 4's 20 ms equals the 20 ms timeout, so by construction it
     passes or fails by microseconds.
 15. **Console.** The main board's output reaches the host through USB Serial/JTAG at the
     monitor's settings, and prints at one line per second in each mode do not disturb the

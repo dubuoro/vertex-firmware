@@ -63,7 +63,7 @@ Modelling choices:
 
 ## Findings
 
-Measured means printed by a test in this spike. Inferred means my reading of why; it was not
+Measured means printed by a test in this spike. Inferred means a reading of why; it was not
 isolated by a test.
 
 ### A. Exactness (criterion 1 of #20)
@@ -94,8 +94,7 @@ Where the error comes from:
   Over ten hours it does accumulate (question D).
 
 Implies: 1 tick is met for ordinary paths in both variants. It is not met for a single move
-of several seconds in float (D). Open: the criterion was proposed in #20 and not yet confirmed
-by the owner.
+of several seconds in float (D). Open: the criterion was proposed in #20 and not yet confirmed.
 
 ### B. Pause and resume (criterion 4 of #20)
 
@@ -321,7 +320,7 @@ itself is not measured.
 
 ## Decisions this evidence feeds
 
-For the owner; none of them is chosen here.
+For decision; none of them is chosen here.
 
 1. **Pause semantics.** (a) Pause at the end of the committed ring then decelerate: exact,
    62 ms and 7.2 mm worst at 150 mm/s and 5,000 mm/s^2 (B). (b) The same with a gentler

@@ -26,7 +26,7 @@ removed.
   company), 86 pages. The authority for the STEP and DIR timing in
   [hardware](../architecture/hardware.md) section 3, which cites page 63 (timing) and page 74
   (clock).
-- **Source:** provided by the owner. The document header names Analog Devices and Trinamic; the
+- **Source:** supplied with the project. The document header names Analog Devices and Trinamic; the
   download location was not recorded, and an automated download from analog.com timed out on
   2026-11-08, so the copy was not compared with the published file.
 - **SHA-256:** `1d9e8eed9ad2edc17b112c1d54e3c468c34102a629bc3dbf729828919a7b0893`

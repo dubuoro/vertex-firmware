@@ -56,7 +56,7 @@ pip install -r requirements-dev.txt
 Run `check_all.py` and the tests before committing. On Windows, use the interpreter that has
 `requirements-dev.txt` installed and run `pio` from PowerShell.
 
-Flashing, heating or moving the bench printer needs the owner's go-ahead.
+Flashing, heating or moving the bench printer needs explicit approval.
 
 ## Documentation
 

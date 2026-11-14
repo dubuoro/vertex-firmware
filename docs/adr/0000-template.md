@@ -10,7 +10,7 @@ What forces the decision. Cite measurements and where they came from.
 
 ## Decision
 
-What we do, in one or two sentences.
+What is done, in one or two sentences.
 
 ## Consequences
 
