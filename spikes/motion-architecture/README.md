@@ -174,11 +174,21 @@ Measured. Time is an integer tick count; `float` maths on segment-relative time.
 | 299.9375 mm at 19.37 mm/s (15.49) | float    | 2.95 t (NOT)         | 1.37 t (NOT)          |
 | 299.9375 mm at 19.37 mm/s         | integer  | 2.95 t (NOT)         | 1.38 t (NOT)          |
 | 299.9375 mm at 487.3 mm/s         | both     | 0.55 / 0.58 t        | 0.52 / 0.51 t         |
+| 100 mm at 5 mm/s (20.00 s)        | float    | 4.00 t (NOT 1 tick)  | 0.00 t                |
+| 100 mm at 5 mm/s                  | integer  | 4.00 t (NOT 1 tick)  | 0.00 t                |
 
 The 1-tick criterion is not met for one 15 s block in either variant. The error grows with the
 time inside the block: 0.44 tick in the first second and 3.44 in the last (measured). The test
 asserts only that the error stays under 0.5 tick plus two float roundings (2^-24 relative) of
 the block duration; the 1-tick result is reported, not asserted.
+
+The 20 s block (#55) gives the same 4.00 ticks in float and in integer, so the float step time
+is not what limits it: float resolution at 20 s is 1.9 us (3.8 ticks), and both variants take
+their block times (`ta`, `tc`, `td`, in ticks) in float. The comparison of the two fills does not depend on
+the block length. No block of any case has a spacing violation or a late step (the smallest gap
+is 50 ticks at 500 mm/s, 4,998 at 5 mm/s: a long block is a slow one, so jitter of a few ticks
+cannot reach the 5-tick pulse spacing); the test asserts both. A block cap of 5 mm brings it
+to 0.00 tick at 5 mm/s and 1.37 at 19.37 mm/s (still over 1).
 
 Ten hours of simulated blocks (88,269 blocks, 32.8 million steps, end tick 72,000,140,053,
 that is 16.8 x 2^32): worst edge error inside a block 0.543 tick (float) and 0.553 (integer);

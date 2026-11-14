@@ -3,6 +3,8 @@
 // Everything emitted is recorded so that tests can decode the edges. Throwaway.
 #pragma once
 
+#include <vector>
+
 #include "types.h"
 
 namespace vertex::spike
@@ -17,7 +19,7 @@ struct StreamCounts
 class RingSink
 {
 public:
-    // 64 MB: 33 s of stream at 2 MHz. Static storage, not heap.
+    // 64 MB: 33 s of stream at 2 MHz. Owned by the sink, on the host heap.
     static constexpr size_t RECORD_CAP = 64U * 1024U * 1024U;
     static constexpr size_t SNAP = 2 * RING_BUFS;
 
@@ -77,6 +79,7 @@ private:
     uint8_t snap_prev_[SNAP] = {};  // last byte before buffer b
     StreamCounts total_{};
     uint8_t prev_byte_ = 0;
+    std::vector<uint8_t> rec_store_;
     uint8_t* rec_ = nullptr;
 };
 

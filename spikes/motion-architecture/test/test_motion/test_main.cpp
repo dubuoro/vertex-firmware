@@ -23,6 +23,7 @@ void testFCost();
 void testFPlannerCost();
 void testGPauseWithFullPlanner();
 void testGAbortContinue();
+void testGTwoSinks();
 void testGAbortAtRingBoundaries();
 }  // namespace vertex::spike
 
@@ -58,6 +59,7 @@ int main()
     RUN_IF('F', vertex::spike::testFPlannerCost);
     RUN_IF('G', vertex::spike::testGPauseWithFullPlanner);
     RUN_IF('G', vertex::spike::testGAbortContinue);
+    RUN_IF('G', vertex::spike::testGTwoSinks);
     RUN_IF('G', vertex::spike::testGAbortAtRingBoundaries);
     return UNITY_END();
 }

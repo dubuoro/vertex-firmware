@@ -78,6 +78,14 @@ void runLong(const LongCase& c, FillMode mode, float max_block_mm)
             r.parts, total / static_cast<double>(TICK_HZ), counts_ok ? 1 : 0, worst,
             ticksToUs(worst), worst <= 1.0 ? "met" : "NOT met", worst_early, worst_late);
     TEST_ASSERT_TRUE(counts_ok);
+    // A float step time that jitters must not push a step into the pulse spacing of the one
+    // before it (#55): the generator would count a violation and delay it.
+    MEASURE("D long %-18s %s block cap %4.0f mm: min gap %u ticks, late %u, spacing violations %u",
+            c.name, mode == FillMode::Float ? "float  " : "integer", static_cast<double>(max_block_mm),
+            r.d.min_gap_ticks, r.late, r.spacing);
+    TEST_ASSERT_EQUAL_UINT32(0, r.late);
+    TEST_ASSERT_EQUAL_UINT32(0, r.spacing);
+    TEST_ASSERT_EQUAL_UINT32(0, r.d.bad_width);
     // What the error should be: half a tick of rounding plus two float roundings (2^-24 each,
     // relative) on a quantity that grows with the move's duration. The 1-tick criterion of #20 is
     // reported in the line above, not asserted: it does not hold for a 15 s move in float.
@@ -94,6 +102,7 @@ void testDLongMoves()
         {300.0F, 500.0F, "300 mm at 500"},
         {299.9375F, 19.37F, "299.9375 at 19.37"},
         {299.9375F, 487.3F, "299.9375 at 487.3"},
+        {100.0F, 5.0F, "100 mm at 5 (20 s)"},
     };
     for (const LongCase& c : cases) {
         runLong(c, FillMode::Float, 0.0F);

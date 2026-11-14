@@ -79,6 +79,30 @@ void testGAbortContinue()
     TEST_ASSERT_EQUAL_UINT32(0, d.dir_hold_violations);
 }
 
+// #57: each sink keeps its own recording.
+void testGTwoSinks()
+{
+    static RingSink a;
+    static RingSink b;
+    a.init(4);
+    b.init(4);
+    uint8_t buf_a[BUF_BYTES];
+    uint8_t buf_b[BUF_BYTES];
+    for (size_t i = 0; i < BUF_BYTES; ++i) {
+        buf_a[i] = 0x00;
+        buf_b[i] = 0x08;  // DIR of X high, no STEP
+    }
+    a.commit(buf_a, BUF_BYTES);
+    b.commit(buf_b, BUF_BYTES);
+    a.commit(buf_a, BUF_BYTES);
+    TEST_ASSERT_TRUE(a.record() != b.record());
+    TEST_ASSERT_EQUAL_UINT32(2 * BUF_BYTES, a.recordedBytes());
+    TEST_ASSERT_EQUAL_UINT32(BUF_BYTES, b.recordedBytes());
+    TEST_ASSERT_EQUAL_UINT8(0x00, a.record()[0]);
+    TEST_ASSERT_EQUAL_UINT8(0x08, b.record()[0]);
+    TEST_ASSERT_EQUAL_UINT8(0x08, b.record()[BUF_BYTES - 1]);
+}
+
 // #54: the cut never lands inside a pulse, also where the pulse straddles the DMA position of a
 // full ring or the end of the committed data.
 void testGAbortAtRingBoundaries()

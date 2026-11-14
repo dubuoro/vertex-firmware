@@ -7,8 +7,6 @@ namespace vertex::spike
 
 namespace
 {
-uint8_t g_record[RingSink::RECORD_CAP];
-
 void scanByte(uint8_t byte, uint8_t prev, StreamCounts& c)
 {
     const uint8_t rising = static_cast<uint8_t>(byte & ~prev & 0x07U);
@@ -32,7 +30,11 @@ void RingSink::init(size_t depth)
     rec_bytes_ = 0;
     total_ = StreamCounts{};
     prev_byte_ = 0;
-    rec_ = g_record;
+    // Host only: 64 MB per sink, taken once, so two sinks never share a recording (#57).
+    if (rec_store_.size() != RECORD_CAP) {
+        rec_store_.resize(RECORD_CAP);
+    }
+    rec_ = rec_store_.data();
     snap_[0] = StreamCounts{};
     snap_prev_[0] = 0;
 }
