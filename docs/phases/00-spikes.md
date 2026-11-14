@@ -194,7 +194,7 @@ with 0 failed frames and 0 bus-off), no flash writes, 2 MHz capture of 3.79 GB e
   measured.**
 - Fill in a task (interrupt wakes a high-priority task on core 1) with the float solver:
   longest wait from the interrupt to the start of the refill 53 us, fill 11.6% of core 1 at R,
-  same lookahead floor. It was not run through a flash operation.
+  same lookahead floor. In experiment 6 it did not survive a flash operation (CAN section).
 
 **What the soaks do not cover:** flash writes during the run, CAN together with flash writes,
 the toolhead on the bus, the real transceiver, WiFi in AP mode, and mechanics.
@@ -222,7 +222,8 @@ the toolhead on the bus, the real transceiver, WiFi in AP mode, and mechanics.
 
 ## CAN on the main board (#17)
 
-Status: cause found; transceiver, toolhead and an interrupt safe through flash still open.
+Status: cause found; the TWAI interrupt stays alive through flash operations with two sdkconfig
+options; the real transceiver and the toolhead on the bus are still open.
 
 - With GPIO 14 and 21 unconnected (the SN65HVD230 module was not attached to the bench
   board), the TWAI controller reads its own bits back on RX even in self-test mode, so a
@@ -233,8 +234,41 @@ Status: cause found; transceiver, toolhead and an interrupt safe through flash s
   transmit-done interrupt. Waiting for each frame from the task avoided the assert but kept
   the bus near 2% load. Chaining the next frame from the `on_tx_done` callback gave about
   7,100 frames/s of 8 bytes at 1 Mbit/s with no failure and no bus-off.
-- The TWAI interrupt is not cache-safe in this build: in the NVS phase the frame chain
-  stopped while the step stream was unaffected. `CONFIG_TWAI_ISR_IRAM_SAFE` is not tried.
+- The TWAI interrupt is not cache-safe by default: in the NVS phase of experiment 3 the frame
+  chain stopped while the step stream was unaffected.
+
+**Flash operations with the chain running** (experiment 6, 2026-11-14, build `4097e98-dirty`,
+GPIO 14 jumpered to 21, no transceiver, no toolhead, no motors, 3 axes at 40,000 steps/s, one
+phase at 80,000, 12 MHz capture of 150 s):
+
+| Phase                  | Control, longest gap | IRAM-safe, longest gap |
+| ---------------------- | -------------------- | ---------------------- |
+| 0 baseline             | 0.15 ms              | 0.14 ms                |
+| 1 NVS commits          | 28.3 ms              | 0.16 ms                |
+| 2 4 KB sector erase    | 26.0 ms              | 0.16 ms                |
+| 3 64 KB block erase    | 146.0 ms             | 0.30 ms                |
+| 4 sector erase, 80 kHz | 26.4 ms              | 0.16 ms                |
+
+- The control (`exp6_isr_can_plain`) did not stop: the chain stalled for as long as each flash
+  operation lasted and resumed by itself, with 0 failed frames and 0 bus-off. The earlier
+  "stopped" was not reproduced.
+- With `CONFIG_TWAI_ISR_CACHE_SAFE` and `CONFIG_TWAI_IO_FUNC_IN_IRAM` (and
+  `CONFIG_FREERTOS_IN_IRAM`, `exp6_isr_can`) the chain ran at about 154,600 frames per phase in
+  every phase, 0 failed, 0 bus-off, in repeated runs. The step fill is unchanged: PCNT equal
+  to the command, lookahead floor 63 of 64, core 1 at 11% and 19.5%.
+- Fill in a task (`exp6_task_can`): the baseline passes (longest wait from the interrupt to the
+  refill 17.9 us) and every flash phase underruns. The wait was 8.1 ms (NVS), 41.4 ms (sector),
+  114.5 ms (64 KB) and 63.9 ms (sector at 80,000) against 32.8 ms of lookahead; floor 0, one
+  descriptor error, and the PCNT stops at 800 to 2,200 steps. The NVS phase waited less than
+  the lookahead and still failed; not understood. CAN stayed alive (0 failed, 0 bus-off).
+- STEP width at 24 MHz, 10 s windows (baseline, 4 KB erase, 64 KB erase): every pulse between
+  1.958 and 2.042 us, mean 1.9995 to 2.0000 us on all three axes.
+- STEP Y showed a few missing or extra edges in two 12 MHz captures, as bursts of pulses of
+  random width, never 2 us, while PCNT was exact. After the analyser wiring was changed, two
+  full captures had exactly 4,800,000 pulses of 2 us per axis. Cause on the analyser side, not
+  isolated.
+- The captures were cut short again because the drive was full (1.8 GB each); the size check
+  in `capture.py` caught it.
 
 ## Architecture changes
 
@@ -250,7 +284,9 @@ no transceiver. No ADR yet for step generation; it waits for the verdict.
 - Issue #5 (closed): `lib_ignore` against the `TARGETS` table.
 - Issue #9: the `stm32g0` link prints newlib stub and RWX segment warnings.
 - Issue #12: experiments 4 (fail-safe: underrun and e-stop), 5 (cost and RAM beside the network
-  stack), 6 (flash write during motion, interrupt against task fill) and 7 (three drivers and
-  motors, with the owner's go-ahead); the clock and ring decision; the ADR.
-- Issue #17: the real transceiver, the toolhead on the bus, `CONFIG_TWAI_ISR_IRAM_SAFE`.
+  stack), 6 (flash write during motion: the three CAN environments are run, see the CAN
+  section; `exp6_isr` and `exp6_task` are not) and 7 (three drivers and motors, with the
+  owner's go-ahead); the clock and ring decision; the ADR.
+- Issue #17: the real transceiver and its termination, the toolhead on the bus, and
+  `exp6_isr_can` on a real bus (arbitration, ACK, bus errors).
 - Issues #19, #20, #21: the link, motion architecture and hotend control spikes, not started.
