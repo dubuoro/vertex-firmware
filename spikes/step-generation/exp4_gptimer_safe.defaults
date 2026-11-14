@@ -1,0 +1,6 @@
+# Experiment 4 with a flash load (#61): the abort timer interrupt is allocated IRAM-safe, so it
+# can run while the cache is off during a flash operation. Without this option the GPTimer
+# interrupt is masked for the whole operation (gptimer_priv.h: ESP_INTR_FLAG_IRAM only with
+# CONFIG_GPTIMER_ISR_CACHE_SAFE). The handler and the timer object are already in IRAM and
+# internal RAM through CONFIG_GPTIMER_ISR_HANDLER_IN_IRAM and CONFIG_GPTIMER_OBJ_CACHE_SAFE.
+CONFIG_GPTIMER_ISR_CACHE_SAFE=y

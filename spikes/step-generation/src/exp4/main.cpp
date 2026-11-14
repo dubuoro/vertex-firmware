@@ -55,6 +55,7 @@
 #include <esp_attr.h>
 #include <esp_cpu.h>
 #include <esp_heap_caps.h>
+#include <esp_partition.h>
 #include <esp_private/gdma.h>
 #include <esp_private/periph_ctrl.h>
 #include <esp_rom_gpio.h>
@@ -71,6 +72,12 @@
 #include <soc/lcd_cam_struct.h>
 #include <soc/soc.h>
 
+// EXP4_FLASH=1 (#61): a task on core 0 erases and writes the `scratch` partition all the time,
+// so an abort can land inside a flash operation. Each abort prints whether one was running and
+// how late it ran against its planned time. Needs partitions_exp6.csv (exp4_flash environments).
+#ifndef EXP4_FLASH
+#define EXP4_FLASH 0
+#endif
 #ifndef EXP4_A_REPS
 #define EXP4_A_REPS 12
 #endif
@@ -82,7 +89,10 @@ namespace
 {
 
 constexpr int AXES = 3;
-constexpr gpio_num_t STEP_PINS[AXES] = {GPIO_NUM_15, GPIO_NUM_6, GPIO_NUM_4};
+// In DRAM, not const: abortNow() reads it, and a const array is .rodata, which sits in flash
+// behind the cache. With the GPTimer interrupt IRAM-safe the abort runs during a flash operation
+// with the cache off, and that read faulted into a watchdog reset (#61).
+DRAM_ATTR gpio_num_t STEP_PINS[AXES] = {GPIO_NUM_15, GPIO_NUM_6, GPIO_NUM_4};
 constexpr gpio_num_t DIR_PINS[AXES] = {GPIO_NUM_16, GPIO_NUM_7, GPIO_NUM_5};
 constexpr gpio_num_t DRIVER_ENABLE = GPIO_NUM_8;
 constexpr gpio_num_t MARKER = GPIO_NUM_2;
@@ -191,10 +201,14 @@ struct StopSnap
     uint32_t fifo_l3;
     uint32_t fsm_park;
     uint32_t consumed;
+    uint32_t flash_busy;  // a flash operation was running when the abort began (EXP4_FLASH)
+    int64_t t_us;         // esp_timer time at the start of the abort
 };
 StopSnap g_snap = {};
 volatile bool g_abort_done = false;
 volatile uint32_t g_abort_mode = 0;
+volatile bool g_flash_busy = false;  // set by the flash task around each erase or write
+int64_t g_abort_target_us = 0;       // when the abort was planned to start
 
 // ---- Small helpers ------------------------------------------------------------------------
 
@@ -410,6 +424,8 @@ void IRAM_ATTR abortNow(uint32_t mode)
     StopSnap& s = g_snap;
     s.t_req = esp_cpu_get_cycle_count();
     markerHigh();
+    s.flash_busy = g_flash_busy;
+    s.t_us = esp_timer_get_time();
     g_fill_enabled = false;  // the fill interrupt on core 1 stops refilling
     switch (mode) {
     case FORCE_FIRST:
@@ -974,6 +990,7 @@ void runAbortRep(bool isr_ctx, uint32_t rate, uint32_t mode, int rep, RepData& r
     const uint32_t delay_us = 30000U + nextRandom() % 120000U;  // 30 .. 150 ms into the move
     g_abort_mode = mode;
     g_snap = StopSnap{};
+    g_abort_target_us = 0;
     if (isr_ctx) {
         gptimer_alarm_config_t ac{};
         ac.alarm_count = static_cast<uint64_t>(delay_us) * 10U;  // timer runs at 10 MHz
@@ -981,10 +998,12 @@ void runAbortRep(bool isr_ctx, uint32_t rate, uint32_t mode, int rep, RepData& r
         ESP_ERROR_CHECK(gptimer_set_raw_count(g_timer, 0));
         ESP_ERROR_CHECK(gptimer_set_alarm_action(g_timer, &ac));
         beginStream(false);
+        g_abort_target_us = g_t0_us + delay_us;
         ESP_ERROR_CHECK(gptimer_start(g_timer));
     } else {
         beginStream(false);
         const int64_t target = g_t0_us + delay_us;
+        g_abort_target_us = target;
         while (esp_timer_get_time() < target - 2000) {
             vTaskDelay(1);
         }
@@ -1049,6 +1068,11 @@ void runAbortRep(bool isr_ctx, uint32_t rate, uint32_t mode, int rep, RepData& r
     if (isr_ctx) {
         std::printf(", alarm to callback %.1f us", static_cast<double>(s.irq_ticks) / 10.0);
     }
+#if EXP4_FLASH
+    // Flash operation running at the abort, and how long after its planned time the abort began.
+    std::printf(", flash op %s, %lld us after the planned time", s.flash_busy ? "RUNNING" : "idle",
+                static_cast<long long>(s.t_us - g_abort_target_us));
+#endif
     std::printf("\n  STEP pads high when forced low %u%u%u%s; pads +3 ms %s, +23 ms %s; PCNT %d/%d/%d;"
                 " DIR pattern %02X\n",
                 static_cast<unsigned>((s.step_high >> 15U) & 1U), static_cast<unsigned>((s.step_high >> 6U) & 1U),
@@ -1219,6 +1243,36 @@ void experimentTask(void*)
 
 }  // namespace
 
+#if EXP4_FLASH
+/// Raw erases and writes on the scratch partition, forever, on core 0: a 64 KB block erase, then
+/// a 4 KB sector erase, each followed by a 256 B write. Only the scratch partition is touched.
+void flashLoadTask(void*)
+{
+    const esp_partition_t* scratch = esp_partition_find_first(
+        ESP_PARTITION_TYPE_DATA, static_cast<esp_partition_subtype_t>(0x99), "scratch");
+    static uint8_t page[256] = {};
+    for (std::size_t i = 0; i < sizeof(page); ++i) {
+        page[i] = static_cast<uint8_t>(i * 7U + 1U);
+    }
+    if (scratch == nullptr) {
+        std::printf("scratch partition NOT FOUND: no flash load (use a partitions_exp6.csv environment)\n");
+        vTaskDelete(nullptr);
+    }
+    uint32_t it = 0;
+    for (;;) {
+        const bool block = (it & 1U) == 0U;
+        const uint32_t unit = block ? 0x10000U : 0x1000U;
+        const uint32_t off = ((it >> 1U) % (scratch->size / 0x10000U)) * 0x10000U;
+        g_flash_busy = true;
+        esp_partition_erase_range(scratch, off, unit);
+        esp_partition_write(scratch, off, page, sizeof(page));
+        g_flash_busy = false;
+        ++it;
+        vTaskDelay(1);
+    }
+}
+#endif
+
 extern "C" void app_main()
 {
     // Drivers disabled before anything else, and never driven low.
@@ -1229,6 +1283,9 @@ extern "C" void app_main()
     gpio_set_level(DRIVER_ENABLE, 1);
     gpio_set_level(MARKER, 0);
 
+#if EXP4_FLASH
+    xTaskCreatePinnedToCore(flashLoadTask, "flashload", 4096, nullptr, 6, nullptr, 0);
+#endif
     xTaskCreatePinnedToCore(setupStreamCore1, "setup1", 4096, xTaskGetCurrentTaskHandle(), 5, nullptr, 1);
     ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
     xTaskCreatePinnedToCore(experimentTask, "exp4", 12288, nullptr, 10, nullptr, 0);
