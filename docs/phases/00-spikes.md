@@ -87,8 +87,9 @@ newest `toolchain-gccarmnoneeabi` is `1.140201.0` (Arm GNU Toolchain 14.2.Rel1, 
 
 ## Step generation on the ESP32-S3 (#12)
 
-Status: experiments 1 to 3 measured, 4 to 7 not run, no verdict. The pass criteria, the method
-and the owner's inputs are in the issue; the measurements below are copied from its thread.
+Status: experiments 1 to 3 measured, 6 run with the CAN chain (CAN section), 4, 5 and 7 not run,
+no verdict. The pass criteria, the method and the owner's inputs are in the issue; the
+measurements below are copied from its thread.
 
 Conditions: home-built main board, ESP32-S3 QFN56 v0.2 (16 MB quad flash, 8 MB embedded
 PSRAM), ESP-IDF 6.0.1, mechanism A (LCD_CAM i80 with GDMA, not a documented use of the
@@ -215,94 +216,86 @@ the toolhead on the bus, the real transceiver, WiFi in AP mode, and mechanics.
 - **Core 0 starved its own idle watchdog and the polling task** under the flood. The idle
   watchdog on core 0 was disabled for the spike. The stream on core 1 was not affected. This
   is a spike setting, not a design: non-negotiable 1 still binds the product.
-- **The analyser capture is cut short after a flash** (3 s of 62 s, 3 s of 32 s) and once lost
-  about 14 s without a sigrok error. `capture.py` checks the size against the wall clock and a
-  capture is trusted only when they match.
-- **PulseView open blocks `sigrok-cli`** (`LIBUSB_ERROR_ACCESS`).
+- **Capture pitfalls.** The analyser capture was cut short after a flash (3 s of 62 s, 3 s of
+  32 s) and once lost about 14 s without a sigrok error. `capture.py` checks the size against
+  the wall clock and a capture is trusted only when they match. PulseView open blocks
+  `sigrok-cli` (`LIBUSB_ERROR_ACCESS`).
 
 ## CAN on the main board (#17)
 
-Status: cause found; the TWAI interrupt stays alive through flash operations with two sdkconfig
-options; the real transceiver and the toolhead on the bus are still open.
+Status: bus-off cause found. The TWAI interrupt survives flash operations with two sdkconfig
+options. The real transceiver, the toolhead on the bus and a real bus are open.
 
-- With GPIO 14 and 21 unconnected (the SN65HVD230 module was not attached to the bench
-  board), the TWAI controller reads its own bits back on RX even in self-test mode, so a
-  floating RX counts every bit as an error and the node is bus-off after about 32 frames. A
-  jumper from GPIO 14 to 21 stands in for the transceiver and there is no bus-off.
-- Queueing frames from a task asserted in `_node_queue_tx` ("should always get frame at this
-  moment"): a frame queued while the hardware looked idle had already been taken by the
-  transmit-done interrupt. Waiting for each frame from the task avoided the assert but kept
-  the bus near 2% load. Chaining the next frame from the `on_tx_done` callback gave about
-  7,100 frames/s of 8 bytes at 1 Mbit/s with no failure and no bus-off.
-- The TWAI interrupt is not cache-safe by default: in the NVS phase of experiment 3 the frame
-  chain stopped while the step stream was unaffected.
+### Findings
 
-**Flash operations with the chain running** (experiment 6, 2026-11-14, build `4097e98-dirty`,
-GPIO 14 jumpered to 21, no transceiver, no toolhead, no motors, 3 axes at 40,000 steps/s, one
-phase at 80,000, 12 MHz capture of 150 s):
+- **Bus-off with no transceiver.** With GPIO 14 and 21 unconnected (no SN65HVD230 on the bench
+  board) the controller reads its own bits back on RX even in self-test mode, so a floating RX
+  counts every bit as an error and the node is bus-off after about 32 frames. A jumper from
+  GPIO 14 to 21 stands in for the transceiver.
+- **`_node_queue_tx` assert** ("should always get frame at this moment") when queueing from a
+  task. A race in the IDF 6.0.1 driver, read from its source: the transmit-done interrupt can
+  take the queued frame and finish it before the driver's second check of `hw_busy`, which then
+  succeeds on an empty queue. Espressif removed the assert on `master` (`10273d3`, 2026-05-26);
+  v6.0.1 and v6.0.2 still have it, and the release with the fix was not found. Chaining the next
+  frame from the `on_tx_done` callback gave about 7,100 frames/s of 8 bytes at 1 Mbit/s with no
+  failure and no bus-off; that this avoids the race (`hw_busy` is still set there) is an
+  inference. Waiting for each frame from the task avoided it at about 2% bus load.
+- **Cache safety.** The default TWAI interrupt is not cache-safe: in the NVS phase of
+  experiment 3 the frame chain stopped while the step stream was unaffected.
 
-| Phase                  | Control, longest gap | IRAM-safe, longest gap |
-| ---------------------- | -------------------- | ---------------------- |
-| 0 baseline             | 0.15 ms              | 0.14 ms                |
-| 1 NVS commits          | 28.3 ms              | 0.16 ms                |
-| 2 4 KB sector erase    | 26.0 ms              | 0.16 ms                |
-| 3 64 KB block erase    | 146.0 ms             | 0.30 ms                |
-| 4 sector erase, 80 kHz | 26.4 ms              | 0.16 ms                |
+### Experiment 6: flash operations during motion
 
-- The control (`exp6_isr_can_plain`) did not stop: the chain stalled for as long as each flash
-  operation lasted and resumed by itself, with 0 failed frames and 0 bus-off. The earlier
-  "stopped" was not reproduced.
-- With `CONFIG_TWAI_ISR_CACHE_SAFE` and `CONFIG_TWAI_IO_FUNC_IN_IRAM` (and
-  `CONFIG_FREERTOS_IN_IRAM`, `exp6_isr_can`) the chain ran at about 154,600 frames per phase in
-  every phase, 0 failed, 0 bus-off, in repeated runs. The step fill is unchanged: PCNT equal
-  to the command, lookahead floor 63 of 64, core 1 at 11% and 19.5%.
-- Fill in a task (`exp6_task_can`): the baseline passes (longest wait from the interrupt to the
-  refill 17.9 us) and every flash phase underruns: floor 0, one descriptor error 0.04 to 0.07 s
-  after the start, and the PCNT stops at 800 to 2,200 steps. CAN stayed alive (0 failed, 0
-  bus-off). The task stalls for longer than the 32.8 ms of lookahead during a flash operation.
-  The first run reported waits of 8.1 ms (NVS), 41.4 ms (sector), 114.5 ms (64 KB) and 63.9 ms
-  (sector at 80,000), and the NVS value looked shorter than the lookahead. That wait is
-  measured from the last interrupt, which stops once the DMA hits a descriptor error, so it
-  under-reports the stall by up to the lookahead (#64). A second run measured the gap between
-  refill starts: 34.8 ms (NVS), 74.7 ms (sector), 145.6 ms (64 KB) and 109.0 ms (sector at
-  80,000), all longer than the lookahead. In the NVS and 64 KB phases the old wait plus the
-  lookahead matches that gap within 11 us. The longest NVS commit was 54.9 ms. A repeat gave
-  34.8 ms for NVS and 146.2 ms for 64 KB again; the sector phase read 254.6 ms there, which is
-  longer than the phase itself and is not explained.
-- STEP width at 24 MHz, 10 s windows (baseline, 4 KB erase, 64 KB erase): every pulse between
-  1.958 and 2.042 us, mean 1.9995 to 2.0000 us on all three axes.
-- STEP Y showed a few missing or extra edges in two 12 MHz captures, as bursts of pulses of
-  random width, never 2 us, while PCNT was exact. After the analyser wiring was changed, two
-  full captures had exactly 4,800,000 pulses of 2 us per axis. Cause on the analyser side, not
-  isolated.
-- The captures were cut short again because the drive was full (1.8 GB each); the size check
-  in `capture.py` caught it.
-- A code review of the experiment 6 code (#62, read from the code, not reproduced) listed
-  flaws that touch the flash-operation durations and the end-of-phase gaps above: the open gap
-  measured after the wait for the flash task, a stale idle flag that can let an operation run
-  after the phase, failed operations timed into the statistics, step 1 one period late in the
-  interrupt variant, and the marker burst band of the analyser. All but the first of the
-  idle-flag fixes are in `262540a`. A re-run of `exp6_isr_can` and `exp6_task_can` on the bench
-  (console only) gave the same picture: all phases pass with the fill in the interrupt (longest
-  CAN gap 0.14 to 0.32 ms, open gap at the end 0.06 to 0.08 ms) and every flash phase underruns
-  with the fill in a task. A 12 MHz capture of that `exp6_isr_can` run and `analyze_exp6.py`
-  agree with the console: the burst before the five phases counts 1 to 5 pulses, every phase has
-  the commanded edge count on X, Y and Z, and step 1 comes 20,001 us (X) and 20,005 us (Z)
-  after the DIR edge, the 20 ms of idle plus the lane offset, not one 25 us period later. The
-  analyser still counts a stray edge at boot as a phase of its own, so its phase labels are
-  shifted by one. PCNT, the pulse widths and the frame counts did not depend on the flaws.
-- The stale idle flag needed two attempts. Clearing the flag before writing the mode, the first
-  fix, was reported as fixed by construction; a host model that enumerates the interleavings of
-  `runPhase` and the flash task (`tools/test_flash_handshake.py`) shows it still lets an
-  operation start after the wait when the task read the mode before the phase and was delayed.
-  The task now counts its loop iterations before it reads the mode, `runPhase` waits for the
-  count to grow by one after it writes `NONE`, and the model finds no late operation and no
-  stuck wait. The bench cannot provoke the race: in `exp6_isr`, `exp6_task` and `exp6_isr_can`
-  (15 phases) the count of operations started after the wait was 0, which is the absence of a
-  failure and not a proof. `exp6_isr` and `exp6_task` ran once, console only, with the same
-  picture as their CAN variants: all phases pass with the fill in the interrupt, every flash
-  phase underruns with the fill in a task. The NVS underrun of the fill in a task is explained
-  in #64.
+Three axes at 40,000 steps/s (one phase at 80,000), ring of 64 x 1 KB (32.8 ms of lookahead), no
+motors, CAN chain on GPIO 14 jumpered to 21. Five 20 s phases per run: baseline, NVS commits,
+4 KB erase, 64 KB erase, 4 KB erase at 80,000. Console and 12 MHz captures, 2026-11-14.
+
+| Phase                  | CAN gap, default TWAI | CAN gap, IRAM-safe | Task fill: gap between refills |
+| ---------------------- | --------------------- | ------------------ | ------------------------------ |
+| 0 baseline             | 0.15 ms               | 0.14 ms            | 0.52 ms, pass                  |
+| 1 NVS commits          | 28.3 ms               | 0.16 ms            | 34.8 to 40.0 ms, fail          |
+| 2 4 KB sector erase    | 26.0 ms               | 0.16 ms            | 73.0 to 76.8 ms, fail          |
+| 3 64 KB block erase    | 146.0 ms              | 0.30 ms            | 145.6 to 163.3 ms, fail        |
+| 4 sector erase, 80 kHz | 26.4 ms               | 0.16 ms            | 98.9 to 113.3 ms, fail         |
+
+CAN gap is the longest between transmit-done callbacks. The task-fill column is the range of
+four runs; the interrupt fill passed every phase (floor 63 of 64, PCNT equal to the command,
+core 1 at 11% and 19.5%).
+
+- **Default TWAI:** the chain stalled for as long as each operation lasted and resumed, with 0
+  failed frames and 0 bus-off. The earlier "stopped" was not reproduced.
+- **IRAM-safe** (`CONFIG_TWAI_ISR_CACHE_SAFE`, `CONFIG_TWAI_IO_FUNC_IN_IRAM`,
+  `CONFIG_FREERTOS_IN_IRAM`): about 154,600 frames per phase, 0 failed, 0 bus-off, gap 0.14 to
+  0.32 ms over repeated runs.
+- **Task fill:** the task stalls for longer than the lookahead in every flash phase, so the
+  floor is 0, a descriptor error comes 0.04 to 0.09 s in and PCNT stops at 800 to 2,700 steps.
+  CAN stays alive. An early NVS reading of 8.1 ms, below the lookahead, was measured from the
+  last interrupt, which stops at the first descriptor error, and under-reports the stall by up
+  to the lookahead (#64). Ring sizing for a task fill would have to cover about 61 ms (NVS) and
+  163 ms (64 KB erase) before margin; not decided (#22).
+- **Flash operations:** longest NVS 61 ms, 4 KB erase 37 ms, 64 KB erase 163 ms.
+- **STEP width at 24 MHz** (10 s windows: baseline, 4 KB and 64 KB erase): every pulse 1.958 to
+  2.042 us, mean 1.9995 to 2.0000 us on all axes.
+
+### Measurement notes
+
+- STEP Y showed missing or extra edges in two 12 MHz captures, as bursts of random-width pulses
+  while PCNT was exact; after the analyser wiring changed, two full captures had exactly
+  4,800,000 pulses of 2 us per axis. Cause on the analyser side, not isolated. Captures were
+  also cut short when the drive filled; `capture.py` caught it.
+- A review of the experiment 6 code (#62) found five flaws that touched the flash durations and
+  end-of-phase gaps: open CAN gap taken after the flash wait, a stale idle flag, failed
+  operations timed into the statistics, step 1 one period late in the interrupt variant, and the
+  analyser's marker burst band. Fixed in `262540a` and `4641e39`; all five environments ran
+  again with the same results (console only for `exp6_isr` and `exp6_task`). A 12 MHz capture
+  agreed with the console, with step 1 at 20,001 us (X) and 20,005 us (Z) after the DIR edge.
+  The analyser still counts a boot edge as a phase, shifting its labels by one. One 254.6 ms
+  task-fill reading, longer than its phase, was probably a refill counted after the DMA
+  stopped; the counter changed and two later runs did not repeat it.
+- The end-of-phase handshake took two attempts: clearing the idle flag first still allowed a late
+  operation in a host model of the interleavings (`tools/test_flash_handshake.py`). The task now
+  counts its loop iterations and `runPhase` waits for the count to grow; the model finds no late
+  operation. The bench cannot provoke the race: 0 late operations in 15 phases is the absence of
+  a failure, not a proof.
 
 ## Architecture changes
 
@@ -318,9 +311,8 @@ no transceiver. No ADR yet for step generation; it waits for the verdict.
 - Issue #5 (closed): `lib_ignore` against the `TARGETS` table.
 - Issue #9: the `stm32g0` link prints newlib stub and RWX segment warnings.
 - Issue #12: experiments 4 (fail-safe: underrun and e-stop), 5 (cost and RAM beside the network
-  stack), 6 (flash write during motion: all five environments are run, console only for
-  `exp6_isr` and `exp6_task`; see the CAN section) and 7 (three drivers and motors, with the
-  owner's go-ahead); the clock and ring decision; the ADR.
+  stack) and 7 (three drivers and motors, with the owner's go-ahead); the clock and ring
+  decision; the ADR. Experiment 6 is run (CAN section).
 - Issue #17: the real transceiver and its termination, the toolhead on the bus, and
   `exp6_isr_can` on a real bus (arbitration, ACK, bus errors).
 - Issues #19, #20, #21: the link, motion architecture and hotend control spikes, not started.
