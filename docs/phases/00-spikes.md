@@ -266,7 +266,9 @@ phase at 80,000, 12 MHz capture of 150 s):
   under-reports the stall by up to the lookahead (#64). A second run measured the gap between
   refill starts: 34.8 ms (NVS), 74.7 ms (sector), 145.6 ms (64 KB) and 109.0 ms (sector at
   80,000), all longer than the lookahead. In the NVS and 64 KB phases the old wait plus the
-  lookahead matches that gap within 11 us. The longest NVS commit was 54.9 ms. Single runs.
+  lookahead matches that gap within 11 us. The longest NVS commit was 54.9 ms. A repeat gave
+  34.8 ms for NVS and 146.2 ms for 64 KB again; the sector phase read 254.6 ms there, which is
+  longer than the phase itself and is not explained.
 - STEP width at 24 MHz, 10 s windows (baseline, 4 KB erase, 64 KB erase): every pulse between
   1.958 and 2.042 us, mean 1.9995 to 2.0000 us on all three axes.
 - STEP Y showed a few missing or extra edges in two 12 MHz captures, as bursts of pulses of
