@@ -79,4 +79,45 @@ void testGAbortContinue()
     TEST_ASSERT_EQUAL_UINT32(0, d.dir_hold_violations);
 }
 
+// #54: the cut never lands inside a pulse, also where the pulse straddles the DMA position of a
+// full ring or the end of the committed data.
+void testGAbortAtRingBoundaries()
+{
+    MotionModel& m = sharedModel();
+    ModelConfig cfg;
+    int at_played = 0;
+    int at_end = 0;
+    for (uint64_t buffers = RING_BUFS; buffers < RING_BUFS + 400 && (at_played < 3 || at_end < 3);
+         ++buffers) {
+        for (int where = 0; where < 2; ++where) {
+            m.init(cfg);
+            const float t[AXES] = {100.0F, 60.0F, 20.0F};
+            TEST_ASSERT_EQUAL(static_cast<int>(Status::Ok),
+                              static_cast<int>(m.planner.addMove(t, 0.0F, 400.0F)));
+            m.prime();
+            m.run(buffers - RING_BUFS);
+            const Tick tick = where == 0 ? m.playTick() : m.holdTick();
+            if ((m.sink.record()[tick - 1] & 0x07U) == 0) {
+                continue;  // no pulse straddles this boundary
+            }
+            ++(where == 0 ? at_played : at_end);
+            const Tick cut = m.abort(tick);
+            const Decoded d = decodeStream(m.sink.record(), m.sink.recordedBytes());
+            TEST_ASSERT_EQUAL_UINT32(cut, m.sink.recordedBytes());
+            TEST_ASSERT_TRUE(cut == 0 || (m.sink.record()[cut - 1] & 0x07U) == 0);
+            TEST_ASSERT_FALSE(d.ends_high);
+            TEST_ASSERT_EQUAL_UINT32(0, d.bad_width);
+            for (int a = 0; a < AXES; ++a) {
+                TEST_ASSERT_EQUAL_UINT64(d.edges[a].size(), m.sink.totalCounts().edges[a]);
+                TEST_ASSERT_EQUAL_INT64(d.pos[a], m.sink.totalCounts().pos[a]);
+            }
+        }
+    }
+    MEASURE("G abort: %d cuts at the DMA position and %d at the end of the committed data, "
+            "each with a pulse straddling it",
+            at_played, at_end);
+    TEST_ASSERT_TRUE(at_played >= 3);
+    TEST_ASSERT_TRUE(at_end >= 3);
+}
+
 }  // namespace vertex::spike

@@ -8,9 +8,10 @@
 // shaped position crosses the next whole step. Nothing about the planner changes: the input is
 // the same list of parts the unshaped generator takes.
 //
-// Limits of this stand-in: one direction per axis (a monotone position, so a crossing is a step;
-// reversals need an up and a down crossing and are not built), and the search is a bisection per
-// step, which is the cost being measured, not a proposal.
+// A step is an up or a down crossing of the signed position (#56), so a part that reverses is
+// followed. The search is a bisection per step, which is the cost being measured, not a proposal.
+// It assumes one crossing inside each bracket, which holds while a step takes longer than the
+// first probe (64 ticks); a reversal inside one bracket would be skipped.
 #pragma once
 
 #include "part_timing.h"
@@ -30,6 +31,8 @@ struct ShaperStats
     uint64_t steps = 0;
     uint64_t position_evals = 0;  // evaluations of p(t) (one profile evaluation each)
     uint64_t search_iterations = 0;
+    bool truncated = false;  // `capacity` ran out while steps were still left
+    int32_t end_pos = 0;     // signed position after the last step written, steps
 };
 
 /// Shaped step ticks of one axis over `parts`. Returns the number of steps written to `out`.

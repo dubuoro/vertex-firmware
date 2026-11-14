@@ -17,11 +17,13 @@ void testCHoming();
 void testDLongMoves();
 void testDTenHours();
 void testEShaper();
+void testEShaperReversal();
 void testEPressureAdvance();
 void testFCost();
 void testFPlannerCost();
 void testGPauseWithFullPlanner();
 void testGAbortContinue();
+void testGAbortAtRingBoundaries();
 }  // namespace vertex::spike
 
 namespace
@@ -50,10 +52,12 @@ int main()
     RUN_IF('D', vertex::spike::testDLongMoves);
     RUN_IF('D', vertex::spike::testDTenHours);
     RUN_IF('E', vertex::spike::testEShaper);
+    RUN_IF('E', vertex::spike::testEShaperReversal);
     RUN_IF('E', vertex::spike::testEPressureAdvance);
     RUN_IF('F', vertex::spike::testFCost);
     RUN_IF('F', vertex::spike::testFPlannerCost);
     RUN_IF('G', vertex::spike::testGPauseWithFullPlanner);
     RUN_IF('G', vertex::spike::testGAbortContinue);
+    RUN_IF('G', vertex::spike::testGAbortAtRingBoundaries);
     return UNITY_END();
 }

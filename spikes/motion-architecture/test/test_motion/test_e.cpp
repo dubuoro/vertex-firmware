@@ -64,6 +64,8 @@ void shaperCase(const char* name, const std::vector<Move>& moves, const TwoImpul
                 static_cast<double>(stats.position_evals) / static_cast<double>(stats.steps),
                 static_cast<double>(stats.search_iterations) / static_cast<double>(stats.steps), hist);
         TEST_ASSERT_TRUE(count_ok);
+        TEST_ASSERT_FALSE(stats.truncated);
+        TEST_ASSERT_EQUAL_INT64(r.d.pos[a], stats.end_pos);
         TEST_ASSERT_TRUE(mono);
         TEST_ASSERT_TRUE(min_gap > PULSE_TICKS);
         // The last step is placed by a position search. Near the end of a deceleration the speed is
@@ -94,6 +96,39 @@ void testEShaper()
         fine.push_back(Move{p, p, 0.0F, 0.0F, 400.0F});
     }
     shaperCase("0.1 mm segments", fine, sh);
+}
+
+// #56: a path that reverses on X, and an output buffer that is too small.
+void testEShaperReversal()
+{
+    TwoImpulseShaper sh;
+    ModelConfig cfg;
+    cfg.mode = FillMode::Float;
+    std::vector<Move> there_and_back;
+    there_and_back.push_back(Move{30.0F, 0.0F, 0.0F, 0.0F, 100.0F});
+    there_and_back.push_back(Move{0.0F, 0.0F, 0.0F, 0.0F, 100.0F});
+    const RunOut r = runScenario(cfg, there_and_back);
+    TEST_ASSERT_TRUE(r.finished);
+    const size_t n_parts = sharedLog().n;
+    const PartTiming* parts = sharedParts();
+    std::vector<Tick> out(static_cast<size_t>(r.expected_edges[0]) + 16);
+    ShaperStats stats;
+    const size_t n = shapedStepTicks(parts, n_parts, 0, sh, out.data(), out.size(), stats);
+    MEASURE("E shaper reversal: %zu steps of %llu unshaped, end position %d", n,
+            static_cast<unsigned long long>(r.expected_edges[0]), stats.end_pos);
+    // It ends where the path ends, not at the sum of the absolute steps.
+    TEST_ASSERT_EQUAL_INT32(0, stats.end_pos);
+    TEST_ASSERT_FALSE(stats.truncated);
+    // The turn rounds off: the shaped path may skip the step pair at the very top, no more.
+    TEST_ASSERT_TRUE(n <= r.expected_edges[0] && n + 8 >= r.expected_edges[0]);
+    for (size_t i = 1; i < n; ++i) {
+        TEST_ASSERT_TRUE(out[i] > out[i - 1]);
+    }
+    // A buffer that is too small is reported.
+    ShaperStats cut;
+    const size_t m = shapedStepTicks(parts, n_parts, 0, sh, out.data(), n / 2, cut);
+    TEST_ASSERT_EQUAL_UINT32(n / 2, m);
+    TEST_ASSERT_TRUE(cut.truncated);
 }
 
 void testEPressureAdvance()

@@ -88,6 +88,18 @@ uint8_t RingSink::byteAt(Tick tick) const
     return ring_[(tick / BUF_BYTES) % RING_BUFS][tick % BUF_BYTES];
 }
 
+uint8_t RingSink::byteBefore(Tick tick) const
+{
+    if (tick == 0) {
+        return 0;
+    }
+    if (tick % BUF_BYTES != 0) {
+        return byteAt(tick - 1);
+    }
+    const uint64_t b = tick / BUF_BYTES;
+    return b < committed_ ? snap_prev_[b % SNAP] : prev_byte_;
+}
+
 Tick RingSink::abortAt(Tick at_tick)
 {
     Tick c = at_tick < playedTick() ? playedTick() : at_tick;
@@ -96,8 +108,14 @@ Tick RingSink::abortAt(Tick at_tick)
         c = end;
     }
     // A cut is valid when the byte before it has no STEP lane high.
-    while (c > 0 && c < end && (byteAt(c - 1) & 0x07U) != 0) {
+    while (c < end && (byteBefore(c) & 0x07U) != 0) {
         ++c;
+    }
+    // At the end of the committed data the rest of a pulse in progress was never emitted: cut
+    // before the pulse instead. shortcut: if the DMA has finished everything and the last byte
+    // still has STEP high (an underrun), there is nothing to cut back to; that is not modelled.
+    while (c > playedTick() && (byteBefore(c) & 0x07U) != 0) {
+        --c;
     }
     aborted_ = true;
     cut_ = c;
@@ -122,7 +140,7 @@ Tick RingSink::restart()
     }
     const uint64_t b = cut_ / BUF_BYTES;
     const size_t off = static_cast<size_t>(cut_ % BUF_BYTES);
-    prev_byte_ = cut_ > 0 ? byteAt(cut_ - 1) : 0;  // STEP is low there, by the abort rule
+    prev_byte_ = byteBefore(cut_);  // STEP is low there, by the abort rule
     if (off != 0) {
         const size_t pad = BUF_BYTES - off;
         std::memset(&ring_[b % RING_BUFS][off], prev_byte_, pad);

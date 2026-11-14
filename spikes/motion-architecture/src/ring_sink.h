@@ -43,7 +43,9 @@ public:
 
     /// Abort at `at_tick` (not before the DMA position): the stream ends at the first tick at or
     /// after it that no STEP lane is high (a pulse in progress is completed, never cut), and
-    /// nothing after it is emitted. Returns the tick the stream ends at.
+    /// nothing after it is emitted. A pulse that runs into the end of the committed data has no
+    /// tail to complete it, so the cut moves back to before that pulse (#54). Returns the tick
+    /// the stream ends at.
     Tick abortAt(Tick at_tick);
     bool aborted() const { return aborted_; }
     /// Starts a new stream after an abort: the rest of the buffer the cut fell in is idle (STEP
@@ -59,6 +61,9 @@ public:
 
 private:
     uint8_t byteAt(Tick tick) const;
+    /// The byte before `tick`, also when it lies in a buffer the DMA finished and the ring has
+    /// since reused (the last byte of each buffer is kept for this).
+    uint8_t byteBefore(Tick tick) const;
 
     size_t depth_ = RING_BUFS;
     uint64_t committed_ = 0;
