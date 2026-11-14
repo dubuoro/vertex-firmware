@@ -1,6 +1,6 @@
 // CAN link spike (issue #19): run parameters and pass thresholds shared by both images.
-// Throwaway. The bracketed pass values below are the issue's PROPOSALS; the owner has not
-// confirmed them. Nothing here is a measured number.
+// Throwaway. The bracketed pass values below are the issue's PROPOSALS; they are not
+// confirmed. Nothing here is a measured number.
 //
 // tools/analyze_clock.py reads the CRIT* lines of this file, so a change here reaches the
 // analysis without a second edit.

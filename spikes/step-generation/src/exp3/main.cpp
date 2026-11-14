@@ -3,7 +3,7 @@
 //
 // The fill path runs in the GDMA end-of-buffer interrupt on core 1, entirely from IRAM and
 // internal RAM, so a flash operation on core 0 cannot stall it. Core 0 carries everything
-// else: a WiFi station joined to the owner's router, an HTTP server, UDP and TCP sinks, a CAN node at
+// else: a WiFi station joined to a router, an HTTP server, UDP and TCP sinks, a CAN node at
 // saturation, PSRAM copies, and (selectable) NVS writes. A load script on the PC floods the
 // network side (tools/load_pc.py, run on the PC over Ethernet) and tells the board to start (GET /go).
 //
@@ -77,7 +77,7 @@ constexpr gpio_num_t CAN_RX = GPIO_NUM_21;
 
 constexpr uint8_t DIR_BITS = (1U << 3U) | (1U << 5U);  // X and Z high, as before
 
-// Step clock fixed at 2 MHz by the owner (issue #12). Ring size is the experiment's
+// Step clock fixed at 2 MHz (issue #12). Ring size is the experiment's
 // starting value: 64 x 1 KB = 32.8 ms of lookahead at 2 MHz.
 constexpr uint32_t STEP_CLOCK_HZ = 2000000;
 constexpr uint32_t PULSE_TICKS = 4;  // 2 us

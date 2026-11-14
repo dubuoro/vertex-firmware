@@ -17,8 +17,8 @@ Channel map:
     last pulse on D1 before the silence, counts pulses that should not exist, and checks that
     the train stays off until the resume, against criterion 4.
 
-The pass values come from shared/can_link_config.hpp (the issue's proposals, not confirmed by the
-owner); this script prints the measures and the comparison, and decides nothing beyond that.
+The pass values come from shared/can_link_config.hpp (the issue's proposals, not confirmed);
+this script prints the measures and the comparison, and decides nothing beyond that.
 
 Standard library only, so it runs with any Python 3. A capture is streamed in chunks: the edges
 are found with bytes.translate and bytes.find, which run at C speed, so a multi-gigabyte file
@@ -165,7 +165,7 @@ def analyse_clock(path, fs, skip_s, period_ms):
 
     worst = max(abs(v) for v in o)
     print(f"\ncriterion 2 as proposed (offset <= {max_offset} us, jitter <= {max_jitter} us, over {duration_crit} s; "
-          "the owner has not confirmed the values or the definitions):")
+          "the values and the definitions are not confirmed):")
     print(f"  offset, max |offset| over all pairs: {worst:.3f} us -> {verdict(worst <= max_offset)}")
     print(f"  offset, |mean|: {abs(mean(o)):.3f} us -> {verdict(abs(mean(o)) <= max_offset)}")
     print(f"  jitter, p-p about the linear trend: {ptp(resid):.3f} us -> {verdict(ptp(resid) <= max_jitter)}")
@@ -236,7 +236,7 @@ def analyse_loss(path, fs):
         print(f"         stop latency (end of last pulse) {lat_fall:.3f} ms against {stop_crit_ms} ms as proposed -> {verdict(within)}; "
               f"stale pulses {stale} -> {'none' if stale == 0 else 'STALE PULSES PLAYED'}")
     print("\nsummary: " + ("every cycle within the proposed limits" if all_ok else "at least one cycle outside the proposed limits")
-          + " (as proposed; the owner has not confirmed the values)")
+          + " (as proposed; the values are not confirmed)")
 
 
 def main():
