@@ -87,8 +87,8 @@ newest `toolchain-gccarmnoneeabi` is `1.140201.0` (Arm GNU Toolchain 14.2.Rel1, 
 
 ## Step generation on the ESP32-S3 (#12)
 
-Status: experiments 1 to 3 measured, 4 part B run under a flash load, 6 run with the CAN chain
-(CAN section), 5 and 7 not run, no verdict. The pass criteria, the method and the inputs are in
+Status: experiments 1 to 4 measured, 6 run with the CAN chain (CAN section), 5 and 7 not run, no
+verdict. The pass criteria, the method and the inputs are in
 the issue; the measurements below are copied from its thread.
 
 Conditions: home-built main board, ESP32-S3 QFN56 v0.2 (16 MB quad flash, 8 MB embedded
@@ -221,14 +221,14 @@ the toolhead on the bus, the real transceiver, WiFi in AP mode, and mechanics.
   the wall clock and a capture is trusted only when they match. PulseView open blocks
   `sigrok-cli` (`LIBUSB_ERROR_ACCESS`).
 
-### Experiment 4: e-stop under a flash load (#61)
+### Experiment 4: fail-safe and position recovery (#12, #61)
 
-Only part B of experiment 4 (abort from a task or from a GPTimer interrupt, 40,000 and 80,000
-steps/s, four stop orders) was run, with a task on core 0 erasing and writing the `scratch`
-partition all the time, so a flash operation was running at nearly every abort (191 and 192 of
-192). 12 repetitions per group instead of 25, 12 MHz capture, 2026-11-14, IDF 6.0.1. Part A
-(underrun) and part C (position recovery) were not evaluated, and the run without a flash load
-was not repeated.
+Run on 2026-11-14 (IDF 6.0.1, no motors) in two configurations. With a flash load (#61): a task
+on core 0 erasing and writing the `scratch` partition all the time, so a flash operation was
+running at nearly every abort (191 and 192 of 192), 12 repetitions per group, 12 MHz capture.
+Without a flash load: 25 repetitions per group, 6 MHz capture of 330 s. Part A is the underrun,
+part B the e-stop (abort from a task or from a GPTimer interrupt, 40,000 and 80,000 steps/s, four
+stop orders) and part C the position recovered from the DMA descriptor and the FIFO count.
 
 | Abort from        | Build                               | Delay until it began   | Last STEP edge after the marker |
 | ----------------- | ----------------------------------- | ---------------------- | ------------------------------- |
@@ -253,6 +253,26 @@ was not repeated.
   an IRAM-safe interrupt.
 - Between 1 and 9 aborts per group left the last pulse cut short or open (forcing the pad low
   mid-pulse, see #54). One run with the capture; a console-only run gave the same delays.
+- Part B without a flash load (16 groups of 25 aborts): the last STEP edge came at most 2.7 us
+  after the marker, none over 100 us, no replay, no STEP line resting high, every restart with
+  PCNT equal to the command. DIR changed at least 3.5 us before the first STEP of a restart (the
+  criterion is 2 us) and held for at least 26 ms.
+- Part A (24 underruns per run, 12 with the last committed byte STEP low and 12 with it high): the
+  descriptor error came 31.20 ms after the marker, the time of the 61 committed buffers. The pads
+  rested low at +20 and +170 ms, nothing replayed (EOF count and PCNT unchanged), PCNT equalled the
+  steps handed to the ring, and every restart was correct. With the last byte STEP high the last
+  pulse is left open in all 12, as experiment 1 found: the ring must not end that way.
+- Part C, first evaluation: invalid. The model read the restart move's parameters and the
+  overwritten ring after the group, so every position was capped at 2,000 steps. Fixed by keeping
+  the axes and the ring scan of each abort. Result of the repeat: a constant lag between "read by
+  the DMA" and "on the pins" fits in all 16 groups of both runs, D 210 to 284 bytes (105 to
+  142 us) for the descriptor model and 167 to 242 bytes for the model that also subtracts the
+  FIFO count. Of the axis-counts held out of the fit, PCNT fell inside the computed range in 287
+  of 288 (flash load) and 617 of 624 (no load) for the descriptor model, and within one step of
+  its middle value in 282 of 288 and 615 of 624; none was off by more than 2. The ring scan agreed
+  with the generator in all 288 and 624 checks. One descriptor (64 B, 32 us) spans 1.3 steps at
+  40,000 steps/s, so one step is the resolution. The FIFO model is a little closer (280 and 617)
+  but not needed. This is the evidence for #32. One run of each; part C by console only.
 
 ## CAN on the main board (#17)
 
@@ -384,8 +404,7 @@ no transceiver. No ADR yet for step generation; it waits for the verdict.
 
 - Issue #5 (closed): `lib_ignore` against the `TARGETS` table.
 - Issue #9: the `stm32g0` link prints newlib stub and RWX segment warnings.
-- Issue #12: experiment 4 parts A and C and part B without a flash load, 5 (cost and RAM beside
-  the network stack) and 7 (three drivers and motors, once approved); the clock and ring
-  decision; the ADR. Experiment 6 is run (CAN section); 4 part B under a flash load too.
+- Issue #12: experiments 5 (cost and RAM beside the network stack) and 7 (three drivers and
+  motors, once approved); the clock and ring decision; the ADR. Experiments 4 and 6 are run.
 - Issue #17: the toolhead powered on the bus (#19) and a bus-off recovery.
 - Issues #19, #20, #21: the link, motion architecture and hotend control spikes, not started.
