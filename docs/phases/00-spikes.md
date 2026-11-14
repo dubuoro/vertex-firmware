@@ -277,12 +277,32 @@ phase at 80,000, 12 MHz capture of 150 s):
   isolated.
 - The captures were cut short again because the drive was full (1.8 GB each); the size check
   in `capture.py` caught it.
-- A code review of the experiment 6 code (#62, read from the code, not reproduced) lists
+- A code review of the experiment 6 code (#62, read from the code, not reproduced) listed
   flaws that touch the flash-operation durations and the end-of-phase gaps above: the open gap
   measured after the wait for the flash task, a stale idle flag that can let an operation run
-  after the phase, and failed NVS operations timed into the statistics. PCNT, the pulse widths
-  and the frame counts do not depend on them. The NVS underrun of the fill in a task is
-  explained in #64.
+  after the phase, failed operations timed into the statistics, step 1 one period late in the
+  interrupt variant, and the marker burst band of the analyser. All but the first of the
+  idle-flag fixes are in `262540a`. A re-run of `exp6_isr_can` and `exp6_task_can` on the bench
+  (console only) gave the same picture: all phases pass with the fill in the interrupt (longest
+  CAN gap 0.14 to 0.32 ms, open gap at the end 0.06 to 0.08 ms) and every flash phase underruns
+  with the fill in a task. A 12 MHz capture of that `exp6_isr_can` run and `analyze_exp6.py`
+  agree with the console: the burst before the five phases counts 1 to 5 pulses, every phase has
+  the commanded edge count on X, Y and Z, and step 1 comes 20,001 us (X) and 20,005 us (Z)
+  after the DIR edge, the 20 ms of idle plus the lane offset, not one 25 us period later. The
+  analyser still counts a stray edge at boot as a phase of its own, so its phase labels are
+  shifted by one. PCNT, the pulse widths and the frame counts did not depend on the flaws.
+- The stale idle flag needed two attempts. Clearing the flag before writing the mode, the first
+  fix, was reported as fixed by construction; a host model that enumerates the interleavings of
+  `runPhase` and the flash task (`tools/test_flash_handshake.py`) shows it still lets an
+  operation start after the wait when the task read the mode before the phase and was delayed.
+  The task now counts its loop iterations before it reads the mode, `runPhase` waits for the
+  count to grow by one after it writes `NONE`, and the model finds no late operation and no
+  stuck wait. The bench cannot provoke the race: in `exp6_isr`, `exp6_task` and `exp6_isr_can`
+  (15 phases) the count of operations started after the wait was 0, which is the absence of a
+  failure and not a proof. `exp6_isr` and `exp6_task` ran once, console only, with the same
+  picture as their CAN variants: all phases pass with the fill in the interrupt, every flash
+  phase underruns with the fill in a task. The NVS underrun of the fill in a task is explained
+  in #64.
 
 ## Architecture changes
 
@@ -298,8 +318,8 @@ no transceiver. No ADR yet for step generation; it waits for the verdict.
 - Issue #5 (closed): `lib_ignore` against the `TARGETS` table.
 - Issue #9: the `stm32g0` link prints newlib stub and RWX segment warnings.
 - Issue #12: experiments 4 (fail-safe: underrun and e-stop), 5 (cost and RAM beside the network
-  stack), 6 (flash write during motion: the three CAN environments are run, see the CAN
-  section; `exp6_isr` and `exp6_task` are not) and 7 (three drivers and motors, with the
+  stack), 6 (flash write during motion: all five environments are run, console only for
+  `exp6_isr` and `exp6_task`; see the CAN section) and 7 (three drivers and motors, with the
   owner's go-ahead); the clock and ring decision; the ADR.
 - Issue #17: the real transceiver and its termination, the toolhead on the bus, and
   `exp6_isr_can` on a real bus (arbitration, ACK, bus errors).
