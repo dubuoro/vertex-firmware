@@ -82,6 +82,12 @@
 #ifndef EXP6_CAN
 #define EXP6_CAN 0
 #endif
+// CAN wiring and mode (#17): 0 jumper from GPIO 14 to 21, self-test and loopback (as before);
+// 1 the SN65HVD230 on GPIO 14 / 21 with no jumper, self-test (no ACK needed), no loopback;
+// 2 the same, normal mode: with no other node on the bus nothing ACKs the frames.
+#ifndef EXP6_CAN_MODE
+#define EXP6_CAN_MODE 0
+#endif
 #ifndef EXP6_PHASE_S
 #define EXP6_PHASE_S 20
 #endif
@@ -247,6 +253,7 @@ volatile uint32_t g_can_busoff = 0;
 volatile uint32_t g_can_errors = 0;
 volatile uint32_t g_can_gap_max = 0;  // cycles between two transmit-done callbacks, this phase
 volatile uint32_t g_can_last_cb = 0;
+twai_node_handle_t g_can_node = nullptr;  // for the state and error counters in the report
 #endif
 
 // ---- Fill path: IRAM and internal RAM only ------------------------------------------------
@@ -640,10 +647,11 @@ void canTask(void*)
     cfg.bit_timing.bitrate = 1000000;
     cfg.fail_retry_cnt = 0;
     cfg.tx_queue_depth = 16;
-    cfg.flags.enable_self_test = 1;
-    cfg.flags.enable_loopback = 1;  // as experiment 3
+    cfg.flags.enable_self_test = EXP6_CAN_MODE != 2;
+    cfg.flags.enable_loopback = EXP6_CAN_MODE == 0;  // as experiment 3 only with the jumper
     twai_node_handle_t node = nullptr;
     ESP_ERROR_CHECK(twai_new_node_onchip(&cfg, &node));
+    g_can_node = node;
     static uint8_t data[8] = {1, 2, 3, 4, 5, 6, 7, 8};
     g_can_frame.header.id = 0x555;
     g_can_frame.header.dlc = 8;
@@ -905,6 +913,9 @@ void runPhase(int index, const Phase& ph)
     const uint32_t can_failures = g_can_failures;
     const uint32_t can_busoff = g_can_busoff;
     const uint32_t can_errors = g_can_errors;
+    twai_node_status_t can_status{};
+    twai_node_record_t can_record{};
+    const bool can_info_ok = twai_node_get_info(g_can_node, &can_status, &can_record) == ESP_OK;
 #endif
     // Write NONE, then wait until the flash task has begun one more loop iteration: that
     // iteration reads the mode after the write, and it begins only after the previous one, with
@@ -979,6 +990,14 @@ void runPhase(int index, const Phase& ph)
                 can_frames - g_can_mark.frames, can_failures - g_can_mark.failures,
                 can_busoff - g_can_mark.busoff, can_errors - g_can_mark.errors,
                 static_cast<double>(gap) / CPU_MHZ / 1000.0, static_cast<double>(can_open_gap) / CPU_MHZ / 1000.0);
+    if (can_info_ok) {
+        static const char* const STATE[] = {"error-active", "error-warning", "error-passive", "bus-off"};
+        const unsigned st = static_cast<unsigned>(can_status.state);
+        std::printf("  CAN node at the stop: %s, tx error count %u, rx error count %u, bus errors since enable %"
+                    PRIu32 "\n",
+                    st < 4 ? STATE[st] : "unknown", static_cast<unsigned>(can_status.tx_error_count),
+                    static_cast<unsigned>(can_status.rx_error_count), can_record.bus_err_num);
+    }
 #endif
     if (!flash_settled) {
         std::printf("  FLASH TASK STILL BUSY after the 6 s wait: its statistics and the next phase are unreliable\n");
@@ -994,7 +1013,10 @@ void runPhase(int index, const Phase& ph)
 void printConfig()
 {
     std::printf("fill path: %s\n", FILL_TASK ? "task on core 1, float" : "end-of-frame interrupt on core 1, integer");
-    std::printf("CAN chain: %s\n", EXP6_CAN ? "on (GPIO 14 TX / 21 RX, jumper between them)" : "off");
+    std::printf("CAN chain: %s\n", !EXP6_CAN ? "off"
+                                   : EXP6_CAN_MODE == 0 ? "on (GPIO 14 TX / 21 RX, jumper between them, self-test + loopback)"
+                                   : EXP6_CAN_MODE == 1 ? "on (SN65HVD230 on GPIO 14 / 21, no jumper, self-test, no loopback)"
+                                                        : "on (SN65HVD230 on GPIO 14 / 21, no jumper, normal mode)");
 #ifdef CONFIG_FREERTOS_IN_IRAM
     std::printf("CONFIG_FREERTOS_IN_IRAM=y\n");
 #else
