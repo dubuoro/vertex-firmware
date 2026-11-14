@@ -23,8 +23,19 @@ STEP_CH, EN_CH, MARKER_CH = [0, 2, 4], 6, 7
 NAMES = ["baseline", "NVS commits", "raw sector erase + writes", "raw 64 KB block erase + writes",
          "raw sector erase + writes at 2R"]
 PHASE_GAP_S = 0.5          # no STEP edge for this long separates two phases
-BURST_PULSE_US = 60.0      # marker pulses shorter than this are phase-id bursts, not flash operations
+# The firmware makes a phase-id pulse with esp_rom_delay_us(20), so a burst pulse is about 20 us
+# high. Only pulses in this band are bursts; anything else is a flash operation, including one
+# shorter than 10 us or between 35 and 60 us, which a plain "shorter than 60 us" rule counted
+# into the next burst (#62).
+BURST_MIN_US, BURST_MAX_US = 10.0, 35.0
 CHUNK = 1 << 24
+
+
+def splitMarker(pulses, us):
+    """Splits marker pulses (rise, fall in samples) into phase-id bursts and flash operations."""
+    bursts = [(r, f) for r, f in pulses if BURST_MIN_US <= (f - r) / us <= BURST_MAX_US]
+    ops = [(r, f) for r, f in pulses if not BURST_MIN_US <= (f - r) / us <= BURST_MAX_US]
+    return bursts, ops
 
 
 def main():
@@ -80,8 +91,8 @@ def main():
         return
 
     pulses = list(zip(m_rise, m_fall))
-    short = np.array([r for r, f in pulses if (f - r) / us < BURST_PULSE_US], dtype=np.int64)
-    ops = [(r, f) for r, f in pulses if (f - r) / us >= BURST_PULSE_US]
+    bursts, ops = splitMarker(pulses, us)
+    short = np.array([r for r, _ in bursts], dtype=np.int64)
 
     # Phases: runs of STEP X activity.
     x = rises[0]
@@ -89,7 +100,7 @@ def main():
     starts = np.concatenate(([0], cuts + 1))
     ends = np.concatenate((cuts, [len(x) - 1]))
     print(f"{len(starts)} phases found (separated by more than {PHASE_GAP_S} s without STEP X edges), "
-          f"{len(ops)} marker-high windows of {BURST_PULSE_US:g} us or more")
+          f"{len(ops)} marker-high windows outside the {BURST_MIN_US:g} to {BURST_MAX_US:g} us burst band")
     ops_r = np.array([r for r, _ in ops], dtype=np.int64)
     ops_f = np.array([f for _, f in ops], dtype=np.int64)
 

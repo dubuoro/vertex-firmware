@@ -173,6 +173,7 @@ volatile uint32_t g_wake_max_busy = 0;
 // the task by up to the lookahead (#64). This one is the stall itself.
 volatile uint32_t g_refill_last = 0;
 volatile uint32_t g_refill_gap_max = 0;
+volatile uint32_t g_post_error_refills = 0;  // refills run after the first descriptor error
 #if FILL_TASK
 TaskHandle_t g_filler = nullptr;
 #endif
@@ -398,14 +399,21 @@ void IRAM_ATTR fillerTask(void*)
     for (;;) {
         ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
         const uint32_t t0 = esp_cpu_get_cycle_count();
+        // After the first descriptor error the DMA has stopped and no interrupt wakes this task
+        // any more, so only the first refill after the error, which ends the stall that caused
+        // it, is counted. A later wake-up is not a stall of the task (#64, #62).
+        const bool counted = g_errors == 0 || g_post_error_refills == 0;
+        if (g_errors != 0) {
+            g_post_error_refills = g_post_error_refills + 1U;
+        }
         const uint32_t wake = t0 - g_entry_cycle;
-        if (wake > g_wake_max) {
+        if (counted && wake > g_wake_max) {
             g_wake_max = wake;
         }
-        if (g_flash_busy && wake > g_wake_max_busy) {
+        if (counted && g_flash_busy && wake > g_wake_max_busy) {
             g_wake_max_busy = wake;
         }
-        if (g_refill_last != 0 && t0 - g_refill_last > g_refill_gap_max) {
+        if (counted && g_refill_last != 0 && t0 - g_refill_last > g_refill_gap_max) {
             g_refill_gap_max = t0 - g_refill_last;
         }
         g_refill_last = t0;
@@ -452,7 +460,15 @@ void setupAxes(const Phase& ph)
         ax.jj = 0;
         ax.tick_f = static_cast<float>(STEP_CLOCK_HZ) / static_cast<float>(ax.v);
         ax.base = start + OFFSET_TICKS[a];
-        advance(ax);  // first step
+#if FILL_TASK
+        advance(ax);  // first step: jj is 0, so it lands at the base
+#else
+        // The integer advance() adds q before it sets next_tick, so calling it from k = 0 would
+        // put step 1 one period after the base, unlike the float variant (#62, as exp4). Step 1
+        // is at the base; advance() continues from cum 0 and rem v / 2 at j = 1.
+        ax.k = 1;
+        ax.next_tick = ax.base;
+#endif
     }
     g_end_tick = start + static_cast<uint64_t>(STEP_CLOCK_HZ) * ph.seconds;
 }
@@ -460,12 +476,15 @@ void setupAxes(const Phase& ph)
 // ---- Flash load on core 0 -----------------------------------------------------------------
 
 /// Brackets one flash operation: marker high, `busy` set for the fill path's statistics, and
-/// the duration recorded. Constructed on the stack around exactly one call.
+/// the duration recorded. Constructed on the stack around exactly one call. The duration goes
+/// into the statistics only when the caller sets `ok`: a call that failed returns fast and
+/// would pull min and mean down (#62); failures are counted in g_flash_errors instead.
 struct OpTimer
 {
     OpStat& st;
     int64_t t0;
-    explicit OpTimer(OpStat& s) : st(s), t0(0)
+    bool ok;
+    explicit OpTimer(OpStat& s) : st(s), t0(0), ok(false)
     {
         g_flash_busy = true;
         markerHigh();
@@ -476,6 +495,9 @@ struct OpTimer
         const int64_t t1 = esp_timer_get_time();
         markerLow();
         g_flash_busy = false;
+        if (!ok) {
+            return;
+        }
         const uint32_t us = static_cast<uint32_t>(t1 - t0);
         st.n = st.n + 1U;
         st.sum_us = st.sum_us + us;
@@ -518,6 +540,7 @@ void flashTask(void*)
                 if (err == ESP_OK) {
                     err = nvs_commit(h);
                 }
+                t.ok = err == ESP_OK;
             }
             if (err != ESP_OK) {
                 g_flash_errors = g_flash_errors + 1U;
@@ -531,14 +554,17 @@ void flashTask(void*)
             {
                 OpTimer t(g_op[block ? OP_BLOCK : OP_SECTOR]);
                 err = esp_partition_erase_range(scratch, off, unit);
+                t.ok = err == ESP_OK;
             }
             if (err == ESP_OK) {
                 OpTimer t(g_op[OP_W256]);
                 err = esp_partition_write(scratch, off, page, 256);
+                t.ok = err == ESP_OK;
             }
             if (err == ESP_OK) {
                 OpTimer t(g_op[OP_W3840]);
                 err = esp_partition_write(scratch, off + 256, page + 256, SECTOR - 256);
+                t.ok = err == ESP_OK;
             }
             if (err != ESP_OK) {
                 g_flash_errors = g_flash_errors + 1U;
@@ -831,6 +857,7 @@ void runPhase(int index, const Phase& ph)
     g_wake_max_busy = 0;
     g_refill_last = 0;
     g_refill_gap_max = 0;
+    g_post_error_refills = 0;
     g_tick_gap_max = 0;
     g_t_first_us = 0;
     g_t_end_us = 0;
@@ -866,13 +893,27 @@ void runPhase(int index, const Phase& ph)
     const int64_t t1 = esp_timer_get_time();
     lcd_ll_stop(&LCD_CAM);
     gdma_stop(g_dma);
-    g_flash_mode = F_NONE;
-    for (int i = 0; i < 600 && !g_flash_idle; ++i) {  // an operation in flight may take 100s of ms
-        vTaskDelay(pdMS_TO_TICKS(10));
-    }
 #if EXP6_CAN
+    // Taken at the stop, before the wait for the flash task below: an operation still running
+    // after the stepping ended is not part of the phase (#62).
     const uint32_t can_open_gap = esp_cpu_get_cycle_count() - g_can_last_cb;
+    const uint32_t can_gap_max = g_can_gap_max;
+    const uint32_t can_frames = g_can_frames;
+    const uint32_t can_failures = g_can_failures;
+    const uint32_t can_busoff = g_can_busoff;
+    const uint32_t can_errors = g_can_errors;
 #endif
+    // The flag is cleared here, before the mode: the flash task sets it again only after it has
+    // read F_NONE, so a stale true from before cannot end the wait while an operation that
+    // started under the old mode is still to run (#62).
+    g_flash_idle = false;
+    g_flash_mode = F_NONE;
+    int idle_wait = 0;
+    while (idle_wait < 600 && !g_flash_idle) {  // an operation in flight may take 100s of ms
+        vTaskDelay(pdMS_TO_TICKS(10));
+        ++idle_wait;
+    }
+    const bool flash_settled = g_flash_idle;
 
     int counts[AXES] = {};
     for (int a = 0; a < AXES; ++a) {
@@ -922,14 +963,18 @@ void runPhase(int index, const Phase& ph)
                 ph.flash == F_NONE ? "none" : (ph.flash == F_NVS ? "NVS" : "raw"), g_flash_errors);
     printOps();
 #if EXP6_CAN
-    const uint32_t gap = g_can_gap_max > can_open_gap ? g_can_gap_max : can_open_gap;
+    const uint32_t gap = can_gap_max > can_open_gap ? can_gap_max : can_open_gap;
     std::printf("  CAN: %" PRIu32 " frames sent, %" PRIu32 " failed, %" PRIu32 " bus-off, %" PRIu32
                 " bus errors; longest gap between transmit-done callbacks %.2f ms (open gap at the end %.2f ms)\n",
-                g_can_frames - g_can_mark.frames, g_can_failures - g_can_mark.failures,
-                g_can_busoff - g_can_mark.busoff, g_can_errors - g_can_mark.errors,
+                can_frames - g_can_mark.frames, can_failures - g_can_mark.failures,
+                can_busoff - g_can_mark.busoff, can_errors - g_can_mark.errors,
                 static_cast<double>(gap) / CPU_MHZ / 1000.0, static_cast<double>(can_open_gap) / CPU_MHZ / 1000.0);
 #endif
-    std::printf("  RESULT %s\n", (all_ok && g_errors == 0 && g_late == 0) ? "PASS" : "FAIL");
+    if (!flash_settled) {
+        std::printf("  FLASH TASK STILL BUSY after the 6 s wait: its statistics and the next phase are unreliable\n");
+    }
+    std::printf("  RESULT %s\n",
+                (all_ok && g_errors == 0 && g_late == 0 && flash_settled && g_flash_errors == 0) ? "PASS" : "FAIL");
     std::fflush(stdout);
     vTaskDelay(pdMS_TO_TICKS(1500));
 }
