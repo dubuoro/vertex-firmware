@@ -87,8 +87,8 @@ newest `toolchain-gccarmnoneeabi` is `1.140201.0` (Arm GNU Toolchain 14.2.Rel1, 
 
 ## Step generation on the ESP32-S3 (#12)
 
-Status: experiments 1 to 3 measured, 6 run with the CAN chain (CAN section), 4, 5 and 7 not run,
-no verdict. The pass criteria, the method and the owner's inputs are in the issue; the
+Status: experiments 1 to 3 measured, 4 part B run under a flash load, 6 run with the CAN chain
+(CAN section), 5 and 7 not run, no verdict. The pass criteria, the method and the owner's inputs are in the issue; the
 measurements below are copied from its thread.
 
 Conditions: home-built main board, ESP32-S3 QFN56 v0.2 (16 MB quad flash, 8 MB embedded
@@ -221,6 +221,39 @@ the toolhead on the bus, the real transceiver, WiFi in AP mode, and mechanics.
   the wall clock and a capture is trusted only when they match. PulseView open blocks
   `sigrok-cli` (`LIBUSB_ERROR_ACCESS`).
 
+### Experiment 4: e-stop under a flash load (#61)
+
+Only part B of experiment 4 (abort from a task or from a GPTimer interrupt, 40,000 and 80,000
+steps/s, four stop orders) was run, with a task on core 0 erasing and writing the `scratch`
+partition all the time, so a flash operation was running at nearly every abort (191 and 192 of
+192). 12 repetitions per group instead of 25, 12 MHz capture, 2026-11-14, IDF 6.0.1. Part A
+(underrun) and part C (position recovery) were not evaluated, and the run without a flash load
+was not repeated.
+
+| Abort from        | Build                               | Delay until it began   | Last STEP edge after the marker |
+| ----------------- | ----------------------------------- | ---------------------- | ------------------------------- |
+| GPTimer interrupt | `CONFIG_GPTIMER_ISR_CACHE_SAFE` off | 1 to 154 ms            | not analysed                    |
+| GPTimer interrupt | IRAM-safe, table in DRAM            | 7 us median, 17 us max | 2.6 us max                      |
+| Task              | either                              | about 80 to 190 ms     | 2.5 us max                      |
+
+- With the default build the abort waits for the flash operation, from an interrupt and from a
+  task: the interrupt is allocated without `ESP_INTR_FLAG_IRAM` and is masked while the cache is
+  off, and the task's code is in flash. Once begun, the abort takes 3.4 to 4.2 us from request to
+  return. `gdma_stop`, `onTimer` and the GPTimer handler are already in IRAM in this build
+  (`CONFIG_GDMA_CTRL_FUNC_IN_IRAM`, `CONFIG_GPTIMER_ISR_HANDLER_IN_IRAM`).
+- Making the interrupt IRAM-safe at first reset the board by watchdog: `abortNow` read the
+  `constexpr` array `STEP_PINS`, which is `.rodata` in flash, with the cache off. The array is
+  now `DRAM_ATTR`. A symbol-only check of the code does not see this (#38). The panic text was
+  not seen; the cause is inferred from the reset reason, the saved PC and a static call tree.
+- IRAM-safe, 96 aborts from the interrupt: the delay was 7 us median and 11 to 17 us maximum, and
+  the last STEP edge came at most 2.6 us after the marker, with no event over 100 us, no replay,
+  no STEP line resting high and every restart with PCNT equal to the command. Together that is
+  about 20 us from the request to the last edge (a sum of the console and analyser figures), well
+  inside the 100 us criterion. From a task the criterion is not met: an e-stop has to come from
+  an IRAM-safe interrupt.
+- Between 1 and 9 aborts per group left the last pulse cut short or open (forcing the pad low
+  mid-pulse, see #54). One run with the capture; a console-only run gave the same delays.
+
 ## CAN on the main board (#17)
 
 Status: bus-off cause found. The TWAI interrupt survives flash operations with two sdkconfig
@@ -335,8 +368,8 @@ no transceiver. No ADR yet for step generation; it waits for the verdict.
 
 - Issue #5 (closed): `lib_ignore` against the `TARGETS` table.
 - Issue #9: the `stm32g0` link prints newlib stub and RWX segment warnings.
-- Issue #12: experiments 4 (fail-safe: underrun and e-stop), 5 (cost and RAM beside the network
-  stack) and 7 (three drivers and motors, with the owner's go-ahead); the clock and ring
-  decision; the ADR. Experiment 6 is run (CAN section).
+- Issue #12: experiment 4 parts A and C and part B without a flash load, 5 (cost and RAM beside
+  the network stack) and 7 (three drivers and motors, with the owner's go-ahead); the clock and
+  ring decision; the ADR. Experiment 6 is run (CAN section); 4 part B under a flash load too.
 - Issue #17: the toolhead powered on the bus (#19) and a bus-off recovery.
 - Issues #19, #20, #21: the link, motion architecture and hotend control spikes, not started.
