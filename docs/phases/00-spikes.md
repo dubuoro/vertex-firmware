@@ -224,7 +224,8 @@ the toolhead on the bus, the real transceiver, WiFi in AP mode, and mechanics.
 ## CAN on the main board (#17)
 
 Status: bus-off cause found. The TWAI interrupt survives flash operations with two sdkconfig
-options. The real transceiver, the toolhead on the bus and a real bus are open.
+options. The real transceiver works in self-test and in normal mode with no node to ACK. The
+toolhead powered on the bus and a bus-off recovery are open.
 
 ### Findings
 
@@ -276,6 +277,30 @@ core 1 at 11% and 19.5%).
 - **STEP width at 24 MHz** (10 s windows: baseline, 4 KB and 64 KB erase): every pulse 1.958 to
   2.042 us, mean 1.9995 to 2.0000 us on all axes.
 
+### Real transceiver
+
+SN65HVD230 on GPIO 14 / 21, no jumper, 62 ohm read on the bus with the power off (the module's
+120 ohm termination and the toolhead board's in parallel). The toolhead's CAN lines were on the
+cable and the toolhead unpowered, so its transceiver was on the bus without a node that can ACK.
+That is not an empty bus; whether an unpowered CAN input loads the line was not measured. The
+experiment 6 phases, IRAM-safe TWAI, fill in the interrupt, console only, one run per mode.
+
+| Mode           | Frames per phase      | Failed | Bus-off | Node state at the stop | Gap          |
+| -------------- | --------------------- | ------ | ------- | ---------------------- | ------------ |
+| Self-test      | about 158,200 sent    | 0      | 0       | error-active, TEC 0    | 0.13-0.31 ms |
+| Normal, no ACK | 0 sent, about 150,000 | all    | 0       | error-passive, TEC 128 | 0.14-0.32 ms |
+
+- Self-test (`exp6_can_xcvr_selftest`): no failed frame and no bus error, so the transceiver,
+  the wiring and the termination work as far as the node can tell. Steps unaffected: PCNT equal
+  to the command, floor 63 of 64 in every phase.
+- Normal mode (`exp6_can_xcvr_normal`): every frame fails for lack of an ACK and the node settles
+  in error-passive with TEC 128 and does not go bus-off, as the protocol rule for ACK errors of
+  an error-passive transmitter predicts. The chain from the callback ran about 750,000 failed
+  frames with no assert. Its `RESULT PASS` does not count CAN failures.
+- The bus-off of 2026-11-08 was the floating RX, not the absence of the toolhead.
+- Not covered: the toolhead powered (#19), a bus-off recovery (none occurred), the CAN_TX and
+  CAN_RX signals on the analyser.
+
 ### Measurement notes
 
 - STEP Y showed missing or extra edges in two 12 MHz captures, as bursts of random-width pulses
@@ -313,6 +338,5 @@ no transceiver. No ADR yet for step generation; it waits for the verdict.
 - Issue #12: experiments 4 (fail-safe: underrun and e-stop), 5 (cost and RAM beside the network
   stack) and 7 (three drivers and motors, with the owner's go-ahead); the clock and ring
   decision; the ADR. Experiment 6 is run (CAN section).
-- Issue #17: the real transceiver and its termination, the toolhead on the bus, and
-  `exp6_isr_can` on a real bus (arbitration, ACK, bus errors).
+- Issue #17: the toolhead powered on the bus (#19) and a bus-off recovery.
 - Issues #19, #20, #21: the link, motion architecture and hotend control spikes, not started.
