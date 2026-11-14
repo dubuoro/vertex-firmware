@@ -90,11 +90,17 @@ void initWatchdog()
 
 void fatalBlink(uint32_t half_period_ms)
 {
+    // Called after initWatchdog() by every tool when the CAN init fails, and never returns: without
+    // the kick the IWDG resets the board within a second, and the slow blink the operator is told
+    // to look for becomes a fast reboot loop that looks like a power fault (#49). Kicking here
+    // keeps the halt visible; the watchdog is not weakened anywhere else.
     for (;;) {
         GPIOA->BSRR = MARKER_PIN_MASK;
         HAL_Delay(half_period_ms);
+        kickWatchdog();
         GPIOA->BSRR = MARKER_PIN_MASK << 16U;
         HAL_Delay(half_period_ms);
+        kickWatchdog();
     }
 }
 

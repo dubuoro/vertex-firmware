@@ -53,8 +53,10 @@ inline uint32_t nowUs() { return TIM2->CNT; }
 // Seconds since boot, from the HAL tick (1 ms SysTick).
 inline uint32_t uptimeS() { return HAL_GetTick() / 1000U; }
 
-// Blink PA13 forever: the crystal or the CAN controller did not start. The watchdog is not
-// running yet at the first call site, so this is a plain halt with a visible symptom.
+// Blink PA13 forever: the crystal or the CAN controller did not start. The watchdog may already
+// be running (the tools start it before the CAN init), so the loop kicks it: a halt with a
+// visible symptom, not a reboot loop (#49). The half period must stay well under the watchdog's
+// about 1 s.
 [[noreturn]] void fatalBlink(uint32_t half_period_ms);
 
 }  // namespace board
