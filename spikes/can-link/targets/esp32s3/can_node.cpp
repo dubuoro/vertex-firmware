@@ -158,7 +158,7 @@ bool submitFromIsr(uint16_t id, const uint8_t* data, uint8_t dlc)
 
 uint32_t outstanding()
 {
-    return g_counters.submitted - g_counters.done_ok - g_counters.done_fail;
+    return g_counters.submitted - g_counters.done_ok - g_counters.done_fail - g_counters.lost_in_busoff;
 }
 
 bool isBusOff()
@@ -198,6 +198,21 @@ bool serviceBusOff(uint32_t delay_ms)
                     g_counters.last_bus_off_us / 1000, g_counters.bus_off_events, delay_ms);
     }
     vTaskDelay(pdMS_TO_TICKS(delay_ms));
+    // A frame that was on the wire when the node went bus-off is dequeued by the driver and gets
+    // no transmit-done (the driver restarts only what is still in its queue, see
+    // esp_twai_onchip.c, the BUS_OFF to ACTIVE branch). Left alone it counts as outstanding for
+    // ever, and after QUEUE_DEPTH of them every submit is refused as "full" (#51). The node is
+    // stopped here and the critical section masks the interrupt, so nothing moves meanwhile.
+    portENTER_CRITICAL(&g_submit_lock);
+    twai_node_status_t status{};
+    if (twai_node_get_info(g_node, &status, nullptr) == ESP_OK) {
+        const uint32_t queued = QUEUE_DEPTH - static_cast<uint32_t>(status.tx_queue_remaining);
+        const uint32_t out = outstanding();
+        if (out > queued) {
+            g_counters.lost_in_busoff = g_counters.lost_in_busoff + (out - queued);
+        }
+    }
+    portEXIT_CRITICAL(&g_submit_lock);
     const esp_err_t err = twai_node_recover(g_node);
     if (err != ESP_OK) {
         std::printf("BUSOFF recovery call failed: %s\n", esp_err_to_name(err));

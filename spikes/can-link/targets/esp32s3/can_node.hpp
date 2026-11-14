@@ -45,6 +45,7 @@ struct Counters {
     volatile uint32_t rejected_full;     // not submitted: too many outstanding
     volatile uint32_t rejected_busoff;   // not submitted: node is bus-off
     volatile uint32_t rejected_driver;   // driver returned an error
+    volatile uint32_t lost_in_busoff;    // accepted, no transmit-done ever came (found at recovery, #51)
     volatile uint32_t bus_off_events;
     volatile uint32_t bus_off_recoveries;
     volatile int64_t last_bus_off_us;    // esp_timer time of the last bus-off, 0 if none

@@ -289,8 +289,8 @@ void closeBooks(const PhaseSpec& spec, const Snapshot& start, uint32_t phase_sec
     std::printf("L1   error counters at the end: main tec=%u rec=%u %s, bus errors=%" PRIu32 "; tool tec=%u rec=%u %s\n", info.tec, info.rec,
                 can_node::stateName(info.state), info.bus_errors, end.tool.s3.tec, end.tool.s3.rec, toolStateName(end.tool.s3.bus_state));
     std::printf("L1   bus-off events since boot: main=%" PRIu32 " (recoveries %" PRIu32 ") tool=%" PRIu32 "; main tx not submitted: full=%" PRIu32
-                " bus-off=%" PRIu32 " driver=%" PRIu32 "; tool tx fifo full=%u, rx fifo lost=%u\n",
-                busoff_main, c.bus_off_recoveries, busoff_tool, c.rejected_full, c.rejected_busoff, c.rejected_driver, end.tool.s4.tx_fail,
+                " bus-off=%" PRIu32 " driver=%" PRIu32 "; sent without a tx-done at bus-off=%" PRIu32 "; tool tx fifo full=%u, rx fifo lost=%u\n",
+                busoff_main, c.bus_off_recoveries, busoff_tool, c.rejected_full, c.rejected_busoff, c.rejected_driver, c.lost_in_busoff, end.tool.s4.tx_fail,
                 end.tool.s4.rx_fifo_lost);
     const uint32_t lost_total = m2t_lost + t2m_lost + static_cast<uint32_t>(m2t_unaccounted > 0 ? m2t_unaccounted : 0) +
                                 static_cast<uint32_t>(t2m_unaccounted > 0 ? t2m_unaccounted : 0);
