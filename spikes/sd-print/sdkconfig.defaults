@@ -1,0 +1,7 @@
+# The board's USB port (GPIO 19/20) is the console (hardware.md 1.1); GPIO 39 to 42 are the SD.
+CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
+CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
+CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
+CONFIG_FREERTOS_HZ=1000
+# Long file names are not needed by the job reader; 8.3 names keep FatFS smaller.
+CONFIG_FATFS_LFN_NONE=y

@@ -510,6 +510,49 @@ No factory app: the rollback is the second OTA slot. A 1.26 MB test image uses 4
   running one, a resume record while the planner is running, and the
   `storage.md` and ADR of the issue, which wait for a decision.
 
+## Print from SD with an upload running (#23)
+
+Run on 2026-11-14 and 15 (IDF 6.0.1, `spikes/sd-print`, main board, no motors, no step stream). One
+card: SDHC "SA32G", 32 GB, FAT, SPI at 20 MHz on GPIO 39 to 42. A second card, the WiFi upload and
+the step stream are not covered.
+
+- **SD latency (question 1), one card, 4 KB reads and 16 KB writes:**
+
+  | Phase                                   | Result                                                          |
+  | --------------------------------------- | --------------------------------------------------------------- |
+  | Read, flat out, 150 s                   | 1.3 MB/s, mean 3.0 ms per 4 KB, max 3.9 ms, none over 10 ms     |
+  | Write, 48 MB                            | 442 to 452 KB/s, 16 to 32 ms per block                          |
+  | Write stalls                            | 1.31 to 1.37 s every 4.7 s (27 of 3,072 blocks over 100 ms)     |
+  | `fsync` every 1 MB                      | max 45 ms                                                       |
+
+  Reads alone never paused. The pauses belong to writes, and a read that meets one waits the same
+  1.3 s.
+- **Parse throughput (question 2):** a G0/G1 parser (integer and `float` arithmetic, no `double`)
+  on a 32 KB text buffer, 5 s per run: 141,000 lines/s for lines of 34 bytes (7.1 us per line),
+  134,000 for lines of 37 bytes with four decimals (7.4 us), 317,000 for terse lines of 13 bytes
+  (3.2 us). Core 0 and core 1 differ by less than 0.3%. A path of 0.05 mm segments at 500 mm/s is
+  10,000 lines/s (7% of a core) and 0.025 mm is 20,000 (14%): the margin is 14 and 7 times, over
+  the proposed 2. The text comes from RAM and the parser leaves out planning and step conversion.
+- **Reader and upload on one FatFS (question 4, the card side):** a reader paced at a print's byte
+  rate (292 KB/s, 4 KB blocks) while a writer fills a second file at full speed on the other core,
+  180 s each:
+  - Writer with no pause between blocks, priority above the reader's: **the reader completed no
+    read in 180 s** (0 KB/s against 292), the writer 421 KB/s. The writer takes the FatFS lock
+    again before the reader gets it.
+  - Writer pausing 2 ms after each block: the reader gets 95 KB/s on average (target 292), each
+    read waits for the block being written (mean 42 ms) and meets the 1.3 s stall, the writer 381
+    KB/s.
+  An upload that writes without pause leaves nothing for a print on the same file system, and
+  with a pause the print still gets a third of its rate.
+- **Read-ahead (question 3), arithmetic from these figures:** the worst pause seen, 1.37 s, at
+  292 KB/s is 400 KB, or about 12,000 lines of 34 bytes, 800 KB with the proposed margin of 2. The
+  pause occurred only while writing, not in the read-only run. Parsed segments take more than
+  their text, so the queue in RAM is larger than the read buffer.
+- Not measured: the second card, the WiFi upload (the PC side exists in `load_pc.py` for
+  `step-generation`), the effect on the step stream and the web server, and the 30 minutes of
+  criterion 1. How the upload and the print share the card (one task owning it, a pause while
+  printing, or a pause between blocks) is not decided.
+
 ## Spikes and the `double` rule (#52)
 
 Non-negotiable 4 forbids `double`, and `tools/check_double_token.py` scans `lib/` and `targets/`
@@ -542,5 +585,7 @@ no transceiver. No ADR yet for step generation; it waits for the verdict.
 - Issue #12: experiment 7 (three drivers and motors, once approved); the clock and ring
   decision; the ADR. Experiments 4, 5 and 6 are run.
 - Issue #17: the toolhead powered on the bus (#19) and a bus-off recovery.
+- Issue #23: a second card, the WiFi upload during motion, the step stream and 30 minutes of
+  file-fed motion; how the upload and the print share the card.
 - Issue #25: a real power cut, `storage.md` and the ADR.
 - Issues #19, #20, #21: the link, motion architecture and hotend control spikes, not started.
