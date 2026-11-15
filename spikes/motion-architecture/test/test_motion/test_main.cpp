@@ -25,6 +25,7 @@ void testGPauseWithFullPlanner();
 void testGAbortContinue();
 void testGTwoSinks();
 void testGAbortAtRingBoundaries();
+void testHWindowParts();
 }  // namespace vertex::spike
 
 namespace
@@ -61,5 +62,6 @@ int main()
     RUN_IF('G', vertex::spike::testGAbortContinue);
     RUN_IF('G', vertex::spike::testGTwoSinks);
     RUN_IF('G', vertex::spike::testGAbortAtRingBoundaries);
+    RUN_IF('H', vertex::spike::testHWindowParts);
     return UNITY_END();
 }

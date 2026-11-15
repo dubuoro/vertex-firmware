@@ -93,6 +93,11 @@ public:
     uint32_t spacingViolations() const { return spacing_violations_; }
     uint32_t dirSetupViolations() const { return dir_violations_; }
     uint32_t windowOverflows() const { return window_overflows_; }
+    /// Most parts held in the window right after the load step of a fill (#63).
+    size_t windowMax() const { return window_max_; }
+    /// Ticks the timeline was behind the buffer when the window ran empty with blocks waiting:
+    /// the motion was delayed by that much (#63).
+    uint64_t windowStallTicks() const { return window_stall_ticks_; }
     uint32_t dirOverflows() const { return dir_overflows_; }
     size_t heldCount() const { return held_count_; }
     FillMode mode() const { return mode_; }
@@ -144,6 +149,8 @@ private:
     uint32_t spacing_violations_ = 0;
     uint32_t dir_violations_ = 0;
     uint32_t window_overflows_ = 0;
+    size_t window_max_ = 0;
+    uint64_t window_stall_ticks_ = 0;
     uint32_t dir_overflows_ = 0;
     OpCounts ops_{};
 };

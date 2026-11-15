@@ -415,6 +415,40 @@ experiment 6 phases, IRAM-safe TWAI, fill in the interrupt, console only, one ru
   operation. The bench cannot provoke the race: 0 late operations in 15 phases is the absence of
   a failure, not a proof.
 
+## Motion architecture: generator window (#63)
+
+Host test (`spikes/motion-architecture`, question H, `SPIKE_TESTS=H`), run on 2026-11-14. The
+shortest block the machine can plan (1 step per axis, collinear, feed 1000 mm/s so that the rate
+limit of 40,000 steps/s per axis binds) is queued continuously while the ring drains, for 2,500
+buffers (1.28 s). Per run: the most parts held in the window after the load step of a fill, the
+fills that found the window full with blocks waiting (overflows), the ticks the timeline was
+behind the buffer when the window ran empty with blocks waiting (stall), late steps, spacing
+violations, and the decoded step count against the planned one.
+
+| Window | Accel 5,000 mm/s^2    | 20,000 mm/s^2      | 100,000 mm/s^2 (reaches 40,000 steps/s) |
+| ------ | --------------------- | ------------------ | --------------------------------------- |
+| 4      | stall 564 ms          | stall 928 ms       | stall 1,040 ms                          |
+| 8      | needs 9: stall 0.3 ms | stall 555 ms       | stall 791 ms                            |
+| 16     | needs 9, no stall     | needs 15, no stall | overflow, stall 270 ms                  |
+| 20     | no stall              | no stall           | overflow, stall 20 ms                   |
+| 22     | no stall              | no stall           | needs 22, no stall                      |
+
+(One axis; three axes need fewer parts: 7, 12 and 22.)
+
+- In every run, every step is emitted, none late, none closer than the pulse spacing, and the
+  decoded position equals the planned one. A window that is too small does not drop or misplace
+  steps: the timeline falls behind the stream, so the motion is delayed (the stall) and the
+  speed profile of the plan is not followed. On a machine that is a stutter in the move.
+- The parts needed grow with the acceleration, because a block with a given number of steps
+  lasts less the faster the path runs: 9 at 5,000 mm/s^2 (the design value), 15 at 20,000 and 22
+  at the rate limit.
+- 16 is enough at 5,000 mm/s^2 with a margin of 7 parts, and up to 20,000 with a margin of 1.
+  22 is the smallest window with no overflow at the rate limit; it would set
+  `Planner::MAX_DEPTH` to 234. It was not decided to change the constant; `WINDOW_PARTS` stays
+  16.
+- Not covered: blocks with more than one part each (`max_block_mm` splitting) and the cost of
+  a larger window in RAM on the ESP32-S3.
+
 ## Spikes and the `double` rule (#52)
 
 Non-negotiable 4 forbids `double`, and `tools/check_double_token.py` scans `lib/` and `targets/`

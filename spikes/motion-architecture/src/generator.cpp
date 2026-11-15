@@ -39,6 +39,8 @@ void Generator::init(Planner* planner, FillMode mode)
     spacing_violations_ = 0;
     dir_violations_ = 0;
     window_overflows_ = 0;
+    window_max_ = 0;
+    window_stall_ticks_ = 0;
     dir_overflows_ = 0;
     held_count_ = 0;
     inject_count_ = 0;
@@ -139,6 +141,9 @@ bool Generator::loadOne(Tick b0)
     if (window_count_ == 0 && !continuing_) {
         const Tick min_start = b0 + LEAD_TICKS;
         if (cursor_tick_ < min_start) {
+            if (cursor_tick_ < b0) {
+                window_stall_ticks_ += b0 - cursor_tick_;
+            }
             cursor_tick_ = min_start;
             cursor_frac_q_ = 0;
         }
@@ -175,6 +180,9 @@ void Generator::fill(uint8_t* buf, size_t size)
         if (!loadOne(b0)) {
             break;
         }
+    }
+    if (window_count_ > window_max_) {
+        window_max_ = window_count_;
     }
     if (window_count_ >= WINDOW && cursor_tick_ < b1 && (inject_count_ > 0 || !planner_->empty())) {
         ++window_overflows_;

@@ -18,10 +18,13 @@ constexpr size_t BUF_BYTES = 1024;
 constexpr size_t RING_BUFS = 64;
 constexpr int DIR_SHIFT = 3;
 constexpr float STEPS_PER_MM = 80.0F;  // the assumption stated in #12
-// Parts the generator loads ahead of the buffer it fills. An assumption, not measured
-// (RESEARCH(#63)). The planner queue gives up this many places so that a pause can always hand
-// them back (#48).
-constexpr size_t WINDOW_PARTS = 16;
+// Parts the generator loads ahead of the buffer it fills. The planner queue gives up this many
+// places so that a pause can always hand them back (#48). The test environments of #63 override
+// it to show what a smaller window does.
+#ifndef WINDOW_PARTS_VALUE
+#define WINDOW_PARTS_VALUE 16
+#endif
+constexpr size_t WINDOW_PARTS = WINDOW_PARTS_VALUE;
 
 using Tick = uint64_t;
 
