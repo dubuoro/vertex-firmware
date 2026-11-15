@@ -7,3 +7,4 @@ decision supersedes it and says so in its `Status`.
 | ADR                               | Title                                                             | Status   |
 | --------------------------------- | ----------------------------------------------------------------- | -------- |
 | [0001](0001-repository-layout.md) | Repository layout: one library per layer, one directory per image | Accepted |
+| [0002](0002-step-generation.md)   | Step generation: a DMA-fed byte ring on the LCD_CAM peripheral    | Proposed |
