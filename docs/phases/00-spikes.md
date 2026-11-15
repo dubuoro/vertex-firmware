@@ -87,8 +87,8 @@ newest `toolchain-gccarmnoneeabi` is `1.140201.0` (Arm GNU Toolchain 14.2.Rel1, 
 
 ## Step generation on the ESP32-S3 (#12)
 
-Status: experiments 1 to 6 measured (6 with the CAN chain, see the CAN section), 7 not run, no
-verdict. The pass criteria, the method and the inputs are in
+Status: experiments 1 to 7 measured (6 with the CAN chain, see the CAN section; 7 with the
+TMC2209 drivers and the motor of X), no verdict. The pass criteria, the method and the inputs are in
 the issue; the measurements below are copied from its thread.
 
 Conditions: home-built main board, ESP32-S3 QFN56 v0.2 (16 MB quad flash, 8 MB embedded
@@ -376,6 +376,52 @@ with the step ring running) is in the last item of this list.
 - Criterion of 7A met: 0 missing replies and 0 wrongly accepted CRC in 12,000 transactions per
   baud rate, and no change in the lookahead floor beside the step ring. Not covered: 7B.
 
+### Experiment 7B: the motor of X (#12)
+
+Run on 2026-11-15 (IDF 6.0.1, `exp7b` environment of `spikes/step-generation`: the ring of
+experiment 3 with the fill in a task, no network). One motor, on X, loose on the bench (no
+mechanics, no load, no end stop), 24 V, 1/8 microstep as wired, 40 steps per millimetre assumed
+for a belt. `DRIVER_ENABLE` is lowered only after every driver answered and the current was
+written over the UART and counted by each driver (`IFCNT` up by two): `IRUN` 16 and `IHOLD` 8 of
+31, half of the scale the VREF sets (VREF is not known), `PDN_UART` disabled, stealthChop. Each
+move is a trapezoid from 0 to the peak in 0.5 s, then back down (acceleration twice the peak, in
+steps/s squared). Ten phases in five out-and-back pairs with the driver kept enabled in between,
+then an e-stop. Two runs; in the second the board paused 12 s after each pair for a look at a
+mark on the shaft.
+
+| Pair | Peak, steps/s (rpm) | Revolutions out | `MSCNT` back to the start | Mark on the shaft | SG_RESULT below 32, out / back |
+| ---- | ------------------- | --------------- | ------------------------- | ----------------- | ------------------------------ |
+| 1    | 802 (30)            | 0.75            | yes                       | not recorded      | 117 / 1,065                    |
+| 2    | 3,202 (120)         | 3               | yes                       | returned          | 100 / 1,041                    |
+| 3    | 6,402 (240)         | 6               | yes                       | returned          | 94 / 1,034                     |
+| 4    | 12,802 (480)        | 12              | yes                       | **stalled**       | 167 / 1,128                    |
+| 5    | 19,202 (720)        | 18              | yes                       | **stalled**       | 148 / 1,098                    |
+
+- **Steps at the driver:** in all 22 phases of the two runs the `MSCNT` difference equals the PCNT
+  count times 32 (1/8 microstep), modulo 1,024, in the right direction (DIR high decreases it), and
+  returns to its start after every pair, the stalled ones included. The `MSCNT` of Y and Z did not
+  change in any of the 11 phases of the second run, with all three drivers enabled and X moving.
+  The ring ran with a lookahead floor of 63 of 64, 0 descriptor errors and 0 late pulses in every
+  phase; a refill woke its task within 20 us.
+- **Stall:** the motor kept the mark up to 240 rpm and stalled at 480 and 720 rpm. It had been
+  expected to stall from pair 3; the controlled run did not show that. The count of StallGuard
+  readings below 32 rose in the outward leg of pairs 4 and 5 (167 and 148 against 94 to 117) and
+  in the return leg of pair 4; it is an indicator, not a proof (the readings drop in every ramp).
+  No driver flag was set at any time (no over-temperature, short or open load), `cs_actual` 16.
+  At 40 steps per millimetre 240 rpm is 160 mm/s on X with no load and half the current. The
+  cause (current, stealthChop against spreadCycle, acceleration, 1/8 microstep) is not isolated.
+- **E-stop with the motor:** requested 1 s after the start of a move at 6,402 steps/s, the stream
+  stopped with 4,681 of 9,602 steps and the driver's `MSCNT` equalled that count (no step after the
+  stop). How the shaft behaved was not recorded.
+- **Drivers silent:** the first attempts at 7B found all three drivers silent on the UART (and the
+  7A run before them showed corrupted bytes, bits that were 1 read as 0 in each byte). The `IFCNT`
+  was 0 when they answered again, which points to a power cycle of the drivers. The cause of the
+  bad state is not isolated. The firmware enables the drivers only after a verified current write
+  for this reason.
+- Not covered: the cause of the stall, VREF and the real current, a load or the mechanics, motors
+  on Y and Z, DIR timing under load beyond what the reversals show, and a run at the rate R of the
+  machine on the real axis.
+
 ## CAN on the main board (#17)
 
 Status: bus-off cause found. The TWAI interrupt survives flash operations with two sdkconfig
@@ -644,8 +690,8 @@ no transceiver. No ADR yet for step generation; it waits for the verdict.
 
 - Issue #5 (closed): `lib_ignore` against the `TARGETS` table.
 - Issue #9: the `stm32g0` link prints newlib stub and RWX segment warnings.
-- Issue #12: experiment 7B (motion of X, once approved); the clock and ring decision; the ADR.
-  Experiments 4, 5, 6 and 7A are run.
+- Issue #12: the clock and ring decision and the acceptance of ADR 0002; why the motor of X stalls
+  at 480 rpm with half the current. Experiments 4, 5, 6, 7A and 7B are run.
 - Issue #17: the toolhead powered on the bus (#19) and a bus-off recovery.
 - Issue #23: a second card, the WiFi upload during motion, the step stream and 30 minutes of
   file-fed motion; how the upload and the print share the card.

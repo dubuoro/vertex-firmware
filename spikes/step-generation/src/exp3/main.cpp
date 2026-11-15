@@ -107,6 +107,7 @@ constexpr uint8_t LOAD_CAN = EXP3_CAN ? 1 : 0;
 constexpr uint8_t LOAD_PSRAM = 2;
 constexpr uint8_t LOAD_FLASH = 4;
 constexpr uint8_t LOAD_UART = 8;
+constexpr uint8_t LOAD_SG = 16;  // experiment 7B: StallGuard of X polled during the phase
 
 struct Phase
 {
@@ -118,6 +119,10 @@ struct Phase
     uint8_t loads;
     uint8_t axes = 7;         // bit per axis that steps; the others stay still (experiment 7A+)
     bool drivers_on = false;  // DRIVER_ENABLE low during the phase (experiment 7A+)
+    uint8_t dir_bits = DIR_BITS;  // DIR lanes of the stream (experiment 7B)
+    bool release = true;          // DRIVER_ENABLE goes high at the end (false keeps the motor held)
+    uint32_t stop_at_ms = 0;      // e-stop this long after the start, 0: run to the end
+    uint32_t pause_after_ms = 0;  // wait this long after the phase, for a look at the shaft (7B)
 };
 
 #if PLAN == 1
@@ -151,6 +156,25 @@ constexpr Phase PHASES[] = {
     {"all three at R, drivers disabled", false, false, 40003, 5, 0, 7},
     {"all three at R with UART traffic", false, false, 40003, 5, LOAD_UART, 7},
     {"all three at the stress rate", false, false, 80003, 5, 0, 7},
+};
+#elif PLAN == 8
+// Experiment 7B (#12): the motor of X, loose on the bench, out and back in trapezoids. The step
+// counts (1.5 v, rounded by the generator) are not multiples of 32, so the MSCNT difference is not
+// zero. The driver stays enabled between the two phases of a pair (the motor holds its position).
+constexpr uint8_t DIR_OUT = DIR_BITS;                      // X high
+constexpr uint8_t DIR_BACK = DIR_BITS & ~(1U << 3U);       // X low
+constexpr Phase PHASES[] = {
+    {"X out, peak 802 steps/s", true, false, 802, 2, LOAD_SG, 1, true, DIR_OUT, false, 0},
+    {"X back, peak 802 steps/s", true, false, 802, 2, LOAD_SG, 1, true, DIR_BACK, true, 0, 12000},
+    {"X out, peak 3202 steps/s", true, false, 3202, 2, LOAD_SG, 1, true, DIR_OUT, false, 0},
+    {"X back, peak 3202 steps/s", true, false, 3202, 2, LOAD_SG, 1, true, DIR_BACK, true, 0, 12000},
+    {"X out, peak 6402 steps/s", true, false, 6402, 2, LOAD_SG, 1, true, DIR_OUT, false, 0},
+    {"X back, peak 6402 steps/s", true, false, 6402, 2, LOAD_SG, 1, true, DIR_BACK, true, 0, 12000},
+    {"X out, peak 12802 steps/s", true, false, 12802, 2, LOAD_SG, 1, true, DIR_OUT, false, 0},
+    {"X back, peak 12802 steps/s", true, false, 12802, 2, LOAD_SG, 1, true, DIR_BACK, true, 0, 12000},
+    {"X out, peak 19202 steps/s", true, false, 19202, 2, LOAD_SG, 1, true, DIR_OUT, false, 0},
+    {"X back, peak 19202 steps/s", true, false, 19202, 2, LOAD_SG, 1, true, DIR_BACK, true, 0, 12000},
+    {"X e-stop 1 s in, peak 6402 steps/s", true, false, 6402, 2, LOAD_SG, 1, true, DIR_OUT, true, 1000},
 };
 #elif PLAN == 5
 constexpr Phase PHASES[] = {
@@ -214,6 +238,9 @@ uint64_t g_end_tick = 0;
 
 volatile uint8_t g_loads = 0;
 volatile bool g_go = false;
+#if EXP7
+volatile uint8_t g_dir_bits = DIR_BITS;
+#endif
 volatile uint32_t g_udp_bytes = 0;
 volatile uint32_t g_tcp_bytes = 0;
 volatile uint32_t g_http_requests = 0;
@@ -287,7 +314,11 @@ void IRAM_ATTR fillBuffer(uint64_t abs_index, uint8_t* buf)
     const uint64_t b0 = abs_index * BUF_BYTES;
     const uint64_t b1 = b0 + BUF_BYTES;
     uint32_t* w = reinterpret_cast<uint32_t*>(buf);
+#if EXP7
+    const uint32_t pattern = g_dir_bits * 0x01010101U;
+#else
     const uint32_t pattern = DIR_BITS * 0x01010101U;
+#endif
     for (std::size_t i = 0; i < BUF_BYTES / 4; ++i) {
         w[i] = pattern;
     }
@@ -423,6 +454,9 @@ void setupAxes(const Phase& ph)
     static const uint32_t SCALE_PCT[AXES] = {100, 80, 60};
     static const uint32_t OFFSET_TICKS[AXES] = {0, 3, 7};
     g_trap = ph.trapezoid;
+#if EXP7
+    g_dir_bits = ph.dir_bits;
+#endif
     g_start = STEP_CLOCK_HZ / 50;  // 20 ms of idle first
     for (int a = 0; a < AXES; ++a) {
         Axis& ax = g_axis[a];
@@ -807,6 +841,24 @@ constexpr uint8_t REG_IOIN = 0x06;
 constexpr uint8_t REG_IFCNT = 0x02;
 constexpr uint8_t REG_MSCNT = 0x6A;
 constexpr uint8_t REG_CHOPCONF = 0x6C;
+constexpr uint8_t REG_GCONF = 0x00;
+constexpr uint8_t REG_IHOLD_IRUN = 0x10;
+constexpr uint8_t REG_TSTEP = 0x12;
+constexpr uint8_t REG_SG_RESULT = 0x41;
+constexpr uint8_t REG_DRV_STATUS = 0x6F;
+// Current scale of experiment 7B, of 31: half for running, about a quarter for holding.
+#ifndef TMC_IRUN
+#define TMC_IRUN 16U
+#endif
+#ifndef TMC_IHOLD
+#define TMC_IHOLD 8U
+#endif
+volatile uint32_t g_sg_n = 0;
+volatile uint32_t g_sg_low = 0;  // samples below 32: a candidate stall
+volatile uint32_t g_sg_sum = 0;
+volatile uint32_t g_sg_min = 0xFFFFFFFFU;
+volatile uint32_t g_sg_max = 0;
+volatile uint32_t g_tstep_min = 0xFFFFFFFFU;
 
 uint32_t g_microsteps[TMC_DRIVERS] = {};  // N per driver, from CHOPCONF
 volatile uint32_t g_uart_transactions = 0;
@@ -849,7 +901,31 @@ bool tmcRead(uint8_t addr, uint8_t reg, uint32_t& value)
     return true;
 }
 
-void tmcInit()
+// Writes one register; true when the echo of the datagram came back unchanged.
+bool tmcWrite(uint8_t addr, uint8_t reg, uint32_t value)
+{
+    uint8_t tx[8] = {0x05, addr, static_cast<uint8_t>(reg | 0x80U), static_cast<uint8_t>(value >> 24),
+                     static_cast<uint8_t>(value >> 16), static_cast<uint8_t>(value >> 8), static_cast<uint8_t>(value),
+                     0};
+    tx[7] = tmcCrc(tx, 7);
+    uint8_t rx[8];
+    uart_flush_input(TMC_PORT);
+    uart_write_bytes(TMC_PORT, tx, sizeof tx);
+    uart_wait_tx_done(TMC_PORT, pdMS_TO_TICKS(20));
+    const int n = uart_read_bytes(TMC_PORT, rx, sizeof rx, pdMS_TO_TICKS(10));
+    g_uart_transactions = g_uart_transactions + 1U;
+    const bool ok = n == 8 && std::memcmp(rx, tx, sizeof tx) == 0;
+    if (!ok) {
+        g_uart_errors = g_uart_errors + 1U;
+    }
+    return ok;
+}
+
+// True when every driver answered and, in experiment 7B, the current was written and counted by
+// the driver. The caller never lowers DRIVER_ENABLE when this is false.
+bool g_tmc_ready = false;
+
+bool tmcInit()
 {
     uart_config_t config{};
     config.baud_rate = 500000;
@@ -862,23 +938,68 @@ void tmcInit()
     ESP_ERROR_CHECK(uart_param_config(TMC_PORT, &config));
     ESP_ERROR_CHECK(uart_set_pin(TMC_PORT, TMC_TX, TMC_RX, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE));
     vTaskDelay(pdMS_TO_TICKS(50));
+    bool ready = true;
     for (int a = 0; a < TMC_DRIVERS; ++a) {
         uint32_t ioin = 0;
         uint32_t chop = 0;
-        const bool ok_io = tmcRead(static_cast<uint8_t>(a), REG_IOIN, ioin);
-        const bool ok_chop = tmcRead(static_cast<uint8_t>(a), REG_CHOPCONF, chop);
+        bool ok_io = false;
+        bool ok_chop = false;
+        int attempts = 0;
+        // After a reset in the middle of a datagram the first ones can be ignored (7A): retry.
+        while (attempts < 20 && !(ok_io && ok_chop)) {
+            ++attempts;
+            ok_io = tmcRead(static_cast<uint8_t>(a), REG_IOIN, ioin) && (ioin >> 24) == 0x21U;
+            ok_chop = ok_io && tmcRead(static_cast<uint8_t>(a), REG_CHOPCONF, chop);
+            if (!(ok_io && ok_chop)) {
+                vTaskDelay(pdMS_TO_TICKS(100));
+            }
+        }
         const uint32_t mres = (chop >> 24) & 0xFU;
         g_microsteps[a] = mres <= 8U ? 256U >> mres : 0U;
+        ready = ready && ok_io && ok_chop;
         std::printf("TMC addr %d: IOIN %s 0x%08" PRIX32 " (ENN bit %" PRIu32 "), CHOPCONF %s 0x%08" PRIX32
-                    ", %" PRIu32 " microsteps per step\n",
-                    a, ok_io ? "ok" : "FAILED", ioin, ioin & 1U, ok_chop ? "ok" : "FAILED", chop, g_microsteps[a]);
+                    ", %" PRIu32 " microsteps per step, %d attempt(s)\n",
+                    a, ok_io ? "ok" : "FAILED", ioin, ioin & 1U, ok_chop ? "ok" : "FAILED", chop, g_microsteps[a],
+                    attempts);
     }
+#if PLAN == 8
+    // 7B: the motor of X is going to be energised (the enable line is shared, Y and Z have no
+    // motor). Before the enable goes low the current is set low over the UART and the PDN_UART
+    // function of the pin is disabled, so that the UART stays in use. VREF of the drivers is not
+    // known: IRUN is half of the scale set by VREF. IHOLD_IRUN cannot be read back, so each write
+    // is accepted only if the echo is right and IFCNT rose by two (two writes).
+    for (int a = 0; a < TMC_DRIVERS && ready; ++a) {
+        uint32_t gconf = 0;
+        uint32_t if0 = 0;
+        uint32_t if1 = 0;
+        const bool r = tmcRead(static_cast<uint8_t>(a), REG_GCONF, gconf) &&
+                       tmcRead(static_cast<uint8_t>(a), REG_IFCNT, if0);
+        const bool w1 = r && tmcWrite(static_cast<uint8_t>(a), REG_GCONF, gconf | (1U << 6U));
+        const bool w2 = w1 && tmcWrite(static_cast<uint8_t>(a), REG_IHOLD_IRUN,
+                                       (4U << 16U) | (TMC_IRUN << 8U) | TMC_IHOLD);
+        const bool counted = w2 && tmcRead(static_cast<uint8_t>(a), REG_IFCNT, if1) && ((if1 - if0) & 0xFFU) == 2U;
+        ready = ready && counted;
+        std::printf("TMC addr %d: GCONF 0x%08" PRIX32 ", pdn_disable and IHOLD %u IRUN %u of 31 written %s (IFCNT %" PRIu32
+                    " -> %" PRIu32 ")\n",
+                    a, gconf, static_cast<unsigned>(TMC_IHOLD), static_cast<unsigned>(TMC_IRUN),
+                    counted ? "and counted by the driver" : "NOT VERIFIED", if0, if1);
+    }
+#endif
+    g_tmc_ready = ready;
+    std::printf("TMC ready: %s\n", ready ? "yes" : "NO, the driver enable stays high and no phase runs");
+    return ready;
 }
 
 // Before a phase: the enable line as the phase wants it, then MSCNT of every driver.
 void tmcBefore(const Phase& ph)
 {
-    gpio_set_level(DRIVER_ENABLE, ph.drivers_on ? 0 : 1);
+    gpio_set_level(DRIVER_ENABLE, (ph.drivers_on && g_tmc_ready) ? 0 : 1);
+    g_sg_n = 0;
+    g_sg_low = 0;
+    g_sg_sum = 0;
+    g_sg_min = 0xFFFFFFFFU;
+    g_sg_max = 0;
+    g_tstep_min = 0xFFFFFFFFU;
     vTaskDelay(pdMS_TO_TICKS(50));
     g_before_ok = true;
     for (int a = 0; a < TMC_DRIVERS; ++a) {
@@ -891,7 +1012,6 @@ void tmcBefore(const Phase& ph)
 void tmcAfter(const Phase& ph, const int counts[AXES])
 {
     vTaskDelay(pdMS_TO_TICKS(100));  // the traffic task, if any, has stopped
-    gpio_set_level(DRIVER_ENABLE, 1);
     const char* axis_name = "XYZ";
     for (int a = 0; a < TMC_DRIVERS; ++a) {
         uint32_t after = 0;
@@ -917,13 +1037,44 @@ void tmcAfter(const Phase& ph, const int counts[AXES])
         }
         std::printf("\n");
     }
+    uint32_t drv = 0;
+    const bool ok_drv = tmcRead(0, REG_DRV_STATUS, drv);
+    std::printf("  X driver DRV_STATUS %s 0x%08" PRIX32 ": over-temp warning %" PRIu32 ", over-temp %" PRIu32
+                ", short to ground %" PRIu32 " %" PRIu32 ", short to supply %" PRIu32 " %" PRIu32
+                ", open load %" PRIu32 " %" PRIu32 ", cs_actual %" PRIu32 ", stealthChop %" PRIu32 "\n",
+                ok_drv ? "ok" : "READ FAILED", drv, drv & 1U, (drv >> 1U) & 1U, (drv >> 2U) & 1U, (drv >> 3U) & 1U,
+                (drv >> 4U) & 1U, (drv >> 5U) & 1U, (drv >> 6U) & 1U, (drv >> 7U) & 1U, (drv >> 16U) & 0x1FU,
+                (drv >> 30U) & 1U);
+    if (g_sg_n != 0) {
+        std::printf("  X StallGuard SG_RESULT over %" PRIu32 " samples: min %" PRIu32 ", mean %" PRIu32 ", max %" PRIu32
+                    "; TSTEP min %" PRIu32 "; below 32 in %" PRIu32 " samples\n",
+                    g_sg_n, g_sg_min, g_sg_sum / g_sg_n, g_sg_max, g_tstep_min, g_sg_low);
+    }
     (void)ph;
+    if (ph.release || !ph.drivers_on) {
+        gpio_set_level(DRIVER_ENABLE, 1);
+    }
 }
 
 // Traffic on the wire while the steps run (LOAD_UART): reads of IOIN and IFCNT of every driver.
 void tmcTrafficTask(void*)
 {
     for (;;) {
+        if ((g_loads & LOAD_SG) != 0) {
+            // 7B: StallGuard result and step time of X while the motor runs.
+            uint32_t sg = 0;
+            uint32_t ts = 0;
+            if (tmcRead(0, REG_SG_RESULT, sg) && tmcRead(0, REG_TSTEP, ts)) {
+                g_sg_n = g_sg_n + 1U;
+                g_sg_low = g_sg_low + (sg < 32U ? 1U : 0U);
+                g_sg_sum = g_sg_sum + sg;
+                g_sg_min = sg < g_sg_min ? sg : g_sg_min;
+                g_sg_max = sg > g_sg_max ? sg : g_sg_max;
+                g_tstep_min = ts < g_tstep_min ? ts : g_tstep_min;
+            }
+            vTaskDelay(1);
+            continue;
+        }
         if ((g_loads & LOAD_UART) == 0) {
             vTaskDelay(pdMS_TO_TICKS(5));
             continue;
@@ -990,8 +1141,17 @@ void runPhase(int index, const Phase& ph)
     const int64_t deadline = t0 + (static_cast<int64_t>(g_end_tick) * 1000000 / STEP_CLOCK_HZ) +
                              10000000;
     int64_t next_beat = t0 + 10000000;
+    bool aborted = false;
     while (g_consumed < stop_after && g_errors == 0 && esp_timer_get_time() < deadline) {
+#if EXP7
+        vTaskDelay(pdMS_TO_TICKS(ph.stop_at_ms != 0 ? 2 : 100));
+        if (ph.stop_at_ms != 0 && esp_timer_get_time() - t0 >= static_cast<int64_t>(ph.stop_at_ms) * 1000) {
+            aborted = true;
+            break;
+        }
+#else
         vTaskDelay(pdMS_TO_TICKS(100));
+#endif
         if (esp_timer_get_time() >= next_beat) {
             next_beat += 10000000;
             std::printf("  [%5.0f s] EOF %" PRIu32 " err %" PRIu32 " late %" PRIu32
@@ -1043,7 +1203,7 @@ void runPhase(int index, const Phase& ph)
     const char* name = "XYZ";
     bool all_ok = true;
     for (int a = 0; a < AXES; ++a) {
-        const bool ok = static_cast<uint32_t>(counts[a]) == g_axis[a].n_total;
+        const bool ok = aborted || static_cast<uint32_t>(counts[a]) == g_axis[a].n_total;
         all_ok = all_ok && ok;
         std::printf("  %c: v %6" PRIu32 " expected %10" PRIu32 " PCNT %10d  %s\n", name[a],
                     g_axis[a].v, g_axis[a].n_total, counts[a], ok ? "ok" : "MISMATCH");
@@ -1057,6 +1217,14 @@ void runPhase(int index, const Phase& ph)
     printHeap("the end of the phase");
     std::printf("  RESULT %s\n", (all_ok && g_errors == 0 && g_late == 0) ? "PASS" : "FAIL");
     std::fflush(stdout);
+#if EXP7
+    if (ph.pause_after_ms != 0) {
+        std::printf("MARK CHECK after phase %d (%s): look at the mark on the shaft now, pausing %" PRIu32 " s\n", index,
+                    ph.name, ph.pause_after_ms / 1000U);
+        std::fflush(stdout);
+        vTaskDelay(pdMS_TO_TICKS(ph.pause_after_ms));
+    }
+#endif
     vTaskDelay(pdMS_TO_TICKS(1500));
 }
 
@@ -1142,7 +1310,7 @@ extern "C" void app_main()
     }
     printHeap("the network joined");
 #else
-    tmcInit();
+    const bool tmc_ready = tmcInit();
     xTaskCreatePinnedToCore(tmcTrafficTask, "tmc_traffic", 4096, nullptr, 3, nullptr, 0);
 #endif
     std::printf("waiting for the load script (GET /go), up to 600 s\n");
@@ -1157,6 +1325,11 @@ extern "C" void app_main()
         std::fflush(stdout);
         vTaskDelay(pdMS_TO_TICKS(2000));
         int index = 0;
+#if EXP7
+        if (!tmc_ready) {
+            std::printf("FATAL the TMC drivers are not ready: no phase runs and the driver enable stays high\n");
+        } else
+#endif
         for (const Phase& ph : PHASES) {
             runPhase(index++, ph);
         }
