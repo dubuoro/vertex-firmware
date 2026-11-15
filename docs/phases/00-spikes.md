@@ -87,7 +87,7 @@ newest `toolchain-gccarmnoneeabi` is `1.140201.0` (Arm GNU Toolchain 14.2.Rel1, 
 
 ## Step generation on the ESP32-S3 (#12)
 
-Status: experiments 1 to 4 measured, 6 run with the CAN chain (CAN section), 5 and 7 not run, no
+Status: experiments 1 to 6 measured (6 with the CAN chain, see the CAN section), 7 not run, no
 verdict. The pass criteria, the method and the inputs are in
 the issue; the measurements below are copied from its thread.
 
@@ -191,8 +191,8 @@ with 0 failed frames and 0 bus-off), no flash writes, 2 MHz capture of 3.79 GB e
   only at the start and the end, ENABLE never. Capture wall clock 1894.8 s for 1895.0 s of
   samples.
 - Load scales linearly with the step rate (11.8% at 40,000, 20.9% at 80,000). Extrapolated,
-  30% of core 1 is near 110,000 steps/s per axis on three axes. **That extrapolation is not
-  measured.**
+  30% of core 1 is near 110,000 steps/s per axis on three axes. Experiment 5 measured 27.7% at
+  110,000 steps/s.
 - Fill in a task (interrupt wakes a high-priority task on core 1) with the float solver:
   longest wait from the interrupt to the start of the refill 53 us, fill 11.6% of core 1 at R,
   same lookahead floor. In experiment 6 it did not survive a flash operation (CAN section).
@@ -273,6 +273,46 @@ stop orders) and part C the position recovered from the DMA descriptor and the F
   with the generator in all 288 and 624 checks. One descriptor (64 B, 32 us) spans 1.3 steps at
   40,000 steps/s, so one step is the resolution. The FIFO model is a little closer (280 and 617)
   but not needed. This is the evidence for #32. One run of each; part C by console only.
+
+### Experiment 5: cost and RAM beside the network stack (#12)
+
+Run on 2026-11-14 (IDF 6.0.1, no motors, `exp5` environment, console only, one run). The loads
+of experiment 3 on core 0: the board as a WiFi station, an HTTP server, a paced UDP flood, a TCP
+stream and HTTP request loops from a PC on Ethernet, PSRAM copies, and the CAN chain in self-test
+on the real transceiver. Three axes, ring of 64 x 1 KB, fill in the interrupt on core 1, three
+phases of 20 s.
+
+| Steps/s per axis | Core 1 load | Fill interrupt max / mean | Lookahead floor | PCNT  |
+| ---------------- | ----------- | ------------------------- | --------------- | ----- |
+| 40,000           | 11.8%       | 66 / 60 us                | 63 of 64        | exact |
+| 80,000           | 20.8%       | 113 / 106 us              | 63 of 64        | exact |
+| 110,000          | 27.7%       | 151 / 142 us              | 63 of 64        | exact |
+
+Internal RAM (heap, 8-bit internal) at each stage:
+
+| Stage                                        | Free      | Largest block | Lowest since boot |
+| -------------------------------------------- | --------- | ------------- | ----------------- |
+| Boot                                         | 320,627 B | 225,280 B     | 320,627 B         |
+| Network started, not yet joined              | 241,843 B | 167,936 B     | 241,827 B         |
+| Ring allocated (64 KB, 768 B of descriptors) | 174,951 B | 98,304 B      | 170,795 B         |
+| Network joined                               | 171,851 B | 98,304 B      | 169,223 B         |
+| End of the phase at 40,000                   | 154,535 B | 40,960 B      | 106,215 B         |
+| End of the phase at 110,000                  | 152,387 B | 75,776 B      | 103,283 B         |
+
+- Criterion 6 of #12 is met: the fill at R takes 11.8% of core 1 (limit 30%) and the ring fits in
+  internal RAM beside the WiFi station and the HTTP server, with 103 KB free at the lowest point
+  of the run out of 320 KB. The WiFi station and HTTP server cost about 79 KB at start-up, the
+  ring and its descriptors about 67 KB, and the connection and traffic about 70 KB more at the
+  worst moment.
+- The load scales linearly with the rate (about 0.23% of core 1 per 1,000 steps/s). 27.7% at
+  110,000 steps/s measures what experiment 3 had extrapolated; 30% would come near 120,000
+  steps/s, which is an extrapolation beyond the measured range.
+- The largest free block fell to 41 KB after the first phase and recovered to 70 to 76 KB, so a
+  later allocation of a large contiguous block is not guaranteed.
+- CAN: 0 failed frames and 0 bus-off in the three phases (421,502 frames in all).
+- Not covered: SD card, the TMC UART and a planner (#22). The static RAM of the image is 48 KB
+  of 327 KB. The UDP flood reached the board only in part (about 59 MB counted by the board
+  against 440 MB sent in 110 s) and the PC script logged 4 HTTP errors; neither was investigated.
 
 ## CAN on the main board (#17)
 
@@ -404,7 +444,7 @@ no transceiver. No ADR yet for step generation; it waits for the verdict.
 
 - Issue #5 (closed): `lib_ignore` against the `TARGETS` table.
 - Issue #9: the `stm32g0` link prints newlib stub and RWX segment warnings.
-- Issue #12: experiments 5 (cost and RAM beside the network stack) and 7 (three drivers and
-  motors, once approved); the clock and ring decision; the ADR. Experiments 4 and 6 are run.
+- Issue #12: experiment 7 (three drivers and motors, once approved); the clock and ring
+  decision; the ADR. Experiments 4, 5 and 6 are run.
 - Issue #17: the toolhead powered on the bus (#19) and a bus-off recovery.
 - Issues #19, #20, #21: the link, motion architecture and hotend control spikes, not started.
