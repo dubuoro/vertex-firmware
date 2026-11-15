@@ -316,7 +316,8 @@ Internal RAM (heap, 8-bit internal) at each stage:
 
 ## TMC2209 UART protocol (#12, experiment 7A)
 
-Run on 2026-11-15 (IDF 6.0.1, `spikes/tmc-uart`, main board). The 24 V supply on, `DRIVER_ENABLE`
+Run on 2026-11-15 (IDF 6.0.1, `spikes/tmc-uart`, main board). The motor supply (VM) on, a 12 V bench supply (the final machine uses 24 V),
+`DRIVER_ENABLE`
 held high so the driver outputs were off, three TMC2209 wired, a motor on X only. The TMC2209 does
 not answer on the UART without VM. Items 1 to 4 of the definition in #12; item 5 (the same traffic
 with the step ring running) is in the last item of this list.
@@ -380,47 +381,57 @@ with the step ring running) is in the last item of this list.
 
 Run on 2026-11-15 (IDF 6.0.1, `exp7b` environment of `spikes/step-generation`: the ring of
 experiment 3 with the fill in a task, no network). One motor, on X, loose on the bench (no
-mechanics, no load, no end stop), 24 V, 1/8 microstep as wired, 40 steps per millimetre assumed
+mechanics, no load, no end stop), VM 12 V from a bench supply (the final machine uses 24 V), 1/8 microstep as wired, 40 steps per millimetre assumed
 for a belt. `DRIVER_ENABLE` is lowered only after every driver answered and the current was
-written over the UART and counted by each driver (`IFCNT` up by two): `IRUN` 16 and `IHOLD` 8 of
-31, half of the scale the VREF sets (VREF is not known), `PDN_UART` disabled, stealthChop. Each
-move is a trapezoid from 0 to the peak in 0.5 s, then back down (acceleration twice the peak, in
-steps/s squared). Ten phases in five out-and-back pairs with the driver kept enabled in between,
-then an e-stop. Two runs; in the second the board paused 12 s after each pair for a look at a
-mark on the shaft.
+written over the UART and counted by each driver (`IFCNT` up by two), with `PDN_UART` disabled.
+Each move is a trapezoid from 0 to the peak in 0.5 s, then back down (acceleration twice the peak,
+in steps/s squared). Five or six out-and-back pairs from 30 to 720 rpm (1,600 steps per revolution)
+with the driver kept enabled in between, then an e-stop. In runs B to E the board paused 12 s after
+each pair for a look at a mark on the shaft.
 
-| Pair | Peak, steps/s (rpm) | Revolutions out | `MSCNT` back to the start | Mark on the shaft | SG_RESULT below 32, out / back |
-| ---- | ------------------- | --------------- | ------------------------- | ----------------- | ------------------------------ |
-| 1    | 802 (30)            | 0.75            | yes                       | not recorded      | 117 / 1,065                    |
-| 2    | 3,202 (120)         | 3               | yes                       | returned          | 100 / 1,041                    |
-| 3    | 6,402 (240)         | 6               | yes                       | returned          | 94 / 1,034                     |
-| 4    | 12,802 (480)        | 12              | yes                       | **stalled**       | 167 / 1,128                    |
-| 5    | 19,202 (720)        | 18              | yes                       | **stalled**       | 148 / 1,098                    |
+| Run | Mode        | Current                                     | Mark returned                      | Stalled                             |
+| --- | ----------- | ------------------------------------------- | ---------------------------------- | ----------------------------------- |
+| A   | stealthChop | half of the scale VREF sets (not known)     | no look at the shaft per pair      | recalled from pair 3, not confirmed |
+| B   | stealthChop | half of the scale VREF sets (not known)     | 120, 240 rpm (30 rpm not recorded) | 480, 720 rpm                        |
+| C   | stealthChop | `IRUN` 15, internal reference, about 0.88 A | 30, 120, 240, 360 rpm              | 480, 720 rpm                        |
+| D   | spreadCycle | `IRUN` 17, internal reference, about 0.99 A | 30 to 480 rpm                      | 720 rpm, near the end               |
+| E   | spreadCycle | `IRUN` 15, internal reference, about 0.88 A | **all six, 30 to 720 rpm**         | none                                |
 
-- **Steps at the driver:** in all 22 phases of the two runs the `MSCNT` difference equals the PCNT
-  count times 32 (1/8 microstep), modulo 1,024, in the right direction (DIR high decreases it), and
-  returns to its start after every pair, the stalled ones included. The `MSCNT` of Y and Z did not
-  change in any of the 11 phases of the second run, with all three drivers enabled and X moving.
-  The ring ran with a lookahead floor of 63 of 64, 0 descriptor errors and 0 late pulses in every
-  phase; a refill woke its task within 20 us.
-- **Stall:** the motor kept the mark up to 240 rpm and stalled at 480 and 720 rpm. It had been
-  expected to stall from pair 3; the controlled run did not show that. The count of StallGuard
-  readings below 32 rose in the outward leg of pairs 4 and 5 (167 and 148 against 94 to 117) and
-  in the return leg of pair 4; it is an indicator, not a proof (the readings drop in every ramp).
-  No driver flag was set at any time (no over-temperature, short or open load), `cs_actual` 16.
-  At 40 steps per millimetre 240 rpm is 160 mm/s on X with no load and half the current. The
-  cause (current, stealthChop against spreadCycle, acceleration, 1/8 microstep) is not isolated.
+The internal reference (`i_scale_analog` off) with R_SENSE 0.11 ohm gives about 1.77 A RMS at the
+full scale of 31 (`IRUN` 15 is 0.88 A, 17 is 0.99 A; the motor is 1 A nominal, 1.2 A peak). The
+two runs in spreadCycle (`GCONF` bit 2) are the only ones that held 480 rpm; run E held 720 rpm
+at the lower current, run D stalled at 720 rpm near the end of the move at the higher one, so the
+720 rpm result is at the margin and is one run each.
+
+- **Steps at the driver:** in every phase of runs B to E (11 to 13 per run) the `MSCNT` difference
+  equals the PCNT count times 32 (1/8 microstep), modulo 1,024, in the right direction (DIR high
+  decreases it), and returns to its start after every pair, the stalled ones included. The `MSCNT`
+  of Y and Z did not change in any phase, with all three drivers enabled and X moving. The ring ran
+  with a lookahead floor of 63 of 64, 0 descriptor errors and 0 late pulses in every phase; a
+  refill woke its task within 20 us.
+- **Stall:** the limit with the motor loose is set by the chopper mode, not by the current in the
+  range tried (half scale of an unknown VREF, 0.88 A and 0.99 A all stalled between 360 and 480 rpm
+  in stealthChop). At 40 steps per millimetre 480 rpm is 320 mm/s and 240 rpm 160 mm/s on X with
+  no load. No driver flag was set in any run (no over-temperature, short or open load), `cs_actual`
+  equal to the requested `IRUN`. The StallGuard readings below 32 rose in some stalled moves and
+  not in others: it is not a stall detector in these conditions. The loose motor has no load, so
+  the limit under the mechanics of the machine is not measured.
 - **E-stop with the motor:** requested 1 s after the start of a move at 6,402 steps/s, the stream
-  stopped with 4,681 of 9,602 steps and the driver's `MSCNT` equalled that count (no step after the
-  stop). How the shaft behaved was not recorded.
+  stopped with 4,681 of 9,602 steps in every run and the driver's `MSCNT` equalled that count (no
+  step after the stop). How the shaft behaved was not recorded.
 - **Drivers silent:** the first attempts at 7B found all three drivers silent on the UART (and the
-  7A run before them showed corrupted bytes, bits that were 1 read as 0 in each byte). The `IFCNT`
-  was 0 when they answered again, which points to a power cycle of the drivers. The cause of the
-  bad state is not isolated. The firmware enables the drivers only after a verified current write
-  for this reason.
-- Not covered: the cause of the stall, VREF and the real current, a load or the mechanics, motors
-  on Y and Z, DIR timing under load beyond what the reversals show, and a run at the rate R of the
-  machine on the real axis.
+  7A run before them showed corrupted bytes, bits that were 1 read as 0). The `IFCNT` was 0 when
+  they answered again, which points to a power cycle of the drivers. The cause of the bad state is
+  not isolated; the firmware enables the drivers only after a verified current write for this
+  reason.
+- **The supply was 12 V, not the 24 V of the final machine.** The speed a motor holds rises with the
+  supply voltage (more voltage drives the current through the winding inductance at a higher
+  step rate), so the limits above are for 12 V and the machine at 24 V is expected to hold more.
+  How much, and whether spreadCycle still holds more than stealthChop at 24 V, is not measured.
+- Not covered: the same runs at 24 V, a load or the mechanics, the real current of the drivers (VREF was bypassed, R_SENSE
+  taken as 0.11 ohm and not measured), motors on Y and Z, heating over a long run, and which mode
+  the machine uses by default (spreadCycle for torque against stealthChop for noise, or a speed
+  threshold between them, `TPWMTHRS`).
 
 ## CAN on the main board (#17)
 
@@ -690,8 +701,8 @@ no transceiver. No ADR yet for step generation; it waits for the verdict.
 
 - Issue #5 (closed): `lib_ignore` against the `TARGETS` table.
 - Issue #9: the `stm32g0` link prints newlib stub and RWX segment warnings.
-- Issue #12: the clock and ring decision and the acceptance of ADR 0002; why the motor of X stalls
-  at 480 rpm with half the current. Experiments 4, 5, 6, 7A and 7B are run.
+- Issue #12: the clock and ring decision and the acceptance of ADR 0002; the default chopper mode
+  of the drivers. Experiments 4, 5, 6, 7A and 7B are run.
 - Issue #17: the toolhead powered on the bus (#19) and a bus-off recovery.
 - Issue #23: a second card, the WiFi upload during motion, the step stream and 30 minutes of
   file-fed motion; how the upload and the print share the card.

@@ -6,7 +6,7 @@ are in issue #12 and in `docs/phases/00-spikes.md`. Nothing here can move a moto
 ## Before you flash
 
 Flashing needs approval for each run. The TMC2209 does not answer on the UART without VM, so the
-24 V supply must be on. `DRIVER_ENABLE` (GPIO 8, active low) is driven high before anything else
+motor supply (VM) must be on, 12 V on the bench (24 V in the final machine). `DRIVER_ENABLE` (GPIO 8, active low) is driven high before anything else
 and stays high, so the driver outputs are off and the motors are free whatever is written. Do not
 connect or disconnect a motor while the board is powered.
 

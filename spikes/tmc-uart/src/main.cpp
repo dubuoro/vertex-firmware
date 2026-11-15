@@ -5,7 +5,7 @@
 // read together with its echo. DRIVER_ENABLE (GPIO 8, active low) is held high from the first
 // instruction: the driver outputs stay off and the motors are free, whatever is written.
 //
-// The TMC2209 does not answer without VM, so the 24 V supply must be on while this runs.
+// The TMC2209 does not answer without VM, so the motor supply (VM) must be on while this runs.
 #include <cinttypes>
 #include <cstdint>
 #include <cstdio>
@@ -340,7 +340,7 @@ Counts reliability(uint32_t baud, Latency& latency)
 
 void run()
 {
-    std::printf("TMC2209 UART, DRIVER_ENABLE held high, the 24 V supply must be on\n");
+    std::printf("TMC2209 UART, DRIVER_ENABLE held high, the motor supply (VM) must be on\n");
     scan();
     bool any = false;
     for (uint8_t addr = 0; addr < 4; ++addr) {

@@ -170,6 +170,8 @@ constexpr Phase PHASES[] = {
     {"X back, peak 3202 steps/s", true, false, 3202, 2, LOAD_SG, 1, true, DIR_BACK, true, 0, 12000},
     {"X out, peak 6402 steps/s", true, false, 6402, 2, LOAD_SG, 1, true, DIR_OUT, false, 0},
     {"X back, peak 6402 steps/s", true, false, 6402, 2, LOAD_SG, 1, true, DIR_BACK, true, 0, 12000},
+    {"X out, peak 9602 steps/s", true, false, 9602, 2, LOAD_SG, 1, true, DIR_OUT, false, 0},
+    {"X back, peak 9602 steps/s", true, false, 9602, 2, LOAD_SG, 1, true, DIR_BACK, true, 0, 12000},
     {"X out, peak 12802 steps/s", true, false, 12802, 2, LOAD_SG, 1, true, DIR_OUT, false, 0},
     {"X back, peak 12802 steps/s", true, false, 12802, 2, LOAD_SG, 1, true, DIR_BACK, true, 0, 12000},
     {"X out, peak 19202 steps/s", true, false, 19202, 2, LOAD_SG, 1, true, DIR_OUT, false, 0},
@@ -846,9 +848,10 @@ constexpr uint8_t REG_IHOLD_IRUN = 0x10;
 constexpr uint8_t REG_TSTEP = 0x12;
 constexpr uint8_t REG_SG_RESULT = 0x41;
 constexpr uint8_t REG_DRV_STATUS = 0x6F;
-// Current scale of experiment 7B, of 31: half for running, about a quarter for holding.
+// Current scale of experiment 7B, of 31. With the internal reference (i_scale_analog off) and
+// R_SENSE 0.11 ohm the full scale is about 1.77 A RMS: IRUN 15 is about 0.88 A, 17 about 0.99 A, IHOLD 8 about 0.5 A.
 #ifndef TMC_IRUN
-#define TMC_IRUN 16U
+#define TMC_IRUN 15U
 #endif
 #ifndef TMC_IHOLD
 #define TMC_IHOLD 8U
@@ -965,8 +968,9 @@ bool tmcInit()
 #if PLAN == 8
     // 7B: the motor of X is going to be energised (the enable line is shared, Y and Z have no
     // motor). Before the enable goes low the current is set low over the UART and the PDN_UART
-    // function of the pin is disabled, so that the UART stays in use. VREF of the drivers is not
-    // known: IRUN is half of the scale set by VREF. IHOLD_IRUN cannot be read back, so each write
+    // function of the pin is disabled, so that the UART stays in use, and i_scale_analog is turned
+    // off so that the current comes from the internal reference and IRUN alone, not from VREF, and
+    // en_spreadcycle (GCONF bit 2) is set: spreadCycle instead of stealthChop at every speed. IHOLD_IRUN cannot be read back, so each write
     // is accepted only if the echo is right and IFCNT rose by two (two writes).
     for (int a = 0; a < TMC_DRIVERS && ready; ++a) {
         uint32_t gconf = 0;
@@ -974,7 +978,7 @@ bool tmcInit()
         uint32_t if1 = 0;
         const bool r = tmcRead(static_cast<uint8_t>(a), REG_GCONF, gconf) &&
                        tmcRead(static_cast<uint8_t>(a), REG_IFCNT, if0);
-        const bool w1 = r && tmcWrite(static_cast<uint8_t>(a), REG_GCONF, gconf | (1U << 6U));
+        const bool w1 = r && tmcWrite(static_cast<uint8_t>(a), REG_GCONF, (gconf | (1U << 6U) | (1U << 2U)) & ~1U);
         const bool w2 = w1 && tmcWrite(static_cast<uint8_t>(a), REG_IHOLD_IRUN,
                                        (4U << 16U) | (TMC_IRUN << 8U) | TMC_IHOLD);
         const bool counted = w2 && tmcRead(static_cast<uint8_t>(a), REG_IFCNT, if1) && ((if1 - if0) & 0xFFU) == 2U;
