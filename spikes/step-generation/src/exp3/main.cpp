@@ -25,11 +25,18 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 
 #include <driver/gpio.h>
 #include <driver/pulse_cnt.h>
 #include <driver/uart.h>
+#include <driver/rmt_tx.h>
+#include <driver/sdspi_host.h>
+#include <driver/spi_common.h>
+#include <esp_intr_alloc.h>
+#include <esp_vfs_fat.h>
+#include <sdmmc_cmd.h>
 #include <esp_attr.h>
 #include <esp_cpu.h>
 #include <esp_event.h>
@@ -71,6 +78,10 @@
 // UART around each phase and compared with the PCNT, and UART traffic runs beside the stream.
 #ifndef EXP7
 #define EXP7 0
+#endif
+// Experiment 8 of #22 (-DEXP8=1, plan 9): every main-board subsystem together with the step stream.
+#ifndef EXP8
+#define EXP8 0
 #endif
 
 namespace
@@ -156,6 +167,12 @@ constexpr Phase PHASES[] = {
     {"all three at R, drivers disabled", false, false, 40003, 5, 0, 7},
     {"all three at R with UART traffic", false, false, 40003, 5, LOAD_UART, 7},
     {"all three at the stress rate", false, false, 80003, 5, 0, 7},
+};
+#elif PLAN == 9
+// Experiment 8 (#22): 30 minutes at R with every subsystem running (the load tasks start by
+// themselves; the phase only gates the CAN chain).
+constexpr Phase PHASES[] = {
+    {"soak at R, every subsystem", false, false, 40000, SOAK_S, LOAD_CAN},
 };
 #elif PLAN == 8
 // Experiment 7B (#12): the motor of X, loose on the bench, out and back in trapezoids. The step
@@ -494,8 +511,32 @@ esp_err_t rootHandler(httpd_req_t* req)
     return ESP_OK;
 }
 
+#if EXP8
+// Options of the run, from the query of /go: can=0|1 (the CAN chain), stream=0|1 (the step stream),
+// secs=N (how long the run lasts when the stream is off). They let one build isolate which source
+// starves core 0.
+volatile int g_opt_can = 1;
+volatile int g_opt_stream = 1;
+volatile int g_opt_secs = 120;
+#endif
+
 esp_err_t goHandler(httpd_req_t* req)
 {
+#if EXP8
+    char query[64];
+    char value[16];
+    if (httpd_req_get_url_query_str(req, query, sizeof query) == ESP_OK) {
+        if (httpd_query_key_value(query, "can", value, sizeof value) == ESP_OK) {
+            g_opt_can = atoi(value);
+        }
+        if (httpd_query_key_value(query, "stream", value, sizeof value) == ESP_OK) {
+            g_opt_stream = atoi(value);
+        }
+        if (httpd_query_key_value(query, "secs", value, sizeof value) == ESP_OK) {
+            g_opt_secs = atoi(value);
+        }
+    }
+#endif
     g_go = true;
     httpd_resp_sendstr(req, "go\n");
     return ESP_OK;
@@ -641,6 +682,10 @@ void nvsTask(void*)
     }
 }
 
+#if EXP8
+httpd_handle_t g_httpd = nullptr;
+esp_err_t wsHandler(httpd_req_t* req);
+#endif
 char g_ip[16] = "";
 volatile bool g_have_ip = false;
 
@@ -694,6 +739,15 @@ void startNetwork()
     go.method = HTTP_GET;
     go.handler = goHandler;
     httpd_register_uri_handler(server, &go);
+#if EXP8
+    g_httpd = server;
+    httpd_uri_t ws{};
+    ws.uri = "/ws";
+    ws.method = HTTP_GET;
+    ws.handler = wsHandler;
+    ws.is_websocket = true;
+    httpd_register_uri_handler(server, &ws);
+#endif
 
     xTaskCreatePinnedToCore(udpSinkTask, "udp", 4096, nullptr, 5, nullptr, 0);
     xTaskCreatePinnedToCore(tcpSinkTask, "tcp", 4096, nullptr, 5, nullptr, 0);
@@ -824,7 +878,7 @@ void linkRing()
     }
 }
 
-#if EXP7
+#if EXP7 || EXP8
 
 // ---- Experiment 7A+ (#12): the TMC2209 UART beside the step stream --------------------------
 //
@@ -1092,7 +1146,532 @@ void tmcTrafficTask(void*)
     }
 }
 
-#endif  // EXP7
+#endif  // EXP7 || EXP8
+
+#if EXP8
+
+// ---- Experiment 8 (#22): every main-board subsystem together with the step stream ----------
+//
+// Core 1 carries the fill (GDMA interrupt, integer maths). On core 0: WiFi, the HTTP server and
+// a WebSocket pushing a status message, a TCP sink for an upload, the SD card read at a print's
+// byte rate through a G-code parser into a stand-in planner (float maths) and a block queue drained
+// at the line rate, the CAN chain, the TMC UART polled for the three drivers, and the NeoPixel.
+// Idle tasks of both cores are watched by the task watchdog (panic on a trigger).
+
+constexpr gpio_num_t NEO_PIN = GPIO_NUM_48;
+constexpr gpio_num_t SD_SCK = GPIO_NUM_39;
+constexpr gpio_num_t SD_MISO = GPIO_NUM_40;
+constexpr gpio_num_t SD_MOSI = GPIO_NUM_41;
+constexpr gpio_num_t SD_CS = GPIO_NUM_42;
+constexpr uint32_t PRINT_BYTES_PER_S = 300000;
+constexpr std::size_t SD_BLOCK = 4096;
+
+volatile int g_ws_fd = -1;
+volatile uint32_t g_ws_frames = 0;
+volatile uint32_t g_ws_errors = 0;
+volatile uint64_t g_sd_bytes = 0;
+volatile uint32_t g_sd_stalls_max_ms = 0;  // longest read, ms
+volatile uint32_t g_parse_lines = 0;
+volatile uint32_t g_planned = 0;
+volatile uint32_t g_underruns = 0;
+volatile uint32_t g_seg_full = 0;
+volatile uint32_t g_neo_updates = 0;
+volatile uint32_t g_tmc_polls = 0;
+volatile uint32_t g_tmc_poll_errors = 0;
+volatile uint32_t g_boot_count = 0;
+
+esp_err_t wsHandler(httpd_req_t* req)
+{
+    if (req->method == HTTP_GET) {
+    }
+    return ESP_OK;
+}
+
+void wsTask(void*)
+{
+    char text[256];
+    for (;;) {
+        vTaskDelay(pdMS_TO_TICKS(100));
+        if (g_httpd == nullptr) {
+            continue;
+        }
+        // The WebSocket clients are the open sockets the server marks as such (the handler is not
+        // called for the handshake in this IDF version: the first attempt saved the socket there
+        // and never sent a frame).
+        std::size_t clients = 8;
+        int fds[8];
+        if (httpd_get_client_list(g_httpd, &clients, fds) != ESP_OK) {
+            continue;
+        }
+        const int n = std::snprintf(text, sizeof text,
+                                    "{\"state\":\"printing\",\"x\":%u,\"y\":%u,\"z\":%u,\"e\":%u,\"hotend\":210.1,\"bed\":60.0,"
+                                    "\"speed\":%u,\"frames\":%u,\"planned\":%u,\"underruns\":%u,\"heap\":%u}",
+                                    static_cast<unsigned>(g_consumed % 1000), static_cast<unsigned>(g_consumed % 997),
+                                    static_cast<unsigned>(g_consumed % 3), static_cast<unsigned>(g_planned % 10000),
+                                    40000U, static_cast<unsigned>(g_ws_frames), static_cast<unsigned>(g_planned),
+                                    static_cast<unsigned>(g_underruns),
+                                    static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)));
+        for (std::size_t i = 0; i < clients; ++i) {
+            if (httpd_ws_get_fd_info(g_httpd, fds[i]) != HTTPD_WS_CLIENT_WEBSOCKET) {
+                continue;
+            }
+            httpd_ws_frame_t frame{};
+            frame.type = HTTPD_WS_TYPE_TEXT;
+            frame.payload = reinterpret_cast<uint8_t*>(text);
+            frame.len = static_cast<std::size_t>(n);
+            if (httpd_ws_send_frame_async(g_httpd, fds[i], &frame) == ESP_OK) {
+                g_ws_frames = g_ws_frames + 1U;
+            } else {
+                g_ws_errors = g_ws_errors + 1U;
+            }
+        }
+    }
+}
+
+// ---- G-code parser (as in spikes/sd-print), float maths only -------------------------------
+
+struct Seg
+{
+    float x = 0.0F;
+    float y = 0.0F;
+    float z = 0.0F;
+    float e = 0.0F;
+    float f = 0.0F;
+};
+
+const float POW10[] = {1.0F, 10.0F, 100.0F, 1000.0F, 10000.0F, 100000.0F, 1000000.0F};
+
+inline const char* parseNumber(const char* p, float& out)
+{
+    bool neg = false;
+    if (*p == '-') {
+        neg = true;
+        ++p;
+    } else if (*p == '+') {
+        ++p;
+    }
+    uint32_t mantissa = 0;
+    uint32_t decimals = 0;
+    bool frac = false;
+    for (;; ++p) {
+        const char c = *p;
+        if (c >= '0' && c <= '9') {
+            if (mantissa < 100000000U) {
+                mantissa = mantissa * 10U + static_cast<uint32_t>(c - '0');
+                decimals += frac ? 1U : 0U;
+            }
+        } else if (c == '.' && !frac) {
+            frac = true;
+        } else {
+            break;
+        }
+    }
+    if (decimals > 6U) {
+        decimals = 6U;
+    }
+    const float v = static_cast<float>(mantissa) / POW10[decimals];
+    out = neg ? -v : v;
+    return p;
+}
+
+bool parseLine(const char* p, const char* end, Seg& seg)
+{
+    while (p < end && (*p == ' ' || *p == '\t')) {
+        ++p;
+    }
+    if (p >= end || (*p != 'G' && *p != 'g')) {
+        return false;
+    }
+    ++p;
+    if (p >= end || (*p != '0' && *p != '1') || (p + 1 < end && p[1] >= '0' && p[1] <= '9')) {
+        return false;
+    }
+    ++p;
+    bool any = false;
+    while (p < end && *p != ';') {
+        const char c = *p++;
+        float v = 0.0F;
+        switch (c) {
+            case 'X': case 'x': p = parseNumber(p, v); seg.x = v; any = true; break;
+            case 'Y': case 'y': p = parseNumber(p, v); seg.y = v; any = true; break;
+            case 'Z': case 'z': p = parseNumber(p, v); seg.z = v; any = true; break;
+            case 'E': case 'e': p = parseNumber(p, v); seg.e = v; any = true; break;
+            case 'F': case 'f': p = parseNumber(p, v); seg.f = v; any = true; break;
+            default: break;
+        }
+    }
+    return any;
+}
+
+// Single-producer single-consumer rings between the SD task, the planner stand-in and the consumer.
+constexpr std::size_t Q_DEPTH = 256;
+struct Block
+{
+    float v_in = 0.0F;
+    float v_out = 0.0F;
+    float len = 0.0F;
+    float t_acc = 0.0F;
+    float t_cru = 0.0F;
+    float t_dec = 0.0F;
+    float ux = 0.0F;
+    float uy = 0.0F;
+    float uz = 0.0F;
+    float ue = 0.0F;
+    float feed = 0.0F;
+    float spare = 0.0F;
+};
+Seg g_seg_q[Q_DEPTH];
+volatile uint32_t g_seg_head = 0;  // written by the producer
+volatile uint32_t g_seg_tail = 0;  // written by the consumer
+Block g_blk_q[Q_DEPTH];
+volatile uint32_t g_blk_head = 0;
+volatile uint32_t g_blk_tail = 0;
+
+bool mountSd(sdmmc_card_t** card)
+{
+    spi_bus_config_t bus{};
+    bus.mosi_io_num = SD_MOSI;
+    bus.miso_io_num = SD_MISO;
+    bus.sclk_io_num = SD_SCK;
+    bus.quadwp_io_num = -1;
+    bus.quadhd_io_num = -1;
+    bus.max_transfer_sz = 4096;
+    const esp_err_t bus_err = spi_bus_initialize(SPI2_HOST, &bus, SPI_DMA_CH_AUTO);
+    if (bus_err != ESP_OK) {
+        std::printf("EXP8: spi_bus_initialize failed: %s\n", esp_err_to_name(bus_err));
+        return false;
+    }
+    sdmmc_host_t host = SDSPI_HOST_DEFAULT();
+    host.slot = SPI2_HOST;
+    host.max_freq_khz = 20000;
+    sdspi_device_config_t slot = SDSPI_DEVICE_CONFIG_DEFAULT();
+    slot.gpio_cs = SD_CS;
+    slot.host_id = SPI2_HOST;
+    esp_vfs_fat_mount_config_t mount{};
+    mount.format_if_mount_failed = false;
+    mount.max_files = 4;
+    mount.allocation_unit_size = 16 * 1024;
+    const esp_err_t mount_err = esp_vfs_fat_sdspi_mount("/sd", &host, &slot, &mount, card);
+    if (mount_err != ESP_OK) {
+        std::printf("EXP8: esp_vfs_fat_sdspi_mount failed: %s (0x%x)\n", esp_err_to_name(mount_err),
+                    static_cast<unsigned>(mount_err));
+    }
+    return mount_err == ESP_OK;
+}
+
+// Reads the G-code file at a print's byte rate and parses it into the segment ring.
+void sdTask(void*)
+{
+    static char block[SD_BLOCK + 128];
+    FILE* f = std::fopen("/sd/test.gco", "rb");
+    if (f == nullptr) {
+        std::printf("EXP8 sdTask: /sd/test.gco not found\n");
+        vTaskDelete(nullptr);
+    }
+    const int64_t period_us = static_cast<int64_t>(SD_BLOCK) * 1000000 / PRINT_BYTES_PER_S;
+    int64_t next = esp_timer_get_time();
+    std::size_t carry = 0;
+    for (;;) {
+        const int64_t t = esp_timer_get_time();
+        const std::size_t n = std::fread(block + carry, 1, SD_BLOCK, f);
+        const uint32_t ms = static_cast<uint32_t>((esp_timer_get_time() - t) / 1000);
+        if (ms > g_sd_stalls_max_ms) {
+            g_sd_stalls_max_ms = ms;
+        }
+        g_sd_bytes = g_sd_bytes + n;
+        if (n < SD_BLOCK) {
+            std::rewind(f);
+        }
+        const std::size_t total = carry + n;
+        std::size_t pos = 0;
+        while (pos < total) {
+            const char* nl = static_cast<const char*>(std::memchr(block + pos, '\n', total - pos));
+            if (nl == nullptr) {
+                break;
+            }
+            Seg seg;
+            if (parseLine(block + pos, nl, seg)) {
+                g_parse_lines = g_parse_lines + 1U;
+                while (g_seg_head - g_seg_tail >= Q_DEPTH) {
+                    g_seg_full = g_seg_full + 1U;
+                    vTaskDelay(1);
+                }
+                g_seg_q[g_seg_head % Q_DEPTH] = seg;
+                __sync_synchronize();
+                g_seg_head = g_seg_head + 1U;
+            }
+            pos = static_cast<std::size_t>(nl - block) + 1;
+        }
+        carry = total - pos;
+        std::memmove(block, block + pos, carry);
+        next += period_us;
+        const int64_t wait = next - esp_timer_get_time();
+        if (wait > 1000) {
+            vTaskDelay(pdMS_TO_TICKS(static_cast<uint32_t>(wait / 1000)));
+        } else if (wait < -200000) {
+            next = esp_timer_get_time();
+        }
+    }
+}
+
+// Stand-in planner: a junction speed from the angle to the previous segment and a trapezoid for
+// the block, in float, as the real planner would (square roots, divides, a dot product).
+void plannerTask(void*)
+{
+    Seg prev;
+    float pux = 1.0F;
+    float puy = 0.0F;
+    float puz = 0.0F;
+    for (;;) {
+        if (g_seg_tail == g_seg_head) {
+            vTaskDelay(1);
+            continue;
+        }
+        const Seg s = g_seg_q[g_seg_tail % Q_DEPTH];
+        __sync_synchronize();
+        g_seg_tail = g_seg_tail + 1U;
+        const float dx = s.x - prev.x;
+        const float dy = s.y - prev.y;
+        const float dz = s.z - prev.z;
+        const float len = sqrtf(dx * dx + dy * dy + dz * dz) + 1.0e-6F;
+        const float ux = dx / len;
+        const float uy = dy / len;
+        const float uz = dz / len;
+        const float cos_t = ux * pux + uy * puy + uz * puz;
+        const float sin_half = sqrtf(0.5F * (1.0F - cos_t));
+        const float r = 0.05F * sin_half / (1.0F - sin_half + 1.0e-6F);
+        const float v_junction = sqrtf(5000.0F * r);
+        const float v_nom = (s.f > 1.0F ? s.f : 6000.0F) / 60.0F;
+        const float v_in = v_junction < v_nom ? v_junction : v_nom;
+        const float v_pk = sqrtf(0.5F * (v_in * v_in + v_nom * v_nom));
+        Block b;
+        b.v_in = v_in;
+        b.v_out = v_in;
+        b.len = len;
+        b.t_acc = (v_pk - v_in) / 5000.0F;
+        b.t_dec = b.t_acc;
+        b.t_cru = len / v_pk;
+        b.ux = ux;
+        b.uy = uy;
+        b.uz = uz;
+        b.ue = s.e / len;
+        b.feed = v_nom;
+        while (g_blk_head - g_blk_tail >= Q_DEPTH) {
+            vTaskDelay(1);
+        }
+        g_blk_q[g_blk_head % Q_DEPTH] = b;
+        __sync_synchronize();
+        g_blk_head = g_blk_head + 1U;
+        g_planned = g_planned + 1U;
+        prev = s;
+        pux = ux;
+        puy = uy;
+        puz = uz;
+    }
+}
+
+// Drains the block queue at the line rate (10,000 per second): the generator's share of the work.
+void blockConsumerTask(void*)
+{
+    for (;;) {
+        vTaskDelay(1);  // 1 ms: ten blocks per tick at 10,000 lines/s
+        for (int i = 0; i < 10; ++i) {
+            if (g_blk_tail == g_blk_head) {
+                g_underruns = g_underruns + 1U;
+                break;
+            }
+            g_blk_tail = g_blk_tail + 1U;
+        }
+    }
+}
+
+// ---- NeoPixel on RMT -------------------------------------------------------------------------
+
+rmt_channel_handle_t g_neo_chan = nullptr;
+rmt_encoder_handle_t g_neo_enc = nullptr;
+
+bool neoInit()
+{
+    rmt_tx_channel_config_t cfg{};
+    cfg.gpio_num = NEO_PIN;
+    cfg.clk_src = RMT_CLK_SRC_DEFAULT;
+    cfg.resolution_hz = 10000000;
+    cfg.mem_block_symbols = 48;
+    cfg.trans_queue_depth = 2;
+    if (rmt_new_tx_channel(&cfg, &g_neo_chan) != ESP_OK) {
+        return false;
+    }
+    rmt_bytes_encoder_config_t enc{};
+    enc.bit0.level0 = 1;
+    enc.bit0.duration0 = 3;  // 0.3 us high
+    enc.bit0.level1 = 0;
+    enc.bit0.duration1 = 9;  // 0.9 us low
+    enc.bit1.level0 = 1;
+    enc.bit1.duration0 = 9;
+    enc.bit1.level1 = 0;
+    enc.bit1.duration1 = 3;
+    enc.flags.msb_first = 1;
+    if (rmt_new_bytes_encoder(&enc, &g_neo_enc) != ESP_OK) {
+        return false;
+    }
+    return rmt_enable(g_neo_chan) == ESP_OK;
+}
+
+void neoTask(void*)
+{
+    uint8_t color[3] = {0, 8, 0};
+    rmt_transmit_config_t tx{};
+    for (;;) {
+        vTaskDelay(pdMS_TO_TICKS(500));
+        color[0] = static_cast<uint8_t>(color[0] + 5U);
+        if (rmt_transmit(g_neo_chan, g_neo_enc, color, sizeof color, &tx) == ESP_OK) {
+            (void)rmt_tx_wait_all_done(g_neo_chan, 50);
+            g_neo_updates = g_neo_updates + 1U;
+        }
+    }
+}
+
+// ---- TMC UART polling (the drivers are disabled) ---------------------------------------------
+
+void tmcPollTask(void*)
+{
+    for (;;) {
+        vTaskDelay(pdMS_TO_TICKS(10));
+        for (int a = 0; a < TMC_DRIVERS; ++a) {
+            uint32_t v = 0;
+            const bool ok1 = tmcRead(static_cast<uint8_t>(a), REG_DRV_STATUS, v);
+            const bool ok2 = tmcRead(static_cast<uint8_t>(a), REG_MSCNT, v);
+            g_tmc_polls = g_tmc_polls + 2U;
+            g_tmc_poll_errors = g_tmc_poll_errors + (ok1 ? 0U : 1U) + (ok2 ? 0U : 1U);
+        }
+    }
+}
+
+// ---- Statistics -------------------------------------------------------------------------------
+
+struct TaskSnap
+{
+    char name[16];
+    uint32_t time;
+    int core;
+};
+
+struct Snap
+{
+    uint32_t total = 0;
+    uint32_t idle0 = 0;
+    uint32_t idle1 = 0;
+    int count = 0;
+    TaskSnap task[28];
+};
+
+void takeSnap(Snap& snap)
+{
+    static TaskStatus_t status[40];
+    uint32_t total = 0;
+    const UBaseType_t n = uxTaskGetSystemState(status, 40, &total);
+    snap.total = total;
+    snap.count = 0;
+    for (UBaseType_t i = 0; i < n; ++i) {
+        if (std::strcmp(status[i].pcTaskName, "IDLE0") == 0) {
+            snap.idle0 = status[i].ulRunTimeCounter;
+        } else if (std::strcmp(status[i].pcTaskName, "IDLE1") == 0) {
+            snap.idle1 = status[i].ulRunTimeCounter;
+        }
+        if (snap.count < 28) {
+            TaskSnap& t = snap.task[snap.count++];
+            std::strncpy(t.name, status[i].pcTaskName, sizeof t.name - 1);
+            t.name[sizeof t.name - 1] = '\0';
+            t.time = status[i].ulRunTimeCounter;
+            t.core = static_cast<int>(status[i].xCoreID);
+        }
+    }
+}
+
+void printInventory()
+{
+    std::printf("== interrupts allocated (esp_intr_dump) ==\n");
+    esp_intr_dump(stdout);
+    // GDMA AHB channels still free: allocate until the driver refuses, then give them back.
+    gdma_channel_handle_t spare[8] = {};
+    int free_ahb = 0;
+    for (; free_ahb < 8; ++free_ahb) {
+        gdma_channel_alloc_config_t a{};
+        if (gdma_new_ahb_channel(&a, &spare[free_ahb], nullptr) != ESP_OK) {
+            break;
+        }
+    }
+    for (int i = 0; i < free_ahb; ++i) {
+        gdma_del_channel(spare[i]);
+    }
+    std::printf("DMA: %d AHB GDMA channels of 5 still free after every subsystem is up\n", free_ahb);
+}
+
+Snap g_snap_a;
+Snap g_snap_b;
+
+void statsTask(void*)
+{
+    Snap* before = &g_snap_a;
+    Snap* after = &g_snap_b;
+    takeSnap(*before);
+    for (;;) {
+        vTaskDelay(pdMS_TO_TICKS(60000));
+        takeSnap(*after);
+        const uint32_t dt = after->total - before->total;
+        const double idle0 = dt != 0 ? 100.0 * static_cast<double>(after->idle0 - before->idle0) / dt : 0.0;
+        const double idle1 = dt != 0 ? 100.0 * static_cast<double>(after->idle1 - before->idle1) / dt : 0.0;
+        std::printf("STATS [%lld s] idle core 0 %.1f %%, core 1 %.1f %% | heap internal free %u, lowest %u, largest %u\n",
+                    static_cast<long long>(esp_timer_get_time() / 1000000), idle0, idle1,
+                    static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)),
+                    static_cast<unsigned>(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)),
+                    static_cast<unsigned>(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)));
+        std::printf("STATS load: http %u, ws frames %u (errors %u), tcp %u B, sd %llu B (longest read %u ms), parsed %u, "
+                    "planned %u, underruns %u (seg ring full %u), tmc polls %u (errors %u), can %u frames (%u failed), "
+                    "neo %u, step EOF %u err %u late %u floor %u\n",
+                    static_cast<unsigned>(g_http_requests), static_cast<unsigned>(g_ws_frames),
+                    static_cast<unsigned>(g_ws_errors), static_cast<unsigned>(g_tcp_bytes),
+                    static_cast<unsigned long long>(g_sd_bytes), static_cast<unsigned>(g_sd_stalls_max_ms),
+                    static_cast<unsigned>(g_parse_lines), static_cast<unsigned>(g_planned),
+                    static_cast<unsigned>(g_underruns), static_cast<unsigned>(g_seg_full),
+                    static_cast<unsigned>(g_tmc_polls), static_cast<unsigned>(g_tmc_poll_errors),
+                    static_cast<unsigned>(g_can_frames), static_cast<unsigned>(g_can_failures),
+                    static_cast<unsigned>(g_neo_updates), static_cast<unsigned>(g_consumed),
+                    static_cast<unsigned>(g_errors), static_cast<unsigned>(g_late), static_cast<unsigned>(g_min_owned));
+        // The busiest tasks of the interval, each listed once.
+        bool used[28] = {};
+        for (int round = 0; round < 7 && dt != 0; ++round) {
+            int best = -1;
+            uint32_t best_delta = 0;
+            for (int i = 0; i < after->count; ++i) {
+                if (used[i] || std::strncmp(after->task[i].name, "IDLE", 4) == 0) {
+                    continue;
+                }
+                for (int j = 0; j < before->count; ++j) {
+                    if (std::strcmp(after->task[i].name, before->task[j].name) == 0) {
+                        const uint32_t d = after->task[i].time - before->task[j].time;
+                        if (d > best_delta) {
+                            best_delta = d;
+                            best = i;
+                        }
+                    }
+                }
+            }
+            if (best < 0) {
+                break;
+            }
+            used[best] = true;
+            std::printf("STATS   task %-10s core %d  %.2f %% of one core\n", after->task[best].name, after->task[best].core,
+                        100.0 * static_cast<double>(best_delta) / dt);
+        }
+        std::fflush(stdout);
+        Snap* swap = before;
+        before = after;
+        after = swap;
+    }
+}
+
+#endif  // EXP8
 
 // ---- One phase ----------------------------------------------------------------------------
 
@@ -1109,7 +1688,11 @@ void runPhase(int index, const Phase& ph)
 #if EXP7
     tmcBefore(ph);
 #endif
+#if EXP8
+    g_loads = static_cast<uint8_t>(ph.loads & ~(g_opt_can != 0 ? 0U : LOAD_CAN));
+#else
     g_loads = ph.loads;
+#endif
     vTaskDelay(pdMS_TO_TICKS(1000));  // let the loads reach steady state
 
     configureLcd();
@@ -1313,6 +1896,36 @@ extern "C" void app_main()
         std::printf("joined the network, board at %s\n", g_ip);
     }
     printHeap("the network joined");
+#if EXP8
+    {
+        // The print path (SD and parser, planner, consumer, TMC poll) runs on core 1 beside the fill
+        // interrupt: on core 0 it took about 29% and left under 30% idle with the network (#22).
+        constexpr BaseType_t EXP8_PRINT_CORE = 1;
+        sdmmc_card_t* card = nullptr;
+        const bool sd_ok = mountSd(&card);
+        std::printf("EXP8: SD card %s\n", sd_ok ? "mounted" : "NOT MOUNTED");
+        const bool tmc_ok = tmcInit();
+        std::printf("EXP8: TMC drivers %s\n", tmc_ok ? "answer" : "DO NOT ANSWER");
+        const bool neo_ok = neoInit();
+        std::printf("EXP8: NeoPixel RMT %s\n", neo_ok ? "ready" : "NOT READY");
+        xTaskCreatePinnedToCore(wsTask, "ws", 4096, nullptr, 4, nullptr, 0);
+        if (sd_ok) {
+            xTaskCreatePinnedToCore(sdTask, "sd", 6144, nullptr, 5, nullptr, EXP8_PRINT_CORE);
+        }
+        xTaskCreatePinnedToCore(plannerTask, "planner", 4096, nullptr, 4, nullptr, EXP8_PRINT_CORE);
+        xTaskCreatePinnedToCore(blockConsumerTask, "consumer", 3072, nullptr, 5, nullptr, EXP8_PRINT_CORE);
+        if (neo_ok) {
+            xTaskCreatePinnedToCore(neoTask, "neo", 3072, nullptr, 3, nullptr, 0);
+        }
+        if (tmc_ok) {
+            xTaskCreatePinnedToCore(tmcPollTask, "tmcpoll", 4096, nullptr, 4, nullptr, EXP8_PRINT_CORE);
+        }
+        xTaskCreatePinnedToCore(statsTask, "stats", 6144, nullptr, 6, nullptr, 0);
+        vTaskDelay(pdMS_TO_TICKS(3000));
+        printHeap("every subsystem up");
+        printInventory();
+    }
+#endif
 #else
     const bool tmc_ready = tmcInit();
     xTaskCreatePinnedToCore(tmcTrafficTask, "tmc_traffic", 4096, nullptr, 3, nullptr, 0);
@@ -1332,6 +1945,15 @@ extern "C" void app_main()
 #if EXP7
         if (!tmc_ready) {
             std::printf("FATAL the TMC drivers are not ready: no phase runs and the driver enable stays high\n");
+        } else
+#endif
+#if EXP8
+        std::printf("EXP8 options: can %d, stream %d, secs %d\n", static_cast<int>(g_opt_can), static_cast<int>(g_opt_stream),
+                    static_cast<int>(g_opt_secs));
+        if (g_opt_stream == 0) {
+            // No step stream: the other subsystems alone for a while, the watchdog still watching.
+            g_loads = static_cast<uint8_t>(g_opt_can != 0 ? LOAD_CAN : 0);
+            vTaskDelay(pdMS_TO_TICKS(static_cast<uint32_t>(g_opt_secs) * 1000U));
         } else
 #endif
         for (const Phase& ph : PHASES) {
