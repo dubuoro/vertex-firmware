@@ -15,7 +15,10 @@
 // No motors; DRIVER_ENABLE (GPIO 8) held high. Pins: docs/architecture/hardware.md.
 //
 // Plans (compile-time, -DPLAN): 1 short phases, 2 accuracy under load, 3 soak at R,
-// 4 soak at the stress rate. -DSOAK_S sets the soak length.
+// 4 soak at the stress rate, 5 cost and RAM beside the network stack (experiment 5 of #12: the
+// stress rate and 110,000 steps/s, the rate at which 30% of core 1 was extrapolated). -DSOAK_S
+// sets the soak length. Internal RAM is printed at each stage of the start-up and after every
+// phase (printHeap).
 
 #include <cinttypes>
 #include <cmath>
@@ -129,6 +132,12 @@ constexpr Phase PHASES[] = {
 constexpr Phase PHASES[] = {
     {"soak at R + PSRAM", false, false, 40000, SOAK_S, LOAD_CAN | LOAD_PSRAM},
 };
+#elif PLAN == 5
+constexpr Phase PHASES[] = {
+    {"R + PSRAM", false, false, 40000, 20, LOAD_CAN | LOAD_PSRAM},
+    {"stress rate + PSRAM", false, false, 80000, 20, LOAD_CAN | LOAD_PSRAM},
+    {"110,000 steps/s + PSRAM", false, false, 110000, 20, LOAD_CAN | LOAD_PSRAM},
+};
 #else
 constexpr Phase PHASES[] = {
     {"soak at 2R + PSRAM", false, false, 80000, SOAK_S, LOAD_CAN | LOAD_PSRAM},
@@ -136,6 +145,8 @@ constexpr Phase PHASES[] = {
 #endif
 
 // ---- Shared state -------------------------------------------------------------------------
+
+void printHeap(const char* stage);
 
 dma_descriptor_t* g_desc = nullptr;
 uint8_t* g_ring = nullptr;
@@ -861,9 +872,25 @@ void runPhase(int index, const Phase& ph)
                     g_axis[a].v, g_axis[a].n_total, counts[a], ok ? "ok" : "MISMATCH");
     }
     printLoads();
+    printHeap("the end of the phase");
     std::printf("  RESULT %s\n", (all_ok && g_errors == 0 && g_late == 0) ? "PASS" : "FAIL");
     std::fflush(stdout);
     vTaskDelay(pdMS_TO_TICKS(1500));
+}
+
+/// Internal RAM (the ring, the descriptors and the network stack all live there) at one stage of
+/// the run. `min ever` is the lowest the free heap has been since boot, which is what decides
+/// whether the ring fits beside the network stack. The caps are INTERNAL | 8BIT for the plain
+/// heap and DMA for what the ring itself needs (experiment 5 of #12).
+void printHeap(const char* stage)
+{
+    std::printf("  RAM at %s: internal free %u B (largest block %u B, lowest since boot %u B),"
+                " DMA-capable free %u B, PSRAM free %u B\n",
+                stage, static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)),
+                static_cast<unsigned>(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)),
+                static_cast<unsigned>(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)),
+                static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_DMA)),
+                static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_SPIRAM)));
 }
 
 void selfTestSqrt()
@@ -905,11 +932,18 @@ extern "C" void app_main()
     std::printf("analyser map: D0 STEP_X D1 DIR_X D2 STEP_Y D3 DIR_Y D4 STEP_Z D5 DIR_Z D6 EN D7 marker\n");
     esp_log_level_set("esp_twai", ESP_LOG_NONE);  // bus-off errors flooded the console
     selfTestSqrt();
+    printHeap("boot");
 
     startNetwork();
+    printHeap("the network started (WiFi station and HTTP server, not yet joined)");
     xTaskCreatePinnedToCore(setupStreamCore1, "setup1", 4096, xTaskGetCurrentTaskHandle(), 5,
                             nullptr, 1);
     ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+    std::printf("  ring: %u buffers of %u B = %u KB, descriptors %u B\n",
+                static_cast<unsigned>(RING_BUFS), static_cast<unsigned>(BUF_BYTES),
+                static_cast<unsigned>(RING_BUFS * BUF_BYTES / 1024U),
+                static_cast<unsigned>(RING_BUFS * sizeof(dma_descriptor_t)));
+    printHeap("the ring allocated");
 
     for (int i = 0; i < 300 && !g_have_ip; ++i) {
         vTaskDelay(pdMS_TO_TICKS(100));
@@ -919,6 +953,7 @@ extern "C" void app_main()
     } else {
         std::printf("joined the network, board at %s\n", g_ip);
     }
+    printHeap("the network joined");
     std::printf("waiting for the load script (GET /go), up to 600 s\n");
     std::fflush(stdout);
     for (int i = 0; i < 6000 && !g_go; ++i) {
@@ -934,6 +969,7 @@ extern "C" void app_main()
         for (const Phase& ph : PHASES) {
             runPhase(index++, ph);
         }
+        printHeap("the end of the run");
     }
     std::printf("\n=== experiment 3 complete; reset the board to run again ===\n");
     std::fflush(stdout);
