@@ -449,6 +449,67 @@ violations, and the decoded step count against the planned one.
 - Not covered: blocks with more than one part each (`max_block_mm` splitting) and the cost of
   a larger window in RAM on the ESP32-S3.
 
+## Flash layout, OTA rollback and resume (#25)
+
+Run on 2026-11-14 (IDF 6.0.1, `spikes/flash-storage`, main board, no motors). Not a power cut: the
+cut is a reset of the chip from an IRAM-safe timer, inside a flash erase or write, and the flash
+chip keeps its supply, so a torn write from a real loss of power is not reproduced.
+
+Proposed layout for the 16 MB (`partitions.csv`): `nvs` 32 KB, `otadata` 8 KB, `phy_init` 4 KB,
+`coredump` 64 KB, `resume` 64 KB, `ota_0` and `ota_1` 3 MB each, `www` 2 MB, 7.75 MB unassigned.
+No factory app: the rollback is the second OTA slot. A 1.26 MB test image uses 40% of a slot.
+
+- **OTA with rollback (criterion 1):** the running image (1.26 MB) is copied to the other slot
+  and the chip is reset at a random moment. A copy into a blank slot takes 2.65 s, into a slot that
+  holds an image 3.2 to 5.3 s (the erase is the long part), and its last 0.28 s are the image
+  check and the boot slot write. A first run calibrated on the blank slot cut only the first half
+  of the copy and never reached that part; it was repeated calibrated on a used slot. Final run,
+  37 trials, 37 passed, the longest silence between boots 5.3 s:
+  - 29 cuts between 1.1 s and 5.6 s of the copy, 10 of them aimed at the image check and the
+    boot slot write: all 29 booted a valid image, 21 on the old slot and 8 on the new one (cut
+    after the boot slot was set), and the new slot was confirmed at that boot.
+  - 6 trials booted the new image and made it fail without confirming (3 resets, 3 aborts): all
+    6 returned to the old slot and marked the new one `aborted`.
+- **Persisted data (criterion 2):** a blob is a header (version, payload size, CRC-32) and the
+  payload of that version. A version 1 blob is read by version 2 code and the added fields get
+  defaults; a newer version, a flipped bit, a wrong size and version 0 are refused with a status.
+  Host test, 10 cases (`host/test_config_blob.cpp`).
+- **Resume record (criterion 3):** a 64-byte record in a log of 1,024 slots in the `resume`
+  partition, newest valid CRC wins. Cost, with the machine stopped:
+
+  | Operation                            | Median  | p99     | Max     |
+  | ------------------------------------ | ------- | ------- | ------- |
+  | Record write, 64 B                   | 176 us  | 5.0 ms  | 10.2 ms |
+  | Sector erase, 4 KB (1 in 64 records) | 18.7 ms | 26.5 ms | 26.5 ms |
+  | NVS blob 64 B and commit             | 2.0 ms  | 41.7 ms | 52.0 ms |
+  | Read the whole log at boot           | 10.8 ms |         |         |
+
+  The worst save is an erase and a write, about 37 ms. Both cores are suspended during a flash
+  operation (experiment 6), which is why the record is written only while the machine is stopped.
+  30 resets at random moments of the write loop: 30 of 30 passed (nothing acknowledged was lost,
+  the newest valid record was the last acknowledged one or the one in flight, no torn record).
+  21 of the 30 cuts fell in the erase that opens a sector, but the chip completes an erase that
+  the reset interrupted, so no torn sector was seen either.
+- **Secure boot and flash encryption (question 5), from the ESP-IDF pages for the ESP32-S3:**
+  - Flash encryption burns `SPI_BOOT_CRYPT_CNT` and a key block, irreversibly. Development mode
+    also burns the download-cache and JTAG disables and allows plaintext reflashing from UART;
+    release mode write-protects the counter, disables manual encryption and leaves OTA as the only
+    plaintext path. Writes to encrypted partitions are 16-byte aligned and 16-byte sized.
+    Bootloader, partition table, `otadata` and apps are encrypted by default; custom data
+    partitions only with the `encrypted` flag, and `nvs` needs its own NVS encryption. The page
+    does not reconcile whether `DIS_USB_JTAG` is burned in development mode; the bench board
+    uses the USB serial/JTAG port as console, so this is to be read on the chip before use.
+  - Secure Boot v2 burns `SECURE_BOOT_EN` and key digests, uses RSA-PSS with RSA-3072, allows up
+    to three keys and revokes them irreversibly. Every image, including an OTA one, must be signed
+    with a key whose digest is in eFuse; a failed OTA app falls back to the other signed one.
+    Signature blocks are 4 KB and signed apps are padded to 64 KB. The bootloader grows and
+    `idf.py flash` does not reflash it. The page does not discuss rollback protection.
+  - Both change the bootloader size, so the partition table offset may have to move. Whether they
+    are used is not decided.
+- Not covered: a real power cut (so a write torn at the chip), an image different from the
+  running one, a resume record while the planner is running, and the
+  `storage.md` and ADR of the issue, which wait for a decision.
+
 ## Spikes and the `double` rule (#52)
 
 Non-negotiable 4 forbids `double`, and `tools/check_double_token.py` scans `lib/` and `targets/`
@@ -481,4 +542,5 @@ no transceiver. No ADR yet for step generation; it waits for the verdict.
 - Issue #12: experiment 7 (three drivers and motors, once approved); the clock and ring
   decision; the ADR. Experiments 4, 5 and 6 are run.
 - Issue #17: the toolhead powered on the bus (#19) and a bus-off recovery.
+- Issue #25: a real power cut, `storage.md` and the ADR.
 - Issues #19, #20, #21: the link, motion architecture and hotend control spikes, not started.
