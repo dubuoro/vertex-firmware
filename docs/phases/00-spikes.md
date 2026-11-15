@@ -314,6 +314,44 @@ Internal RAM (heap, 8-bit internal) at each stage:
   of 327 KB. The UDP flood reached the board only in part (about 59 MB counted by the board
   against 440 MB sent in 110 s) and the PC script logged 4 HTTP errors; neither was investigated.
 
+## TMC2209 UART protocol (#12, experiment 7A)
+
+Run on 2026-11-15 (IDF 6.0.1, `spikes/tmc-uart`, main board). The 24 V supply on, `DRIVER_ENABLE`
+held high so the driver outputs were off, three TMC2209 wired, a motor on X only. The TMC2209 does
+not answer on the UART without VM. Items 1 to 4 of the definition in #12; item 5 (the same traffic
+with the step ring running) is not run.
+
+- **Scan:** addresses 0, 1 and 2 answer with `IOIN` version `0x21` (TMC2209) at 115,200, 57,600
+  and 250,000 baud; address 3 is silent. At 9,600 baud no driver answered within the 15 ms the
+  test waits. Which address belongs to which axis is not known from the UART alone.
+- **Registers:** `GCONF` 0x101 and `GSTAT` 0x1 on all three; `PWMCONF` 0xC80D0E24; `DRV_STATUS`
+  without temperature or short flags. A write to `PWMCONF` reads back and raises `IFCNT` by one;
+  a write with a wrong CRC changes neither.
+- **Microstep as wired:** `CHOPCONF` reads a microstep resolution of 8 at address 0, 32 at address
+  1 and 64 at address 2. On the TMC2209 the pins MS1 and MS2 set both the UART address and the
+  resolution while `mstep_reg_select` is 0, which fits these values (address 0 is 1/8, 1 is 1/32,
+  2 is 1/64). The steps per millimetre of the axes follow from it and are not the single 80
+  assumed in #12. To be confirmed by counting steps with `MSCNT`.
+- **Reliability:** 1,000 iterations of four transactions per driver (read `IOIN`, write
+  `PWMCONF`, read it back, read `IFCNT`), three drivers:
+
+  | Baud    | Transactions | Faulty | Reply wait after the echo, min / mean / max |
+  | ------- | ------------ | ------ | ------------------------------------------- |
+  | 115,200 | 12,000       | 0      | 1,550 / 1,612 / 1,633 us                    |
+  | 250,000 | 12,000       | 0      | 717 / 746 / 761 us                          |
+  | 500,000 | 12,000       | 0      | 362 / 376 / 388 us                          |
+
+  Faulty counts a missing echo or reply, a short or wrong-header reply, a bad CRC, a different
+  echo, a wrong version, a read-back mismatch and an `IFCNT` that did not rise by one.
+- **First runs:** the first two runs of the first build failed (short replies, then a different
+  echo, on every address) and the third passed. Five restarts of the board and four resets in the
+  middle of traffic then each gave a correct first scan. The cause of the first two failures is not
+  isolated; a host logger resetting the board while the test ran and a flash just erased are the
+  candidates.
+- Criterion of 7A met for items 1 to 4: 0 missing replies and 0 wrongly accepted CRC in 12,000
+  transactions per baud rate. Not covered: the coexistence with the step ring (item 5), the map of
+  addresses to axes and 7B.
+
 ## CAN on the main board (#17)
 
 Status: bus-off cause found. The TWAI interrupt survives flash operations with two sdkconfig
@@ -582,8 +620,9 @@ no transceiver. No ADR yet for step generation; it waits for the verdict.
 
 - Issue #5 (closed): `lib_ignore` against the `TARGETS` table.
 - Issue #9: the `stm32g0` link prints newlib stub and RWX segment warnings.
-- Issue #12: experiment 7 (three drivers and motors, once approved); the clock and ring
-  decision; the ADR. Experiments 4, 5 and 6 are run.
+- Issue #12: experiment 7B (motion, once approved) and item 5 of 7A (UART with the step ring
+  running); the clock and ring decision; the ADR. Experiments 4, 5 and 6 and 7A (items 1 to 4)
+  are run.
 - Issue #17: the toolhead powered on the bus (#19) and a bus-off recovery.
 - Issue #23: a second card, the WiFi upload during motion, the step stream and 30 minutes of
   file-fed motion; how the upload and the print share the card.
