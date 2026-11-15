@@ -319,7 +319,7 @@ Internal RAM (heap, 8-bit internal) at each stage:
 Run on 2026-11-15 (IDF 6.0.1, `spikes/tmc-uart`, main board). The 24 V supply on, `DRIVER_ENABLE`
 held high so the driver outputs were off, three TMC2209 wired, a motor on X only. The TMC2209 does
 not answer on the UART without VM. Items 1 to 4 of the definition in #12; item 5 (the same traffic
-with the step ring running) is not run.
+with the step ring running) is in the last item of this list.
 
 - **Scan:** addresses 0, 1 and 2 answer with `IOIN` version `0x21` (TMC2209) at 115,200, 57,600
   and 250,000 baud; address 3 is silent. At 9,600 baud no driver answered within the 15 ms the
@@ -348,9 +348,33 @@ with the step ring running) is not run.
   middle of traffic then each gave a correct first scan. The cause of the first two failures is not
   isolated; a host logger resetting the board while the test ran and a flash just erased are the
   candidates.
-- Criterion of 7A met for items 1 to 4: 0 missing replies and 0 wrongly accepted CRC in 12,000
-  transactions per baud rate. Not covered: the coexistence with the step ring (item 5), the map of
-  addresses to axes and 7B.
+- **Steps counted at the driver, beside the step ring (7A+):** `exp7` environment of
+  `spikes/step-generation` (the ring of experiment 3, no network). `MSCNT` of each driver is read
+  over the UART before and after a phase of steps with `DRIVER_ENABLE` high; the difference must
+  equal the PCNT count times 256 divided by the microsteps per step, modulo 1,024. The step counts
+  (100,005, 200,015 and 400,015) are not multiples of the cycle. Run on 2026-11-15; the first run
+  of the build printed nothing after the start of the first phase and was not explained, the second
+  is the one reported.
+  - The driver counts steps with the outputs disabled, so the check needs no motor and moves
+    nothing.
+  - **Address to axis:** address 0 is X (1/8 microstep), 1 is Y (1/32), 2 is Z (1/64): each
+    single-axis phase changes only its own address. The steps per millimetre of the three axes
+    therefore differ as wired (the pins MS1 and MS2 select the resolution).
+  - **Direction:** DIR high (X and Z) decreases `MSCNT`, DIR low (Y) increases it.
+  - **Counting:** in 6 phases and 18 comparisons (each axis alone at 20,001 steps/s for 5 s, all
+    three at 40,003, with and without UART traffic, and at 80,003 steps/s) every `MSCNT`
+    difference equals the prediction from the PCNT count: no step lost or added at the driver at
+    the rate R and at twice R, and the two drivers not commanded did not move (no crosstalk on
+    the step lines).
+  - **UART beside the stream (item 5):** the same phase at R without and with traffic (12,126
+    reads in 5 s, about 2,400 per second at 500,000 baud, 0 errors): lookahead floor 63 of 64
+    both, fill interrupt maximum 63.4 and 64.3 us, core 1 load 11.8% and 11.9%, interrupt gap
+    509.6 to 514.4 us and 508.3 to 515.7 us. The spread of the gap in the phases without traffic
+    was 510.6 to 513.4 us, so the 1.3 us of difference is of the order of the run-to-run spread.
+  - Not covered: the motor side of X (current, DIR timing under load, e-stop with the motor),
+    which is 7B, and the network load together with the UART traffic.
+- Criterion of 7A met: 0 missing replies and 0 wrongly accepted CRC in 12,000 transactions per
+  baud rate, and no change in the lookahead floor beside the step ring. Not covered: 7B.
 
 ## CAN on the main board (#17)
 
@@ -620,9 +644,8 @@ no transceiver. No ADR yet for step generation; it waits for the verdict.
 
 - Issue #5 (closed): `lib_ignore` against the `TARGETS` table.
 - Issue #9: the `stm32g0` link prints newlib stub and RWX segment warnings.
-- Issue #12: experiment 7B (motion, once approved) and item 5 of 7A (UART with the step ring
-  running); the clock and ring decision; the ADR. Experiments 4, 5 and 6 and 7A (items 1 to 4)
-  are run.
+- Issue #12: experiment 7B (motion of X, once approved); the clock and ring decision; the ADR.
+  Experiments 4, 5, 6 and 7A are run.
 - Issue #17: the toolhead powered on the bus (#19) and a bus-off recovery.
 - Issue #23: a second card, the WiFi upload during motion, the step stream and 30 minutes of
   file-fed motion; how the upload and the print share the card.

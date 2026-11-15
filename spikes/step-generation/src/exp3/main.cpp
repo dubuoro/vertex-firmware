@@ -29,6 +29,7 @@
 
 #include <driver/gpio.h>
 #include <driver/pulse_cnt.h>
+#include <driver/uart.h>
 #include <esp_attr.h>
 #include <esp_cpu.h>
 #include <esp_event.h>
@@ -66,6 +67,11 @@
 #ifndef FILL_TASK
 #define FILL_TASK 0
 #endif
+// Experiment 7A+ of #12 (-DEXP7=1, plan 7): no network; the TMC2209 step counter is read over the
+// UART around each phase and compared with the PCNT, and UART traffic runs beside the stream.
+#ifndef EXP7
+#define EXP7 0
+#endif
 
 namespace
 {
@@ -100,6 +106,7 @@ constexpr uint32_t LCD_SOURCE_HZ = 160000000;
 constexpr uint8_t LOAD_CAN = EXP3_CAN ? 1 : 0;
 constexpr uint8_t LOAD_PSRAM = 2;
 constexpr uint8_t LOAD_FLASH = 4;
+constexpr uint8_t LOAD_UART = 8;
 
 struct Phase
 {
@@ -109,6 +116,8 @@ struct Phase
     uint32_t speed;    // steps/s of axis X
     uint32_t seconds;  // constant-rate moves only; a trapezoid lasts 2 s
     uint8_t loads;
+    uint8_t axes = 7;         // bit per axis that steps; the others stay still (experiment 7A+)
+    bool drivers_on = false;  // DRIVER_ENABLE low during the phase (experiment 7A+)
 };
 
 #if PLAN == 1
@@ -131,6 +140,17 @@ constexpr Phase PHASES[] = {
 #elif PLAN == 3
 constexpr Phase PHASES[] = {
     {"soak at R + PSRAM", false, false, 40000, SOAK_S, LOAD_CAN | LOAD_PSRAM},
+};
+#elif PLAN == 7
+// Step counts are not multiples of the counter's cycle (a count of 100,000 steps at 1/8 is exactly
+// 3,125 cycles and would read as zero). Drivers disabled throughout: nothing can move.
+constexpr Phase PHASES[] = {
+    {"X only, drivers disabled", false, false, 20001, 5, 0, 1},
+    {"Y only, drivers disabled", false, false, 20001, 5, 0, 2},
+    {"Z only, drivers disabled", false, false, 20001, 5, 0, 4},
+    {"all three at R, drivers disabled", false, false, 40003, 5, 0, 7},
+    {"all three at R with UART traffic", false, false, 40003, 5, LOAD_UART, 7},
+    {"all three at the stress rate", false, false, 80003, 5, 0, 7},
 };
 #elif PLAN == 5
 constexpr Phase PHASES[] = {
@@ -409,6 +429,9 @@ void setupAxes(const Phase& ph)
         ax.v = ph.scaled ? ph.speed * SCALE_PCT[a] / 100 : ph.speed;
         ax.n_acc = ph.trapezoid ? ax.v / 4 : 0;
         ax.n_total = ph.trapezoid ? 2 * ax.n_acc + ax.v : ax.v * ph.seconds;
+        if ((ph.axes & (1U << a)) == 0) {
+            ax.n_total = 0;  // an axis that does not step in this phase
+        }
         ax.carry = 0;
         ax.k = 0;
         ax.q = STEP_CLOCK_HZ / ax.v;
@@ -765,6 +788,157 @@ void linkRing()
     }
 }
 
+#if EXP7
+
+// ---- Experiment 7A+ (#12): the TMC2209 UART beside the step stream --------------------------
+//
+// The drivers' step counter MSCNT (0 to 1023, a full cycle is four full steps) is read over the
+// UART before and after a phase. Each step the driver sees advances it by 256 / N counts, with N
+// the microsteps per step (read from CHOPCONF), in the direction DIR gives. A step lost or added
+// at the driver changes the difference by one step's worth, so the difference must equal what the
+// PCNT counted, modulo 1024. The phases use step counts that are not multiples of the cycle.
+
+constexpr uart_port_t TMC_PORT = UART_NUM_1;
+constexpr gpio_num_t TMC_TX = GPIO_NUM_18;
+constexpr gpio_num_t TMC_RX = GPIO_NUM_17;
+constexpr int TMC_DRIVERS = 3;  // addresses 0 to 2, as found by experiment 7A
+
+constexpr uint8_t REG_IOIN = 0x06;
+constexpr uint8_t REG_IFCNT = 0x02;
+constexpr uint8_t REG_MSCNT = 0x6A;
+constexpr uint8_t REG_CHOPCONF = 0x6C;
+
+uint32_t g_microsteps[TMC_DRIVERS] = {};  // N per driver, from CHOPCONF
+volatile uint32_t g_uart_transactions = 0;
+volatile uint32_t g_uart_errors = 0;
+uint32_t g_mscnt_before[TMC_DRIVERS] = {};
+bool g_before_ok = false;
+
+uint8_t tmcCrc(const uint8_t* data, std::size_t n)
+{
+    uint8_t crc = 0;
+    for (std::size_t i = 0; i < n; ++i) {
+        uint8_t byte = data[i];
+        for (int j = 0; j < 8; ++j) {
+            crc = static_cast<uint8_t>(((crc >> 7) ^ (byte & 1U)) != 0 ? (crc << 1) ^ 0x07U : crc << 1);
+            byte = static_cast<uint8_t>(byte >> 1);
+        }
+    }
+    return crc;
+}
+
+// Reads one register of the driver at `addr`; false on any failure (no echo, no reply, bad CRC).
+bool tmcRead(uint8_t addr, uint8_t reg, uint32_t& value)
+{
+    uint8_t tx[4] = {0x05, addr, reg, 0};
+    tx[3] = tmcCrc(tx, 3);
+    uint8_t rx[12];
+    uart_flush_input(TMC_PORT);
+    uart_write_bytes(TMC_PORT, tx, sizeof tx);
+    uart_wait_tx_done(TMC_PORT, pdMS_TO_TICKS(20));
+    const int n = uart_read_bytes(TMC_PORT, rx, sizeof rx, pdMS_TO_TICKS(15));
+    g_uart_transactions = g_uart_transactions + 1U;
+    const bool ok = n == 12 && std::memcmp(rx, tx, sizeof tx) == 0 && rx[4] == 0x05 && rx[5] == 0xFF &&
+                    rx[6] == reg && tmcCrc(rx + 4, 7) == rx[11];
+    if (!ok) {
+        g_uart_errors = g_uart_errors + 1U;
+        return false;
+    }
+    value = (static_cast<uint32_t>(rx[7]) << 24) | (static_cast<uint32_t>(rx[8]) << 16) |
+            (static_cast<uint32_t>(rx[9]) << 8) | rx[10];
+    return true;
+}
+
+void tmcInit()
+{
+    uart_config_t config{};
+    config.baud_rate = 500000;
+    config.data_bits = UART_DATA_8_BITS;
+    config.parity = UART_PARITY_DISABLE;
+    config.stop_bits = UART_STOP_BITS_1;
+    config.flow_ctrl = UART_HW_FLOWCTRL_DISABLE;
+    config.source_clk = UART_SCLK_DEFAULT;
+    ESP_ERROR_CHECK(uart_driver_install(TMC_PORT, 512, 0, 0, nullptr, 0));
+    ESP_ERROR_CHECK(uart_param_config(TMC_PORT, &config));
+    ESP_ERROR_CHECK(uart_set_pin(TMC_PORT, TMC_TX, TMC_RX, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE));
+    vTaskDelay(pdMS_TO_TICKS(50));
+    for (int a = 0; a < TMC_DRIVERS; ++a) {
+        uint32_t ioin = 0;
+        uint32_t chop = 0;
+        const bool ok_io = tmcRead(static_cast<uint8_t>(a), REG_IOIN, ioin);
+        const bool ok_chop = tmcRead(static_cast<uint8_t>(a), REG_CHOPCONF, chop);
+        const uint32_t mres = (chop >> 24) & 0xFU;
+        g_microsteps[a] = mres <= 8U ? 256U >> mres : 0U;
+        std::printf("TMC addr %d: IOIN %s 0x%08" PRIX32 " (ENN bit %" PRIu32 "), CHOPCONF %s 0x%08" PRIX32
+                    ", %" PRIu32 " microsteps per step\n",
+                    a, ok_io ? "ok" : "FAILED", ioin, ioin & 1U, ok_chop ? "ok" : "FAILED", chop, g_microsteps[a]);
+    }
+}
+
+// Before a phase: the enable line as the phase wants it, then MSCNT of every driver.
+void tmcBefore(const Phase& ph)
+{
+    gpio_set_level(DRIVER_ENABLE, ph.drivers_on ? 0 : 1);
+    vTaskDelay(pdMS_TO_TICKS(50));
+    g_before_ok = true;
+    for (int a = 0; a < TMC_DRIVERS; ++a) {
+        g_before_ok = tmcRead(static_cast<uint8_t>(a), REG_MSCNT, g_mscnt_before[a]) && g_before_ok;
+    }
+}
+
+// After a phase, with `counts` the PCNT of each axis: MSCNT again and the comparison. Which
+// address belongs to which axis is not known, so every address is compared with every axis.
+void tmcAfter(const Phase& ph, const int counts[AXES])
+{
+    vTaskDelay(pdMS_TO_TICKS(100));  // the traffic task, if any, has stopped
+    gpio_set_level(DRIVER_ENABLE, 1);
+    const char* axis_name = "XYZ";
+    for (int a = 0; a < TMC_DRIVERS; ++a) {
+        uint32_t after = 0;
+        const bool ok = tmcRead(static_cast<uint8_t>(a), REG_MSCNT, after) && g_before_ok;
+        const uint32_t delta = (after - g_mscnt_before[a]) & 0x3FFU;
+        std::printf("  TMC addr %d: MSCNT %4" PRIu32 " -> %4" PRIu32 " delta %4" PRIu32 " (%s, N=%" PRIu32 ")", a,
+                    g_mscnt_before[a], after, delta, ok ? "read ok" : "READ FAILED", g_microsteps[a]);
+        bool matched = false;
+        for (int x = 0; x < AXES; ++x) {
+            const uint32_t per = g_microsteps[a] != 0 ? 256U / g_microsteps[a] : 0U;
+            const uint32_t plus = (static_cast<uint32_t>(counts[x]) * per) & 0x3FFU;
+            const uint32_t minus = (0U - plus) & 0x3FFU;
+            if (counts[x] != 0 && delta == plus) {
+                std::printf(" = +%c steps", axis_name[x]);
+                matched = true;
+            } else if (counts[x] != 0 && delta == minus) {
+                std::printf(" = -%c steps", axis_name[x]);
+                matched = true;
+            }
+        }
+        if (!matched) {
+            std::printf(delta == 0 ? " = no change" : " = NOT a count of any axis");
+        }
+        std::printf("\n");
+    }
+    (void)ph;
+}
+
+// Traffic on the wire while the steps run (LOAD_UART): reads of IOIN and IFCNT of every driver.
+void tmcTrafficTask(void*)
+{
+    for (;;) {
+        if ((g_loads & LOAD_UART) == 0) {
+            vTaskDelay(pdMS_TO_TICKS(5));
+            continue;
+        }
+        for (int a = 0; a < TMC_DRIVERS && (g_loads & LOAD_UART) != 0; ++a) {
+            uint32_t v = 0;
+            (void)tmcRead(static_cast<uint8_t>(a), REG_IOIN, v);
+            (void)tmcRead(static_cast<uint8_t>(a), REG_IFCNT, v);
+        }
+        vTaskDelay(1);
+    }
+}
+
+#endif  // EXP7
+
 // ---- One phase ----------------------------------------------------------------------------
 
 void printLoads()
@@ -777,6 +951,9 @@ void printLoads()
 
 void runPhase(int index, const Phase& ph)
 {
+#if EXP7
+    tmcBefore(ph);
+#endif
     g_loads = ph.loads;
     vTaskDelay(pdMS_TO_TICKS(1000));  // let the loads reach steady state
 
@@ -871,6 +1048,11 @@ void runPhase(int index, const Phase& ph)
         std::printf("  %c: v %6" PRIu32 " expected %10" PRIu32 " PCNT %10d  %s\n", name[a],
                     g_axis[a].v, g_axis[a].n_total, counts[a], ok ? "ok" : "MISMATCH");
     }
+#if EXP7
+    tmcAfter(ph, counts);
+    std::printf("  UART transactions %" PRIu32 ", errors %" PRIu32 " (counted since boot)\n", g_uart_transactions,
+                g_uart_errors);
+#endif
     printLoads();
     printHeap("the end of the phase");
     std::printf("  RESULT %s\n", (all_ok && g_errors == 0 && g_late == 0) ? "PASS" : "FAIL");
@@ -934,8 +1116,12 @@ extern "C" void app_main()
     selfTestSqrt();
     printHeap("boot");
 
+#if EXP7
+    g_go = true;
+#else
     startNetwork();
     printHeap("the network started (WiFi station and HTTP server, not yet joined)");
+#endif
     xTaskCreatePinnedToCore(setupStreamCore1, "setup1", 4096, xTaskGetCurrentTaskHandle(), 5,
                             nullptr, 1);
     ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
@@ -945,6 +1131,7 @@ extern "C" void app_main()
                 static_cast<unsigned>(RING_BUFS * sizeof(dma_descriptor_t)));
     printHeap("the ring allocated");
 
+#if !EXP7
     for (int i = 0; i < 300 && !g_have_ip; ++i) {
         vTaskDelay(pdMS_TO_TICKS(100));
     }
@@ -954,6 +1141,10 @@ extern "C" void app_main()
         std::printf("joined the network, board at %s\n", g_ip);
     }
     printHeap("the network joined");
+#else
+    tmcInit();
+    xTaskCreatePinnedToCore(tmcTrafficTask, "tmc_traffic", 4096, nullptr, 3, nullptr, 0);
+#endif
     std::printf("waiting for the load script (GET /go), up to 600 s\n");
     std::fflush(stdout);
     for (int i = 0; i < 6000 && !g_go; ++i) {
