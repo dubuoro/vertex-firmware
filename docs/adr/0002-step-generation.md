@@ -47,7 +47,9 @@ drivers disabled), in the phase 0 report:
 - **With the motor of X (experiment 7B):** in out-and-back moves up to 18 revolutions and 720 rpm
   the driver's `MSCNT` equalled the PCNT in every phase and returned to its start after each pair,
   and an e-stop in a move left the driver's count equal to the steps emitted. The motor, loose and
-  on half the current, kept its position up to 240 rpm and stalled at 480 rpm.
+  on a 12 V bench supply (24 V in the machine),
+  stalled between 360 and 480 rpm in stealthChop at three currents and kept its position up to 720
+  rpm in spreadCycle at 0.88 A (one run; 0.99 A stalled once near the end at 720 rpm).
 
 ## Decision
 
@@ -76,8 +78,9 @@ internal flash write while the machine moves.
   saw the steps.
 - The ring rules are tests of the generator: it never ends a stream with STEP high, it
   re-asserts DIR at every restart, and an abort leaves STEP low.
-- Not decided: why the motor of X stalled at 480 rpm with half the current (the steps the driver
-  counted were exact, so the limit is not the generator); what the abort does to a pulse in
+- Not decided: the default chopper mode of the drivers (spreadCycle held more speed than
+  stealthChop with the motor loose; the steps the driver counted were exact in both, so the limit
+  is not the generator); what the abort does to a pulse in
   progress (experiment 4 left 1 to 9 aborts per group with the last pulse cut short);
   whether the flash write gate stays a rule or becomes an enforced gate (#35).
 - It depends on an undocumented use of the peripheral and on ESP-IDF 6.0.1. Revisit if an
