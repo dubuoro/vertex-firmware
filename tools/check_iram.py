@@ -8,10 +8,19 @@ and does nothing. Neither shows up as a warning.
 So the address is read back out of the linked ELF, which is the only place the answer is
 not a claim. Run it after building an ESP32-S3 image:
 
-    python tools/check_iram.py .pio/build/<env>/firmware.elf
+    python tools/check_iram.py .pio/build/<env>/firmware.elf [symbols-file]
+
+The symbols file defaults to `iram_symbols.txt`; a spike passes its own list.
 
 It is not part of check_all.py because it needs a built ELF and the Xtensa toolchain.
 Exits 0 when every listed symbol is in IRAM, 1 when one is not, 2 when it cannot run.
+
+Placement of the listed functions is not enough: the compiler adds data of its own (a `const`
+table, a `switch` jump table, a string) in `.rodata`, which lives in flash, and PSRAM data is
+as unreachable as flash while the cache is off (#38). So the check also walks the call tree
+from each listed function and reports, for every IRAM function reached, a literal that points
+into the external data window and a call to a function in flash. Indirect calls cannot be
+followed and are not reported; neither are reads through a pointer the function was given.
 
 The list of symbols is data, not code: edit `iram_symbols.txt`, one demangled name per
 line, `#` for comments. Everything reachable per step buffer belongs on it; init-time code
@@ -22,6 +31,7 @@ empty until the motion path exists, and an empty list is reported, not passed si
 from __future__ import annotations
 
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -33,6 +43,13 @@ from _common import find_nm
 # Re-check against the TRM revision in use before relying on these bounds.
 IRAM_LOW = 0x40370000
 IRAM_HIGH = 0x403E0000
+
+# Data reached through the cache, flash `.rodata` and PSRAM alike (0x3c000000 to 0x3dffffff).
+DROM_LOW = 0x3C000000
+DROM_HIGH = 0x3E000000  # 0x3dffffff itself is a mask constant, not a pointer
+
+# IRAM functions known to name flash strings only on a path that is an assert failure (#38).
+ALLOWED_FLASH_DATA = {"vPortExitCritical", "xPortEnterCriticalTimeout"}
 
 SYMBOLS_FILE = Path(__file__).resolve().parent / "iram_symbols.txt"
 
@@ -78,6 +95,89 @@ def parse_nm(text: str) -> dict[str, list[int]]:
     return found
 
 
+def parse_functions(text: str) -> dict[str, int]:
+    """Full demangled name to address, from `nm -C`."""
+    found = {}
+    for line in text.splitlines():
+        match = re.match(r"^([0-9a-f]{8}) [TtWw] (.+)$", line)
+        if match:
+            found[match.group(2)] = int(match.group(1), 16)
+    return found
+
+
+def flash_data_reads(disassembly: str) -> list[str]:
+    """Literals loaded by `l32r` that point into the cached data window: `0x3c0288fc STEP_PINS`."""
+    reads = set()
+    for line in disassembly.splitlines():
+        match = re.search(r"l32r\s+\w+,\s+[0-9a-f]+ <[^>]*> \(([0-9a-f]{8}) <([^>]*)>\)", line)
+        if match and DROM_LOW <= int(match.group(1), 16) < DROM_HIGH and match.group(1) != "3dffffff":
+            reads.add(f"0x{match.group(1)} {match.group(2)}")
+    return sorted(reads)
+
+
+def call_targets(disassembly: str) -> set[str]:
+    targets = set()
+    for line in disassembly.splitlines():
+        match = re.search(r"call(?:0|4|8|12)\s+[0-9a-f]+ <([^>+]+)", line)
+        if match:
+            targets.add(match.group(1))
+    return targets
+
+
+def in_iram(address: int) -> bool:
+    return IRAM_LOW <= address < IRAM_HIGH
+
+
+def reachable_problems(roots: list[str], functions: dict[str, int], disassemble) -> list[str]:
+    """Walk the call tree from `roots` (names as the listed symbols give them) through functions
+    in IRAM. `disassemble(name)` returns the objdump text of one function."""
+    problems = []
+    seen = set()
+    by_bare: dict[str, list[str]] = {}
+    for full in functions:
+        by_bare.setdefault(bare_name(full), []).append(full)
+    pending = [full for root in roots for full in (by_bare.get(root, []) + ([root] if root in functions else []))]
+    while pending:
+        name = pending.pop()
+        if name in seen:
+            continue
+        seen.add(name)
+        if not in_iram(functions[name]):
+            continue  # a root in flash is reported by `misplaced`
+        text = disassemble(name)
+        if bare_name(name) not in ALLOWED_FLASH_DATA:
+            for read in flash_data_reads(text):
+                problems.append(f"{name}: reads {read} in flash or PSRAM data")
+        for callee in sorted(call_targets(text)):
+            if callee not in functions:
+                continue
+            if functions[callee] >= 0x42000000:
+                problems.append(f"{name}: calls {callee}, which is in flash")
+            elif in_iram(functions[callee]):
+                pending.append(callee)
+    return problems
+
+
+def find_tool(suffix: str) -> str:
+    name = f"xtensa-esp32s3-elf-{suffix}" + (".exe" if sys.platform == "win32" else "")
+    packaged = Path.home() / ".platformio/packages/toolchain-xtensa-esp-elf/bin" / name.replace("esp32s3-elf", "esp-elf")
+    return str(packaged) if packaged.exists() else (shutil.which(name) or name)
+
+
+def disassembler(elf: Path, functions: dict[str, int]):
+    addresses = sorted(set(functions.values()))
+    objdump = find_tool("objdump")
+
+    def run(name: str) -> str:
+        low = functions[name]
+        index = addresses.index(low)
+        high = addresses[index + 1] if index + 1 < len(addresses) else low + 0x400
+        out = subprocess.run([objdump, "-d", "-C", "--no-show-raw-insn", f"--start-address={low}", f"--stop-address={high}", str(elf)], capture_output=True, text=True, check=True)
+        return out.stdout
+
+    return run
+
+
 def symbols(elf: Path) -> dict[str, list[int]]:
     out = subprocess.run([find_nm("toolchain-xtensa-esp-elf", "xtensa-esp32s3-elf"), "-C", str(elf)], capture_output=True, text=True, check=True)
     return parse_nm(out.stdout)
@@ -97,7 +197,7 @@ def misplaced(required: list[str], found: dict[str, list[int]]) -> list[str]:
 
 
 def main() -> int:
-    if len(sys.argv) != 2:
+    if len(sys.argv) not in (2, 3):
         print(__doc__)
         return 2
 
@@ -106,12 +206,13 @@ def main() -> int:
         print(f"no such ELF: {elf}")
         return 2
 
-    if not SYMBOLS_FILE.exists():
-        print(f"no {SYMBOLS_FILE.name}; nothing to check")
+    symbols_file = Path(sys.argv[2]) if len(sys.argv) == 3 else SYMBOLS_FILE
+    if not symbols_file.exists():
+        print(f"no {symbols_file.name}; nothing to check")
         return 2
-    required = required_symbols()
+    required = required_symbols(symbols_file)
     if not required:
-        print(f"{SYMBOLS_FILE.name} lists no symbols; the check has nothing to prove")
+        print(f"{symbols_file.name} lists no symbols; the check has nothing to prove")
         return 2
 
     try:
@@ -121,14 +222,21 @@ def main() -> int:
         return 2
 
     failures = misplaced(required, found)
+    try:
+        nm = subprocess.run([find_nm("toolchain-xtensa-esp-elf", "xtensa-esp32s3-elf"), "-C", str(elf)], capture_output=True, text=True, check=True)
+        functions = parse_functions(nm.stdout)
+        failures += reachable_problems(required, functions, disassembler(elf, functions))
+    except (OSError, subprocess.CalledProcessError) as error:
+        print(f"cannot read the call tree from the ELF: {error}")
+        return 2
     for failure in failures:
-        print(f"NOT IN IRAM  {failure}")
+        print(f"PROBLEM  {failure}")
 
     if failures:
-        print(f"\n{len(failures)} of {len(required)} symbols misplaced")
+        print(f"\n{len(failures)} problem(s) in {len(required)} listed symbols")
         return 1
 
-    print(f"all {len(required)} listed symbols are in IRAM")
+    print(f"all {len(required)} listed symbols are in IRAM and read no flash data")
     return 0
 
 

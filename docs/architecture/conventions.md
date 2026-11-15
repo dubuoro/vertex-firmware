@@ -79,6 +79,13 @@ the constrained target). A value comes back through an output parameter:
   carries `// ISR-SAFE` on the declaration or just above it; `tools/check_isr_safe.py` fails
   when one appears without the other. Such functions do not allocate, log, block or touch
   flash.
+- Data on the motion path (what an interrupt or the buffer fill reads or writes) is in internal
+  RAM, never PSRAM and never flash: a `constexpr` or `const` table, a string and a `switch` jump
+  table are `.rodata` in flash, and PSRAM is as unreachable as flash while the cache is off. A
+  table the path reads is `DRAM_ATTR` (`VERTEX_RAM_DATA` once the portable macro exists).
+  `tools/check_iram.py`, run by hand on a built ESP32-S3 ELF, walks the call tree from the
+  functions in `tools/iram_symbols.txt` and reports a read of cached data and a call into flash;
+  it does not follow indirect calls or a read through a pointer it was given.
 
 ## 7. Comments
 

@@ -69,5 +69,63 @@ class BareName(unittest.TestCase):
         self.assertEqual(check_iram.misplaced(["(anonymous namespace)::fillBuffer"], found), [])
 
 
+
+class FlashDataReads(unittest.TestCase):
+    TABLE = "40370abc:\tl32r\ta8, 40370a00 <abortNow+0x10> (3c0288fc <STEP_PINS>)\n"
+
+    def test_a_literal_into_the_data_window_is_reported(self):
+        self.assertEqual(check_iram.flash_data_reads(self.TABLE), ["0x3c0288fc STEP_PINS"])
+
+    def test_a_literal_in_internal_ram_is_not(self):
+        text = "l32r\ta8, 40370a00 <f+0x10> (3fc90000 <g_state>)\n"
+        self.assertEqual(check_iram.flash_data_reads(text), [])
+
+    def test_the_mask_constant_is_not_a_pointer(self):
+        text = "l32r\ta8, 40370a00 <f+0x10> (3dffffff <x>)\n"
+        self.assertEqual(check_iram.flash_data_reads(text), [])
+
+    def test_call_targets_are_listed_and_indirect_calls_are_not(self):
+        text = "call8\t40370100 <helper>\ncallx8\ta8\ncall0\t40001000 <__divdi3+0x4>\n"
+        self.assertEqual(check_iram.call_targets(text), {"helper", "__divdi3"})
+
+
+class ReachableProblems(unittest.TestCase):
+    IRAM = check_iram.IRAM_LOW + 0x100
+    LITERAL = "l32r\ta8, 40370a00 <f+0x10> (3c0288fc <STEP_PINS>)\n"
+
+    def run_walk(self, functions, texts, roots=("root",)):
+        return check_iram.reachable_problems(list(roots), functions, lambda name: texts.get(name, ""))
+
+    def test_a_flash_read_two_calls_down_is_reported_with_the_function_that_makes_it(self):
+        functions = {"root": self.IRAM, "mid": self.IRAM + 8, "leaf": self.IRAM + 16}
+        texts = {"root": "call8 40370108 <mid>\n", "mid": "call8 40370110 <leaf>\n", "leaf": self.LITERAL}
+        problems = self.run_walk(functions, texts)
+        self.assertEqual(len(problems), 1)
+        self.assertIn("leaf: reads 0x3c0288fc STEP_PINS", problems[0])
+
+    def test_a_call_into_flash_is_reported(self):
+        functions = {"root": self.IRAM, "slow": 0x42000100}
+        problems = self.run_walk(functions, {"root": "call8 42000100 <slow>\n"})
+        self.assertEqual(len(problems), 1)
+        self.assertIn("calls slow, which is in flash", problems[0])
+
+    def test_rom_callees_and_clean_functions_pass(self):
+        functions = {"root": self.IRAM, "rom_fn": 0x40001000}
+        self.assertEqual(self.run_walk(functions, {"root": "call0 40001000 <rom_fn>\n"}), [])
+
+    def test_a_recursive_call_ends(self):
+        functions = {"root": self.IRAM}
+        self.assertEqual(self.run_walk(functions, {"root": "call8 40370100 <root>\n"}), [])
+
+    def test_an_allowed_function_may_name_flash_strings(self):
+        functions = {"root": self.IRAM, "vPortExitCritical": self.IRAM + 8}
+        texts = {"root": "call8 40370108 <vPortExitCritical>\n", "vPortExitCritical": self.LITERAL}
+        self.assertEqual(self.run_walk(functions, texts), [])
+
+    def test_a_root_given_by_its_bare_name_matches_its_overloads(self):
+        functions = {"vertex::f(int)": self.IRAM}
+        problems = self.run_walk(functions, {"vertex::f(int)": self.LITERAL}, roots=("vertex::f",))
+        self.assertEqual(len(problems), 1)
+
 if __name__ == "__main__":
     unittest.main()
