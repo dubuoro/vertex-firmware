@@ -672,6 +672,126 @@ the step stream are not covered.
   criterion 1. How the upload and the print share the card (one task owning it, a pause while
   printing, or a pause between blocks) is not decided.
 
+## Resource budget with every subsystem running (#22, experiment 8)
+
+Status: measured, no verdict. Run on 2026-11-15 (IDF 6.0.1, `exp8`, `exp8_cache` and `exp8_fast`
+environments of `spikes/step-generation`, main board, no motors, drivers disabled, VM 12 V on for
+the TMC UART). The criteria and the load are in the issue.
+
+Load, together with three axes at 40,000 steps/s and the fill in the GDMA interrupt on core 1:
+WiFi station, HTTP at 20 requests per second, a WebSocket pushing a status message at 10 Hz, an
+upload to a sink in RAM, the SD card read at 300 KB/s through the G-code parser into a stand-in
+planner (float maths, 256 blocks) drained at the line rate, the CAN chain in self-test on the
+real transceiver, the TMC UART polled for the three drivers, the NeoPixel on RMT. PC side:
+`tools/load_realistic.py`. All three builds use `CONFIG_COMPILER_OPTIMIZATION_PERF` and the task
+watchdog on the idle tasks of both cores, with panic.
+
+| Environment  | Adds                                                        | Internal RAM free at boot | With every subsystem up |
+| ------------ | ----------------------------------------------------------- | ------------------------- | ----------------------- |
+| `exp8`       | nothing                                                     | 295,315 B                 | 106,471 B               |
+| `exp8_cache` | 32 KB instruction cache                                     | 278,931 B                 | 90,259 B                |
+| `exp8_fast`  | 32 KB instruction cache and `CONFIG_LWIP_IRAM_OPTIMIZATION` | 266,131 B                 | 77,459 B                |
+
+- The largest free block with every subsystem up is 31 to 32 KB in all three.
+- GDMA: 3 of 5 AHB channels free with every subsystem up.
+- Interrupts on core 0, all level 1: TWAI, SPI2 (SD), UART1 (TMC), RMT (shared), AES, the system
+  timers and the watchdog timer. On core 1: `DMA_OUT_CH0` (the ring) and PCNT (shared). 18
+  interrupts are free for general use. No allocation conflict was seen.
+
+### Every task on core 0
+
+Core 0 idle is from the FreeRTOS run-time statistics over the second minute unless noted; RAM is
+the lowest internal free since boot. One run each.
+
+| Environment  | Upload asked | Run   | Core 0 idle          | RAM lowest | Notes                            |
+| ------------ | ------------ | ----- | -------------------- | ---------- | -------------------------------- |
+| `exp8`       | 1,000 KB/s   | 165 s | 0.2 to 0.3%          | 84,247 B   | task watchdog reset              |
+| `exp8_fast`  | 1,000 KB/s   | 300 s | 7.3 to 7.8%          | 50,899 B   | load delivered in full, no reset |
+| `exp8_fast`  | 500 KB/s     | 130 s | 20.7%                | 52,619 B   |                                  |
+| `exp8_fast`  | 250 KB/s     | 130 s | 29.4%                | 53,851 B   |                                  |
+| `exp8_fast`  | 0            | 130 s | 44.3%                | 58,195 B   |                                  |
+| `exp8_cache` | 200 KB/s     | 130 s | 20.6%                | 67,879 B   |                                  |
+| `exp8_cache` | 100 KB/s     | 130 s | 27.6%                | 75,071 B   |                                  |
+| `exp8_cache` | 0            | 130 s | 39.7% (first minute) | 77,163 B   | second-minute line missing       |
+
+- **The load fixed in the issue does not fit.** With an upload of 1 MB/s no configuration keeps
+  30% of core 0 idle. The soak below uses 200 KB/s.
+- **`exp8`:** the task watchdog triggered on `IDLE0` at 192 s of uptime with `wifi` running. The
+  board took about 540 KB/s of the 1,000 asked and about 13 of the 20 HTTP requests per second,
+  with `tcpip` at 45% and `wifi` at 34% of core 0. After the reset the load ran on with no step
+  stream and no CAN chain and core 0 stayed near 1% idle: the network alone saturates core 0 in
+  this build.
+- **The step stream was not affected in any run:** 0 descriptor errors, 0 late pulses, lookahead
+  floor 61 to 63 of 64, also in the run that ended in the reset.
+- Without the network load (`exp8_fast`, the minute after the load stopped, everything else
+  running) core 0 was 62.3% idle. With no upload the SD task is the largest user of core 0: 22%
+  (read and parser), against 25% for `tcpip`, `httpd` and `wifi` together.
+- The lwIP code in RAM gives about 10 points of core 0 and costs about 15 KB; the 32 KB cache
+  costs about 16 KB and is what lets the board carry the load without the reset. `exp8_fast`
+  keeps 30% idle up to about 250 KB/s but is under 64 KB of RAM at every rate; `exp8_cache` keeps
+  the RAM but drops under 30% idle above about 80 KB/s.
+
+### Print path on core 1
+
+The SD task (read and parser), the stand-in planner, the block consumer and the TMC poll pinned
+to core 1, beside the fill interrupt (`EXP8_PRINT_CORE`). `exp8_cache`, upload 200 KB/s.
+
+| Item            | Every task on core 0, 130 s | Print path on core 1, 170 s |
+| --------------- | --------------------------- | --------------------------- |
+| Core 0 idle     | 20.6%                       | 43.5%                       |
+| RAM lowest      | 67,879 B                    | 65,623 B                    |
+| Longest SD read | 22 ms                       | 6 ms                        |
+| Lookahead floor | 62 of 64                    | 60 of 64                    |
+| TMC read errors | 23 of 31,602                | 64 of 78,684                |
+
+30-minute soak in that configuration (1,800 s, one run), against the criteria of #22:
+
+| Criterion                                       | Measured                                       | Result             |
+| ----------------------------------------------- | ---------------------------------------------- | ------------------ |
+| 1. Internal RAM free at least 64 KB (lowest)    | 63,175 B                                       | **fail, by 825 B** |
+| 2. Core 0 at least 30% idle                     | 42.4 to 43.6% in 25 samples                    | pass               |
+| 2. Core 1 at most 30%                           | fill 9.5%; the whole core about 43% (estimate) | not decided        |
+| 3. Task watchdog on both cores, no trigger      | 0 triggers                                     | pass               |
+| 4. PCNT equal to the command                    | 72,000,000 on X, Y and Z                       | pass               |
+| 4. No descriptor error                          | 0, and 0 late pulses                           | pass               |
+| 4. Lookahead floor at least twice the worst gap | 30.7 ms (60 of 64) against 2.07 ms             | pass               |
+
+- **RAM:** the lowest value was 65,587 B at 3 minutes, 65,299 B at 24 minutes and 63,175 B from
+  about 28 minutes. Free at steady state 82 to 94 KB, largest block 31 KB.
+- **Core 1:** the tasks moved take about 37% (`sd` 24.5%, `tmcpoll` 7%, `planner` 3.7%) and the
+  fill interrupt 9.5% by the cycle counter (mean 48.4 us, maximum 189.3 us). The run-time
+  statistics do not separate interrupt time, so the 43% is an estimate, not a measurement.
+- **Gap between fill interrupts: 125.0 to 2,069.6 us** (nominal 512 us), against 474 to 550 us
+  in experiments 3 and 5 with core 1 empty. Something on core 1 delays the fill interrupt by up
+  to about 1.5 ms. The task is not isolated; the SD SPI driver and the UART are the candidates.
+- **Load delivered:** 36,601 HTTP requests and 17,581 WebSocket frames with 0 errors, 366 MB
+  uploaded, 558 MB read from the card (longest read 6 ms), 13,434,461 CAN frames with 0 failed
+  and 0 bus-off.
+
+### Bugs and constraints found in experiment 8
+
+- **TMC drivers silent after a watchdog reset.** After the software reset of the `exp8` run the
+  three drivers stopped answering (7,353 errors in 8,164 reads) and stayed silent across a
+  reflash and two board resets until VM was switched off and on. The same state as in
+  experiment 7B. Cause not isolated.
+- **TMC UART read errors of about 0.08%** (672 in 813,240 in the soak), at about the same rate
+  with core 0 idle or saturated and with the poll on either core, so not CPU starvation. Cause
+  not isolated.
+- The planner queue was empty at 129,053 polls of the consumer in the soak. Whether that is the
+  pacing of the stand-in or a real underrun was not looked at.
+- Some statistics lines did not reach the console log (25 of 30 in the soak).
+
+### Not covered and not decided
+
+- Not covered: the e-stop latency with the print path on core 1 (experiment 4 measured about
+  20 us with core 1 empty; a 1.5 ms delay of an interrupt there would break the 100 us
+  criterion), which task delays the fill interrupt, a direct measurement of the whole of core 1,
+  the real planner and generator, 80,000 and 110,000 steps/s with the print path on core 1, and
+  repeats (every figure is one run).
+- Not decided: the upload rate while the machine moves, criterion 1 (missed by 825 B), whether
+  criterion 2 binds the fill alone or the whole of core 1, and which core runs the print path.
+  `resources.md` and the ADR of the issue wait for these.
+
 ## Spikes and the `double` rule (#52)
 
 Non-negotiable 4 forbids `double`, and `tools/check_double_token.py` scans `lib/` and `targets/`
@@ -704,6 +824,9 @@ no transceiver. No ADR yet for step generation; it waits for the verdict.
 - Issue #12: the clock and ring decision and the acceptance of ADR 0002; the default chopper mode
   of the drivers. Experiments 4, 5, 6, 7A and 7B are run.
 - Issue #17: the toolhead powered on the bus (#19) and a bus-off recovery.
+- Issue #22: the upload rate while moving, the RAM and core 1 criteria, the core of the print
+  path (after the e-stop latency and the source of the interrupt delay are measured),
+  `resources.md` and the ADR.
 - Issue #23: a second card, the WiFi upload during motion, the step stream and 30 minutes of
   file-fed motion; how the upload and the print share the card.
 - Issue #25: a real power cut, `storage.md` and the ADR.
