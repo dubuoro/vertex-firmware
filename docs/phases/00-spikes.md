@@ -675,7 +675,8 @@ the step stream are not covered.
 ## Resource budget with every subsystem running (#22, experiment 8)
 
 Status: measured; the criteria were revised and are met at an upload of 200 KB/s with the print
-path on core 1, subject to the e-stop latency with that load (see "Decisions" below).
+path on core 1; the e-stop latency with that load is measured (see "Decisions" and "E-stop
+latency with the print path on core 1" below).
 `resources.md` and the ADR are not written. Run on 2026-11-15 (IDF 6.0.1, `exp8`, `exp8_cache` and `exp8_fast`
 environments of `spikes/step-generation`, main board, no motors, drivers disabled, VM 12 V on for
 the TMC UART). The criteria and the load are in the issue.
@@ -874,10 +875,44 @@ It was decided on 2026-11-15 that:
 With these, the soak at 200 KB/s meets every criterion. The whole of core 1 rests on an
 estimate, and the RAM figure is from the build before the parser became a task of its own.
 
+### E-stop latency with the print path on core 1
+
+Run on 2026-11-15, after the decisions above. Environment `exp8_estop`: `exp8_cache` with the
+GPTimer interrupt allocated cache-safe (`exp4_gptimer_safe.defaults`, as in the experiment 4 run
+that met the criterion) and a 180 s phase. A GPTimer alarm fires every 7.919 ms while the stream
+runs, a prime number of microseconds so that it sweeps every phase of the 512 us fill interrupt
+and of the 1 ms tick, and the delay from the alarm to the callback is recorded at 0.1 us. The
+interrupt is placed on core 0 or on core 1 by `estop=1|2` of `/go`, at the driver's default
+priority. Upload 200 KB/s, statistics task off, one run each.
+
+| Interrupt on | Print path | Alarms | Mean   | Maximum | 20 to 50 us | 50 to 100 us | 100 us or more |
+| ------------ | ---------- | ------ | ------ | ------- | ----------- | ------------ | -------------- |
+| Core 0       | Core 1     | 22,745 | 1.8 us | 44.5 us | 25          | 0            | 0              |
+| Core 1       | Core 1     | 22,746 | 4.1 us | 50.9 us | 1,359       | 21           | 0              |
+| Core 1       | Core 0     | 22,742 | 3.9 us | 51.4 us | 1,332       | 23           | 0              |
+
+- **The print path on core 1 does not lengthen the delay.** With the interrupt on core 1 the
+  maximum and the distribution are the same with the print path on core 1 and on core 0. The
+  maximum equals the longest fill interrupt (50.3 and 50.4 us in the two runs): at the same
+  priority the alarm waits for the fill, which takes 48.4 us of every 512 us.
+- **On core 0 the delay is shorter and comes from the network side:** 25 alarms over 20 us,
+  none over 50 us.
+- **Only the delay was measured; the stream was not stopped.** Added to the 4.2 us of the
+  abort and the 2.6 us to the last STEP edge of experiment 4, the request to the last edge is
+  about 51 us with the interrupt on core 0 and about 58 us on core 1, against the 100 us
+  criterion of #12. This is a sum of separate measurements, not one measurement.
+- The step stream was not affected in any run: PCNT equal to the command (7,200,000 per axis),
+  0 descriptor errors, 0 late pulses, lookahead floor 63 of 64, no watchdog trigger. Gap
+  between fill interrupts 447.7 to 576.1 us.
+- A first attempt at the second row ran without the SD task and the parser, because the card
+  did not mount at that boot (1 of 5 boots in this series, again the boot that followed a run).
+  It gave a maximum of 50.3 us and is not in the table.
+- Not covered: a higher interrupt priority for the e-stop, which would remove the wait for the
+  fill on core 1; 80,000 steps/s; an abort of the stream under this load, with the analyser;
+  repeats.
+
 ### Not covered
 
-- The e-stop latency with tasks on core 1 (experiment 4 measured about 20 us with core 1
-  empty), on which decision 4 depends.
 - A 30-minute soak with the statistics task off and with the parser as a task of its own, a
   direct measurement of the whole of core 1, the real planner and generator, 80,000 and 110,000
   steps/s with the print path on core 1, and repeats (every figure is one run).
@@ -915,8 +950,8 @@ no transceiver. No ADR yet for step generation; it waits for the verdict.
 - Issue #12: the clock and ring decision and the acceptance of ADR 0002; the default chopper mode
   of the drivers. Experiments 4, 5, 6, 7A and 7B are run.
 - Issue #17: the toolhead powered on the bus (#19) and a bus-off recovery.
-- Issue #22: the e-stop latency with the print path on core 1, then `resources.md` and the
-  ADR for the core and task model.
+- Issue #22: `resources.md` and the ADR for the core and task model, including the core and
+  the priority of the e-stop interrupt.
 - Issue #23: a second card, the WiFi upload during motion, the step stream and 30 minutes of
   file-fed motion; how the upload and the print share the card.
 - Issue #25: a real power cut, `storage.md` and the ADR.
