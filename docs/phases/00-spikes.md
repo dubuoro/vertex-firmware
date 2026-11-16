@@ -882,33 +882,49 @@ GPTimer interrupt allocated cache-safe (`exp4_gptimer_safe.defaults`, as in the 
 that met the criterion) and a 180 s phase. A GPTimer alarm fires every 7.919 ms while the stream
 runs, a prime number of microseconds so that it sweeps every phase of the 512 us fill interrupt
 and of the 1 ms tick, and the delay from the alarm to the callback is recorded at 0.1 us. The
-interrupt is placed on core 0 or on core 1 by `estop=1|2` of `/go`, at the driver's default
-priority. Upload 200 KB/s, statistics task off, one run each.
+interrupt is placed on core 0 or on core 1 by `estop=1|2` of `/go` and its level is set by
+`eprio=2|3` (the driver's default is level 1, the level of the fill interrupt; the level given
+was read from `esp_intr_dump`). Upload 200 KB/s, statistics task off, one run each.
 
-| Interrupt on | Print path | Alarms | Mean   | Maximum | 20 to 50 us | 50 to 100 us | 100 us or more |
-| ------------ | ---------- | ------ | ------ | ------- | ----------- | ------------ | -------------- |
-| Core 0       | Core 1     | 22,745 | 1.8 us | 44.5 us | 25          | 0            | 0              |
-| Core 1       | Core 1     | 22,746 | 4.1 us | 50.9 us | 1,359       | 21           | 0              |
-| Core 1       | Core 0     | 22,742 | 3.9 us | 51.4 us | 1,332       | 23           | 0              |
+| Interrupt on | Level | Print path | Alarms | Mean   | Maximum | 20 to 50 us | 50 to 100 us | 100 us or more |
+| ------------ | ----- | ---------- | ------ | ------ | ------- | ----------- | ------------ | -------------- |
+| Core 0       | 1     | Core 1     | 22,745 | 1.8 us | 44.5 us | 25          | 0            | 0              |
+| Core 0       | 3     | Core 1     | 22,740 | 1.7 us | 56.2 us | 26          | 1            | 0              |
+| Core 1       | 1     | Core 1     | 22,746 | 4.1 us | 50.9 us | 1,359       | 21           | 0              |
+| Core 1       | 2     | Core 1     | 22,739 | 1.7 us | 57.9 us | 32          | 2            | 0              |
+| Core 1       | 3     | Core 1     | 22,745 | 1.7 us | 57.1 us | 22          | 2            | 0              |
+| Core 1       | 1     | Core 0     | 22,742 | 3.9 us | 51.4 us | 1,332       | 23           | 0              |
 
-- **The print path on core 1 does not lengthen the delay.** With the interrupt on core 1 the
-  maximum and the distribution are the same with the print path on core 1 and on core 0. The
-  maximum equals the longest fill interrupt (50.3 and 50.4 us in the two runs): at the same
-  priority the alarm waits for the fill, which takes 48.4 us of every 512 us.
-- **On core 0 the delay is shorter and comes from the network side:** 25 alarms over 20 us,
-  none over 50 us.
+- **The print path on core 1 does not lengthen the delay.** With the interrupt on core 1 at
+  level 1 the maximum and the distribution are the same with the print path on core 1 and on
+  core 0. The maximum equals the longest fill interrupt (50.3 and 50.4 us in the two runs): at
+  the same level the alarm waits for the fill, which takes 48.4 us of every 512 us.
+- **A higher level on core 1 removes the wait for the fill but not the maximum.** At level 2 or
+  3 the alarms between 20 and 50 us fall from 1,359 to 32 and 22 and the mean from 4.1 to
+  1.7 us; level 3 gives nothing over level 2. One or two alarms in 22,700 are still over 50 us,
+  with a maximum of 57.1 to 57.9 us. The fill interrupt, now interrupted by the alarm, takes at
+  most 53.5 us instead of 50.3 us.
+- **On core 0 the level changes nothing:** the distribution at level 3 is that of level 1 (25
+  and 26 alarms between 20 and 50 us), and the maxima of 44.5 and 56.2 us are one or no event
+  of a tail this rare.
+- **The remaining tail of about 57 us is the same at levels 2 and 3 and on both cores.** Its
+  cause is not isolated; something that masks every level up to 3, a critical section for
+  example, is a hypothesis.
 - **Only the delay was measured; the stream was not stopped.** Added to the 4.2 us of the
   abort and the 2.6 us to the last STEP edge of experiment 4, the request to the last edge is
-  about 51 us with the interrupt on core 0 and about 58 us on core 1, against the 100 us
-  criterion of #12. This is a sum of separate measurements, not one measurement.
+  at most about 65 us in the six runs, against the 100 us criterion of #12. This is a sum of
+  separate measurements, not one measurement.
+- At level 1 on core 1 the delay follows the length of the fill, which grows with the step
+  rate; at level 2 or above it does not. What that is worth at 80,000 steps/s was not measured.
 - The step stream was not affected in any run: PCNT equal to the command (7,200,000 per axis),
   0 descriptor errors, 0 late pulses, lookahead floor 63 of 64, no watchdog trigger. Gap
   between fill interrupts 447.7 to 576.1 us.
-- A first attempt at the second row ran without the SD task and the parser, because the card
-  did not mount at that boot (1 of 5 boots in this series, again the boot that followed a run).
-  It gave a maximum of 50.3 us and is not in the table.
-- Not covered: a higher interrupt priority for the e-stop, which would remove the wait for the
-  fill on core 1; 80,000 steps/s; an abort of the stream under this load, with the analyser;
+- A first attempt at the level 1 run on core 1 with the print path there ran without the SD
+  task and the parser, because the card did not mount at that boot (1 of 8 boots in this
+  series, again the boot that followed a run). It gave a maximum of 50.3 us and is not in the
+  table.
+- Not covered: the source of the 57 us tail; 80,000 steps/s; an abort of the stream under this
+  load, with the analyser, and what an abort at a higher level does to a fill it interrupts;
   repeats.
 
 ### Not covered
