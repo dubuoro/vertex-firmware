@@ -534,6 +534,7 @@ volatile int g_opt_layout = 2;
 // the part of an e-stop that the load on a core can lengthen; the stream is not stopped (the stop
 // itself is experiment 4 of #12).
 volatile int g_opt_estop = 0;
+volatile int g_opt_eprio = 0;  // eprio=1..3 of /go: the interrupt level of the alarm, 0: the driver's default
 volatile uint32_t g_estop_n = 0;
 volatile uint32_t g_estop_max = 0;       // 10 MHz ticks
 volatile uint32_t g_estop_max_beat = 0;  // the same since the last 10 s console line
@@ -566,6 +567,7 @@ void estopTimerTask(void*)
     tcfg.clk_src = GPTIMER_CLK_SRC_DEFAULT;
     tcfg.direction = GPTIMER_COUNT_UP;
     tcfg.resolution_hz = 10000000;
+    tcfg.intr_priority = g_opt_eprio;
     gptimer_handle_t timer = nullptr;
     ESP_ERROR_CHECK(gptimer_new_timer(&tcfg, &timer));
     gptimer_event_callbacks_t tcb{};
@@ -577,7 +579,9 @@ void estopTimerTask(void*)
     ac.flags.auto_reload_on_alarm = true;
     ESP_ERROR_CHECK(gptimer_set_alarm_action(timer, &ac));
     ESP_ERROR_CHECK(gptimer_start(timer));
-    std::printf("EXP8: e-stop timer interrupt on core %d\n", static_cast<int>(xPortGetCoreID()));
+    std::printf("EXP8: e-stop timer interrupt on core %d, priority option %d\n", static_cast<int>(xPortGetCoreID()),
+                static_cast<int>(g_opt_eprio));
+    esp_intr_dump(stdout);  // shows the level the alarm interrupt was given
     vTaskDelete(nullptr);
 }
 
@@ -618,6 +622,9 @@ esp_err_t goHandler(httpd_req_t* req)
         }
         if (httpd_query_key_value(query, "estop", value, sizeof value) == ESP_OK) {
             g_opt_estop = atoi(value);
+        }
+        if (httpd_query_key_value(query, "eprio", value, sizeof value) == ESP_OK) {
+            g_opt_eprio = atoi(value);
         }
     }
 #endif
