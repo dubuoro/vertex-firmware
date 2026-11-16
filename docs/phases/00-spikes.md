@@ -734,7 +734,7 @@ the lowest internal free since boot. One run each.
 ### Print path on core 1
 
 The SD task (read and parser), the stand-in planner, the block consumer and the TMC poll pinned
-to core 1, beside the fill interrupt (`EXP8_PRINT_CORE`). `exp8_cache`, upload 200 KB/s.
+to core 1, beside the fill interrupt (`layout=1` of `/go`). `exp8_cache`, upload 200 KB/s.
 
 | Item            | Every task on core 0, 130 s | Print path on core 1, 170 s |
 | --------------- | --------------------------- | --------------------------- |
@@ -762,13 +762,68 @@ to core 1, beside the fill interrupt (`EXP8_PRINT_CORE`). `exp8_cache`, upload 2
   fill interrupt 9.5% by the cycle counter (mean 48.4 us, maximum 189.3 us). The run-time
   statistics do not separate interrupt time, so the 43% is an estimate, not a measurement.
 - **Gap between fill interrupts: 125.0 to 2,069.6 us** (nominal 512 us), against 474 to 550 us
-  in experiments 3 and 5 with core 1 empty. Something on core 1 delays the fill interrupt by up
-  to about 1.5 ms. The task is not isolated; the SD SPI driver and the UART are the candidates.
+  in experiments 3 and 5. The delay of up to about 1.5 ms, and the 189.3 us maximum of the fill
+  interrupt, come from the statistics task of the experiment and not from the tasks on core 1
+  (see "Source of the fill interrupt delay" below).
 - **Load delivered:** 36,601 HTTP requests and 17,581 WebSocket frames with 0 errors, 366 MB
   uploaded, 558 MB read from the card (longest read 6 ms), 13,434,461 CAN frames with 0 failed
   and 0 bus-off.
 
+### Only the computation on core 1
+
+The parser as a task of its own on core 1 with the planner and the consumer, fed by the SD task
+through a 32 KB stream buffer in PSRAM; the SD read and the TMC poll on core 0. `exp8_cache`,
+upload 200 KB/s, 30-minute soak (1,800 s, one run).
+
+| Item                           | Whole print path on core 1 | Only the computation on core 1 |
+| ------------------------------ | -------------------------- | ------------------------------ |
+| Core 0 idle                    | 42.4 to 43.6%              | 27.7 to 28.9%                  |
+| Core 1 idle (tasks only)       | 62.9 to 63.4%              | 86.5%                          |
+| RAM lowest                     | 63,175 B                   | 61,627 B                       |
+| Gap between fill interrupts    | 125.0 to 2,069.6 us        | 143.3 to 2,148.6 us            |
+| Fill interrupt, mean / maximum | 48.4 / 189.3 us            | 48.7 / 190.4 us                |
+| Lookahead floor                | 60 of 64                   | 60 of 64                       |
+| PCNT against command           | equal, 72,000,000 per axis | equal, 72,000,000 per axis     |
+| Task watchdog triggers         | 0                          | 0                              |
+| TMC read errors                | 672 of 813,240             | 370 of 483,912                 |
+
+- The SD read alone takes 16.8% of core 0, the parser 7.9% and the planner 3.8% of core 1.
+- This layout misses the 30% idle of core 0 and the 64 KB of RAM (the parser task adds its stack
+  and a 4 KB block), and the gap between fill interrupts is the same as with the whole print
+  path on core 1. It buys nothing over that layout in these measurements.
+
+### Source of the fill interrupt delay
+
+The gap between fill interrupts printed every 10 s, the print path placed by an option of `/go`
+(`layout`) and the statistics task switched by another (`stats`). `exp8_cache`, upload 200 KB/s,
+130 s per run, one run each.
+
+| Print path                     | Statistics task | Largest gap per 10 s interval                   | Fill interrupt maximum |
+| ------------------------------ | --------------- | ----------------------------------------------- | ---------------------- |
+| Every task on core 0           | off             | 521 to 528 us                                   | 50 us                  |
+| Whole print path on core 1     | off             | 551 to 568 us                                   | 50 us                  |
+| Only the computation on core 1 | off             | 530 to 543 us                                   | 50 us                  |
+| Only the computation on core 1 | on              | 530 to 546 us, and 1,478 and 1,555 us (2 of 15) | 143 us                 |
+
+- **The delay is an artefact of the measurement.** With the statistics task off the gap stays
+  within 60 us of the nominal 512 us in the three layouts and the fill interrupt takes at most
+  50 us. With it on, the two intervals that hold a statistics snapshot (one per minute) show
+  1.5 ms, the fill interrupt maximum rises to 143 us and the lookahead floor drops by one buffer
+  at each snapshot. The snapshot calls `uxTaskGetSystemState` on core 0; how that delays an
+  interrupt on core 1 was not looked at.
+- The SD read and the TMC poll on core 1 add about 30 us to the largest gap, not milliseconds.
+- For the product: a call that walks the task list is not made while the machine moves, or its
+  effect on the fill interrupt is measured first.
+- The run with every task on core 0 and the statistics on was not made: the SD card did not
+  mount (below).
+
 ### Bugs and constraints found in experiment 8
+
+- **The SD card did not mount at 2 of 6 boots** in the last series (`esp_vfs_fat_sdspi_mount`
+  returned `ESP_ERR_INVALID_ARG` once and `ESP_ERR_INVALID_SIZE` once), each time at the boot
+  that followed a run, and mounted at the next boot. Every earlier boot of the day mounted. The
+  board is reset by the console logger while the card is being read and the card keeps its
+  supply; cause not isolated.
 
 - **TMC drivers silent after a watchdog reset.** After the software reset of the `exp8` run the
   three drivers stopped answering (7,353 errors in 8,164 reads) and stayed silent across a
@@ -783,9 +838,9 @@ to core 1, beside the fill interrupt (`EXP8_PRINT_CORE`). `exp8_cache`, upload 2
 
 ### Not covered and not decided
 
-- Not covered: the e-stop latency with the print path on core 1 (experiment 4 measured about
-  20 us with core 1 empty; a 1.5 ms delay of an interrupt there would break the 100 us
-  criterion), which task delays the fill interrupt, a direct measurement of the whole of core 1,
+- Not covered: the e-stop latency with tasks on core 1 (experiment 4 measured about 20 us with
+  core 1 empty), a 30-minute soak with the statistics task off, a direct measurement of the
+  whole of core 1,
   the real planner and generator, 80,000 and 110,000 steps/s with the print path on core 1, and
   repeats (every figure is one run).
 - Not decided: the upload rate while the machine moves, criterion 1 (missed by 825 B), whether
@@ -825,7 +880,7 @@ no transceiver. No ADR yet for step generation; it waits for the verdict.
   of the drivers. Experiments 4, 5, 6, 7A and 7B are run.
 - Issue #17: the toolhead powered on the bus (#19) and a bus-off recovery.
 - Issue #22: the upload rate while moving, the RAM and core 1 criteria, the core of the print
-  path (after the e-stop latency and the source of the interrupt delay are measured),
+  path (after the e-stop latency with tasks on core 1 is measured),
   `resources.md` and the ADR.
 - Issue #23: a second card, the WiFi upload during motion, the step stream and 30 minutes of
   file-fed motion; how the upload and the print share the card.
