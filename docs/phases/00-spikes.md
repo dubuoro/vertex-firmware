@@ -674,7 +674,9 @@ the step stream are not covered.
 
 ## Resource budget with every subsystem running (#22, experiment 8)
 
-Status: measured, no verdict. Run on 2026-11-15 (IDF 6.0.1, `exp8`, `exp8_cache` and `exp8_fast`
+Status: measured; the criteria were revised and are met at an upload of 200 KB/s with the print
+path on core 1, subject to the e-stop latency with that load (see "Decisions" below).
+`resources.md` and the ADR are not written. Run on 2026-11-15 (IDF 6.0.1, `exp8`, `exp8_cache` and `exp8_fast`
 environments of `spikes/step-generation`, main board, no motors, drivers disabled, VM 12 V on for
 the TMC UART). The criteria and the load are in the issue.
 
@@ -836,16 +838,50 @@ The gap between fill interrupts printed every 10 s, the print path placed by an 
   pacing of the stand-in or a real underrun was not looked at.
 - Some statistics lines did not reach the console log (25 of 30 in the soak).
 
-### Not covered and not decided
+### Upload rate with the print path on core 1
 
-- Not covered: the e-stop latency with tasks on core 1 (experiment 4 measured about 20 us with
-  core 1 empty), a 30-minute soak with the statistics task off, a direct measurement of the
-  whole of core 1,
-  the real planner and generator, 80,000 and 110,000 steps/s with the print path on core 1, and
-  repeats (every figure is one run).
-- Not decided: the upload rate while the machine moves, criterion 1 (missed by 825 B), whether
-  criterion 2 binds the fill alone or the whole of core 1, and which core runs the print path.
-  `resources.md` and the ADR of the issue wait for these.
+`exp8_cache`, whole print path on core 1. The 200 KB/s row is the soak above; the other two are
+190 s each, one run, on the later build in which the parser is a task of its own (a few KB more
+internal RAM than the build of the soak, so the RAM column is not one series).
+
+| Upload   | Run    | Core 0 idle   | RAM lowest | Core 1 idle (tasks only) | Largest gap between fill interrupts |
+| -------- | ------ | ------------- | ---------- | ------------------------ | ----------------------------------- |
+| 200 KB/s | 30 min | 42.4 to 43.6% | 63,175 B   | 62.9 to 63.4%            | 2,069.6 us (statistics task)        |
+| 300 KB/s | 190 s  | 32.1 to 32.3% | 59,815 B   | 59.1 to 59.3%            | 558 us                              |
+| 500 KB/s | 190 s  | 20.2 to 20.4% | 58,063 B   | 57.7 to 57.9%            | 564 us                              |
+
+- No descriptor error, late pulse, failed CAN frame, HTTP or WebSocket error or watchdog trigger
+  in either short run.
+- The cost is not linear: 11 points of core 0 from 200 to 300 KB/s, 12 from 300 to 500.
+- 300 KB/s keeps 30% idle by 2 points in a 190 s run; 500 KB/s does not.
+
+### Decisions
+
+It was decided on 2026-11-15 that:
+
+1. **Upload while the machine moves is limited to 200 KB/s.** It is the only rate with a
+   30-minute soak and leaves 12 points over the idle criterion of core 0. The load fixed in #22
+   (1 MB/s) is replaced by it.
+2. **Criterion 1 is 56 KB of internal RAM free (lowest since boot)**, not 64 KB. The soak
+   reached 63,175 B with 82 to 94 KB free at steady state. The largest free block (31 KB) is a
+   separate risk that the criterion does not measure.
+3. **Criterion 2 for core 1 is: the fill at most 30%, the whole core at most 60%.** Measured:
+   9.5% for the fill and about 43% for the whole core (an estimate).
+4. **The whole print path runs on core 1** (SD read, parser, planner, consumer, TMC poll),
+   subject to the e-stop latency with that load meeting the 100 us of #12, which is measured
+   before the ADR is accepted.
+
+With these, the soak at 200 KB/s meets every criterion. The whole of core 1 rests on an
+estimate, and the RAM figure is from the build before the parser became a task of its own.
+
+### Not covered
+
+- The e-stop latency with tasks on core 1 (experiment 4 measured about 20 us with core 1
+  empty), on which decision 4 depends.
+- A 30-minute soak with the statistics task off and with the parser as a task of its own, a
+  direct measurement of the whole of core 1, the real planner and generator, 80,000 and 110,000
+  steps/s with the print path on core 1, and repeats (every figure is one run).
+- `resources.md` and the ADR of the issue.
 
 ## Spikes and the `double` rule (#52)
 
@@ -879,9 +915,8 @@ no transceiver. No ADR yet for step generation; it waits for the verdict.
 - Issue #12: the clock and ring decision and the acceptance of ADR 0002; the default chopper mode
   of the drivers. Experiments 4, 5, 6, 7A and 7B are run.
 - Issue #17: the toolhead powered on the bus (#19) and a bus-off recovery.
-- Issue #22: the upload rate while moving, the RAM and core 1 criteria, the core of the print
-  path (after the e-stop latency with tasks on core 1 is measured),
-  `resources.md` and the ADR.
+- Issue #22: the e-stop latency with the print path on core 1, then `resources.md` and the
+  ADR for the core and task model.
 - Issue #23: a second card, the WiFi upload during motion, the step stream and 30 minutes of
   file-fed motion; how the upload and the print share the card.
 - Issue #25: a real power cut, `storage.md` and the ADR.
