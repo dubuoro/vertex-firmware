@@ -52,6 +52,7 @@
 #include <esp_twai_onchip.h>
 #include <esp_wifi.h>
 #include <freertos/FreeRTOS.h>
+#include <freertos/stream_buffer.h>
 #include <freertos/task.h>
 #include <hal/dma_types.h>
 #include <hal/lcd_ll.h>
@@ -222,6 +223,7 @@ volatile uint32_t g_late = 0;
 volatile uint32_t g_min_owned = 0;
 volatile uint32_t g_dt_max = 0;  // longest gap between two end-of-buffer interrupts, cycles
 volatile uint32_t g_dt_min = 0;
+volatile uint32_t g_dt_max_beat = 0;  // the same since the last 10 s console line, cycles
 volatile uint32_t g_isr_max = 0;  // longest interrupt, cycles
 volatile uint64_t g_isr_cycles = 0;
 volatile uint64_t g_isr_cycles_at_end = 0;  // fill cost up to the last step, before the idle tail
@@ -396,6 +398,9 @@ bool IRAM_ATTR onEof(gdma_channel_handle_t, gdma_event_data_t*, void*)
         if (dt > g_dt_max) {
             g_dt_max = dt;
         }
+        if (dt > g_dt_max_beat) {
+            g_dt_max_beat = dt;
+        }
         if (dt < g_dt_min) {
             g_dt_min = dt;
         }
@@ -513,11 +518,14 @@ esp_err_t rootHandler(httpd_req_t* req)
 
 #if EXP8
 // Options of the run, from the query of /go: can=0|1 (the CAN chain), stream=0|1 (the step stream),
-// secs=N (how long the run lasts when the stream is off). They let one build isolate which source
-// starves core 0.
+// secs=N (how long the run lasts when the stream is off), stats=0|1 (the run-time statistics task),
+// layout=0|1|2 (print path on core 0, all of it on core 1, or only the parser, planner and consumer
+// on core 1). They let one build isolate which source starves core 0 or delays the fill interrupt.
 volatile int g_opt_can = 1;
 volatile int g_opt_stream = 1;
 volatile int g_opt_secs = 120;
+volatile int g_opt_stats = 1;
+volatile int g_opt_layout = 2;
 #endif
 
 esp_err_t goHandler(httpd_req_t* req)
@@ -534,6 +542,12 @@ esp_err_t goHandler(httpd_req_t* req)
         }
         if (httpd_query_key_value(query, "secs", value, sizeof value) == ESP_OK) {
             g_opt_secs = atoi(value);
+        }
+        if (httpd_query_key_value(query, "stats", value, sizeof value) == ESP_OK) {
+            g_opt_stats = atoi(value);
+        }
+        if (httpd_query_key_value(query, "layout", value, sizeof value) == ESP_OK) {
+            g_opt_layout = atoi(value);
         }
     }
 #endif
@@ -1359,10 +1373,26 @@ bool mountSd(sdmmc_card_t** card)
     return mount_err == ESP_OK;
 }
 
-// Reads the G-code file at a print's byte rate and parses it into the segment ring.
+// G-code text from the SD task (core 0, with the driver) to the parser task (core 1, computation
+// only). The storage is in PSRAM, as a read-ahead of the product would be.
+constexpr std::size_t GCODE_SB_BYTES = 32 * 1024;
+StreamBufferHandle_t g_gcode_sb = nullptr;
+
+bool gcodeBufferInit()
+{
+    static StaticStreamBuffer_t control;
+    auto* storage = static_cast<uint8_t*>(heap_caps_malloc(GCODE_SB_BYTES + 1, MALLOC_CAP_SPIRAM));
+    if (storage == nullptr) {
+        return false;
+    }
+    g_gcode_sb = xStreamBufferCreateStatic(GCODE_SB_BYTES, 1, storage, &control);
+    return g_gcode_sb != nullptr;
+}
+
+// Reads the G-code file at a print's byte rate and hands the text to the parser task.
 void sdTask(void*)
 {
-    static char block[SD_BLOCK + 128];
+    static char block[SD_BLOCK];
     FILE* f = std::fopen("/sd/test.gco", "rb");
     if (f == nullptr) {
         std::printf("EXP8 sdTask: /sd/test.gco not found\n");
@@ -1370,10 +1400,9 @@ void sdTask(void*)
     }
     const int64_t period_us = static_cast<int64_t>(SD_BLOCK) * 1000000 / PRINT_BYTES_PER_S;
     int64_t next = esp_timer_get_time();
-    std::size_t carry = 0;
     for (;;) {
         const int64_t t = esp_timer_get_time();
-        const std::size_t n = std::fread(block + carry, 1, SD_BLOCK, f);
+        const std::size_t n = std::fread(block, 1, SD_BLOCK, f);
         const uint32_t ms = static_cast<uint32_t>((esp_timer_get_time() - t) / 1000);
         if (ms > g_sd_stalls_max_ms) {
             g_sd_stalls_max_ms = ms;
@@ -1382,6 +1411,24 @@ void sdTask(void*)
         if (n < SD_BLOCK) {
             std::rewind(f);
         }
+        xStreamBufferSend(g_gcode_sb, block, n, portMAX_DELAY);
+        next += period_us;
+        const int64_t wait = next - esp_timer_get_time();
+        if (wait > 1000) {
+            vTaskDelay(pdMS_TO_TICKS(static_cast<uint32_t>(wait / 1000)));
+        } else if (wait < -200000) {
+            next = esp_timer_get_time();
+        }
+    }
+}
+
+// Parses the text into the segment ring.
+void parserTask(void*)
+{
+    static char block[SD_BLOCK + 128];
+    std::size_t carry = 0;
+    for (;;) {
+        const std::size_t n = xStreamBufferReceive(g_gcode_sb, block + carry, SD_BLOCK, portMAX_DELAY);
         const std::size_t total = carry + n;
         std::size_t pos = 0;
         while (pos < total) {
@@ -1404,13 +1451,6 @@ void sdTask(void*)
         }
         carry = total - pos;
         std::memmove(block, block + pos, carry);
-        next += period_us;
-        const int64_t wait = next - esp_timer_get_time();
-        if (wait > 1000) {
-            vTaskDelay(pdMS_TO_TICKS(static_cast<uint32_t>(wait / 1000)));
-        } else if (wait < -200000) {
-            next = esp_timer_get_time();
-        }
     }
 }
 
@@ -1742,11 +1782,12 @@ void runPhase(int index, const Phase& ph)
         if (esp_timer_get_time() >= next_beat) {
             next_beat += 10000000;
             std::printf("  [%5.0f s] EOF %" PRIu32 " err %" PRIu32 " late %" PRIu32
-                        " min_owned %" PRIu32 " isr_max %" PRIu32 " us | udp %" PRIu32
+                        " min_owned %" PRIu32 " isr_max %" PRIu32 " us gap_max %" PRIu32 " us | udp %" PRIu32
                         " tcp %" PRIu32 " http %" PRIu32 " psram %" PRIu32 " nvs %" PRIu32 "\n",
                         static_cast<double>(esp_timer_get_time() - t0) / 1e6, g_consumed, g_errors,
-                        g_late, g_min_owned, g_isr_max / CPU_MHZ, g_udp_bytes, g_tcp_bytes,
-                        g_http_requests, g_psram_mb, g_nvs_commits);
+                        g_late, g_min_owned, g_isr_max / CPU_MHZ, g_dt_max_beat / CPU_MHZ, g_udp_bytes,
+                        g_tcp_bytes, g_http_requests, g_psram_mb, g_nvs_commits);
+            g_dt_max_beat = 0;
             std::fflush(stdout);
         }
     }
@@ -1897,32 +1938,23 @@ extern "C" void app_main()
     }
     printHeap("the network joined");
 #if EXP8
+    // Read again when the print path starts, after /go.
+    bool sd_ok = false;
+    bool tmc_ok = false;
     {
-        // The print path (SD and parser, planner, consumer, TMC poll) runs on core 1 beside the fill
-        // interrupt: on core 0 it took about 29% and left under 30% idle with the network (#22).
-        constexpr BaseType_t EXP8_PRINT_CORE = 1;
         sdmmc_card_t* card = nullptr;
-        const bool sd_ok = mountSd(&card);
+        sd_ok = mountSd(&card);
         std::printf("EXP8: SD card %s\n", sd_ok ? "mounted" : "NOT MOUNTED");
-        const bool tmc_ok = tmcInit();
+        tmc_ok = tmcInit();
         std::printf("EXP8: TMC drivers %s\n", tmc_ok ? "answer" : "DO NOT ANSWER");
         const bool neo_ok = neoInit();
         std::printf("EXP8: NeoPixel RMT %s\n", neo_ok ? "ready" : "NOT READY");
         xTaskCreatePinnedToCore(wsTask, "ws", 4096, nullptr, 4, nullptr, 0);
-        if (sd_ok) {
-            xTaskCreatePinnedToCore(sdTask, "sd", 6144, nullptr, 5, nullptr, EXP8_PRINT_CORE);
-        }
-        xTaskCreatePinnedToCore(plannerTask, "planner", 4096, nullptr, 4, nullptr, EXP8_PRINT_CORE);
-        xTaskCreatePinnedToCore(blockConsumerTask, "consumer", 3072, nullptr, 5, nullptr, EXP8_PRINT_CORE);
         if (neo_ok) {
             xTaskCreatePinnedToCore(neoTask, "neo", 3072, nullptr, 3, nullptr, 0);
         }
-        if (tmc_ok) {
-            xTaskCreatePinnedToCore(tmcPollTask, "tmcpoll", 4096, nullptr, 4, nullptr, EXP8_PRINT_CORE);
-        }
-        xTaskCreatePinnedToCore(statsTask, "stats", 6144, nullptr, 6, nullptr, 0);
         vTaskDelay(pdMS_TO_TICKS(3000));
-        printHeap("every subsystem up");
+        printHeap("every subsystem up but the print path, which starts with the run");
         printInventory();
     }
 #endif
@@ -1948,8 +1980,30 @@ extern "C" void app_main()
         } else
 #endif
 #if EXP8
-        std::printf("EXP8 options: can %d, stream %d, secs %d\n", static_cast<int>(g_opt_can), static_cast<int>(g_opt_stream),
-                    static_cast<int>(g_opt_secs));
+        std::printf("EXP8 options: can %d, stream %d, secs %d, stats %d, layout %d\n", static_cast<int>(g_opt_can),
+                    static_cast<int>(g_opt_stream), static_cast<int>(g_opt_secs), static_cast<int>(g_opt_stats),
+                    static_cast<int>(g_opt_layout));
+        {
+            // The print path starts here because its cores come from the options of /go.
+            const BaseType_t driver_core = g_opt_layout == 1 ? 1 : 0;   // SD read, TMC poll
+            const BaseType_t compute_core = g_opt_layout == 0 ? 0 : 1;  // parser, planner, consumer
+            if (sd_ok && gcodeBufferInit()) {
+                xTaskCreatePinnedToCore(sdTask, "sd", 6144, nullptr, 5, nullptr, driver_core);
+                xTaskCreatePinnedToCore(parserTask, "parser", 4096, nullptr, 4, nullptr, compute_core);
+            } else {
+                std::printf("EXP8: no SD task (card or G-code buffer)\n");
+            }
+            xTaskCreatePinnedToCore(plannerTask, "planner", 4096, nullptr, 4, nullptr, compute_core);
+            xTaskCreatePinnedToCore(blockConsumerTask, "consumer", 3072, nullptr, 5, nullptr, compute_core);
+            if (tmc_ok) {
+                xTaskCreatePinnedToCore(tmcPollTask, "tmcpoll", 4096, nullptr, 4, nullptr, driver_core);
+            }
+            if (g_opt_stats != 0) {
+                xTaskCreatePinnedToCore(statsTask, "stats", 6144, nullptr, 6, nullptr, 0);
+            }
+            vTaskDelay(pdMS_TO_TICKS(500));
+            printHeap("the print path started");
+        }
         if (g_opt_stream == 0) {
             // No step stream: the other subsystems alone for a while, the watchdog still watching.
             g_loads = static_cast<uint8_t>(g_opt_can != 0 ? LOAD_CAN : 0);
