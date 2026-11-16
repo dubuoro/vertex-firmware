@@ -29,6 +29,7 @@
 #include <cstring>
 
 #include <driver/gpio.h>
+#include <driver/gptimer.h>
 #include <driver/pulse_cnt.h>
 #include <driver/uart.h>
 #include <driver/rmt_tx.h>
@@ -526,6 +527,72 @@ volatile int g_opt_stream = 1;
 volatile int g_opt_secs = 120;
 volatile int g_opt_stats = 1;
 volatile int g_opt_layout = 2;
+
+// E-stop latency of #22, estop=1|2 of /go: a GPTimer interrupt on core 0 or on core 1. The alarm
+// fires every 7.919 ms, a prime number of microseconds, so it sweeps every phase of the 512 us fill
+// interrupt and of the 1 ms tick. Only the delay from the alarm to the callback is taken, which is
+// the part of an e-stop that the load on a core can lengthen; the stream is not stopped (the stop
+// itself is experiment 4 of #12).
+volatile int g_opt_estop = 0;
+volatile uint32_t g_estop_n = 0;
+volatile uint32_t g_estop_max = 0;       // 10 MHz ticks
+volatile uint32_t g_estop_max_beat = 0;  // the same since the last 10 s console line
+volatile uint64_t g_estop_sum = 0;
+volatile uint32_t g_estop_hist[6] = {};  // under 5, 10, 20, 50 and 100 us, then 100 us or more
+
+bool IRAM_ATTR onEstopAlarm(gptimer_handle_t, const gptimer_alarm_event_data_t* ev, void*)
+{
+    // The alarm reloads the counter to 0, so the count the driver read on entry is the delay.
+    const uint32_t d = static_cast<uint32_t>(ev->count_value);
+    // Literals, not a table: a constexpr table is .rodata in flash, which a cache-safe interrupt
+    // may not read (experiment 4 reset the board that way).
+    const uint32_t bin = static_cast<uint32_t>((d >= 50U) + (d >= 100U) + (d >= 200U) + (d >= 500U) + (d >= 1000U));
+    g_estop_hist[bin] = g_estop_hist[bin] + 1U;
+    g_estop_n = g_estop_n + 1U;
+    g_estop_sum = g_estop_sum + d;
+    if (d > g_estop_max) {
+        g_estop_max = d;
+    }
+    if (d > g_estop_max_beat) {
+        g_estop_max_beat = d;
+    }
+    return false;
+}
+
+/// Runs pinned to the core that is to take the interrupt: the driver allocates it on the calling core.
+void estopTimerTask(void*)
+{
+    gptimer_config_t tcfg{};
+    tcfg.clk_src = GPTIMER_CLK_SRC_DEFAULT;
+    tcfg.direction = GPTIMER_COUNT_UP;
+    tcfg.resolution_hz = 10000000;
+    gptimer_handle_t timer = nullptr;
+    ESP_ERROR_CHECK(gptimer_new_timer(&tcfg, &timer));
+    gptimer_event_callbacks_t tcb{};
+    tcb.on_alarm = onEstopAlarm;
+    ESP_ERROR_CHECK(gptimer_register_event_callbacks(timer, &tcb, nullptr));
+    ESP_ERROR_CHECK(gptimer_enable(timer));
+    gptimer_alarm_config_t ac{};
+    ac.alarm_count = 79190;
+    ac.flags.auto_reload_on_alarm = true;
+    ESP_ERROR_CHECK(gptimer_set_alarm_action(timer, &ac));
+    ESP_ERROR_CHECK(gptimer_start(timer));
+    std::printf("EXP8: e-stop timer interrupt on core %d\n", static_cast<int>(xPortGetCoreID()));
+    vTaskDelete(nullptr);
+}
+
+void printEstop()
+{
+    if (g_opt_estop == 0 || g_estop_n == 0) {
+        return;
+    }
+    std::printf("  e-stop alarm to callback: %" PRIu32 " alarms, mean %.1f us, max %.1f us (%.1f us since the last line);"
+                " under 5/10/20/50/100 us and over: %" PRIu32 " %" PRIu32 " %" PRIu32 " %" PRIu32 " %" PRIu32 " %" PRIu32 "\n",
+                g_estop_n, static_cast<double>(g_estop_sum) / 10.0 / g_estop_n, g_estop_max / 10.0,
+                g_estop_max_beat / 10.0, g_estop_hist[0], g_estop_hist[1], g_estop_hist[2], g_estop_hist[3],
+                g_estop_hist[4], g_estop_hist[5]);
+    g_estop_max_beat = 0;
+}
 #endif
 
 esp_err_t goHandler(httpd_req_t* req)
@@ -548,6 +615,9 @@ esp_err_t goHandler(httpd_req_t* req)
         }
         if (httpd_query_key_value(query, "layout", value, sizeof value) == ESP_OK) {
             g_opt_layout = atoi(value);
+        }
+        if (httpd_query_key_value(query, "estop", value, sizeof value) == ESP_OK) {
+            g_opt_estop = atoi(value);
         }
     }
 #endif
@@ -1756,6 +1826,16 @@ void runPhase(int index, const Phase& ph)
     g_active_eofs = static_cast<uint32_t>(g_end_tick / BUF_BYTES);
     g_last_entry = 0;
     g_next_abs = 0;
+#if EXP8
+    // Only the alarms that fall while the stream runs count.
+    g_estop_n = 0;
+    g_estop_max = 0;
+    g_estop_max_beat = 0;
+    g_estop_sum = 0;
+    for (volatile uint32_t& h : g_estop_hist) {
+        h = 0;
+    }
+#endif
     refill();  // prime the whole ring; the interrupt is not running yet
 
     gpio_set_level(MARKER, 1);
@@ -1788,10 +1868,16 @@ void runPhase(int index, const Phase& ph)
                         g_late, g_min_owned, g_isr_max / CPU_MHZ, g_dt_max_beat / CPU_MHZ, g_udp_bytes,
                         g_tcp_bytes, g_http_requests, g_psram_mb, g_nvs_commits);
             g_dt_max_beat = 0;
+#if EXP8
+            printEstop();
+#endif
             std::fflush(stdout);
         }
     }
     const int64_t t1 = esp_timer_get_time();
+#if EXP8
+    printEstop();
+#endif
     lcd_ll_stop(&LCD_CAM);
     gdma_stop(g_dma);
     gpio_set_level(MARKER, 0);
@@ -1980,9 +2066,9 @@ extern "C" void app_main()
         } else
 #endif
 #if EXP8
-        std::printf("EXP8 options: can %d, stream %d, secs %d, stats %d, layout %d\n", static_cast<int>(g_opt_can),
-                    static_cast<int>(g_opt_stream), static_cast<int>(g_opt_secs), static_cast<int>(g_opt_stats),
-                    static_cast<int>(g_opt_layout));
+        std::printf("EXP8 options: can %d, stream %d, secs %d, stats %d, layout %d, estop %d\n",
+                    static_cast<int>(g_opt_can), static_cast<int>(g_opt_stream), static_cast<int>(g_opt_secs),
+                    static_cast<int>(g_opt_stats), static_cast<int>(g_opt_layout), static_cast<int>(g_opt_estop));
         {
             // The print path starts here because its cores come from the options of /go.
             const BaseType_t driver_core = g_opt_layout == 1 ? 1 : 0;   // SD read, TMC poll
@@ -2000,6 +2086,9 @@ extern "C" void app_main()
             }
             if (g_opt_stats != 0) {
                 xTaskCreatePinnedToCore(statsTask, "stats", 6144, nullptr, 6, nullptr, 0);
+            }
+            if (g_opt_estop != 0) {
+                xTaskCreatePinnedToCore(estopTimerTask, "estop", 3072, nullptr, 5, nullptr, g_opt_estop == 2 ? 1 : 0);
             }
             vTaskDelay(pdMS_TO_TICKS(500));
             printHeap("the print path started");

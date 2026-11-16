@@ -11,7 +11,7 @@ elseif(EXP STREQUAL "3")
     set(EXP_SRC "exp3/main.cpp")
     set(EXTRA_REQUIRES esp_wifi esp_netif esp_event esp_http_server nvs_flash esp_driver_twai
                        lwip esp_psram esp_cpu esp_driver_uart fatfs sdmmc esp_driver_sdspi esp_driver_spi
-                       esp_driver_rmt vfs)
+                       esp_driver_rmt vfs esp_driver_gptimer)
 elseif(EXP STREQUAL "2")
     set(EXP_SRC "exp2/main.cpp")
 else()
