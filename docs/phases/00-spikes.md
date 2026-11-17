@@ -652,6 +652,20 @@ path at 150 mm/s and 5,000 mm/s^2, 99 of them in motion:
   end; the cost is one block per 2 mm of path in the planner.
 - Not built: a pause in the middle of an abort.
 
+### Decision on the pause
+
+It was decided on 2026-11-17 that:
+
+1. **A pause stops in the middle of a block**: the deceleration starts at the end of the
+   committed ring and the rest of the block is held for the resume. The block-boundary pause
+   is not adopted; the generator keeps it as an option until the planner cost of short blocks
+   is measured on the ESP32-S3.
+2. **The deceleration is a machine parameter (`pause_decel`) with a default of 5,000 mm/s^2**,
+   the acceleration of the planner. The mechanical effect of other values was not measured.
+
+The structure of `motion` is not decided as a whole: the tick width (#33), the homing mode
+(#32), the integer or float fill and the extrusion sink are open.
+
 ### Shapers of two and three impulses
 
 `ImpulseShaper` (up to 3 impulses) with ZV, MZV (span 0.75 of the damped period) and EI (5%
