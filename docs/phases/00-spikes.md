@@ -663,8 +663,18 @@ It was decided on 2026-11-17 that:
 2. **The deceleration is a machine parameter (`pause_decel`) with a default of 5,000 mm/s^2**,
    the acceleration of the planner. The mechanical effect of other values was not measured.
 
-The structure of `motion` is not decided as a whole: the tick width (#33), the homing mode
-(#32), the integer or float fill and the extrusion sink are open.
+3. **The tick is a 64-bit absolute count with 32-bit relative durations (#33).** The absolute
+   tick and the start of a block are integer and 64 bits wide, so no wrap exists inside a print
+   (a 32-bit tick at 2 MHz wraps after 35.8 min). Anything relative to the start of a block may
+   be 32-bit or float, provided a block is short in time (a cap on block length, measured at
+   0.44 tick for 5 mm). Absolute times and durations are distinct types. The cost of 64-bit
+   arithmetic on the STM32G0 and the cycles on the ESP32-S3 are not measured.
+
+Not decided in #33: the unit of the tick (2 MHz fixed or the step clock period), one tick per
+board or a shared one, and the correction of drift between the boards' crystals (#19).
+
+The structure of `motion` is not decided as a whole: the homing mode (#32), the integer or
+float fill and the extrusion sink are open.
 
 ### Shapers of two and three impulses
 
