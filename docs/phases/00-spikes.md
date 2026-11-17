@@ -663,7 +663,10 @@ It was decided on 2026-11-17 that:
 2. **The deceleration is a machine parameter (`pause_decel`) with a default of 5,000 mm/s^2**,
    the acceleration of the planner. The mechanical effect of other values was not measured.
 
-3. **The tick is a 64-bit absolute count with 32-bit relative durations (#33).** The absolute
+3. **Provisional: the tick is a 64-bit absolute count with 32-bit relative durations (#33).**
+   It was decided on the same date that it is confirmed or replaced (a 32-bit tick with a
+   wrap-safe comparison is the alternative) once the cost of 32 and 64-bit addition and
+   comparison is measured on both boards. The absolute
    tick and the start of a block are integer and 64 bits wide, so no wrap exists inside a print
    (a 32-bit tick at 2 MHz wraps after 35.8 min). Anything relative to the start of a block may
    be 32-bit or float, provided a block is short in time (a cap on block length, measured at
