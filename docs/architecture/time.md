@@ -56,7 +56,8 @@ In order, the cheapest first:
   tick with a wrap-safe comparison and a type without `operator<`, whose risk is a bug that shows
   only after 36 minutes. The cost on the STM32G0 and the cycles on the ESP32-S3 are not measured.
 - The achieved offset, jitter and skew between the boards, and the synchronisation rate (#19).
-- Re-locking after a persistent step of the offset: the estimator in the spike never re-locks
-  (#50), and a bound for a run of outliers comes from the link measurements.
+- The bound for re-locking after a persistent step of the offset: the estimator in the spike
+  starts over after 8 consecutive outliers (fixed in `4edcd76`), a value that is an assumption
+  until a run of outliers is measured on a healthy link (#50, #19).
 - The drift between the crystals: -0.030 ppm, about 1.08 ms over ten hours, was measured on one
   clock and is not the skew between the two boards.

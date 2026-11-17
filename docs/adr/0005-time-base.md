@@ -43,5 +43,5 @@ from timestamps over CAN and applied in `proto` once for each batch of steps. Th
   without accumulated error over ten hours of simulated time, and a `static_assert` that the
   strong type costs nothing.
 - Open: the width (measurement on both boards), the error, the rate and the precision of the
-  synchronisation (#19), and the re-lock of the estimator (#50). Revisit the width if the
+  synchronisation (#19), and the bound of the estimator re-lock, which is 8 outliers and not measured (#50). Revisit the width if the
   measured cost of 64-bit arithmetic on the STM32G0 is too high.
