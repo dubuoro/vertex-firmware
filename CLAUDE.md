@@ -52,10 +52,11 @@ A change that violates one is wrong regardless of what else it achieves.
   detecting the fault: few long moves, not thousands of short reversals.
 - **Comments say why, not what.** Hardware workarounds cite the measurement or erratum that
   justifies them.
-- **Write documents impersonally.** Phase reports, ADRs, architecture documents, issues and
-  their comments use no first person and name no role (owner, user, assistant). A decision reads
-  "it was decided that ...", a result "was measured" or "is fixed in `<commit>`", an open point
-  "is not decided". Commit messages keep the Conventional Commits form.
+- **Write everything impersonally.** Phase reports, ADRs, architecture documents, every `.md`
+  file, issues and their comments, and code comments use no first person and name no role (owner,
+  user, assistant). A decision reads "it was decided that ...", a result "was measured" or "is
+  fixed in `<commit>`", an open point "is not decided". Commit messages keep the Conventional
+  Commits form.
 
 ## Conventions
 
@@ -79,6 +80,9 @@ GitHub Issues are the only tracker. There is no `TODO.md` and no identifier sche
 - **One issue per bug or open piece of work.** Bugs state the symptom, how to reproduce it
   (host test or bench steps) and what was expected. Features and tasks state the outcome and
   the way it is verified. Diagnosis goes in the issue thread.
+- **Milestone:** an issue that belongs to a phase gets that phase's milestone when it is opened
+  (`gh issue create --milestone "Phase 0: Spikes"`). An issue that belongs to no phase gets none;
+  the milestone is not guessed.
 - **Labels:** `bug`, `task`, `safety`, `hardware` (needs the bench), and one of `main-board`,
   `toolhead`, `host`. A `safety` issue blocks the next release.
 - **Code markers** are `TODO(#123)`, `FIXME(#123)`, `BUG(#123)`, `RESEARCH(#123)`. The number
