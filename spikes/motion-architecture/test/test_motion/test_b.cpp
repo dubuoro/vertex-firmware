@@ -46,22 +46,31 @@ void setupModel(const ModelConfig& cfg, const std::vector<Move>& moves)
     m.prime();
 }
 
-Stats runTrials(float pause_decel, const char* label, bool boundary = false)
+Stats runTrials(float pause_decel, const char* label, bool boundary = false, float max_block_mm = 0.0F)
 {
     const std::vector<Move> moves = pathComposite(150.0F);
     ModelConfig cfg;
     cfg.mode = FillMode::Float;
     cfg.pause_decel = pause_decel;
     cfg.pause_at_boundary = boundary;
-    // Where a block ends, in steps: a boundary pause must stop on one of these.
+    cfg.planner.max_block_mm = max_block_mm;
+    // Where a block ends, in steps (after splitting): a boundary pause must stop on one of these.
     std::vector<std::array<int64_t, AXES>> ends;
-    for (const Move& mv : moves) {
-        const float t[AXES] = {mv.x, mv.y, mv.z};
-        std::array<int64_t, AXES> e{};
-        for (int a = 0; a < AXES; ++a) {
-            e[static_cast<size_t>(a)] = std::lround(t[a] * STEPS_PER_MM);
+    {
+        static Planner probe;
+        probe.init(cfg.planner);
+        for (const Move& mv : moves) {
+            const float t[AXES] = {mv.x, mv.y, mv.z};
+            TEST_ASSERT_EQUAL(static_cast<int>(Status::Ok),
+                              static_cast<int>(probe.addMove(t, mv.e, mv.feed)));
         }
-        ends.push_back(e);
+        std::array<int64_t, AXES> e{};
+        for (size_t i = 0; i < probe.size(); ++i) {
+            for (int a = 0; a < AXES; ++a) {
+                e[static_cast<size_t>(a)] += probe.at(i).steps[a];
+            }
+            ends.push_back(e);
+        }
     }
     int off_boundary = 0;
 
@@ -200,6 +209,8 @@ void testBPauseResume()
     (void)runTrials(0.0F, "decel=accel (5000 mm/s^2)");
     (void)runTrials(2500.0F, "decel=2500 mm/s^2");
     (void)runTrials(0.0F, "block boundary, decel at most 5000 mm/s^2", true);
+    (void)runTrials(0.0F, "block boundary, blocks split at 10 mm", true, 10.0F);
+    (void)runTrials(0.0F, "block boundary, blocks split at 2 mm", true, 2.0F);
 }
 
 }  // namespace vertex::spike

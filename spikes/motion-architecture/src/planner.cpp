@@ -88,6 +88,7 @@ void Planner::clear()
     held_reserve_ = 0;
     have_last_ = false;
     front_lock_v2_ = 0.0F;
+    adds_since_recalc_ = 0;
 }
 
 void Planner::discardQueue()
@@ -243,6 +244,10 @@ Status Planner::pushSteps(const int32_t delta[AXES], int32_t e_delta, float feed
     last_nominal_ = b.nominal_v;
     have_last_ = true;
     ++ops_.adds;
+    if (++adds_since_recalc_ < config_.recalc_every) {
+        return Status::Ok;
+    }
+    adds_since_recalc_ = 0;
     if (config_.incremental) {
         recalculateTail();
     } else {

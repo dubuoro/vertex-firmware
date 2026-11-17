@@ -35,6 +35,25 @@ struct ShaperStats
     int32_t end_pos = 0;     // signed position after the last step written, steps
 };
 
+/// Up to three impulses, the amplitudes summing to 1: p_s(t) = sum a[i] * p(t - t[i]).
+struct ImpulseShaper
+{
+    size_t n = 0;
+    float a[3] = {};
+    uint32_t t[3] = {};  // ticks, t[0] = 0, increasing
+};
+
+/// ZV (2 impulses), MZV (3, 0.75 of the damped period) and EI (3, 5 % vibration tolerance) from
+/// their usual definitions for a resonance of `f_hz` and damping ratio `zeta`. Not checked
+/// against a vibrating system here: the number and spacing of the impulses are what the spike
+/// uses (cost, lookahead).
+ImpulseShaper makeShaperZv(float f_hz, float zeta);
+ImpulseShaper makeShaperMzv(float f_hz, float zeta);
+ImpulseShaper makeShaperEi(float f_hz, float zeta);
+
+size_t shapedStepTicks(const PartTiming* parts, size_t n_parts, int axis, const ImpulseShaper& shaper,
+                       Tick* out, size_t capacity, ShaperStats& stats);
+
 /// Shaped step ticks of one axis over `parts`. Returns the number of steps written to `out`.
 size_t shapedStepTicks(const PartTiming* parts, size_t n_parts, int axis,
                        const TwoImpulseShaper& shaper, Tick* out, size_t capacity,

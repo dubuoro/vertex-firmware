@@ -1,5 +1,7 @@
 #include "shaper.h"
 
+#include <cmath>
+
 namespace vertex::spike
 {
 
@@ -47,19 +49,84 @@ float positionMinusK(const PartTiming* parts, size_t n, int axis, int64_t t, int
 
 }  // namespace
 
+namespace
+{
+ImpulseShaper normalised(size_t n, const float amp[3], const float time_s[3])
+{
+    ImpulseShaper s;
+    s.n = n;
+    float sum = 0.0F;
+    for (size_t i = 0; i < n; ++i) {
+        sum += amp[i];
+    }
+    for (size_t i = 0; i < n; ++i) {
+        s.a[i] = amp[i] / sum;
+        s.t[i] = static_cast<uint32_t>(std::lround(time_s[i] * static_cast<float>(TICK_HZ)));
+    }
+    return s;
+}
+float dampingK(float zeta)
+{
+    return std::exp(-zeta * 3.14159265F / std::sqrt(1.0F - zeta * zeta));
+}
+float dampedPeriod(float f_hz, float zeta)
+{
+    return 1.0F / (f_hz * std::sqrt(1.0F - zeta * zeta));
+}
+}  // namespace
+
+ImpulseShaper makeShaperZv(float f_hz, float zeta)
+{
+    const float k = dampingK(zeta);
+    const float td = dampedPeriod(f_hz, zeta);
+    const float a[3] = {1.0F, k, 0.0F};
+    const float t[3] = {0.0F, 0.5F * td, 0.0F};
+    return normalised(2, a, t);
+}
+
+ImpulseShaper makeShaperMzv(float f_hz, float zeta)
+{
+    const float k = dampingK(zeta);
+    const float td = dampedPeriod(f_hz, zeta);
+    const float a1 = 1.0F - 1.0F / std::sqrt(2.0F);
+    const float a[3] = {a1, (std::sqrt(2.0F) - 1.0F) * k, a1 * k * k};
+    const float t[3] = {0.0F, 0.375F * td, 0.75F * td};
+    return normalised(3, a, t);
+}
+
+ImpulseShaper makeShaperEi(float f_hz, float zeta)
+{
+    const float k = dampingK(zeta);
+    const float td = dampedPeriod(f_hz, zeta);
+    const float v = 0.05F;
+    const float a1 = 0.25F * (1.0F + v);
+    const float a[3] = {a1, 0.5F * (1.0F - v) * k, a1 * k * k};
+    const float t[3] = {0.0F, 0.5F * td, td};
+    return normalised(3, a, t);
+}
+
 size_t shapedStepTicks(const PartTiming* parts, size_t n, int axis, const TwoImpulseShaper& sh,
                        Tick* out, size_t capacity, ShaperStats& stats)
 {
-    if (n == 0 || n > MAX_PARTS) {
+    ImpulseShaper s;
+    s.n = 2;
+    s.a[0] = sh.w1;
+    s.a[1] = 1.0F - sh.w1;
+    s.t[1] = sh.delay_ticks;
+    return shapedStepTicks(parts, n, axis, s, out, capacity, stats);
+}
+
+size_t shapedStepTicks(const PartTiming* parts, size_t n, int axis, const ImpulseShaper& sh,
+                       Tick* out, size_t capacity, ShaperStats& stats)
+{
+    if (n == 0 || n > MAX_PARTS || sh.n == 0 || sh.n > 3) {
         return 0;
     }
     g_cum[0] = 0;
     for (size_t i = 0; i < n; ++i) {
         g_cum[i + 1] = g_cum[i] + parts[i].dir[axis] * (parts[i].k_last[axis] - parts[i].k_first[axis]);
     }
-    const int64_t t_end = static_cast<int64_t>(parts[n - 1].end_tick) + sh.delay_ticks;
-    const float w1 = sh.w1;
-    const float w2 = 1.0F - sh.w1;
+    const int64_t t_end = static_cast<int64_t>(parts[n - 1].end_tick) + sh.t[sh.n - 1];
     int64_t t_prev = static_cast<int64_t>(parts[0].start_tick);
     size_t written = 0;
     int32_t cur = 0;  // signed position after the steps written
@@ -67,10 +134,11 @@ size_t shapedStepTicks(const PartTiming* parts, size_t n, int axis, const TwoImp
     for (;;) {
         // +1 when the shaped position is a whole step above `cur`, -1 a whole step below.
         auto crossed = [&](int64_t t) {
-            const float a = positionMinusK(parts, n, axis, t, cur, stats);
-            const float b = positionMinusK(parts, n, axis, t - static_cast<int64_t>(sh.delay_ticks),
-                                           cur, stats);
-            const float d = w1 * a + w2 * b;
+            float d = 0.0F;
+            for (size_t i = 0; i < sh.n; ++i) {
+                d += sh.a[i] * positionMinusK(parts, n, axis, t - static_cast<int64_t>(sh.t[i]), cur,
+                                              stats);
+            }
             return d >= 1.0F ? 1 : (d <= -1.0F ? -1 : 0);
         };
         // Exponential search upwards from the previous step, then bisection.

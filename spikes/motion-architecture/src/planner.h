@@ -81,6 +81,8 @@ struct PlannerConfig
     float max_block_mm = 0.0F;       // 0: moves are not split
     float e_steps_per_mm = 400.0F;   // assumption, not measured
     bool incremental = false;        // stop the passes at blocks an add cannot change (#20)
+    size_t recalc_every = 1;         // passes run on every Nth add; the entry speeds in between
+                                     // stay valid but conservative (a new block enters at zero)
 };
 
 class Planner
@@ -130,6 +132,7 @@ private:
     size_t head_ = 0;
     size_t count_ = 0;
     size_t held_reserve_ = 0;
+    size_t adds_since_recalc_ = 0;
     size_t limit() const { return config_.depth < CAPACITY - held_reserve_ ? config_.depth : CAPACITY - held_reserve_; }
     int32_t pos_steps_[AXES] = {};
     int32_t pos_e_ = 0;

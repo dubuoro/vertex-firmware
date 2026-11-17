@@ -597,9 +597,29 @@ added block (backward plus forward), steady state, one block popped per block ad
   The 85% of a core at 80 cycles per visit (assumed, not measured) is unchanged.
 - **Where junctions cap the speed the walk stops after about 5 blocks.** The mix above has a
   reversal or a turn every 7 blocks on average, which is more than a typical path has.
-- Recalculating every K adds is safe (stored speeds only become conservative) and was not
-  built or measured; neither was a smaller depth with the generator window of #63.
+- Recalculating every K adds is measured below; a smaller depth together with the generator
+  window (#63) was not.
 - Not covered: the cost in cycles on the ESP32-S3.
+
+### Passes on every Kth add
+
+`PlannerConfig::recalc_every`: the passes run on every Kth add and the entry speeds in between
+stay valid but conservative (a new block enters at zero until the next pass). 0.1 mm collinear
+blocks at feed 500, one block popped per block added; the full and the incremental passes give
+equal entry speeds at every K.
+
+| Depth | K   | Speed reached | Visits per added block | Share of one core at 80 cycles per visit |
+| ----- | --- | ------------- | ---------------------- | ---------------------------------------- |
+| 240   | 1   | 488.9 mm/s    | 477.5                  | 79.6%                                    |
+| 240   | 4   | 486.8 mm/s    | 119.5                  | 19.9%                                    |
+| 240   | 16  | 478.5 mm/s    | 29.6                   | 4.9%                                     |
+| 240   | 32  | 468.0 mm/s    | 14.8                   | 2.5%                                     |
+| 64    | 1   | 251.0 mm/s    | 125.9                  | 21.0%                                    |
+| 64    | 16  | 230.2 mm/s    | 7.8                    | 1.3%                                     |
+
+- At depth 240 the visits fall in proportion to K and the speed reached falls by 2% at K = 16
+  and 4% at K = 32. The cycles per visit are assumed, not measured.
+- Not decided: the value of K, or whether the load criterion of #12 admits the depth.
 
 ### Block-boundary pause
 
@@ -618,9 +638,39 @@ path at 150 mm/s and 5,000 mm/s^2, 99 of them in motion:
   count and final position of the uninterrupted one, no late step and no spacing violation.
 - The time and distance follow the length of the block: the worst case is a block of about
   54 mm, braked over its whole length at an average of about 22 mm/s. The cost is bounded only
-  if the block length is; with `max_block_mm` splitting it was not measured, and the test checks
-  the stop against the ends of the original moves, so it would need the split ends.
+  if the block length is.
+- With the moves split by `max_block_mm` (the stop is checked against the ends of the split
+  blocks, 0 of 99 off a block end in both runs):
+
+| Blocks split at | Request to last step, maximum | Mean     |
+| --------------- | ----------------------------- | -------- |
+| not split       | 2,433.7 ms, 58.6 mm           | 371.3 ms |
+| 10 mm           | 510.3 ms, 17.1 mm             | 134.1 ms |
+| 2 mm            | 133.6 ms, 9.1 mm              | 77.5 ms  |
+
+- At 2 mm the pause is close to deceleration at once (62.3 ms, 7.2 mm) and always on a block
+  end; the cost is one block per 2 mm of path in the planner.
 - Not built: a pause in the middle of an abort.
+
+### Shapers of two and three impulses
+
+`ImpulseShaper` (up to 3 impulses) with ZV, MZV (span 0.75 of the damped period) and EI (5%
+vibration tolerance) from their usual definitions, for an assumed resonance of 50 Hz and damping
+0.1 (the machine's are not measured; the definitions were not checked against a vibrating
+system, the number and spacing of the impulses are what is used). Axis X, same paths as the
+stand-in. In every run the step count equals the unshaped one, the order is monotone, the end
+position is exact and no step is closer than the pulse spacing.
+
+| Shaper | Impulses | Extra lookahead        | Position evaluations per step  |
+| ------ | -------- | ---------------------- | ------------------------------ |
+| ZV     | 2        | 10.1 ms (19.6 buffers) | 22.1 (4 blocks), 19.2 (0.1 mm) |
+| MZV    | 3        | 15.1 ms (29.4 buffers) | 33.2, 28.8                     |
+| EI     | 3        | 20.1 ms (39.3 buffers) | 33.3, 28.8                     |
+
+- The cost grows with the number of impulses (about 11 evaluations per impulse and step with
+  the bisection of the stand-in) and the lookahead with the span of the last one.
+- Not covered: the effect on vibration, shaper delay at the resonances of the real machine, the
+  cost in cycles on the ESP32-S3.
 
 ## Flash layout, OTA rollback and resume (#25)
 

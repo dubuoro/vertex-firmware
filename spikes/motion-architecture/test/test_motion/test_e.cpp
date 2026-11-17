@@ -98,6 +98,69 @@ void testEShaper()
     shaperCase("0.1 mm segments", fine, sh);
 }
 
+// ZV, MZV and EI (2, 3 and 3 impulses) for an assumed resonance of 50 Hz and damping 0.1 (the
+// machine's are not measured): cost per step and the lookahead each one adds, on the same two
+// paths as above, with the exactness checks of the stand-in.
+void testEShaperTypes()
+{
+    struct Named
+    {
+        const char* name;
+        ImpulseShaper s;
+    };
+    const Named shapers[3] = {{"ZV", makeShaperZv(50.0F, 0.1F)},
+                              {"MZV", makeShaperMzv(50.0F, 0.1F)},
+                              {"EI", makeShaperEi(50.0F, 0.1F)}};
+    std::vector<Move> stair;
+    stair.push_back(Move{30.0F, 0.0F, 0.0F, 0.0F, 100.0F});
+    stair.push_back(Move{30.0F, 20.0F, 0.0F, 0.0F, 100.0F});
+    stair.push_back(Move{60.0F, 20.0F, 0.0F, 0.0F, 100.0F});
+    stair.push_back(Move{60.0F, 40.0F, 0.0F, 0.0F, 100.0F});
+    std::vector<Move> fine;
+    for (int i = 1; i <= 300; ++i) {
+        const float p = 0.0707F * static_cast<float>(i);
+        fine.push_back(Move{p, p, 0.0F, 0.0F, 400.0F});
+    }
+    const std::vector<Move>* paths[2] = {&stair, &fine};
+    const char* path_name[2] = {"stair", "0.1 mm segments"};
+    for (const Named& nm : shapers) {
+        for (int pi = 0; pi < 2; ++pi) {
+            ModelConfig cfg;
+            cfg.mode = FillMode::Float;
+            const RunOut r = runScenario(cfg, *paths[pi]);
+            TEST_ASSERT_TRUE(r.finished);
+            const size_t n_parts = sharedLog().n;
+            const PartTiming* parts = sharedParts();
+            std::vector<Tick> out(static_cast<size_t>(r.expected_edges[0]) + 16);
+            ShaperStats stats;
+            const size_t n = shapedStepTicks(parts, n_parts, 0, nm.s, out.data(), out.size(), stats);
+            bool mono = true;
+            uint64_t min_gap = ~0ULL;
+            for (size_t i = 1; i < n; ++i) {
+                mono = mono && out[i] > out[i - 1];
+                const uint64_t g = out[i] - out[i - 1];
+                min_gap = g < min_gap ? g : min_gap;
+            }
+            const double tail = static_cast<double>(out[n - 1]) - static_cast<double>(r.d.edges[0][n - 1]);
+            const uint32_t span = nm.s.t[nm.s.n - 1];
+            MEASURE("E shaper %s (%zu impulses, span %u ticks = %.1f ms = %.1f buffers) on %s, axis "
+                    "X: steps %zu of %llu, monotone %d, min gap %llu ticks, last edge %.0f ticks after "
+                    "the unshaped one, position evaluations %.1f per step",
+                    nm.name, nm.s.n, span, static_cast<double>(span) * 1000.0 / TICK_HZ,
+                    static_cast<double>(span) / BUF_BYTES, path_name[pi], n,
+                    static_cast<unsigned long long>(r.expected_edges[0]), mono ? 1 : 0,
+                    static_cast<unsigned long long>(min_gap), tail,
+                    static_cast<double>(stats.position_evals) / static_cast<double>(stats.steps));
+            TEST_ASSERT_EQUAL_UINT64(r.expected_edges[0], n);
+            TEST_ASSERT_FALSE(stats.truncated);
+            TEST_ASSERT_EQUAL_INT64(r.d.pos[0], stats.end_pos);
+            TEST_ASSERT_TRUE(mono);
+            TEST_ASSERT_TRUE(min_gap > PULSE_TICKS);
+            TEST_ASSERT_TRUE(std::fabs(tail - static_cast<double>(span)) <= 100.0);
+        }
+    }
+}
+
 // #56: a path that reverses on X, and an output buffer that is too small.
 void testEShaperReversal()
 {

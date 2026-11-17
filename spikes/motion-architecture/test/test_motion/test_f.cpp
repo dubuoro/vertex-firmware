@@ -173,6 +173,62 @@ void testFPlannerCost()
     }
 }
 
+// Passes on every Kth add only (#20): the speed the planner reaches and the visits per add on the
+// worst shape (0.1 mm collinear blocks at feed 500, one popped per added), full and incremental
+// passes with the same K, whose entry speeds must stay equal.
+void testFPlannerBatched()
+{
+    for (size_t depth : {size_t{64}, Planner::MAX_DEPTH}) {
+        for (size_t k : {size_t{1}, size_t{2}, size_t{4}, size_t{8}, size_t{16}, size_t{32}}) {
+            static Planner pl[2];
+            PlannerConfig pc;
+            pc.depth = depth;
+            pc.recalc_every = k;
+            float x = 0.0F;
+            double plateau = 0.0;
+            double visits[2] = {};
+            for (int mode = 0; mode < 2; ++mode) {
+                pc.incremental = mode == 1;
+                pl[mode].init(pc);
+            }
+            PlannedBlock pb[2];
+            PlannerOps before[2];
+            for (int i = 0; i < 1500 + static_cast<int>(depth); ++i) {
+                x += 0.1F;
+                const float t[AXES] = {x, 0.0F, 0.0F};
+                const bool popping = pl[0].size() >= depth;
+                for (int mode = 0; mode < 2; ++mode) {
+                    if (popping) {
+                        TEST_ASSERT_TRUE(pl[mode].pop(pb[mode]));
+                    }
+                    TEST_ASSERT_EQUAL(static_cast<int>(Status::Ok),
+                                      static_cast<int>(pl[mode].addMove(t, 0.0F, 500.0F)));
+                }
+                if (popping) {
+                    TEST_ASSERT_EQUAL_FLOAT(pb[0].v_in, pb[1].v_in);
+                    plateau = static_cast<double>(pb[0].v_in);
+                }
+                if (i == static_cast<int>(depth) + 500) {
+                    before[0] = pl[0].ops();
+                    before[1] = pl[1].ops();
+                }
+                for (size_t q = 0; q < pl[0].size(); ++q) {
+                    TEST_ASSERT_EQUAL_FLOAT(pl[0].at(q).entry_v2, pl[1].at(q).entry_v2);
+                }
+            }
+            for (int mode = 0; mode < 2; ++mode) {
+                const PlannerOps& o = pl[mode].ops();
+                visits[mode] = static_cast<double>(o.backward_visits + o.forward_visits -
+                                                   before[mode].backward_visits -
+                                                   before[mode].forward_visits) / 1000.0;
+            }
+            MEASURE("F planner depth %3zu, passes every %2zu adds: speed reached %.1f mm/s, visits "
+                    "per added block full %.1f, incremental %.1f",
+                    depth, k, plateau, visits[0], visits[1]);
+        }
+    }
+}
+
 // The incremental planner against the full recalculation: same random moves and pops, every
 // entry speed compared bit for bit after each operation, then the visits per add on the shape of
 // testFPlannerCost (0.1 mm collinear blocks at feed 500) and on random moves.
