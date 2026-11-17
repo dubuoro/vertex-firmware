@@ -5,7 +5,7 @@ EBB42 v1.2) joined by CAN. One repository builds both firmware images and a host
 tests and simulation. Rules that bind every change are in `CLAUDE.md`; code conventions are in
 [conventions](conventions.md); what the machine is for is in [scope](scope.md); the boards,
 their pinouts and the silicon limits are in [hardware](hardware.md); the machine configuration is
-in [configuration](configuration.md).
+in [configuration](configuration.md) and the global state in [state](state.md).
 
 ## 1. Images
 

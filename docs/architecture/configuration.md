@@ -58,6 +58,7 @@ toolhead and the handshake cannot relax them (non-negotiable 3).
 - Which job values the G-code may set: acceleration, speed, jerk and pressure advance are
   proposed; steps per millimetre, polarity, current and travel limits are blob-only.
 - Whether a request above the ceiling is limited silently or limited and reported.
-- Where the job state lives (#28 and #20).
+- Where the job state lives: the state task owns the job facet ([state](state.md) §2); the values
+  a job may set are held with the planner (#20).
 - Where the toolhead keeps its safe defaults and the layout of its flash (#24).
 - The message that carries the toolhead values in `proto`.
