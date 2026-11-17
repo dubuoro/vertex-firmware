@@ -301,7 +301,7 @@ Status Generator::pause(PauseReport* rep)
     }
     const Tick hold = next_fill_tick_;
     const float f = static_cast<float>(TICK_HZ);
-    const float a_p = pause_decel_ > 0.0F ? pause_decel_ : planner_->config().accel;
+    float a_p = pause_decel_ > 0.0F ? pause_decel_ : planner_->config().accel;
 
     // The path from the hold tick on: the rest of the part in progress, then the parts that were
     // loaded ahead, then the planner queue.
@@ -365,6 +365,25 @@ Status Generator::pause(PauseReport* rep)
     inject_count_ = 0;
     float decel_mm = 0.0F;
     size_t j = 0;
+    // Block-boundary pause (#20): the machine stops at the end of the first block (the rest of
+    // the part in progress counts as one) that is at least the stop distance away, braking at
+    // the constant rate that makes it end there at zero, which is never above `a_p`.
+    const bool at_boundary = pause_at_boundary_ && v > 0.01F && n > 0;
+    size_t jb = n > 0 ? n - 1 : 0;
+    if (at_boundary) {
+        const float need = v * v / (2.0F * a_p);
+        float cum = 0.0F;
+        for (size_t k = 0; k < n; ++k) {
+            cum += seq[k].partLength();
+            jb = k;
+            if (cum >= need) {
+                break;
+            }
+        }
+        if (cum > 0.0F) {
+            a_p = v * v / (2.0F * cum);
+        }
+    }
     if (v > 0.01F) {
         for (; j < n; ++j) {
             const float len = seq[j].partLength();
@@ -374,7 +393,8 @@ Status Generator::pause(PauseReport* rep)
             pb.v_in = v;
             pb.block.nominal_v = v;
             const bool last = j + 1 == n;
-            if (stop >= len * 0.999999F && len > 0.0F && (last || stop <= len)) {
+            if ((at_boundary && j == jb && len > 0.0F) ||
+                (stop >= len * 0.999999F && len > 0.0F && (last || stop <= len))) {
                 // The whole block is the stop (or the path ends before the stop distance).
                 pb.v_out = 0.0F;
                 pb.block.accel = v * v / (2.0F * len);

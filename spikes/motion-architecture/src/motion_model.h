@@ -15,6 +15,7 @@ struct ModelConfig
     FillMode mode = FillMode::Float;
     size_t ring_depth = RING_BUFS;  // buffers committed ahead of the DMA
     float pause_decel = 0.0F;       // mm/s^2, 0 = the planner's acceleration
+    bool pause_at_boundary = false;  // stop at a block end instead of mid-block
 };
 
 class MotionModel

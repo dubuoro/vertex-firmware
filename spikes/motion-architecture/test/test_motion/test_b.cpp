@@ -1,4 +1,5 @@
 // Question B (#20 criterion 4): pause with a controlled deceleration, hold, resume.
+#include <array>
 #include <cmath>
 
 #include "harness.h"
@@ -45,12 +46,24 @@ void setupModel(const ModelConfig& cfg, const std::vector<Move>& moves)
     m.prime();
 }
 
-Stats runTrials(float pause_decel, const char* label)
+Stats runTrials(float pause_decel, const char* label, bool boundary = false)
 {
     const std::vector<Move> moves = pathComposite(150.0F);
     ModelConfig cfg;
     cfg.mode = FillMode::Float;
     cfg.pause_decel = pause_decel;
+    cfg.pause_at_boundary = boundary;
+    // Where a block ends, in steps: a boundary pause must stop on one of these.
+    std::vector<std::array<int64_t, AXES>> ends;
+    for (const Move& mv : moves) {
+        const float t[AXES] = {mv.x, mv.y, mv.z};
+        std::array<int64_t, AXES> e{};
+        for (int a = 0; a < AXES; ++a) {
+            e[static_cast<size_t>(a)] = std::lround(t[a] * STEPS_PER_MM);
+        }
+        ends.push_back(e);
+    }
+    int off_boundary = 0;
 
     // The uninterrupted run is the reference for counts.
     const RunOut ref = runScenario(cfg, moves);
@@ -141,6 +154,21 @@ Stats runTrials(float pause_decel, const char* label)
         // The deceleration cannot take longer than speed / decel plus the quantisation of the
         // path onto steps (one step interval at the lowest speed that matters, 1 ms is generous).
         const double a_p = static_cast<double>(pause_decel > 0.0F ? pause_decel : cfg.planner.accel);
+        if (boundary) {
+            // Constant deceleration over decel_mm: it lasts 2 d / v. The stop is on a block end.
+            bool on_end = false;
+            for (const auto& e : ends) {
+                bool same = true;
+                for (int a = 0; a < AXES; ++a) {
+                    same = same && e[static_cast<size_t>(a)] == stop.pos[a];
+                }
+                on_end = on_end || same;
+            }
+            off_boundary += on_end ? 0 : 1;
+            const double bound = v > 0.0 ? 2.0 * static_cast<double>(rep.decel_mm) / v * 1000.0 : 0.0;
+            TEST_ASSERT_TRUE_MESSAGE(dec_ms <= bound + 2.0, "boundary deceleration took too long");
+            continue;
+        }
         if (dec_ms > v / a_p * 1000.0 + 2.0) {
             MEASURE("B %s trial %d: request %llu hold %llu last_at_stop %llu dec %.2f ms, v %.1f, "
                     "bound %.2f ms, decel_mm %.2f parts %zu held %zu",
@@ -157,6 +185,10 @@ Stats runTrials(float pause_decel, const char* label)
             "%.2f mm; deceleration max %.2f ms %.2f mm; highest speed at the hold tick %.1f mm/s",
             label, st.max_total_ms, st.moving ? st.sum_total_ms / st.moving : 0.0, st.max_total_mm,
             st.max_committed_ms, st.max_committed_mm, st.max_decel_ms, st.max_decel_mm, st.max_speed);
+    if (boundary) {
+        MEASURE("B %s: stops not on a block end: %d of %d", label, off_boundary, st.moving);
+        TEST_ASSERT_EQUAL_INT(0, off_boundary);
+    }
     TEST_ASSERT_EQUAL_INT(0, failures);
     return st;
 }
@@ -167,6 +199,7 @@ void testBPauseResume()
 {
     (void)runTrials(0.0F, "decel=accel (5000 mm/s^2)");
     (void)runTrials(2500.0F, "decel=2500 mm/s^2");
+    (void)runTrials(0.0F, "block boundary, decel at most 5000 mm/s^2", true);
 }
 
 }  // namespace vertex::spike

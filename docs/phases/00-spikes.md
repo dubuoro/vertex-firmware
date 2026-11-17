@@ -568,6 +568,60 @@ violations, and the decoded step count against the planned one.
 - Not covered: blocks with more than one part each (`max_block_mm` splitting) and the cost of
   a larger window in RAM on the ESP32-S3.
 
+## Motion architecture: incremental planner and block-boundary pause (#20)
+
+Host tests (`spikes/motion-architecture`, questions F and B), run on 2026-11-17. Both close
+open points of the evidence for decision 1 (pause semantics) and of the planner cost.
+
+### Incremental planner
+
+`Planner::recalculateTail` (flag `PlannerConfig::incremental`) stops the backward pass at the
+first block whose entry speed is already at the lower of its junction limit and what the block
+before it can accelerate to, and starts the forward pass after it. An append only raises entry
+speeds, so such a block and every block before it cannot change. Checked against the full
+recalculation on 20,000 random adds and pops (70% of 0.1 mm moves, 5% reversals, 10% turns, feed
+changes) at depths 8, 64 and 240: 3,138,821 entry speeds, all equal bit for bit. Visits per
+added block (backward plus forward), steady state, one block popped per block added:
+
+| Case                                  | Depth | Full  | Incremental |
+| ------------------------------------- | ----- | ----- | ----------- |
+| 0.1 mm collinear blocks, feed 500     | 8     | 14.0  | 14.0        |
+| 0.1 mm collinear blocks, feed 500     | 64    | 126.0 | 126.0       |
+| 0.1 mm collinear blocks, feed 500     | 240   | 478.0 | 478.0       |
+| Random moves with reversals and turns | 8     | 9.2   | 3.8         |
+| Random moves with reversals and turns | 64    | 116.4 | 5.0         |
+| Random moves with reversals and turns | 240   | 431.8 | 5.0         |
+
+- **The collinear case does not improve.** The whole queue is limited by the reach from its
+  end, so every entry speed rises with every added block and no exact method can skip a visit.
+  The 85% of a core at 80 cycles per visit (assumed, not measured) is unchanged.
+- **Where junctions cap the speed the walk stops after about 5 blocks.** The mix above has a
+  reversal or a turn every 7 blocks on average, which is more than a typical path has.
+- Recalculating every K adds is safe (stored speeds only become conservative) and was not
+  built or measured; neither was a smaller depth with the generator window of #63.
+- Not covered: the cost in cycles on the ESP32-S3.
+
+### Block-boundary pause
+
+`ModelConfig::pause_at_boundary`: the pause stops at the end of the first block, the rest of the
+part in progress counting as one, that is at least the stop distance `v^2 / 2a` away, braking at
+the constant rate that ends there at zero (never above `a`). 100 pause points on the composite
+path at 150 mm/s and 5,000 mm/s^2, 99 of them in motion:
+
+| Pause                                | Request to last step, maximum | Mean     | Stops not on a block end |
+| ------------------------------------ | ----------------------------- | -------- | ------------------------ |
+| Decelerate at once, 5,000 mm/s^2     | 62.3 ms, 7.2 mm               | 59.3 ms  | not applicable           |
+| Decelerate at once, 2,500 mm/s^2     | 92.3 ms, 9.4 mm               | 86.9 ms  | not applicable           |
+| Block boundary, at most 5,000 mm/s^2 | 2,433.7 ms, 58.6 mm           | 371.3 ms | 0 of 99                  |
+
+- Every stop is on the end of a block of the original path and the resumed run has the step
+  count and final position of the uninterrupted one, no late step and no spacing violation.
+- The time and distance follow the length of the block: the worst case is a block of about
+  54 mm, braked over its whole length at an average of about 22 mm/s. The cost is bounded only
+  if the block length is; with `max_block_mm` splitting it was not measured, and the test checks
+  the stop against the ends of the original moves, so it would need the split ends.
+- Not built: a pause in the middle of an abort.
+
 ## Flash layout, OTA rollback and resume (#25)
 
 Run on 2026-11-14 (IDF 6.0.1, `spikes/flash-storage`, main board, no motors). Not a power cut: the

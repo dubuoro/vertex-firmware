@@ -173,4 +173,108 @@ void testFPlannerCost()
     }
 }
 
+// The incremental planner against the full recalculation: same random moves and pops, every
+// entry speed compared bit for bit after each operation, then the visits per add on the shape of
+// testFPlannerCost (0.1 mm collinear blocks at feed 500) and on random moves.
+void testFPlannerIncremental()
+{
+    uint32_t seed = 12345U;
+    auto rnd = [&seed]() {
+        seed = seed * 1664525U + 1013904223U;
+        return static_cast<float>(seed >> 8) / 16777216.0F;
+    };
+    const size_t depths[3] = {8, 64, Planner::MAX_DEPTH};
+    for (size_t depth : depths) {
+        static Planner full;
+        static Planner inc;
+        PlannerConfig pc;
+        pc.depth = depth;
+        full.init(pc);
+        pc.incremental = true;
+        inc.init(pc);
+        float p[AXES] = {};
+        uint64_t compared = 0;
+        for (int i = 0; i < 20000; ++i) {
+            if (rnd() < 0.45F && !full.empty()) {
+                PlannedBlock a;
+                PlannedBlock b;
+                TEST_ASSERT_TRUE(full.pop(a));
+                TEST_ASSERT_TRUE(inc.pop(b));
+                TEST_ASSERT_EQUAL_FLOAT(a.v_in, b.v_in);
+                TEST_ASSERT_EQUAL_FLOAT(a.v_out, b.v_out);
+                continue;
+            }
+            // Mostly short collinear-ish steps, sometimes a turn or a reversal.
+            const float r = rnd();
+            const float len = r < 0.7F ? 0.1F : 0.1F + rnd() * 30.0F;
+            const float turn = rnd();
+            float dir[AXES] = {1.0F, 0.0F, 0.0F};
+            if (turn < 0.05F) {
+                dir[0] = -1.0F;
+            } else if (turn < 0.15F) {
+                dir[1] = rnd() - 0.5F;
+            }
+            for (int a = 0; a < AXES; ++a) {
+                p[a] += dir[a] * len;
+                if (p[a] > 200.0F || p[a] < -200.0F) {
+                    p[a] = 0.0F;
+                }
+            }
+            const float feed = rnd() < 0.2F ? 20.0F + rnd() * 300.0F : 500.0F;
+            const Status s1 = full.addMove(p, 0.0F, feed);
+            const Status s2 = inc.addMove(p, 0.0F, feed);
+            TEST_ASSERT_EQUAL(static_cast<int>(s1), static_cast<int>(s2));
+            TEST_ASSERT_EQUAL(full.size(), inc.size());
+            for (size_t k = 0; k < full.size(); ++k) {
+                TEST_ASSERT_EQUAL_FLOAT(full.at(k).entry_v2, inc.at(k).entry_v2);
+                ++compared;
+            }
+        }
+        MEASURE("F incremental planner, depth %3zu: %llu entry speeds compared with the full "
+                "recalculation, all equal",
+                depth, static_cast<unsigned long long>(compared));
+        const double n_adds = static_cast<double>(full.ops().adds);
+        MEASURE("F incremental planner, depth %3zu, random moves (70%% of 0.1 mm, 5%% reversals, "
+                "10%% turns): visits per added block full %.1f, incremental %.1f",
+                depth,
+                static_cast<double>(full.ops().backward_visits + full.ops().forward_visits) / n_adds,
+                static_cast<double>(inc.ops().backward_visits + inc.ops().forward_visits) / n_adds);
+    }
+
+    for (size_t depth : {size_t{8}, size_t{16}, size_t{32}, size_t{64}, size_t{128}, Planner::MAX_DEPTH}) {
+        double visits[2] = {};
+        for (int mode = 0; mode < 2; ++mode) {
+            static Planner pl;
+            PlannerConfig pc;
+            pc.depth = depth;
+            pc.incremental = mode == 1;
+            pl.init(pc);
+            float x = 0.0F;
+            auto add = [&]() {
+                x += 0.1F;
+                const float t[AXES] = {x, 0.0F, 0.0F};
+                return pl.addMove(t, 0.0F, 500.0F);
+            };
+            while (pl.size() < depth) {
+                TEST_ASSERT_EQUAL(static_cast<int>(Status::Ok), static_cast<int>(add()));
+            }
+            PlannedBlock pb;
+            PlannerOps before;
+            for (int i = 0; i < 1500; ++i) {
+                TEST_ASSERT_TRUE(pl.pop(pb));
+                if (i == 500) {
+                    before = pl.ops();
+                }
+                TEST_ASSERT_EQUAL(static_cast<int>(Status::Ok), static_cast<int>(add()));
+            }
+            const PlannerOps& o = pl.ops();
+            visits[mode] = static_cast<double>(o.backward_visits + o.forward_visits -
+                                               before.backward_visits - before.forward_visits) / 1000.0;
+        }
+        MEASURE("F incremental planner depth %3zu, 0.1 mm collinear blocks, feed 500: visits per "
+                "added block full %.1f, incremental %.1f",
+                depth, visits[0], visits[1]);
+    }
+}
+
 }  // namespace vertex::spike

@@ -8,6 +8,7 @@ void MotionModel::init(const ModelConfig& config)
     planner.init(config.planner);
     generator.init(&planner, config.mode);
     generator.setPauseDecel(config.pause_decel);
+    generator.setPauseAtBoundary(config.pause_at_boundary);
     sink.init(config.ring_depth);
 }
 

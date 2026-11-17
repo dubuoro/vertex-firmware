@@ -80,6 +80,7 @@ struct PlannerConfig
     size_t depth = 256;              // queue depth in use, at most Planner::MAX_DEPTH
     float max_block_mm = 0.0F;       // 0: moves are not split
     float e_steps_per_mm = 400.0F;   // assumption, not measured
+    bool incremental = false;        // stop the passes at blocks an add cannot change (#20)
 };
 
 class Planner
@@ -122,6 +123,7 @@ private:
     Block& slot(size_t i) { return q_[(head_ + i) % CAPACITY]; }
     [[nodiscard]] Status pushSteps(const int32_t delta[AXES], int32_t e_delta, float feed);
     void recalculate();
+    void recalculateTail();
 
     PlannerConfig config_{};
     Block q_[CAPACITY];

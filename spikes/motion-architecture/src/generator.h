@@ -55,6 +55,8 @@ public:
         hook_ctx_ = ctx;
     }
     void setPauseDecel(float mm_s2) { pause_decel_ = mm_s2; }
+    /// Pause stops at a block boundary instead of mid-block (#20, decision 1 (c)).
+    void setPauseAtBoundary(bool on) { pause_at_boundary_ = on; }
 
     /// The stream (re)starts at `tick`: DIR is re-asserted before the first step and the
     /// hardware level of DIR is taken as unknown.
@@ -113,6 +115,7 @@ private:
     PartHook hook_ = nullptr;
     void* hook_ctx_ = nullptr;
     float pause_decel_ = 0.0F;
+    bool pause_at_boundary_ = false;
 
     ActivePart window_[WINDOW];
     size_t window_head_ = 0;

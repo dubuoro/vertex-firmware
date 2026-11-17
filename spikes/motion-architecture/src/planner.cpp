@@ -243,8 +243,48 @@ Status Planner::pushSteps(const int32_t delta[AXES], int32_t e_delta, float feed
     last_nominal_ = b.nominal_v;
     have_last_ = true;
     ++ops_.adds;
-    recalculate();
+    if (config_.incremental) {
+        recalculateTail();
+    } else {
+        recalculate();
+    }
     return Status::Ok;
+}
+
+// Same result as recalculate() after an append, visiting fewer blocks. An append can only raise
+// the entry speeds (the old last block used to exit at zero), so a block whose entry is already
+// at min(its junction limit, what the block before it can accelerate to) cannot change, and
+// neither can any block before it: the backward pass stops there and the forward pass starts
+// after it. The equivalence with recalculate() is checked bit for bit in test F.
+void Planner::recalculateTail()
+{
+    size_t lo = count_;  // lowest index whose entry speed is rewritten
+    float exit_v2 = 0.0F;
+    for (size_t i = count_; i-- > 1;) {
+        Block& b = slot(i);
+        const Block& prev = slot(i - 1);
+        const float fwd = prev.entry_v2 + 2.0F * prev.accel * prev.partLength();
+        const float cap = b.max_entry_v2 < fwd ? b.max_entry_v2 : fwd;
+        if (b.entry_v2 >= cap) {
+            break;
+        }
+        const float reach = exit_v2 + 2.0F * b.accel * b.partLength();
+        ops_.fmul += 4;
+        b.entry_v2 = b.max_entry_v2 < reach ? b.max_entry_v2 : reach;
+        exit_v2 = b.entry_v2;
+        lo = i;
+        ++ops_.backward_visits;
+    }
+    for (size_t i = lo - 1; i + 1 < count_; ++i) {
+        const Block& b = slot(i);
+        Block& next = slot(i + 1);
+        const float reach = b.entry_v2 + 2.0F * b.accel * b.partLength();
+        ops_.fmul += 4;
+        if (next.entry_v2 > reach) {
+            next.entry_v2 = reach;
+        }
+        ++ops_.forward_visits;
+    }
 }
 
 void Planner::recalculate()
