@@ -1,0 +1,63 @@
+# Configuration
+
+The machine configuration is the set of values that describe the machine: what it can do and how
+its parts are wired. This document is the design as it is now; the reasoning is in
+[ADR 0003](../adr/0003-machine-configuration.md).
+
+## 1. What it holds
+
+One `MachineConfig` for the whole machine, main board and toolhead:
+
+- per axis: steps per millimetre, direction polarity, travel limits, maximum speed and
+  acceleration, driver current;
+- thermal: thermistor parameters, PID parameters and the temperature limits of the bed;
+- toolhead: thermistor and PID parameters, extruder steps per millimetre and current.
+
+The values are the ceiling of the machine. A job can restrict them (§4) and never exceed them.
+
+## 2. Storage
+
+The main board keeps `MachineConfig` as a binary blob in flash: a header (magic, format version,
+CRC) followed by the fields, with `static_assert` on size and alignment. The partition and the
+copy policy are those of the persisted blob format (#25).
+
+The blob is not edited by hand. A text form is the import and export format only. Its parser lives
+at or beside `web`, converts to `MachineConfig`, validates, and writes the blob. Nothing below
+`web` sees text or a Klipper concept ([scope](scope.md) §3).
+
+## 3. Ownership and validation
+
+- The composition root reads the blob, checks magic, version and CRC, and range-checks every
+  field. A failure returns a distinct `Status` from `init()` and the machine does not move.
+- A missing or corrupt blob leaves the machine in that same non-moving state; the defaults compiled
+  into the image are offered for import and are never applied silently.
+- The valid configuration is one `const MachineConfig` that the composition root passes by
+  reference to `motion`, `thermal` and `gcode` at `init()`. No module reads a global.
+
+## 4. Change
+
+- The blob changes only while the machine is stopped, behind the single flash-write gate
+  (non-negotiable 2, #35). A change replaces the whole blob, never a field.
+- A new configuration takes effect at the next `init()`. Modules never see it change.
+- G-code that sets limits for a job (`M201`, `M203`, `M204`) does not touch the blob. Its values are
+  job state, never persisted, set to the configured values at job start and at reset, and held at
+  `min(requested, configured)`. They reach the planner in the ordered command stream with the
+  moves, so the motion path takes no lock and no second channel.
+
+## 5. Toolhead
+
+The main board sends the toolhead values to the toolhead at the CAN handshake. The toolhead keeps
+safe defaults only; without a handshake it neither heats nor moves the extruder. The toolhead
+range-checks what it receives.
+
+The limits of the thermal protection (maximum temperature, runaway time) are compiled into the
+toolhead and the handshake cannot relax them (non-negotiable 3).
+
+## 6. Not decided
+
+- Which job values the G-code may set: acceleration, speed, jerk and pressure advance are
+  proposed; steps per millimetre, polarity, current and travel limits are blob-only.
+- Whether a request above the ceiling is limited silently or limited and reported.
+- Where the job state lives (#28 and #20).
+- Where the toolhead keeps its safe defaults and the layout of its flash (#24).
+- The message that carries the toolhead values in `proto`.
