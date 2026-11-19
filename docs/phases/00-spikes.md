@@ -2,6 +2,7 @@
 
 Status: IN PROGRESS
 Verdict: build system PASS (ADR 0001); step generation measured, no verdict yet
+CAN link (#19): link, clock and loss within the proposed limits; extruder step delivery not run
 
 ## Scope
 
@@ -533,6 +534,120 @@ experiment 6 phases, IRAM-safe TWAI, fill in the interrupt, console only, one ru
   counts its loop iterations and `runPhase` waits for the count to grow; the model finds no late
   operation. The bench cannot provoke the race: 0 late operations in 15 phases is the absence of
   a failure, not a proof.
+
+## TWAI to EBB42 link (#19)
+
+Status: questions 1 (link), 2 (clock) and 4 (loss) measured on 2026-11-19, each within the
+criteria as proposed in the issue, whose values are not confirmed. Question 3 (extruder step
+delivery) is not run: it has no firmware, and what is delivered (step times or a rate) is not
+decided. The code is `spikes/can-link/`, one environment per experiment and board.
+
+### Setup
+
+- Main board on its USB port; EBB42 over USB DFU, powered from USB (the SN65HVD1050 runs from
+  5 V), heaters disconnected, no motor, termination as built. Analyser at 8 MHz (0.125 us per
+  sample); a 24 MHz capture lost samples (198 MB of 1.44 GB) and was discarded.
+- The EBB42 starts its program only after a reset following the DFU download. Before the reset
+  the main board went bus-off every 1.3 s with no status seen: the no-acknowledge pattern of #17.
+- PA13 is not reachable on any header of the EBB42, so the toolhead marker is driven on PA13 and
+  mirrored on PB3 (`board::markerHigh`, `markerLow`). PB3 is not in `hardware.md`.
+
+### L1: link (criterion 1)
+
+Planned traffic of 1,000 frames/s each way for 600 s, then 600 s of saturation from the main
+board. Both nodes stayed ACTIVE with `tec` and `rec` at 0.
+
+| Phase                        | Frames                                     | Lost | Duplicates | Out of order | Corrupt | Bus-off |
+| ---------------------------- | ------------------------------------------ | ---- | ---------- | ------------ | ------- | ------- |
+| Saturation, main to toolhead | 4,205,829 sent, all received (7,009/s)     | 0    | 0          | 0            | 0       | 0       |
+| Toolhead to main             | 599,985 sent, all received                 | 0    | 0          | 0            | 0       | 0       |
+| Planned, line 600/600 s      | 599,960 (main) and 599,521 (toolhead) sent | 0    | 0          | 0            | 0       | 0       |
+
+The firmware's verdict is "within the proposed limits" (lost 0, bus-off 0, length reached).
+
+- The log starts at about 100 s of the planned phase, so the planned-phase summary block is
+  missing; its row is the last console line.
+- The toolhead counted 88 transmit refusals for a full TX FIFO, all in the planned phase. Those
+  frames were never sent and so are not lost frames. The cause is not investigated.
+- The main board counted 40 refusals for a full queue, present from the start and not growing,
+  and 1,838 bus errors during saturation with `tec` at 0 and no bus-off.
+- Latency under load was not measured.
+
+### L2: clock (criterion 2; evidence for #33)
+
+Capture of 700 s, 670 s analysed after the first 30 s. All 69,997 main markers paired with a
+toolhead marker.
+
+| Measure                      | Result                    | Proposed limit |
+| ---------------------------- | ------------------------- | -------------- |
+| Largest absolute offset      | 4.750 us                  | 50 us          |
+| Mean offset                  | -4.002 us                 | 50 us          |
+| Peak to peak about the trend | 4.875 us (sigma 0.310 us) | 20 us          |
+| Drift over 670 s             | 0.00 ppm                  |                |
+
+The mean offset is the same, about -4.0 us, in every 60 s block: a fixed latency of the
+toolhead's compare interrupt, which `L2_SYNC_BIAS_NS` (zero) would remove. The resolution is
+0.062 us per edge and the analyser's crystal is locked to neither board. The console showed
+`locked=1`, `dropped=0` and `marker_late=0` for the whole run, with about 7,190 pairs used.
+
+- No pair was dropped, so no run of outliers occurred on a healthy link. The bound of 8
+  consecutive outliers that re-locks the estimator (#50) is therefore not measured, only not
+  reached by mistake.
+- The late-alarm recovery of #60 was not exercised: `marker_late` stayed at 0.
+- The capture began about 75 s into the run, so the estimator's warm-up is not in it.
+
+### L4: loss (criterion 4)
+
+The first run was invalid. The script waited 100 ms after each RESUME, longer than the 20 ms
+timeout, so the toolhead latched again before any pulse and ignored every run frame
+(`pulses=0`, `last_stop_gap=20001 us` counted from the RESUME). The counters the script expects
+(`stops=4`, `resumes=4`) matched and hid the fault. The wait was removed in `da6464b`.
+
+In the second run four stops were measured on the analyser, from the rise of the marker on the
+main board (transmit-done of the last frame) to the end of the last pulse on the toolhead:
+
+| Stop | Last pulse ends after the last frame | Pulses after the stop | Stayed stopped without RESUME |
+| ---- | ------------------------------------ | --------------------- | ----------------------------- |
+| 1    | 19.857 ms                            | 0                     | yes                           |
+| 2    | 19.557 ms                            | 0                     | yes                           |
+| 3    | 19.780 ms                            | 0                     | yes                           |
+| 4    | 20.000 ms                            | 0                     | yes                           |
+
+Of the 100 pulses of the last frame, 40 were played and 60 discarded, as a 20 ms timeout at
+500 us per pulse gives. No stale pulse played when frames came back without a RESUME.
+
+The proposed limit equals the timeout, so the result is decided by microseconds: three stops are
+under 20 ms and one is at 20.000 ms. The last pulse ends up to one pulse period (500 us) before
+the latch, and one that starts just before it lasts 50 us more, so the latency is the timeout
+plus that quantisation. It is proposed that the criterion be restated as the timeout plus one
+pulse period; this is not decided.
+
+- The cable-pull variant was not run.
+- The offset between the marker (transmit-done on the main board) and the toolhead's receive
+  time was not measured.
+- The D0 channel shows 804 rising edges of which 4 are real markers (high for about 2 s); the
+  rest is noise on the channel, cause not investigated. `analyze_clock.py --mode loss` counts
+  every edge as a cycle and so reports "no pulse around the marker" for the spurious ones.
+
+### Fatal blink with the watchdog (#49)
+
+`toolhead_link_initfail` forces `can_driver::init` to fail so that `fatalBlink` runs with the
+IWDG (about 1 s) already started. D1 on PB3 for 10 s: 37 complete pulses of 251.03 ms (250 ms
+plus the HAL tick and the analyser's clock error), none more than 5% off, no gap, so no reset in
+ten times the watchdog timeout. The fix is in `81628c7`; the check is in `1d27893`. The code
+before the fix was not flashed, so it was not shown on the bench that it fails this check, and
+the failure was forced in software rather than produced by a real FDCAN fault.
+
+### Bugs and constraints found in the link spike
+
+- The L4 script latched the toolhead by waiting longer than its timeout after a RESUME
+  (`da6464b`).
+- `analyze_clock.py --mode loss` takes every D0 edge for a cycle (see above); the stop latencies
+  above were read with a script that keeps only D0 highs longer than 100 ms.
+- sigrok leaves a burst of spurious transitions in the last microseconds of a capture; the
+  blink check ignores edges in the last 0.1 ms.
+- Not exercised by any run, and still open: the transmit counters after a bus-off recovery
+  (#51), the late marker alarm (#60) and the outlier bound of #50.
 
 ## Motion architecture: generator window (#63)
 
@@ -1102,4 +1217,8 @@ no transceiver. No ADR yet for step generation; it waits for the verdict.
 - Issue #23: a second card, the WiFi upload during motion, the step stream and 30 minutes of
   file-fed motion; how the upload and the print share the card.
 - Issue #25: a real power cut, `storage.md` and the ADR.
-- Issues #19, #20, #21: the link, motion architecture and hotend control spikes, not started.
+- Issue #19: question 3 (extruder step delivery), which needs a decision on what is delivered; the
+  restated criterion 4; the cable-pull variant; #51 and #60 on the bench and the outlier bound
+  of #50.
+- Issues #20, #21: the motion architecture and hotend control spikes; the measured parts of the
+  first are in the sections above, the second is not started.
