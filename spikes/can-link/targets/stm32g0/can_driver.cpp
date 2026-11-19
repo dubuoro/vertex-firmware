@@ -37,6 +37,12 @@ static_assert(board::SYSCLK_HZ / PRESCALER / (1U + SEG1 + SEG2) == 1'000'000U, "
 
 bool init(RxHook hook)
 {
+#ifdef CAN_LINK_FORCE_INIT_FAIL
+    // Bench check of #49: the failure path is reached on demand, with the watchdog already
+    // running, instead of by corrupting the bit timing.
+    (void)hook;
+    return false;
+#endif
     g_hook = hook;
     g_hfdcan.Instance = FDCAN2;
     g_hfdcan.Init.ClockDivider = FDCAN_CLOCK_DIV1;

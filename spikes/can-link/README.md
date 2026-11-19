@@ -325,6 +325,28 @@ so the result is decided by microseconds; the printed text says so.
 **Paste into the issue:** the script's output, and the toolhead counters from the last `L4` line
 before and after `L4 DONE`.
 
+## Fatal blink with the watchdog (#49)
+
+`toolhead_link_initfail` is the link image with `can_driver::init` forced to fail (the
+`CAN_LINK_FORCE_INIT_FAIL` flag), so `board::fatalBlink` runs with the watchdog already started.
+Before the fix of #49 the blink lasted under a second and the IWDG reset the board; after it
+the blink kicks the watchdog and goes on.
+
+**Procedure.** Flash `toolhead_link_initfail` over DFU and reset the EBB42. Capture D1 (PB3, the
+mirror of the blinking PA13) at 8 MHz for 10 s, then run the check:
+
+```text
+C:\Python313\python.exe tools\capture.py 10 8000000 blink C:\vertex-captures
+C:\Python313\python.exe tools\analyze_blink.py C:\vertex-captures\<file>.bin 8000000 250
+```
+
+Expected: pulses 250 ms wide, 5 s or more without one ending early or a gap. A reset loop shows
+as pulses cut short and a different pattern at about 1 s. The main board needs no image of its own;
+with `main_link` it prints that it waits for the toolhead and goes bus-off, as in #17.
+
+Control, optional: the same image built from the commit before the fix (`81628c7`) is expected to
+show the reset loop, which proves the check can tell the two cases apart.
+
 ## sim/estimator_sim.cpp
 
 A host simulation of the L2 estimator against a synthetic clock pair, and a check of the
