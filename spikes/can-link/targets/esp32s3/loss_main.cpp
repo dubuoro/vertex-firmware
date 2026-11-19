@@ -170,8 +170,9 @@ void runLoss()
                 static_cast<int>(board::MARKER));
     vTaskDelay(pdMS_TO_TICKS(1500));  // let the toolhead's first status arrive
 
+    // No delay after a RESUME: it arms the toolhead's 20 ms timeout, so the first run frame (5 ms
+    // later) must follow at once. A 100 ms wait latched the toolhead again before any pulse (L4 bench run).
     sendResume();  // out of the power-up latch
-    vTaskDelay(pdMS_TO_TICKS(100));
     for (uint32_t cycle = 1; cycle <= can_link::L4_CYCLES; ++cycle) {
         std::printf("L4 cycle %" PRIu32 " phase A: run frames\n", cycle);
         runFrames(cycle, "run", can_link::L4_RUN_S, true);
@@ -182,7 +183,6 @@ void runLoss()
         runFrames(cycle, "no-resume", can_link::L4_NO_RESUME_S, false);
         std::printf("L4 cycle %" PRIu32 " phase D: resume\n", cycle);
         sendResume();
-        vTaskDelay(pdMS_TO_TICKS(100));
     }
     std::printf("L4 closing run so the last resume is visible\n");
     runFrames(can_link::L4_CYCLES, "final-run", 2, false);
