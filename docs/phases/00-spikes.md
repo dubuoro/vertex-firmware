@@ -7,10 +7,13 @@ CAN link (#19): link, clock and loss within the proposed limits; extruder step d
 ## Scope
 
 Retire the largest risks with measured, throwaway experiments, each with its question and pass
-criteria fixed in an issue before measuring. So far: the build-system layout (#2), step
-generation on the ESP32-S3 (#12) and CAN on the main board (#17). Spikes still to run, with
-their issues: the TWAI to EBB42 link (#19), the motion architecture (#20) and the hotend
-control cost on the STM32G0 (#21).
+criteria fixed in an issue before measuring. Measured so far, in the sections below: the
+build-system layout (#2), step generation on the ESP32-S3 (#12), CAN on the main board (#17),
+the TWAI to EBB42 link (#19, questions 1, 2 and 4), the motion architecture (#20, in part), the
+resource budget (#22), the SD feed under motion (#23) and the flash layout and OTA (#25).
+Spikes with no measurement yet, with their issues: the hotend control cost on the STM32G0
+(#21), the toolhead footprint and CAN update path (#24), fail-safe and e-stop across both
+boards (#26) and the Moonraker-compatible subset (#27).
 
 ## Built
 
