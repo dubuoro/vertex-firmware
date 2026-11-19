@@ -273,6 +273,28 @@ test, which says nothing about the hardware.
 **Paste into the issue:** the full `analyze_clock.py` output; the main board's `L2` line at the
 start, at about 60 s and at the end; and the analyser's sample rate.
 
+## Late marker interrupt (#60)
+
+`main_clock_late` is the clock image with the marker interrupt held 200 us after it is entered,
+once every 500 rising edges (one every 5 s), by `CAN_LINK_LATE_ISR_US`. The falling-edge alarm of
+that pulse is then behind the counter when it is set, the state the guard of #60 recovers from.
+Without the guard the marker stops at the first injection and does not come back.
+
+**Procedure.** Flash `main_clock_late` and `toolhead_clock`, and reset the EBB42. Capture D0 and
+D1 at 8 MHz for 120 s (about 1 GB), and read the console of the main board:
+
+```text
+C:\Python313\python.exe tools\capture.py 120 8000000 late C:\vertex-captures
+C:\Python313\python.exe tools\analyze_clock.py C:\vertex-captures\<file>.bin 8000000 --skip-s 30
+```
+
+Expected: `marker_edges` grows at 200 a second to the end of the run; `marker_late` rises by two at
+each injection (the delayed rising edge and the falling edge that follows it) and
+`marker_max_late_us` is about 180 to 200; the capture has an edge on D0 every 10 ms, with the
+injected pulses short (the falling edge fires about 5 us after the late rising one) and an offset
+of about -180 us on them against about -4 us elsewhere. A marker that stops after the first
+injection shows as `marker_edges` frozen and D0 silent after it.
+
 ## L4 loss (question 4, criterion 4)
 
 **What it does.** The toolhead acts alone: the main board only produces traffic. In this mode

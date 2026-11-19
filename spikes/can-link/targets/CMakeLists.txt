@@ -13,6 +13,9 @@ if(NOT DEFINED CAN_LINK_MODE)
     message(FATAL_ERROR "CAN_LINK_MODE is not set: use one of the main_* environments")
 endif()
 target_compile_definitions(${COMPONENT_LIB} PRIVATE CAN_LINK_MODE=${CAN_LINK_MODE})
+if(DEFINED CAN_LINK_LATE_ISR_US)
+    target_compile_definitions(${COMPONENT_LIB} PRIVATE CAN_LINK_LATE_ISR_US=${CAN_LINK_LATE_ISR_US})
+endif()
 
 # IDF appends its own -std after the project's, so the project's C++ version has to come last.
 target_compile_options(${COMPONENT_LIB} PRIVATE

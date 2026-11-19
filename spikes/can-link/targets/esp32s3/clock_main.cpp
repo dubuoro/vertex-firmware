@@ -71,6 +71,11 @@ constexpr uint64_t MARKER_LEAD_US = 20;
 // write takes effect. An assumption, not a measurement.
 constexpr uint64_t MARKER_MIN_ALARM_US = 5;
 constexpr int SPIN_LIMIT = 400;  // reads; a stuck counter must not hang the interrupt
+#ifdef CAN_LINK_LATE_ISR_US
+#ifndef CAN_LINK_LATE_ISR_EVERY
+#define CAN_LINK_LATE_ISR_EVERY 500U  // 100 rising edges a second: one injection every 5 s
+#endif
+#endif
 
 struct ToolClock {
     wire::StatusClock1 c1;
@@ -82,6 +87,22 @@ ToolClock g_tool{};
 bool IRAM_ATTR onMarkerAlarm(gptimer_handle_t timer, const gptimer_alarm_event_data_t*, void*)
 {
     const uint64_t target = g_next_edge_us;
+#ifdef CAN_LINK_LATE_ISR_US
+    // Bench check of #60: hold this interrupt for CAN_LINK_LATE_ISR_US after it is entered, once
+    // every CAN_LINK_LATE_ISR_EVERY rising edges. The falling-edge alarm of that pulse
+    // (target + 100 - MARKER_LEAD_US) is then behind the counter when it is set, which is the
+    // state the guard below must recover from. Only rising edges: the alarm after a falling edge
+    // is far in the future.
+    static uint32_t inject_tick = 0;
+    if (g_edge_is_rising && (++inject_tick % CAN_LINK_LATE_ISR_EVERY) == 0U) {
+        uint64_t t_enter = 0;
+        uint64_t t_now = 0;
+        gptimer_get_raw_count(timer, &t_enter);
+        do {
+            gptimer_get_raw_count(timer, &t_now);
+        } while (t_now - t_enter < CAN_LINK_LATE_ISR_US);
+    }
+#endif
     uint64_t now = 0;
     gptimer_get_raw_count(timer, &now);
     if (now > target) {
