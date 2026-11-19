@@ -596,7 +596,8 @@ toolhead's compare interrupt, which `L2_SYNC_BIAS_NS` (zero) would remove. The r
 - No pair was dropped, so no run of outliers occurred on a healthy link. The bound of 8
   consecutive outliers that re-locks the estimator (#50) is therefore not measured, only not
   reached by mistake.
-- The late-alarm recovery of #60 was not exercised: `marker_late` stayed at 0.
+- The late-alarm recovery of #60 was not exercised in this run (`marker_late` stayed at 0); it
+  is in "Late marker interrupt (#60)" below.
 - The capture began about 75 s into the run, so the estimator's warm-up is not in it.
 
 ### L4: loss (criterion 4)
@@ -641,6 +642,19 @@ ten times the watchdog timeout. The fix is in `81628c7`; the check is in `1d2789
 before the fix was not flashed, so it was not shown on the bench that it fails this check, and
 the failure was forced in software rather than produced by a real FDCAN fault.
 
+### Late marker interrupt (#60)
+
+`main_clock_late` holds the marker interrupt 200 us after it is entered, once every 5 s, so the
+falling-edge alarm of that pulse is set behind the counter. In 120 s the main marker never
+stopped: `marker_edges` grew at 200 a second to the end, and the capture has 9,000 markers in
+90 s with a period of 9.817 to 10.185 ms and no gap over 15 ms. Each injection shows as two late
+edges (`marker_late` rises by two, `marker_max_late_us` 185) and as a pulse of 10.9 to 11.0 us,
+spaced exactly 5.000 s; the toolhead's offset reaches -188 us on those edges against about -4 us
+elsewhere. The fix is in `5299820`, the image in `56342af`. The code without the guard was not
+flashed, and the delay is made in the interrupt, not by a flash operation. During the run the
+toolhead's estimator dropped 8 pairs, against none in about 7,190 pairs of the run without
+injection; whether the injection causes this was not investigated.
+
 ### Bugs and constraints found in the link spike
 
 - The L4 script latched the toolhead by waiting longer than its timeout after a RESUME
@@ -650,7 +664,7 @@ the failure was forced in software rather than produced by a real FDCAN fault.
 - sigrok leaves a burst of spurious transitions in the last microseconds of a capture; the
   blink check ignores edges in the last 0.1 ms.
 - Not exercised by any run, and still open: the transmit counters after a bus-off recovery
-  (#51), the late marker alarm (#60) and the outlier bound of #50.
+  (#51) and the outlier bound of #50.
 
 ## Motion architecture: generator window (#63)
 
@@ -1221,7 +1235,6 @@ no transceiver. No ADR yet for step generation; it waits for the verdict.
   file-fed motion; how the upload and the print share the card.
 - Issue #25: a real power cut, `storage.md` and the ADR.
 - Issue #19: question 3 (extruder step delivery), which needs a decision on what is delivered; the
-  restated criterion 4; the cable-pull variant; #51 and #60 on the bench and the outlier bound
-  of #50.
+  restated criterion 4; the cable-pull variant; #51 on the bench and the outlier bound of #50.
 - Issues #20, #21: the motion architecture and hotend control spikes; the measured parts of the
   first are in the sections above, the second is not started.
