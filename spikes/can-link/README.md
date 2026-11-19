@@ -116,16 +116,18 @@ firmware flashes over USB DFU, so the USB-C cable is needed at flash time in any
 
 **Analyser channels** (same file format as the step-generation scripts, one byte per sample):
 
-| Channel | Signal                                 |
-| ------- | -------------------------------------- |
-| D0      | main marker, GPIO 2                    |
-| D1      | toolhead marker / pulse train, PA13    |
-| D2      | CAN_TX, GPIO 14                        |
-| D3      | CAN_RX, GPIO 21                        |
-| GND     | common ground                          |
+| Channel | Signal                                              |
+| ------- | --------------------------------------------------- |
+| D0      | main marker, GPIO 2                                 |
+| D1      | toolhead marker / pulse train, PB3 (mirror of PA13) |
+| D2      | CAN_TX, GPIO 14                                     |
+| D3      | CAN_RX, GPIO 21                                     |
+| GND     | common ground                                       |
 
-PA13 is the LED pin and also SWDIO. It is reachable on the board's SWD header. This spike uses
-it as the analyser marker, so SWD is not available and the EBB42 is flashed over USB DFU.
+PA13 is the LED pin and also SWDIO, and no header of the EBB42 reaches it. The firmware therefore
+drives the marker on PA13 and mirrors it on PB3 (`board::markerHigh` and `markerLow`); the
+analyser takes D1 from PB3. PB3 is not in `hardware.md` and is checked on the schematic before it
+is wired. SWD is not available in this spike, so the EBB42 is flashed over USB DFU.
 
 ## Flashing
 

@@ -207,12 +207,12 @@ extern "C" void TIM2_IRQHandler(void)
     }
     TIM2->SR = ~TIM_SR_CC1IF;
     if (!g_marker_high) {
-        GPIOA->BSRR = board::MARKER_PIN_MASK;
+        board::markerHigh();
         g_marker_high = true;
         g_marker_count = g_marker_count + 1U;
         TIM2->CCR1 = TIM2->CCR1 + can_link::L2_MARKER_PULSE_US;
     } else {
-        GPIOA->BSRR = board::MARKER_PIN_MASK << 16U;
+        board::markerLow();
         g_marker_high = false;
         g_marker_armed = false;
         TIM2->DIER &= ~TIM_DIER_CC1IE;  // no compare pending until the main loop programs the next one

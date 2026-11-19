@@ -27,6 +27,23 @@ inline constexpr uint32_t CAN_PINS_PORT_B = GPIO_PIN_0 | GPIO_PIN_1;
 // The marker output and status LED, PA13, shared with SWDIO (SWD is unavailable in this spike).
 inline constexpr uint32_t MARKER_PIN_MASK = 1U << 13;
 
+// The marker is mirrored on PB3 because PA13 is not reachable on any header of the toolhead (bench
+// report). PB3 is not in hardware.md: it is checked on the schematic before it is driven. Two
+// stores, so PB3 follows PA13 by a few CPU cycles, far below the microseconds being measured.
+inline constexpr uint32_t MIRROR_PIN_MASK = 1U << 3;
+
+inline void markerHigh()
+{
+    GPIOA->BSRR = MARKER_PIN_MASK;
+    GPIOB->BSRR = MIRROR_PIN_MASK;
+}
+
+inline void markerLow()
+{
+    GPIOA->BSRR = MARKER_PIN_MASK << 16U;
+    GPIOB->BSRR = MIRROR_PIN_MASK << 16U;
+}
+
 // Extruder driver: PD0 STEP, PD1 DIR, PD2 EN (ENN, active low: high disables the TMC2209).
 inline constexpr uint32_t DRV_STEP_BIT = 0;
 inline constexpr uint32_t DRV_DIR_BIT = 1;

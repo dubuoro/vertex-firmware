@@ -5,7 +5,7 @@ channel map:
   D0 main marker (GPIO 2)   D1 toolhead marker / pulse train (PA13)
   D2 CAN_TX (GPIO 14)       D3 CAN_RX (GPIO 21)       ground to ground
 
-Usage: python capture.py [seconds] [rate_hz] [name]
+Usage: python capture.py [seconds] [rate_hz] [name] [out_dir]
 Start it, then reset both boards (or start the toolhead first, then reset the main board).
 Raw captures stay in captures/ next to this spike and are not committed.
 
@@ -25,7 +25,8 @@ seconds = float(sys.argv[1]) if len(sys.argv) > 1 else 60.0
 rate = int(float(sys.argv[2])) if len(sys.argv) > 2 else 8_000_000
 name = sys.argv[3] if len(sys.argv) > 3 else "clock"
 
-out_dir = pathlib.Path(__file__).resolve().parent.parent / "captures"
+# Optional 4th argument: output directory, for a disk with room (10 minutes at 8 MHz is 4.8 GB).
+out_dir = pathlib.Path(sys.argv[4]) if len(sys.argv) > 4 else pathlib.Path(__file__).resolve().parent.parent / "captures"
 out_dir.mkdir(exist_ok=True)
 stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
 out = out_dir / f"{name}-{stamp}-{rate // 1000}kHz.bin"

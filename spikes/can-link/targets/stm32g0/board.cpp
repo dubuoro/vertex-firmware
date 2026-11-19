@@ -5,7 +5,7 @@ namespace board {
 void enterSafeState()
 {
     // Clocks for the two ports (reset clock is HSI16/4 here; nothing depends on the speed).
-    RCC->IOPENR |= RCC_IOPENR_GPIOAEN | RCC_IOPENR_GPIODEN;
+    RCC->IOPENR |= RCC_IOPENR_GPIOAEN | RCC_IOPENR_GPIOBEN | RCC_IOPENR_GPIODEN;
     (void)RCC->IOPENR;  // read back: the enable takes a cycle before the port can be written
 
     // Output levels first, then the mode, so the pin never drives the wrong level.
@@ -19,10 +19,16 @@ void enterSafeState()
 
     // PA13 resets as SWDIO (alternate function 0 with a pull-up), so it reads high until this
     // line runs: the analyser sees PA13 high from reset until the firmware takes the pin.
-    GPIOA->BSRR = MARKER_PIN_MASK << 16U;
+    markerLow();
     GPIOA->OSPEEDR |= 3U << 26U;  // very high speed: crisp edges on the analyser
     GPIOA->PUPDR &= ~(3U << 26U);
     GPIOA->MODER = (GPIOA->MODER & ~(3U << 26U)) | (1U << 26U);
+
+    // PB3 mirror: level low first, then output. PB0 and PB1 (CAN) are configured later by the HAL.
+    GPIOB->BSRR = MIRROR_PIN_MASK << 16U;
+    GPIOB->OSPEEDR |= 3U << 6U;
+    GPIOB->PUPDR &= ~(3U << 6U);
+    GPIOB->MODER = (GPIOB->MODER & ~(3U << 6U)) | (1U << 6U);
 }
 
 bool initClocks()
@@ -95,10 +101,10 @@ void fatalBlink(uint32_t half_period_ms)
     // to look for becomes a fast reboot loop that looks like a power fault (#49). Kicking here
     // keeps the halt visible; the watchdog is not weakened anywhere else.
     for (;;) {
-        GPIOA->BSRR = MARKER_PIN_MASK;
+        markerHigh();
         HAL_Delay(half_period_ms);
         kickWatchdog();
-        GPIOA->BSRR = MARKER_PIN_MASK << 16U;
+        markerLow();
         HAL_Delay(half_period_ms);
         kickWatchdog();
     }

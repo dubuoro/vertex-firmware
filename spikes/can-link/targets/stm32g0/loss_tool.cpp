@@ -124,7 +124,7 @@ extern "C" void TIM2_IRQHandler(void)
     if ((sr & TIM_SR_CC1IF) != 0U) {
         TIM2->SR = ~TIM_SR_CC1IF;
         if (g_pin_high) {
-            GPIOA->BSRR = board::MARKER_PIN_MASK << 16U;
+            board::markerLow();
             g_pin_high = false;
             TIM2->CCR1 = g_grid_next_us;
         } else {
@@ -133,7 +133,7 @@ extern "C" void TIM2_IRQHandler(void)
             if (!g_latched && (g_added - g_played) > 0U) {
                 g_played = g_played + 1U;
                 g_emitted = g_emitted + 1U;
-                GPIOA->BSRR = board::MARKER_PIN_MASK;
+                board::markerHigh();
                 g_pin_high = true;
                 TIM2->CCR1 = slot + can_link::L4_PULSE_WIDTH_US;
             } else {
