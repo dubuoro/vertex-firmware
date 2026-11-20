@@ -295,6 +295,46 @@ injected pulses short (the falling edge fires about 5 us after the late rising o
 of about -180 us on them against about -4 us elsewhere. A marker that stops after the first
 injection shows as `marker_edges` frozen and D0 silent after it.
 
+## L3 step interrupt (question 3, option A, toolhead only)
+
+`toolhead_l3` plays the step segments of the host model (`sim/l3_sim.cpp`, tables in
+`targets/stm32g0/l3_tables.hpp`, regenerated with `l3_sim --emit targets/stm32g0/l3_tables.hpp
+13000`) at 13,000 steps/s with no CAN, to find what the step interrupt costs on the
+Cortex-M0+. **The main board is not needed.** Three tables play forever, each followed by a
+pause of 1 s: a constant rate (3 s, 39,000 steps), pressure advance (5.6 s, 55,510 steps) and
+a 10% ripple at 50 Hz (2 s, 25,999 steps). The image is 22 KB of flash and 732 bytes of static
+RAM.
+
+**Wiring** (analyser ground to the EBB42 ground):
+
+| Channel | Signal                                                          |
+| ------- | --------------------------------------------------------------- |
+| D0      | PB4, the STEP mirror (reported free; not in `hardware.md`)      |
+| D1      | PB3, high while the step interrupt runs (the same pin as before) |
+
+PD0, the real STEP, is not touched: the driver stays disabled (PD2 high) and no motor is needed.
+
+**Procedure.** Flash `toolhead_l3` over DFU and reset the EBB42; the first table starts about 2 s
+after the reset. Start the capture before the reset, at 8 MHz for 25 s (about 200 MB), then read it:
+
+```text
+C:\Python313\python.exe tools\capture.py 25 8000000 l3 C:\vertex-captures
+C:\Python313\python.exe tools\analyze_l3.py C:\vertex-captures\<file>.bin 8000000
+```
+
+For each run it prints the steps against the table, the interval and width of STEP, the duty of
+the interrupt (the CPU load of the step path), the width of the interrupt that makes a rise and
+of the one that makes a fall, and the distance of each step from the time the table gives after
+the linear drift between the two crystals is removed. The script was checked on a synthetic
+capture built from the tables, not on the bench.
+
+What the figures include and leave out: two stores per entry for the busy pin; two interrupts
+per step (the pulse is made by two compares, a hardware pulse would halve the entries); the
+64-bit arithmetic of the model, the interrupt running from flash with its wait states; not the
+CAN receive path, the heartbeat or any other task, and PD0 is not written. A late step is moved
+just ahead of the counter, so it shows as a short interval on the analyser and is not counted
+anywhere on the board.
+
 ## L4 loss (question 4, criterion 4)
 
 **What it does.** The toolhead acts alone: the main board only produces traffic. In this mode

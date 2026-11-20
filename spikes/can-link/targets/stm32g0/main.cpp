@@ -22,6 +22,7 @@ int main()
     switch (can_link::MODE) {
     case can_link::MODE_LINK: modes::runLink();
     case can_link::MODE_CLOCK: modes::runClock();
+    case can_link::MODE_STEPS: modes::runSteps();
     default: modes::runLoss();
     }
 }
