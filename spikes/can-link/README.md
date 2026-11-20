@@ -385,6 +385,26 @@ estimator_sim [period_ms] [skew_ppm] [noise_us] [seconds]
 It exits 0 when the sequence tracker's expected counts match. It uses `double` because it is host
 code outside the firmware images.
 
+## sim/l3_sim.cpp
+
+A host model of question 3: how extruder steps reach the toolhead. Option A is timestamped
+segments of one 8-byte frame each (interval 16.12 fixed point, change of interval per step,
+count), replayed by the toolhead in integer arithmetic; option B is rate updates with a periodic
+phase reconciliation. The profiles are a constant rate, a trapezoid, a trapezoid with a pressure
+advance kick, stop and go, a slow rate and a 10% ripple at 50 Hz, at 6,500, 13,000 and 26,000
+steps/s. A is checked by decoding its frames from the fields alone. **It is a model, not a
+measurement:** the clock map, interrupt latency, the toolhead's queue and lost frames are not
+modelled, the bus load uses the frame time of the L1 saturation run, and the encoder is greedy,
+so its frames are an upper bound. Build and run:
+
+```text
+g++ -std=c++17 -O2 -Wall -Wextra -Wconversion sim/l3_sim.cpp -o l3_sim
+l3_sim [steps_per_s]...
+```
+
+It exits 0 when the self-checks hold. It uses `double` because it is host code outside the
+firmware images.
+
 ## Not in this round: what L3 will need
 
 L3 compares extruder step delivery mechanisms (issue question 3). It needs from L2 the measured
