@@ -2,7 +2,7 @@
 
 Status: IN PROGRESS
 Verdict: build system PASS (ADR 0001); step generation measured, no verdict yet
-CAN link (#19): link, clock and loss within the proposed limits; extruder step delivery not run
+CAN link (#19): link, clock and loss within the proposed limits; extruder step delivery modelled on the host only
 
 ## Scope
 
@@ -542,8 +542,9 @@ experiment 6 phases, IRAM-safe TWAI, fill in the interrupt, console only, one ru
 
 Status: questions 1 (link), 2 (clock) and 4 (loss) measured on 2026-11-19, each within the
 criteria as proposed in the issue, whose values are not confirmed. Question 3 (extruder step
-delivery) is not run: it has no firmware, and what is delivered (step times or a rate) is not
-decided. The code is `spikes/can-link/`, one environment per experiment and board.
+delivery) is modelled on the host only: it has no firmware, and the choice between step times
+and a rate is not made. The code is `spikes/can-link/`, one environment per experiment and
+board.
 
 ### Setup
 
@@ -654,6 +655,78 @@ elsewhere. The fix is in `5299820`, the image in `56342af`. The code without the
 flashed, and the delay is made in the interrupt, not by a flash operation. During the run the
 toolhead's estimator dropped 8 pairs, against none in about 7,190 pairs of the run without
 injection; whether the injection causes this was not investigated.
+
+### L3: extruder step delivery, host model (question 3)
+
+Run on 2026-11-20 with `spikes/can-link/sim/l3_sim.cpp` (`19cdb19`). **It is a model, not a
+measurement.** No firmware for question 3 exists and nothing of it ran on the bench.
+
+Inputs and decisions:
+
+- It was decided that both options are tested, not adopted: A, timestamped batches of steps
+  played against the toolhead's mapped clock, and B, rate updates.
+- The design rate is 13,000 steps/s (1/16 microstep). The earlier project used 1/8 microstep,
+  which gives 6,500 steps/s; 26,000 steps/s is used as a stress.
+- PD0, the STEP pin, is not reachable for the analyser. The reachable pins are PD3, PB3, PB4,
+  PB9, PB7, PB5 and PB6; PB4 is reported free and would carry a mirror of STEP. It is not in
+  `hardware.md` and is checked before it is driven.
+
+Model. A: each frame is one segment of 8 bytes (interval 16.12 fixed point in ticks, change of
+interval per step as s16 in 2^-16 tick, count in 12 bits, 8 bits of flags) replayed in integer
+arithmetic by the toolhead; an anchor frame carries the tick of a virtual previous step. A
+greedy encoder lengthens each segment while every step stays within a tolerance of its planned
+time (1, 5 or 25 us). The frames are decoded from their fields alone and compared with the
+encoder's own replay. B: the main board sends the mean rate of each interval (1 or 5 ms, 1/256
+step/s resolution), the toolhead integrates it with its clock 24 ppm fast (the skew of L2), and
+its phase is reset to the planned one every 100 ms. Six profiles: a constant rate, a trapezoid
+of 0.3 s ramps, the same with a pressure advance kick of +/-20% at the ramps, stop and go, a
+slow rate (rate/50) and a 10% ripple at 50 Hz. The bus load takes 142.7 us per frame, from the
+saturation run of L1 (7,009 frames/s).
+
+At 13,000 steps/s:
+
+| Profile             | A frames/s at 1, 5, 25 us | B 1 ms: error all steps, fast steps | B 5 ms: error all steps, fast steps |
+| ------------------- | ------------------------- | ----------------------------------- | ----------------------------------- |
+| Constant            | 6, 6, 6                   | 2.7 us, 2.7 us                      | 2.7 us, 2.7 us                      |
+| Trapezoid           | 75, 69, 114               | 182 us, 3.0 us                      | 384 us, 21.8 us                     |
+| Pressure advance    | 65, 71, 74                | 242 us, 2.6 us                      | 293 us, 16.6 us                     |
+| Stop and go         | 83, 73, 141               | 242 us, 3.1 us                      | 845 us, 60.1 us                     |
+| Slow (rate/50)      | under 1                   | 2.5 us, 0.0 us                      | 2.5 us, 0.0 us                      |
+| Ripple 10% at 50 Hz | 510, 310, 160             | 6.6 us, 6.6 us                      | 74.0 us, 74.0 us                    |
+
+- The error of A is the tolerance given to the encoder (1, 5 or 25 us), so it holds by
+  construction; what A costs is frames: 0.1% to 7% of the bus at 13,000 steps/s, with every case
+  at 26,000 steps/s from 13 to 319 frames/s except the ripple (about 510). The largest load of
+  any case is 42.3%, the ripple at 6,500 steps/s with a tolerance of 25 us, a profile with no
+  counterpart in an extruder.
+- B sends 1,010 frames/s (14% of the bus) with 1 ms updates and 210 frames/s (3%) with 5 ms
+  updates, counting a phase reconciliation every 100 ms.
+- "Fast steps" are those closer than twice the design interval, the steps "at the design rate"
+  of criterion 3. The errors of B over all steps are hundreds of microseconds because of the
+  slow steps at the start of a ramp from rest: a position error of a few thousandths of a step
+  is a large time error where the steps are far apart. At the design rate B with 1 ms updates
+  stays near 3 us and B with 5 ms updates reaches 17 to 74 us.
+- The error of the clock map between the boards (about 4.9 us peak to peak, L2) adds to every
+  figure; interrupt latency does not appear in them.
+
+Limits of the model:
+
+- The greedy encoder does not find the fewest frames, so the frames of A are an upper bound and
+  are not monotonic in the tolerance (a tolerance of 25 us sometimes needs more frames than 1 us).
+- The resynchronisation anchor is placed at segment boundaries only, so a long constant segment
+  carries none; bounding the duration of a segment would add at most 10 frames/s.
+- B is modelled in its best form: the exact mean rate of each interval and an exact phase at each
+  reconciliation. Quantisation and arrival jitter of a real implementation are not in it.
+- The load of the step interrupt at 13,000 steps/s on the Cortex-M0+, the queue and its RAM, lost
+  frames and the heartbeat that keeps the 20 ms stop of L4 from latching with a full queue are not
+  modelled. The first two decide between the options and depend on the footprint of #24, which is
+  not measured.
+- The skew against the XYZ steps of the main board enters only through the map; the criterion
+  measures a pin of each board on the analyser.
+
+Next, on the bench: a mirror of STEP on PB4 and the main board's reference marker on the
+analyser with the driver disabled (PD2 high, no motor), then the interrupt load of the toolhead
+playing segments at 13,000 steps/s. The decision between A and B is not made.
 
 ### Bugs and constraints found in the link spike
 
@@ -1234,7 +1307,7 @@ no transceiver. No ADR yet for step generation; it waits for the verdict.
 - Issue #23: a second card, the WiFi upload during motion, the step stream and 30 minutes of
   file-fed motion; how the upload and the print share the card.
 - Issue #25: a real power cut, `storage.md` and the ADR.
-- Issue #19: question 3 (extruder step delivery), which needs a decision on what is delivered; the
-  restated criterion 4; the cable-pull variant; #51 on the bench and the outlier bound of #50.
+- Issue #19: question 3 on the bench (the model is in its section), with STEP mirrored on PB4 and
+  the interrupt load of the toolhead at 13,000 steps/s; the restated criterion 4; the cable-pull variant; #51 on the bench and the outlier bound of #50.
 - Issues #20, #21: the motion architecture and hotend control spikes; the measured parts of the
   first are in the sections above, the second is not started.
