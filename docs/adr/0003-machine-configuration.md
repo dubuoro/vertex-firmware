@@ -40,8 +40,10 @@ toolhead. The design is in [configuration](../architecture/configuration.md).
 - The blob format needs versioning and a migration for a changed field, and an export to text is
   part of the minimum, since the blob cannot be read by eye.
 - The range checks are in `lib/app/include/vertex/app/config_validation.hpp` and are tested in
-  `test/test_config`, one distinct `Status` for each refused field. The round trip through the
-  stored form is tested with the blob format (#25).
+  `test/test_config`, one distinct `Status` for each refused field. The stored form is in
+  `lib/storage/include/vertex/storage/MachineConfigBlob.hpp` and is tested in `test/test_blob`: the
+  round trip, a distinct `Status` for each kind of damage, the choice between two copies and a power
+  cut at every byte of a write.
 - A job cannot exceed the machine, and a mistaken slicer value is limited.
 - One source of truth for both boards, at the cost of a configuration message in `proto` and a
   toolhead that does nothing until the handshake.

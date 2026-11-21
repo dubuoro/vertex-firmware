@@ -17,9 +17,16 @@ The values are the ceiling of the machine. A job can restrict them (§4) and nev
 
 ## 2. Storage
 
-The main board keeps `MachineConfig` as a binary blob in flash: a header (magic, format version,
-CRC) followed by the fields, with `static_assert` on size and alignment. The partition and the
-copy policy are those of the persisted blob format (#25).
+The main board keeps `MachineConfig` as a binary blob in flash. The blob is little-endian fields one
+after the other, never the struct, whose padding and layout are the compiler's: magic, format
+version, payload size, sequence, the payload, and a CRC-32 over everything before it. The size is a
+`static_assert`, and a changed layout is a new format version.
+
+Two copies are kept. The newer valid one is used, and a write goes to the other copy with the next
+sequence, so a power cut during a write leaves the other copy whole. A blob of another format
+version, size or CRC is refused with a status of its own. A copy of a format that the firmware does
+not know does not hide an older valid copy. A migration between versions is written when a field
+changes, not before. The partition that holds the copies is decided in #25.
 
 The blob is not edited by hand. A text form is the import and export format only. Its parser lives
 at or beside `web`, converts to `MachineConfig`, validates, and writes the blob. Nothing below
