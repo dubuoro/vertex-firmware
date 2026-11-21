@@ -253,6 +253,12 @@ void pump()
     }
 }
 
+// The status LED (PA13) is lit while a run is playing, so that a person can pull a cable at a
+// moment that matters (README, "L3a with a cable pulled by hand"); it goes off by itself when the
+// deadline stops the toolhead. PA13 only: PB3 is the busy pin of the analyser.
+inline void ledOn() { GPIOA->BSRR = board::MARKER_PIN_MASK; }
+inline void ledOff() { GPIOA->BSRR = board::MARKER_PIN_MASK << 16U; }
+
 // Main loop, idle: begin a run when the queue holds an anchor and its first segment; wrap one up;
 // clear a stop when a RESUME has come.
 void runControl()
@@ -270,6 +276,7 @@ void runControl()
             g_remaining = 0;
             g_rx_tail = g_rx_head;
             g_running = false;
+            ledOff();
             g_done = false;
             g_feed_done = false;
             g_cleaned = true;
@@ -287,6 +294,7 @@ void runControl()
         if (g_done) {
             ++g_runs;
             g_running = false;
+            ledOff();
             g_done = false;
             g_feed_done = false;
             g_underrun = false;
@@ -311,6 +319,7 @@ void runControl()
         TIM2->DIER |= TIM_DIER_CC1IE;
         __enable_irq();
         g_running = true;
+        ledOn();
     } else {
         g_late = g_late + 1U;  // the run's first step was already past: the whole run is lost
         g_head = 0;

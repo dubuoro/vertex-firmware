@@ -397,8 +397,10 @@ g++ -std=c++17 -O2 -Wall -Wextra -Wconversion -Ishared sim/l3_plan_check.cpp -o 
 
 `main_l3a_pull` is the same main board image with eight runs of pressure advance (about 70 s after
 the warm-up), each with its own RESUME, so that a cable can be pulled at any moment of a long
-window; the toolhead stays on `toolhead_l3a` and is not reflashed. Pull CAN_H, restore it after
-about 3 s, and repeat later with CAN_L and with both wires (at least 15 s between pulls). The
+window. The status LED of the EBB42 (PA13) is lit while a run is playing and goes off by itself
+when the deadline stops the toolhead: pull a wire with the LED lit for about 2 s, watch it go
+off, restore the wire after about 3 s, and repeat in a later run with CAN_L and then with both
+wires (at least 10 s after each restore). The
 analyser needs the same four channels; D3 (the FDCAN interrupt of the toolhead) is what marks the
 last frame the toolhead received. Capture 120 s at 8 MHz (about 960 MB), then:
 
