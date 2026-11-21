@@ -35,7 +35,7 @@ none is recorded.
 | TMC_UART_RX               | 17                | To `PDN_UART` directly                                        |
 | TOOLHEAD_CONSOLE_RX       | 9                 | Receives the toolhead's debug console line                    |
 | TOOLHEAD_CONSOLE_TX_PARK  | 10                | Parks the unused transmitter of that UART off the shared line |
-| X_MIN / Y_MIN             | 11 / 12           | Normally closed to ground, or DIAG                            |
+| X_MIN / Y_MIN             | 11 / 12           | Normally closed to ground; DIAG is not used for homing        |
 | Z_MIN                     | 13                | Normally closed to ground, or a probe                         |
 | CAN_TX / CAN_RX           | 14 / 21           | To the SN65HVD230 transceiver module                          |
 | BED_HEATER                | 38                | External MOSFET gate, pull-down mandatory                     |

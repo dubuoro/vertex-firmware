@@ -9,7 +9,7 @@ its parts are wired. This document is the design as it is now; the reasoning is 
 One `MachineConfig` for the whole machine, main board and toolhead:
 
 - per axis: steps per millimetre, direction polarity, travel limits, maximum speed and
-  acceleration, driver current;
+  acceleration, driver current, and the homing speeds (fast and slow) and retract distance;
 - thermal: thermistor parameters, PID parameters and the temperature limits of the bed;
 - toolhead: thermistor and PID parameters, extruder steps per millimetre and current.
 

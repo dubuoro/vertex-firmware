@@ -1118,8 +1118,7 @@ It was decided on 2026-11-17 that:
 Not decided in #33: the unit of the tick (2 MHz fixed or the step clock period), one tick per
 board or a shared one, and the correction of drift between the boards' crystals (#19).
 
-The structure of `motion` is not decided as a whole: the homing mode (#32) and the integer or
-float fill are open.
+The structure of `motion` is not decided as a whole: the integer or float fill is open.
 
 ### Decision on the extrusion sink
 
@@ -1130,6 +1129,31 @@ alternatives were set aside: one call for each step (13,000 virtual calls a seco
 and segments produced by `motion` (the 16.12 format and the 5 us tolerance would sit in `motion`,
 and the unit of the tick, open in #33, would be fixed there). The design is in
 [extrusion](../architecture/extrusion.md) §5. Not measured: the cost of the encoder on the ESP32-S3.
+
+### Decision on homing and probing
+
+It was decided on 2026-11-21 that:
+
+1. **Homing is in two passes**: a fast approach, a retract, and a slow approach. The reference is
+   the position of the slow pass. The speeds and the retract distance are values of each axis in
+   the machine configuration, with a cap on the fast speed. The layer of the sequence is not
+   decided.
+2. **The stream stops on a trigger by the same abort as the e-stop, in both passes.** The trigger
+   interrupt is IRAM-safe, the overshoot is 1 step (0.0125 mm) at 10, 25 and 50 mm/s (host, 100 us
+   of latency), and the position is the count of steps of the stream, recoverable to within one step
+   on the board (#12, experiment 4 part C). The cost is a stop without deceleration, whose
+   mechanical effect was not measured.
+3. **The window with deceleration is kept as an option** until the dead stop is tried on the
+   bench: 3 buffers (1.54 ms) held for 30 s under network load with the count exact, 2 and 1 not
+   (the README of the spike, "Homing window"); an overshoot of 0.13 to 0.36 mm at 50 mm/s
+   estimated from the host sweep.
+4. **There is no sensorless homing.** The end stops are mechanical switches
+   ([scope](../architecture/scope.md) §1), which closes the DIAG case of point 4 of #32.
+
+Not decided in #32: the constant D that turns the descriptor into a position (fitted, not fixed),
+the trigger latency of a GPIO interrupt on X_MIN, Y_MIN and Z_MIN, the probe repeatability on Z
+(point 5), the latency of a probe on the toolhead over CAN (point 6), the cap on the fast speed,
+and the mechanical effect of the dead stop.
 
 ### Shapers of two and three impulses
 

@@ -10,12 +10,16 @@ issue, not an assumption.
 | Kinematics    | Cartesian                                 | CoreXY                                           |
 | Extruders     | One, on the toolhead                      |                                                  |
 | Toolheads     | One (BTT EBB42 over CAN)                  |                                                  |
+| Homing        | End stop switches, two passes             |                                                  |
 | Bed levelling | Manual probe                              | SuperPINDA (inductive probe)                     |
 | Web API       | Moonraker-compatible, enough for Mainsail | An own API and interface                         |
 | Input shaping | Not implemented                           | Per-axis shaper in the step generator (phase 10) |
 
 The machine is of the class assumed by the step-generation spike (#12): R = 40,000 steps/s per
 axis as the design rate, 80,000 as the stress case.
+
+There is no sensorless homing: the end stops are mechanical switches and the DIAG outputs of the
+drivers are not used for homing.
 
 ## 2. Not decided
 
