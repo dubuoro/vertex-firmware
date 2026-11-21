@@ -89,7 +89,14 @@ struct RunSpec {
     int64_t loss_at_us;  // 0: no loss; else the stream stops this long after time zero
     const char* label;
 };
-#ifdef CAN_LINK_L3A_PULL
+#if defined(CAN_LINK_L3A_LONG)
+// A long steady load for the loop of #21 (ten minutes): pressure advance seventy-five times, each with its own RESUME,
+// about 8.5 s a run, so about 640 s after the warm-up.
+#define L3A_RUN {1, 0, "long run"}
+#define L3A_RUN5 L3A_RUN, L3A_RUN, L3A_RUN, L3A_RUN, L3A_RUN
+#define L3A_RUN25 L3A_RUN5, L3A_RUN5, L3A_RUN5, L3A_RUN5, L3A_RUN5
+const RunSpec RUNS[] = {L3A_RUN25, L3A_RUN25, L3A_RUN25};
+#elif defined(CAN_LINK_L3A_PULL)
 // A cable pulled by hand: pressure advance eight times, each with its own RESUME, so that the
 // outage can come at any moment of a long window (about 70 s) and the run after it shows the recovery.
 const RunSpec RUNS[] = {
