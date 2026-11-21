@@ -22,6 +22,7 @@ static_assert(__BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__, "the wire format is lit
 inline constexpr std::size_t MAX_PAYLOAD = 8;
 
 enum class Id : uint16_t {
+    Estop = 0x000,     // either way, #26: the highest priority, DLC 2: EstopPayload
     Sync = 0x001,      // main -> tool, DLC 2: SyncPayload
     FollowUp = 0x002,  // main -> tool: the main board's time of the SYNC's transmit-done
     Control = 0x020,   // main -> tool, L1: phase command
@@ -44,10 +45,32 @@ enum class Id : uint16_t {
     StatusStep1 = 0x230,
     StatusStep2 = 0x231,
     StatusStep3 = 0x232,
+    StatusFs = 0x240,  // tool -> main, #26: the fail-safe counters of the toolhead, once a second
     LinkMainSat = 0x300,  // main -> tool, L1 saturation run, lowest priority
 };
 
 constexpr uint16_t raw(Id id) { return static_cast<uint16_t>(id); }
+
+// An e-stop event, either way (#26). It is the highest identifier, so it wins arbitration over any
+// other frame; the receiver acts on it in its receive interrupt. It speeds the stop up and nothing
+// depends on it: each board also stops alone on silence (L4, and the heater link timeout).
+enum class EstopReason : uint8_t { ExternalInput = 1, Watchdog = 2, ThermalFault = 3, Assertion = 4, LinkLoss = 5, Test = 6 };
+enum class EstopSource : uint8_t { Main = 1, Tool = 2 };
+struct EstopPayload {
+    uint8_t reason;  // EstopReason
+    uint8_t source;  // EstopSource
+};
+static_assert(sizeof(EstopPayload) == 2);
+
+// The toolhead's counters of the fail-safe run, once a second, for the main board's console.
+struct StatusFs {
+    uint16_t estop_rx;      // e-stop frames received
+    uint16_t cuts_estop;    // heater cuts made by an e-stop frame
+    uint16_t cuts_timeout;  // heater cuts made by the link timeout
+    uint8_t heater_on;
+    uint8_t estop_tx;       // e-stop frames sent by the toolhead
+};
+static_assert(sizeof(StatusFs) == 8);
 
 // ---- main -> toolhead ---------------------------------------------------------------------
 

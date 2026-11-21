@@ -197,3 +197,42 @@ network and PSRAM load of experiment 3 (`tools/load_pc.py`, 175 s, no CAN load).
   connection. Not covered: a window under the load of a real client, a longer run, AP mode.
 - The underrun itself (a descriptor error stops the stream and nothing is replayed) is the result
   of part A of experiment 4.
+
+## Fail-safe: the hang (`exp3_hang`, #26)
+
+What STEP, DRIVER_ENABLE and the bed gate do when a core hangs, until the watchdog resets the board.
+**The bed heater is physically disconnected**: GPIO 38 only drives a pin that the analyser reads. No motor is
+needed. Flashing needs approval for each run. The build is the default optimisation (-Og), the task watchdog
+watches the idle task of both cores with panic (`exp3_hang.defaults`), 5 s, and the interrupt watchdog is the
+default, 300 ms on both cores (`sdkconfig.exp3_hang`).
+
+One stream of 60 s at 40,000 steps/s on three axes, no network load. The board waits for `/go`:
+
+```none
+Invoke-WebRequest "http://<board ip>/go?hang=N&at=MS&gate=G&wdt=MS"
+```
+
+| Option | Values                                                                                              |
+| ------ | --------------------------------------------------------------------------------------------------- |
+| `hang` | 0 none; 1 core 1 interrupts off (the fill stops); 2 core 1 task in a loop; 3 core 0 interrupts off; 4 core 0 task in a loop; 5 `esp_restart()`; 6 `abort()` |
+| `at`   | ms after the stream starts (default 3000)                                                           |
+| `gate` | 0 not driven; 1 GPIO held high by the CPU; 2 LEDC at 20 Hz, 50% (hardware PWM, runs without the CPU) |
+| `wdt`  | the task watchdog timeout in ms, 0 keeps 5 s                                                        |
+
+Analyser channels (24 MHz): GPIO 15 (STEP X), GPIO 2 (the marker: high from the start of the stream, falls at
+the hang), GPIO 8 (DRIVER_ENABLE: low is armed, high is safe) and GPIO 38 (the gate). Capture about 12 s from
+before `/go`; after a reset the board waits for `/go` again.
+
+Readings of each run: from the marker falling to the last STEP edge; to DRIVER_ENABLE rising; to the gate
+falling or stopping; to the reset (the board restarts and the pins are released). The runs, each with
+`gate=1` and `gate=2` where the gate matters:
+
+1. `hang=1`: the fill stops, so the ring runs dry (about 32 ms); the interrupt watchdog should reset at 300 ms.
+2. `hang=2`: the fill interrupt goes on, so STEP keeps running until the task watchdog resets at 5 s.
+3. `hang=3` and `hang=4`: the same on core 0.
+4. `hang=2` and `hang=4` with `wdt=1000`, to see the effect of the timeout.
+5. `hang=5` and `hang=6`: the pins across a software reset and a panic.
+6. `hang=0`: the baseline, the stream to its end.
+
+Not covered: the pull-downs at power-up and a brown-out (no switchable supply), and STEP and DIR of a real
+planner that stops feeding the fill.

@@ -600,3 +600,42 @@ Nothing below has been checked on hardware.
 15. **Console.** The main board's output reaches the host through USB Serial/JTAG at the
     monitor's settings, and prints at one line per second in each mode do not disturb the
     experiments (the transmit paths do not call `printf`).
+
+## Fail-safe (#26, mode 8)
+
+The e-stop frame, the heater link timeout and the outputs of both boards, with the toolhead on the bus.
+**The heater is physically disconnected**: PB13 on the toolhead and GPIO 38 on the main board only drive
+pins that the analyser reads. DRIVER_ENABLE (GPIO 8) goes low (armed) and high (safe); no motor is needed.
+Flashing needs approval for each run (see "Before you flash"). Environments: `main_failsafe` and
+`toolhead_failsafe`.
+
+Design decided on 2026-11-21: the e-stop is an event frame with identifier 0x000 (above the SYNC), DLC 2
+(reason, source), acted on in the receive interrupt: on the toolhead from RX FIFO 1, ahead of the frames of
+FIFO 0. The heater link timeout is 300 ms (`FS_HEATER_LINK_TIMEOUT_MS`), three SYNC periods. The values of
+the criteria are in the phase 0 report, "Fail-safe (#26)".
+
+Analyser channels (24 MHz, one capture of 70 s covers two cycles of 30 s):
+
+| Channel | Pin                              | Reads                                                  |
+| ------- | -------------------------------- | ------------------------------------------------------ |
+| D0      | main GPIO 2, the marker          | the main board's e-stop and the last SYNC before silence |
+| D1      | main GPIO 8, DRIVER_ENABLE       | high is safe                                           |
+| D2      | main GPIO 38, the bed gate       | low is safe                                            |
+| D3      | toolhead PB3, mirror of PB13     | the heater: high is on, low is cut                     |
+| D4      | toolhead PB9, the marker         | rises at the toolhead's decision to cut                |
+
+One cycle of 300 SYNCs (30 s), counted by the main board; the toolhead follows it from the SYNC sequence:
+
+| At    | What happens                                                              | Read                                                      |
+| ----- | ------------------------------------------------------------------------- | --------------------------------------------------------- |
+| 5 s   | the main board raises an e-stop: marker, ENABLE and gate, then the frame  | D0 rises, D1 rises, D2 falls; D3 falls (criterion 3)       |
+| 15 s  | silence for 2 s; the last SYNC before it is a 50 us pulse on D0           | D3 falls 300 ms after the pulse (criterion 2)             |
+| 25 s  | the toolhead raises its own e-stop, cuts and sends the frame              | D3 falls, D4 rises; D0, D1, D2 follow (criterion 3)        |
+
+A cut is undone by the test after 3 s (the product stays in ESTOP until a reset). The consoles: the main
+board prints one line a second with its counters and the toolhead's, which it receives in a status frame
+(identifier 0x240).
+
+Not covered by this mode: a hang of a core, the task and interrupt watchdogs of the main board, the
+pull-downs at power-up and a brown-out. Those need another image, and there is no switchable supply for the
+brown-out.

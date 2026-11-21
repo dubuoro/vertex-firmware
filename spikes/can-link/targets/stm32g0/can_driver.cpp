@@ -13,6 +13,7 @@ namespace {
 
 FDCAN_HandleTypeDef g_hfdcan;
 RxHook g_hook = nullptr;
+EstopHook g_estop_hook = nullptr;
 volatile bool g_bus_off_pending = false;
 
 }  // namespace
@@ -60,7 +61,7 @@ bool init(RxHook hook)
     g_hfdcan.Init.DataSyncJumpWidth = 1;
     g_hfdcan.Init.DataTimeSeg1 = 1;
     g_hfdcan.Init.DataTimeSeg2 = 1;
-    g_hfdcan.Init.StdFiltersNbr = 1;
+    g_hfdcan.Init.StdFiltersNbr = 2;
     g_hfdcan.Init.ExtFiltersNbr = 0;
     // FIFO, not queue: frames leave in the order they were added, which the sequence checks need.
     g_hfdcan.Init.TxFifoQueueMode = FDCAN_TX_FIFO_OPERATION;
@@ -78,16 +79,32 @@ bool init(RxHook hook)
     if (HAL_FDCAN_ConfigFilter(&g_hfdcan, &filter) != HAL_OK) {
         return false;
     }
+    // The e-stop identifier, 0x000, is below the range of the first filter: its own filter, to FIFO 1.
+    FDCAN_FilterTypeDef estop_filter{};
+    estop_filter.IdType = FDCAN_STANDARD_ID;
+    estop_filter.FilterIndex = 1;
+    estop_filter.FilterType = FDCAN_FILTER_DUAL;
+    estop_filter.FilterConfig = FDCAN_FILTER_TO_RXFIFO1;
+    estop_filter.FilterID1 = 0x000;
+    estop_filter.FilterID2 = 0x000;
+    if (HAL_FDCAN_ConfigFilter(&g_hfdcan, &estop_filter) != HAL_OK) {
+        return false;
+    }
     if (HAL_FDCAN_ConfigGlobalFilter(&g_hfdcan, FDCAN_REJECT, FDCAN_REJECT, FDCAN_REJECT_REMOTE, FDCAN_REJECT_REMOTE) != HAL_OK) {
         return false;
     }
     // Interrupt line 0 (the reset assignment). The handler below services the flags itself; the
     // HAL's IRQ handler and callbacks are not used.
     if (HAL_FDCAN_ActivateNotification(&g_hfdcan,
-                                       FDCAN_IT_RX_FIFO0_NEW_MESSAGE | FDCAN_IT_RX_FIFO0_MESSAGE_LOST | FDCAN_IT_BUS_OFF, 0) != HAL_OK) {
+                                       FDCAN_IT_RX_FIFO0_NEW_MESSAGE | FDCAN_IT_RX_FIFO0_MESSAGE_LOST | FDCAN_IT_RX_FIFO1_NEW_MESSAGE | FDCAN_IT_BUS_OFF, 0) != HAL_OK) {
         return false;
     }
     return HAL_FDCAN_Start(&g_hfdcan) == HAL_OK;
+}
+
+void setEstopHook(EstopHook hook)
+{
+    g_estop_hook = hook;
 }
 
 bool send(uint16_t id, const uint8_t* data, uint8_t dlc)
@@ -168,8 +185,24 @@ extern "C" void TIM16_FDCAN_IT0_IRQHandler(void)
     const uint32_t ir = FDCAN2->IR;
     uint32_t fill = (FDCAN2->RXF0S & FDCAN_RXF0S_F0FL) >> FDCAN_RXF0S_F0FL_Pos;
 
+    // The e-stop frame first, before anything of FIFO 0 is read (#26).
+    if ((ir & FDCAN_IR_RF1N) != 0U) {
+        while ((FDCAN2->RXF1S & FDCAN_RXF1S_F1FL) != 0U) {
+            FDCAN_RxHeaderTypeDef eh;
+            can_driver::RxMsg em{};
+            if (HAL_FDCAN_GetRxMessage(&can_driver::g_hfdcan, FDCAN_RX_FIFO1, &eh, em.data) != HAL_OK) {
+                break;
+            }
+            em.id = static_cast<uint16_t>(eh.Identifier);
+            em.dlc = static_cast<uint8_t>(eh.DataLength);
+            if (can_driver::g_estop_hook != nullptr) {
+                can_driver::g_estop_hook(em, entry_us);
+            }
+        }
+    }
+
     // Write-one-to-clear for the flags handled here; other flags are not enabled.
-    FDCAN2->IR = ir & (FDCAN_IR_RF0N | FDCAN_IR_RF0L | FDCAN_IR_BO);
+    FDCAN2->IR = ir & (FDCAN_IR_RF0N | FDCAN_IR_RF0L | FDCAN_IR_RF1N | FDCAN_IR_BO);
 
     if ((ir & FDCAN_IR_RF0L) != 0U) {
         can_driver::g_rx_fifo_lost = can_driver::g_rx_fifo_lost + 1U;

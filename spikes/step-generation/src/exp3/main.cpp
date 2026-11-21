@@ -29,6 +29,8 @@
 #include <cstring>
 
 #include <driver/gpio.h>
+#include <driver/ledc.h>
+#include <esp_task_wdt.h>
 #include <driver/gptimer.h>
 #include <driver/pulse_cnt.h>
 #include <driver/uart.h>
@@ -209,6 +211,11 @@ constexpr Phase PHASES[] = {
     {"window 3", false, false, 40000, 30, LOAD_CAN | LOAD_PSRAM, 7, false, DIR_BITS, true, 0, 0, 3},
     {"window 2", false, false, 40000, 30, LOAD_CAN | LOAD_PSRAM, 7, false, DIR_BITS, true, 0, 0, 2},
     {"window 1 (expected underrun)", false, false, 40000, 10, LOAD_CAN | LOAD_PSRAM, 7, false, DIR_BITS, true, 0, 0, 1},
+};
+#elif PLAN == 11
+// Fail-safe of #26: one stream of 60 s at R, no network load; what the outputs do is set by /go.
+constexpr Phase PHASES[] = {
+    {"stream for the hang test", false, false, 40000, 60, 0},
 };
 #elif PLAN == 5
 constexpr Phase PHASES[] = {
@@ -618,8 +625,120 @@ void printEstop()
 }
 #endif
 
+#if PLAN == 11
+// Fail-safe of #26: what each output does when the main board hangs, until the watchdog resets it.
+// /go?hang=N&at=MS&gate=G&wdt=MS. THE BED HEATER IS PHYSICALLY DISCONNECTED: GPIO 38 only drives a pin
+// that the analyser reads. DRIVER_ENABLE is driven low (armed) for the stream and goes high when the stream
+// ends or the board resets. The marker (GPIO 2) is high from the start of the stream and falls at the hang.
+//   hang 0 none (the stream runs to its end), 1 core 1 interrupts off (the fill stops), 2 core 1 task in a
+//   loop, 3 core 0 interrupts off, 4 core 0 task in a loop, 5 esp_restart(), 6 abort() (a panic).
+//   gate 0 not driven, 1 GPIO held high by the CPU, 2 LEDC at 20 Hz, 50% (hardware PWM, runs without the CPU).
+//   at: ms after the stream starts; wdt: the task watchdog timeout in ms, 0 keeps the configured one.
+constexpr gpio_num_t BED_GATE = GPIO_NUM_38;  // external MOSFET gate, pull-down mandatory (hardware.md)
+volatile int g_hang = 0;
+volatile int g_hang_at_ms = 3000;
+volatile int g_gate = 1;
+volatile int g_wdt_ms = 0;
+
+void armHangOutputs()
+{
+    gpio_set_direction(BED_GATE, GPIO_MODE_OUTPUT);
+    gpio_set_level(BED_GATE, 0);
+    if (g_gate == 1) {
+        gpio_set_level(BED_GATE, 1);
+    } else if (g_gate == 2) {
+        ledc_timer_config_t t{};
+        t.speed_mode = LEDC_LOW_SPEED_MODE;
+        t.duty_resolution = LEDC_TIMER_12_BIT;
+        t.timer_num = LEDC_TIMER_0;
+        t.freq_hz = 20;
+        t.clk_cfg = LEDC_USE_XTAL_CLK;
+        ESP_ERROR_CHECK(ledc_timer_config(&t));
+        ledc_channel_config_t c{};
+        c.gpio_num = BED_GATE;
+        c.speed_mode = LEDC_LOW_SPEED_MODE;
+        c.channel = LEDC_CHANNEL_0;
+        c.timer_sel = LEDC_TIMER_0;
+        c.duty = 2048;
+        ESP_ERROR_CHECK(ledc_channel_config(&c));
+    }
+    gpio_set_level(DRIVER_ENABLE, 0);
+    if (g_wdt_ms != 0) {
+        esp_task_wdt_config_t w{};
+        w.timeout_ms = static_cast<uint32_t>(g_wdt_ms);
+        w.idle_core_mask = 3;
+        w.trigger_panic = true;
+        ESP_ERROR_CHECK(esp_task_wdt_reconfigure(&w));
+    }
+}
+
+void disarmHangOutputs()
+{
+    if (g_gate == 2) {
+        ledc_stop(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0, 0);
+    }
+    gpio_set_level(BED_GATE, 0);
+    gpio_set_level(DRIVER_ENABLE, 1);
+}
+
+void hangTask(void*)
+{
+    vTaskDelay(pdMS_TO_TICKS(g_hang_at_ms));
+    gpio_set_level(MARKER, 0);  // the hang starts here
+    switch (g_hang) {
+    case 1:
+    case 3:
+        portDISABLE_INTERRUPTS();
+        for (;;) {
+        }
+    case 2:
+    case 4:
+        for (;;) {
+        }
+    case 5:
+        esp_restart();
+    case 6:
+        abort();
+    default:
+        break;
+    }
+    vTaskDelete(nullptr);
+}
+
+void startHang()
+{
+    if (g_hang == 0) {
+        return;
+    }
+    const BaseType_t core = (g_hang == 1 || g_hang == 2) ? 1 : 0;
+    // Above the idle task and the network tasks, so that a loop starves them; the interrupt cases are
+    // below nothing that matters, the interrupts are what is masked.
+    xTaskCreatePinnedToCore(hangTask, "hang", 4096, nullptr, configMAX_PRIORITIES - 2, nullptr, core);
+}
+#endif
+
 esp_err_t goHandler(httpd_req_t* req)
 {
+#if PLAN == 11
+    {
+        char query[64];
+        char value[16];
+        if (httpd_req_get_url_query_str(req, query, sizeof query) == ESP_OK) {
+            if (httpd_query_key_value(query, "hang", value, sizeof value) == ESP_OK) {
+                g_hang = atoi(value);
+            }
+            if (httpd_query_key_value(query, "at", value, sizeof value) == ESP_OK) {
+                g_hang_at_ms = atoi(value);
+            }
+            if (httpd_query_key_value(query, "gate", value, sizeof value) == ESP_OK) {
+                g_gate = atoi(value);
+            }
+            if (httpd_query_key_value(query, "wdt", value, sizeof value) == ESP_OK) {
+                g_wdt_ms = atoi(value);
+            }
+        }
+    }
+#endif
 #if EXP8
     char query[64];
     char value[16];
@@ -1865,11 +1984,17 @@ void runPhase(int index, const Phase& ph)
 #endif
     refill();  // prime the whole ring; the interrupt is not running yet
 
+#if PLAN == 11
+    armHangOutputs();
+#endif
     gpio_set_level(MARKER, 1);
     gdma_reset(g_dma);
     ESP_ERROR_CHECK(gdma_start(g_dma, reinterpret_cast<intptr_t>(&g_desc[0])));
     const int64_t t0 = esp_timer_get_time();
     lcd_ll_start(&LCD_CAM);
+#if PLAN == 11
+    startHang();
+#endif
 
     const uint64_t stop_after = (g_end_tick + STEP_CLOCK_HZ / 50) / BUF_BYTES + 2;
     const int64_t deadline = t0 + (static_cast<int64_t>(g_end_tick) * 1000000 / STEP_CLOCK_HZ) +
@@ -1908,6 +2033,9 @@ void runPhase(int index, const Phase& ph)
     lcd_ll_stop(&LCD_CAM);
     gdma_stop(g_dma);
     gpio_set_level(MARKER, 0);
+#if PLAN == 11
+    disarmHangOutputs();
+#endif
     const uint32_t loads_seen = g_loads;
     g_loads = 0;
 

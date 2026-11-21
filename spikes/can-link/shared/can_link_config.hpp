@@ -21,12 +21,28 @@ inline constexpr int MODE_LOSS = 4;   // question 4
 inline constexpr int MODE_STEPS = 5;  // question 3, toolhead only (l3_tool.cpp)
 inline constexpr int MODE_STEPS_CAN = 6;  // question 3 over CAN, both boards (l3a_tool.cpp, l3_main.cpp)
 inline constexpr int MODE_HOTEND = 7;     // issue #21, toolhead alone, no CAN (hotend_tool.cpp)
+inline constexpr int MODE_FAILSAFE = 8;   // issue #26 over CAN, both boards (failsafe_tool.cpp, failsafe_main.cpp)
 inline constexpr int MODE = CAN_LINK_MODE;
 static_assert(MODE == MODE_LINK || MODE == MODE_CLOCK || MODE == MODE_LOSS || MODE == MODE_STEPS || MODE == MODE_STEPS_CAN ||
-                  MODE == MODE_HOTEND,
+                  MODE == MODE_HOTEND || MODE == MODE_FAILSAFE,
               "unknown CAN_LINK_MODE");
 
 inline constexpr uint32_t BITRATE_BPS = 1'000'000;
+
+// ---- Fail-safe (issue #26, mode 8) ----------------------------------------------------------
+// The toolhead cuts its heater when no frame came for this long (three SYNC periods, state §5).
+inline constexpr uint32_t FS_HEATER_LINK_TIMEOUT_MS = 300;
+// The cycle is counted in SYNC periods of the main board (100 ms): the main board sends an e-stop at
+// FS_MAIN_ESTOP_SEQ, is silent for FS_SILENCE_SYNCS from FS_SILENCE_SEQ, and the toolhead sends its
+// own e-stop at FS_TOOL_ESTOP_SEQ, which it reads from the SYNC sequence number.
+inline constexpr uint16_t FS_CYCLE_SYNCS = 300;
+inline constexpr uint16_t FS_MAIN_ESTOP_SEQ = 50;
+inline constexpr uint16_t FS_SILENCE_SEQ = 150;
+inline constexpr uint16_t FS_SILENCE_SYNCS = 20;
+inline constexpr uint16_t FS_TOOL_ESTOP_SEQ = 250;
+// A cut is undone by the test itself after this long, so that the cycle goes on; the product leaves
+// ESTOP until a reset (state §5).
+inline constexpr uint32_t FS_REARM_MS = 3000;
 
 // ---- Pass criteria of issue #19 (proposed values in brackets) -----------------------------
 // 1. Frames both ways for [10 minutes] at the planned load, no lost frame, no bus-off.

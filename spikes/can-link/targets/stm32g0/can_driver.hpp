@@ -24,6 +24,11 @@ using RxHook = void (*)(const RxMsg& msg, uint32_t entry_us, uint32_t fifo_fill)
 // interrupts, and starts the node. False if the HAL refused.
 bool init(RxHook hook);
 
+// The e-stop frame (identifier 0x000) goes to RX FIFO 1, not behind the frames of FIFO 0, and is
+// handed to this hook first in the interrupt (#26). No hook: the frame is read and dropped.
+using EstopHook = void (*)(const RxMsg& msg, uint32_t entry_us);
+void setEstopHook(EstopHook hook);
+
 // Main loop only. False if the transmit FIFO is full (counted by the caller).
 bool send(uint16_t id, const uint8_t* data, uint8_t dlc);
 
