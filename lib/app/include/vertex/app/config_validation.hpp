@@ -1,0 +1,93 @@
+#pragma once
+
+#include <cstdint>
+
+#include "vertex/core/MachineConfig.hpp"
+#include "vertex/core/Status.hpp"
+
+namespace vertex::app
+{
+
+// Bounds refuse the unphysical, they do not describe a machine; they are wide on purpose.
+// NaN fails every comparison, so the same checks refuse it.
+namespace limits
+{
+constexpr float STEPS_PER_MM_MAX = 5'000.0F;
+constexpr float TRAVEL_MM_MAX = 2'000.0F;
+constexpr float SPEED_MM_S_MAX = 1'000.0F;
+constexpr float ACCEL_MM_S2_MAX = 100'000.0F;
+constexpr uint16_t CURRENT_MA_MAX = 3'000;
+constexpr float BETA_MIN = 1'000.0F;
+constexpr float BETA_MAX = 10'000.0F;
+constexpr float R25_OHM_MIN = 1'000.0F;
+constexpr float R25_OHM_MAX = 1'000'000.0F;
+constexpr float PID_MAX = 1'000.0F;
+constexpr float BED_TEMP_C_MAX = 150.0F;
+} // namespace limits
+
+namespace detail
+{
+
+constexpr bool inRange(float v, float lo, float hi)
+{
+    return v >= lo && v <= hi;
+}
+
+constexpr bool positiveUpTo(float v, float hi)
+{
+    return v > 0.0F && v <= hi;
+}
+
+constexpr core::Status validateHeater(const core::HeaterConfig& h)
+{
+    if (!inRange(h.thermistor_beta, limits::BETA_MIN, limits::BETA_MAX)) {
+        return core::Status::ThermistorBetaRange;
+    }
+    if (!inRange(h.thermistor_r25_ohm, limits::R25_OHM_MIN, limits::R25_OHM_MAX)) {
+        return core::Status::ThermistorR25Range;
+    }
+    if (!inRange(h.pid_kp, 0.0F, limits::PID_MAX) || !inRange(h.pid_ki, 0.0F, limits::PID_MAX) ||
+        !inRange(h.pid_kd, 0.0F, limits::PID_MAX)) {
+        return core::Status::PidRange;
+    }
+    return core::Status::Ok;
+}
+
+} // namespace detail
+
+// Range-checks every field and returns the first refusal (configuration §3).
+[[nodiscard]] constexpr core::Status validate(const core::MachineConfig& c)
+{
+    for (const core::AxisConfig& a : c.axes) {
+        if (!detail::positiveUpTo(a.steps_per_mm, limits::STEPS_PER_MM_MAX)) {
+            return core::Status::StepsPerMmRange;
+        }
+        if (!detail::inRange(a.min_mm, -limits::TRAVEL_MM_MAX, limits::TRAVEL_MM_MAX) ||
+            !detail::inRange(a.max_mm, -limits::TRAVEL_MM_MAX, limits::TRAVEL_MM_MAX) ||
+            !(a.min_mm < a.max_mm)) {
+            return core::Status::TravelLimitsRange;
+        }
+        if (!detail::positiveUpTo(a.max_speed_mm_s, limits::SPEED_MM_S_MAX)) {
+            return core::Status::SpeedRange;
+        }
+        if (!detail::positiveUpTo(a.max_accel_mm_s2, limits::ACCEL_MM_S2_MAX)) {
+            return core::Status::AccelRange;
+        }
+        if (a.current_ma == 0 || a.current_ma > limits::CURRENT_MA_MAX) {
+            return core::Status::CurrentRange;
+        }
+    }
+    if (!detail::positiveUpTo(c.extruder_steps_per_mm, limits::STEPS_PER_MM_MAX)) {
+        return core::Status::StepsPerMmRange;
+    }
+    if (c.extruder_current_ma == 0 || c.extruder_current_ma > limits::CURRENT_MA_MAX) {
+        return core::Status::CurrentRange;
+    }
+    if (!detail::positiveUpTo(c.bed_max_temp_c, limits::BED_TEMP_C_MAX)) {
+        return core::Status::BedMaxTempRange;
+    }
+    const core::Status bed = detail::validateHeater(c.bed);
+    return bed != core::Status::Ok ? bed : detail::validateHeater(c.hotend);
+}
+
+} // namespace vertex::app
