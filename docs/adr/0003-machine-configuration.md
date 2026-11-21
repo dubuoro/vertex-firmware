@@ -1,6 +1,6 @@
 # 0003. Machine configuration: a validated binary blob that is the ceiling for the job
 
-Status: Proposed
+Status: Accepted
 Date: 2026-11-17
 Related: #34, #24, #25, #28, #20, #35
 
@@ -39,6 +39,9 @@ toolhead. The design is in [configuration](../architecture/configuration.md).
   range checks are direct host tests.
 - The blob format needs versioning and a migration for a changed field, and an export to text is
   part of the minimum, since the blob cannot be read by eye.
+- The range checks are in `lib/app/include/vertex/app/config_validation.hpp` and are tested in
+  `test/test_config`, one distinct `Status` for each refused field. The round trip through the
+  stored form is tested with the blob format (#25).
 - A job cannot exceed the machine, and a mistaken slicer value is limited.
 - One source of truth for both boards, at the cost of a configuration message in `proto` and a
   toolhead that does nothing until the handshake.

@@ -1,6 +1,6 @@
 # 0004. Global state: one top-level state and orthogonal facets, with a lock-free e-stop latch
 
-Status: Proposed
+Status: Accepted
 Date: 2026-11-17
 Related: #28, #26, #20, #24, #29, #32, [ADR 0002](0002-step-generation.md)
 
@@ -36,7 +36,9 @@ mapping are in [state](../architecture/state.md).
 ## Consequences
 
 - The transition table covers the top-level state only and is a host test: every state and event
-  pair moves to a defined state or is rejected. The facet invariants are host tests as well.
+  pair moves to a defined state or is rejected. The facet invariants are host tests as well. The
+  table is in `lib/app/include/vertex/app/state_table.hpp` and the test restates it from
+  [state](../architecture/state.md) §3 in `test/test_state`.
 - The stop does not wait for the state task, at the cost of a second path into `ESTOP` (the latch)
   beside the queue. The latch can only be set, so it cannot disagree with the state task for long.
 - A cross-facet combination can be invalid, so each invariant is an assertion and a test.
