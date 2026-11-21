@@ -4,7 +4,7 @@
 # empty unless its mode is selected.
 idf_component_register(
     SRCS esp32s3/main.cpp esp32s3/can_node.cpp esp32s3/link_main.cpp esp32s3/clock_main.cpp
-         esp32s3/loss_main.cpp
+         esp32s3/loss_main.cpp esp32s3/l3_main.cpp
     INCLUDE_DIRS esp32s3 ../shared
     PRIV_REQUIRES esp_driver_twai esp_driver_gpio esp_driver_gptimer esp_hw_support esp_timer
                   esp_common freertos hal soc)

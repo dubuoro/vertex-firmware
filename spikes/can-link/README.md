@@ -335,6 +335,56 @@ CAN receive path, the heartbeat or any other task, and PD0 is not written. A lat
 just ahead of the counter, so it shows as a short interval on the analyser and is not counted
 anywhere on the board.
 
+## L3a steps over CAN (question 3, option A, both boards)
+
+`main_l3a` and `toolhead_l3a` play the tables of the host model (`shared/l3_tables_us.hpp`, 1 us
+ticks, regenerated with `l3_sim --emit shared/l3_tables_us.hpp 13000 1000000`) with the main
+board as the reference clock. The main board sends SYNC and FOLLOW_UP as in L2, sends each frame
+of a table (an anchor or a segment, 8 bytes) 60 ms before the first step it brings into play, and
+raises GPIO 2 at the planned time of every 100th step: the stand-in for an XYZ step. The toolhead
+places an anchor on its clock with its estimate of the main board's time, plays the segments in
+the step interrupt of L3 step 2 and pulses PB4. The skew of the criterion is the distance between
+the marker k and step 100 k. Three runs follow, after the estimate has locked (15 s at least):
+the constant rate, pressure advance, ripple. The main board prints a line a second with the
+frames sent, the markers, and what the toolhead reports (steps, late, queue depth, dropped
+frames).
+
+**Wiring** (analyser ground to both boards' ground):
+
+| Channel | Signal                                                       |
+| ------- | ------------------------------------------------------------ |
+| D0      | main board GPIO 2, the reference marker                      |
+| D1      | EBB42 PB4, the STEP mirror (reported free; not in `hardware.md`) |
+| D2      | EBB42 PB3, high while the step interrupt runs                |
+
+CAN between the boards as in L1. PD0 is not touched, the driver stays disabled, no motor.
+
+**Procedure.** Flash `toolhead_l3a` over DFU and `main_l3a`. Start the capture, 60 s at 8 MHz
+(about 480 MB), then reset the main board and the EBB42, and read the capture:
+
+```text
+C:\Python313\python.exe tools\capture.py 60 8000000 l3a C:\vertex-captures
+C:\Python313\python.exe tools\analyze_l3a.py C:\vertex-captures\<file>.bin 8000000
+```
+
+The script pairs the markers with the steps of each run, and reports the offset STEP minus
+marker (its mean is the fixed latency of the two edges, its distance from the mean the variable
+part, which is what criterion 3 limits), its trend, and the CPU duty of the interrupt. It was
+checked on a synthetic capture built from the tables, not on the bench. The frames per second and
+the bus load are read from the main board's console, not from the analyser.
+
+What the figures leave out: the SYNC interrupt now competes with the step interrupt (the TIM2
+interrupt has the higher priority), which is part of what is measured; the toolhead holds 32
+segments at most and the main board's lead is 60 ms, both chosen without a measurement; a late
+step is moved ahead of the counter and counted in `late`.
+
+`sim/l3_plan_check.cpp` checks `shared/l3_plan.hpp` on the host (step counts, times, frame
+schedule):
+
+```text
+g++ -std=c++17 -O2 -Wall -Wextra -Wconversion -Ishared sim/l3_plan_check.cpp -o l3_plan_check
+```
+
 ## L4 loss (question 4, criterion 4)
 
 **What it does.** The toolhead acts alone: the main board only produces traffic. In this mode

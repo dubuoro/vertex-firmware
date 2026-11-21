@@ -33,6 +33,7 @@ void modeTask(void*)
     case can_link::MODE_LINK: modes::runLink(); break;
     case can_link::MODE_CLOCK: modes::runClock(); break;
     case can_link::MODE_LOSS: modes::runLoss(); break;
+    case can_link::MODE_STEPS_CAN: modes::runStepsCan(); break;
     default: break;
     }
     vTaskDelete(nullptr);
@@ -44,9 +45,10 @@ extern "C" void app_main(void)
 {
     enterSafeState();
     std::printf("\nCAN link spike (issue #19), main board, mode %d (%s), built %s %s\n", can_link::MODE,
-                can_link::MODE == can_link::MODE_LINK    ? "L1 link"
-                : can_link::MODE == can_link::MODE_CLOCK ? "L2 clock"
-                                                         : "L4 loss",
+                can_link::MODE == can_link::MODE_LINK          ? "L1 link"
+                : can_link::MODE == can_link::MODE_CLOCK       ? "L2 clock"
+                : can_link::MODE == can_link::MODE_STEPS_CAN   ? "L3a steps"
+                                                               : "L4 loss",
                 __DATE__, __TIME__);
     std::printf("pins: CAN_TX GPIO %d, CAN_RX GPIO %d, marker GPIO %d, DRIVER_ENABLE GPIO %d (held high)\n",
                 static_cast<int>(board::CAN_TX), static_cast<int>(board::CAN_RX), static_cast<int>(board::MARKER),

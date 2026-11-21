@@ -19,8 +19,10 @@ inline constexpr int MODE_LINK = 1;   // question 1
 inline constexpr int MODE_CLOCK = 2;  // question 2
 inline constexpr int MODE_LOSS = 4;   // question 4
 inline constexpr int MODE_STEPS = 5;  // question 3, toolhead only (l3_tool.cpp)
+inline constexpr int MODE_STEPS_CAN = 6;  // question 3 over CAN, both boards (l3a_tool.cpp, l3_main.cpp)
 inline constexpr int MODE = CAN_LINK_MODE;
-static_assert(MODE == MODE_LINK || MODE == MODE_CLOCK || MODE == MODE_LOSS || MODE == MODE_STEPS, "unknown CAN_LINK_MODE");
+static_assert(MODE == MODE_LINK || MODE == MODE_CLOCK || MODE == MODE_LOSS || MODE == MODE_STEPS || MODE == MODE_STEPS_CAN,
+              "unknown CAN_LINK_MODE");
 
 inline constexpr uint32_t BITRATE_BPS = 1'000'000;
 

@@ -7,5 +7,6 @@ namespace modes {
 void runLink();   // L1, link_main.cpp
 void runClock();  // L2, clock_main.cpp
 void runLoss();   // L4, loss_main.cpp
+void runStepsCan();  // L3a, l3_main.cpp
 
 }  // namespace modes

@@ -27,6 +27,8 @@ enum class Id : uint16_t {
     Control = 0x020,   // main -> tool, L1: phase command
     Run = 0x030,       // main -> tool, L4: commanded pulses
     Resume = 0x031,    // main -> tool, L4: explicit resume
+    StepAnchor = 0x040,  // main -> tool, L3a: main time of a virtual previous step, or the end of a run
+    StepSeg = 0x041,     // main -> tool, L3a: one segment of steps
     LinkMain = 0x100,  // main -> tool, L1 planned load
     LinkTool = 0x101,  // tool -> main, L1 (both runs)
     StatusLink1 = 0x200,
@@ -38,6 +40,8 @@ enum class Id : uint16_t {
     StatusLoss1 = 0x220,
     StatusLoss2 = 0x221,
     StatusLoss3 = 0x222,
+    StatusStep1 = 0x230,
+    StatusStep2 = 0x231,
     LinkMainSat = 0x300,  // main -> tool, L1 saturation run, lowest priority
 };
 
@@ -92,6 +96,49 @@ struct ResumePayload {
     uint32_t reserved;
 };
 static_assert(sizeof(ResumePayload) == 8);
+
+// ---- L3a: extruder step segments (question 3, option A) --------------------------------------
+
+inline constexpr uint32_t STEP_ANCHOR_END = 0x1;  // flag: the run is over, nothing else follows
+
+// The main board's time (1 us, low 32 bits) of the step before the next segment's first one, so
+// that the toolhead can place the segment on its own clock with its estimate of the map.
+struct StepAnchorPayload {
+    uint32_t main_us;
+    uint32_t flags;
+};
+static_assert(sizeof(StepAnchorPayload) == 8);
+
+// A segment as sim/l3_sim.cpp encodes it: interval 16.12 fixed point (28 bits used), the change of
+// the interval per step in 2^-16 tick, the number of steps (12 bits used). The 8 flag bits of the
+// model are not used.
+struct StepSegPayload {
+    uint32_t interval;
+    int16_t add;
+    uint16_t count;
+};
+static_assert(sizeof(StepSegPayload) == 8);
+
+// ---- toolhead -> main: L3a status ---------------------------------------------------------------
+
+inline constexpr uint8_t STEP_FLAG_RUNNING = 0x1;
+
+struct StatusStep1 {
+    uint32_t steps;  // steps played since boot
+    uint16_t late;   // compares moved ahead of the counter, plus runs that began too late
+    uint16_t runs;   // runs finished
+};
+static_assert(sizeof(StatusStep1) == 8);
+
+struct StatusStep2 {
+    uint16_t anchors;          // anchors received
+    uint16_t segs;             // segments received
+    uint8_t ring_max;          // most entries the step queue held
+    uint8_t rx_dropped;        // frames lost to a full receive queue
+    uint8_t anchors_dropped;   // anchors that arrived before the estimate was usable
+    uint8_t flags;
+};
+static_assert(sizeof(StatusStep2) == 8);
 
 // ---- toolhead -> main: L1 status set, once per second ---------------------------------------
 

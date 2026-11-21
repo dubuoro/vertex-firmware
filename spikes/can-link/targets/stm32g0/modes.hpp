@@ -8,5 +8,6 @@ namespace modes {
 [[noreturn]] void runClock();  // L2, clock_tool.cpp
 [[noreturn]] void runLoss();   // L4, loss_tool.cpp
 [[noreturn]] void runSteps();  // L3 step 2, l3_tool.cpp
+[[noreturn]] void runStepsCan();  // L3a, l3a_tool.cpp
 
 }  // namespace modes
