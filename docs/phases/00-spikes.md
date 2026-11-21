@@ -2,7 +2,7 @@
 
 Status: IN PROGRESS
 Verdict: build system PASS (ADR 0001); step generation measured, no verdict yet
-CAN link (#19): link, clock and loss within the proposed limits; extruder step delivery modelled on the host and option A measured on the bench over CAN against the main board's marker
+CAN link (#19): link, clock and loss within the proposed limits; extruder step delivery modelled on the host and option A measured on the bench over CAN against the main board's marker, with its stop on loss
 
 ## Scope
 
@@ -544,7 +544,8 @@ Status: questions 1 (link), 2 (clock) and 4 (loss) measured on 2026-11-19, each 
 criteria as proposed in the issue, whose values are not confirmed. Question 3 (extruder step
 delivery) is modelled on the host, and option A is measured on the bench: the step interrupt on
 the toolhead alone, and the segments over CAN against the main board's marker (the skew of
-criterion 3 and the bus load, within the proposed limits). Option B was not run on the bench and
+criterion 3 and the bus load, within the proposed limits) and its stop when the stream ceases
+(criterion 4, at the limit as in L4). Option B was not run on the bench and
 the choice between step times and a rate is not made. The code is `spikes/can-link/`, one
 environment per experiment and board.
 
@@ -823,6 +824,73 @@ Limits:
   and the 20 ms stop of L4 with a segment queue; a loss of frames during a run; a longer run than
   the 11 s of the three tables; 73 spurious pulses of 20 us or more on D0 outside the runs, cause
   not investigated.
+
+### L3a: stop on loss, heartbeat and the FDCAN interrupt (question 3, option A; criterion 4)
+
+Measured on 2026-11-20 with `main_l3a` and `toolhead_l3a` (`75f3ea2`, busy pin moved to PB9 in
+`dd94889`), one capture of 90 s at 8 MHz and the console of the main board. Added to the
+previous experiment:
+
+- **Stop on loss.** While a run is on, every frame of the step stream (anchor, segment, heartbeat)
+  moves a deadline of `L4_TIMEOUT_MS` (20 ms) ahead on compare 3 of TIM2. If it expires the
+  toolhead stops pulsing, throws its queue away and ignores the stream until a RESUME, as in L4;
+  the end-of-run anchor takes the deadline off. The deadline is moved by one store to `CCR3`, and
+  no read-modify-write of `DIER` is made from the FDCAN interrupt, which the step interrupt could
+  undo in the middle (the end of a pulse would be lost).
+- **Heartbeat and RESUME.** The main board sends a RESUME at the start of each run and a heartbeat
+  every 5 ms until its last frame is out.
+- **Ready check.** A run starts only when the toolhead reports a locked estimate with at least 16
+  pairs in a status less than 1.5 s old.
+- **Five runs:** the constant rate, pressure advance, ripple, pressure advance with a loss (the
+  main board stops sending at 2.0 s into the run and holds GPIO 2 high from the transmit-done of
+  its last frame, a heartbeat, for 1 s; SYNC and FOLLOW_UP go on) and pressure advance again after
+  a RESUME.
+- **D3 on PB9** is high while the FDCAN interrupt runs. PB9 is reported accessible; it is not in
+  `hardware.md`.
+
+Loss run: 20,229 of 55,510 steps played. The last step came 19.968 ms after the stop marker; 208
+steps came after it (the first 0.071 ms after the marker, no gap longer than 0.097 ms). The console
+reports `stops` 1, `resumes` 1 and 3,891 steps discarded, thrown away from the queue and never
+played. As in L4, the limit proposed for criterion 4 is the timeout itself, so the result is
+decided by microseconds: the last step is before the stop, which comes 20 ms after the last frame
+received, and it is 0.03 ms inside the limit.
+
+The run after the RESUME has all 55,510 steps and its 555 markers, with the largest distance from
+the mean at 6.0 us: no step of the interrupted run came back. The three runs before the loss had
+no stop (`stops` 0 until the fourth): the heartbeat kept the deadline from expiring in the
+constant run, whose 20 frames are 150 ms apart.
+
+| Run                       | Offset mean | Largest distance from the mean | Step interrupt | FDCAN interrupt, share of the CPU | FDCAN interrupt, entries per second | FDCAN interrupt, mean and longest |
+| ------------------------- | ----------- | ------------------------------ | -------------- | --------------------------------- | ----------------------------------- | --------------------------------- |
+| Constant                  | 0.00 us     | 5.0 us                         | 5.3%           | 0.23%                             | 211                                 | 10.9 us, 19.8 us                  |
+| Pressure advance          | +0.63 us    | 6.5 us                         | 4.1%           | 0.27%                             | 246                                 | 11.1 us, 22.1 us                  |
+| Ripple                    | -2.37 us    | 3.1 us                         | 5.4%           | 0.67%                             | 515                                 | 13.1 us, 20.4 us                  |
+| Pressure advance, resumed | +0.50 us    | 6.0 us                         | 4.1%           | 0.27%                             | 246                                 | 11.1 us, 20.3 us                  |
+
+- The skew agrees with the previous experiment (at most 6.5 us from the mean) with the receive
+  path, the heartbeat and the deadline in the same toolhead. The step interrupt costs 0.5 to 0.6
+  points more than without the deadline (4.7%, 3.6% and 4.8% before), likely the check of the
+  deadline in the same interrupt; not investigated.
+- The FDCAN interrupt takes 11 to 13 us an entry and up to 22 us, 0.2% to 0.7% of the CPU, so the
+  whole receive and step path is about 5% to 6%. The step interrupt has the higher priority and is
+  not delayed by it; the SYNC timestamp can be.
+- The heartbeat adds 200 frames/s: with the 310 frames/s of the ripple and 20 of SYNC and
+  FOLLOW_UP the heaviest case is about 530 frames/s, 7.6% of the 7,009 frames/s of the
+  saturation run of L1, against 50% proposed. The figure is computed from the tables and the
+  frame counts, not read on the analyser.
+- `late` 0, no frame dropped from the receive queue, `rej_full` 0, `tec` and `rec` 0, no bus-off.
+  The estimate had not locked 27 s after the start; the main board waited ("waiting for a locked
+  estimate and a fresh status") and run 1, whose time zero is at 28.6 s, had no cold-start drift.
+
+Limits:
+
+- The loss is the main board ceasing to send the stream, not a pulled cable or a restart of the
+  main board, and the SYNC frames kept coming.
+- The queue of the toolhead was full again (`ring_max` 32) and held 3,891 steps, about 0.3 s of
+  movement, when it was cut: the deadline bounds the time the toolhead goes on after the link is
+  lost, not how much is queued at that moment.
+- The interrupt widths include two stores of each busy pin; 74 spurious pulses of 20 us or more on
+  D0 outside the runs, cause not investigated; the run is shorter than a print.
 
 ### Bugs and constraints found in the link spike
 
@@ -1403,9 +1471,9 @@ no transceiver. No ADR yet for step generation; it waits for the verdict.
 - Issue #23: a second card, the WiFi upload during motion, the step stream and 30 minutes of
   file-fed motion; how the upload and the print share the card.
 - Issue #25: a real power cut, `storage.md` and the ADR.
-- Issue #19: option B on the bench, and the choice between A and B; for option A, the cost of the
-  FDCAN receive interrupt alone, the heartbeat and a loss of frames during a run, and a check that
-  the estimate is locked now before a run; a pulse made by the timer in hardware; the restated
+- Issue #19: option B on the bench, and the choice between A and B; for option A, a loss by a
+  pulled cable or a restart of the main board during a run, a run longer than 11 s, and the length
+  of the segment queue against the lead; a pulse made by the timer in hardware; the restated
   criterion 4; the cable-pull variant; #51 on the bench and the outlier bound of #50.
 - Issues #20, #21: the motion architecture and hotend control spikes; the measured parts of the
   first are in the sections above, the second is not started.
