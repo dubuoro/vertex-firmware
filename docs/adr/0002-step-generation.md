@@ -1,6 +1,6 @@
 # 0002. Step generation: a DMA-fed byte ring on the LCD_CAM peripheral
 
-Status: Proposed
+Status: Accepted
 Date: 2026-11-15
 Related: #12, #17, #22, #26, #32, #35, #38, #54, #61, [phase 0 report](../phases/00-spikes.md)
 

@@ -1,7 +1,7 @@
 # Phase 0: Spikes
 
 Status: IN PROGRESS
-Verdict: build system PASS (ADR 0001); step generation measured, no verdict yet
+Verdict: build system PASS (ADR 0001); step generation PASS, mechanism A adopted (ADR 0002)
 Hotend control cost (#21): float 0.11% of the core and integers 87 times less, jitter 0.23% over ten minutes beside the extruder's stream, cut-off bound about 10.1 ms; the three criteria met
 CAN link (#19): link, clock and loss within the proposed limits; extruder step delivery: option A adopted (ADR 0006), measured on the bench over CAN with its stop on loss, also by a pulled cable; option B modelled on the host only
 
@@ -318,6 +318,32 @@ Internal RAM (heap, 8-bit internal) at each stage:
 - Not covered: SD card, the TMC UART and a planner (#22). The static RAM of the image is 48 KB
   of 327 KB. The UDP flood reached the board only in part (about 59 MB counted by the board
   against 440 MB sent in 110 s) and the PC script logged 4 HTTP errors; neither was investigated.
+
+### Verdict (#12)
+
+It was decided on 2026-11-21 that mechanism A (LCD_CAM i80 fed by GDMA from a ring of bytes) is
+adopted and that B and C are not run, because A meets the six criteria of the issue at
+R = 40,000 steps/s. [ADR 0002](../adr/0002-step-generation.md) is accepted. The figures are those
+of the sections above; each is of one run or of the runs named there.
+
+| Criterion           | Limit                                | Measured                                                          |
+| ------------------- | ------------------------------------ | ----------------------------------------------------------------- |
+| 1. Accuracy         | edge 1 us, pulse 2 us +/- 100 ns     | 0.32 us at 2 MHz (rms 0.13); pulse 1.958 to 2.042 us              |
+| 2. Continuity       | 30 min, count exact, no extra edge   | two soaks at R and 2R: PCNT and analyser equal to the command     |
+| 3. Lookahead margin | at least 2x the worst refill gap     | floor 63 of 64 (32.3 ms) against a gap of at most 0.55 ms         |
+| 4. Fail-safe        | last edge within 100 us, rests low   | about 20 us from an IRAM-safe interrupt; 80 to 190 ms from a task |
+| 5. Direction timing | at least 2 us before, 2 us after     | at least 3.5 us before the first STEP, held at least 26 ms        |
+| 6. Cost             | at most 30% of one core, ring in RAM | 11.8% of core 1 at R; 103 KB of internal RAM free at the lowest   |
+
+- **Criterion 4 holds only from an IRAM-safe interrupt.** From a task it is not met, so the e-stop is
+  requested from an interrupt (ADR 0002). After an underrun the lines rest low and nothing replays
+  (experiment 4, part A).
+- **Not settled by the verdict:** between 1 and 9 aborts per group of 25 leave the last pulse cut
+  short (#54); the default chopper mode of the drivers; the single flash write gate (#35); and the
+  last step of the method, three drivers and motors for a few long moves, which was run for the
+  motor of X only, loose (experiment 7B).
+- The 80,000 steps/s of the stress case is measured and reported: the fill takes 20.9% of core 1 and
+  27.7% at 110,000, and the criteria held at 80,000.
 
 ## TMC2209 UART protocol (#12, experiment 7A)
 
@@ -1196,6 +1222,26 @@ Mainsail v2.19.0 was run in Chrome on 2026-11-21 against a mock of a Moonraker s
 - **Not measured:** the RAM of a WebSocket client and of three, the CPU, the effect on the step
   stream (question 3, criterion 2) and the cost of the server on the board. Printing, pausing, the
   upload, the download and the emergency stop were not exercised through the interface.
+
+## Toolhead footprint (#24): the size of an existing image
+
+Measured on 2026-11-21 by building `toolhead_l3a_hotend` of `spikes/can-link` (`ststm32@19.7.0`,
+GCC 14.2.1, the framework's default flags, `arm-none-eabi-size`). It is the closest image to a
+toolhead that exists: the FDCAN driver, the sync estimator, the receive path and the stop deadline,
+the extruder segment player of L3a and the hotend loop beside them. Nothing was flashed.
+
+| Section | Bytes  |
+| ------- | ------ |
+| `text`  | 19,920 |
+| `data`  | 108    |
+| `bss`   | 3,336  |
+
+That is about 20 KB of the 128 KB of flash and 3.3 KB of RAM. It is not a skeleton of the image
+that the toolhead will carry: it has no assertions, no `proto` module, no configuration page and no
+bootloader, and the flags are not those of `conventions.md` §2 checked for `-Os`. The size of
+Katapult at the start of the flash, the application offset it forces, and what an interrupted
+update leaves behind were not measured and need the board. The questions of #24 on the update path
+and on where the configuration lives are open.
 
 ## Flash layout, OTA rollback and resume (#25)
 
