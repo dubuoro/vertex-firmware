@@ -60,6 +60,8 @@ and are free for another purpose if one is needed.
 - Direction polarity is per axis because reversed coils reverse the axis: X is inverted, Y and Z
   are not (Previous codebase).
 - End stops are normally closed with the internal pull-up on, so a cut wire reads as pressed.
+- The board has no physical e-stop input, fan outputs, probe input or power control pin; they may
+  come later.
 
 ### 1.3 Silicon constraints
 
@@ -78,22 +80,25 @@ A BTT EBB42 CAN v1.2. The vendor's schematic is kept in [references](../referenc
 and the pinout was tested on the board. The MCU is an STM32G0B1CBT6, the CB suffix (128 KB flash, LQFP48), not RE; the
 pins that exist follow the package.
 
-| Signal          | Pin                                                    | Status   |
-| --------------- | ------------------------------------------------------ | -------- |
-| CAN             | FDCAN2, PB0 RX / PB1 TX                                | Verified |
-| Status LED      | PA13, also SWDIO                                       | Verified |
-| System clock    | 8 MHz HSE                                              | Verified |
-| CAN transceiver | No enable or standby line                              | Verified |
-| Extruder driver | PD0 STEP / PD1 DIR / PD2 EN                            | Verified |
-| Driver UART     | PA15, single wire                                      | Verified |
-| Hotend heater   | PB13, PWM                                              | Verified |
-| Hotend sensor   | PA3, NTC 100 kOhm B3950 with a 4.7 kOhm pull-up        | Verified |
-| Fan 1 / fan 2   | PA0 / PA1, PWM                                         | Verified |
-| Accelerometer   | ADXL345 on SPI: PB2 MISO, PB10 CLK, PB11 MOSI, PB12 CS | Verified |
-| Probe header    | PB8 probe input, PB9 servo output                      | Verified |
-| I2C header      | PB3 SCL, PB4 SDA                                       | Verified |
-| RGB header      | PD3                                                    | Verified |
-| Endstop socket  | PB7, PB6, PB5                                          | Verified |
+| Signal           | Pin                                                    | Status            |
+| ---------------- | ------------------------------------------------------ | ----------------- |
+| CAN              | FDCAN2, PB0 RX / PB1 TX                                | Verified          |
+| Status LED       | PA13, also SWDIO                                       | Verified          |
+| System clock     | 8 MHz HSE                                              | Verified          |
+| CAN transceiver  | No enable or standby line                              | Verified          |
+| Extruder driver  | PD0 STEP / PD1 DIR / PD2 EN                            | Verified          |
+| Driver UART      | PA15, single wire                                      | Verified          |
+| Driver address   | TMC2209 UART address 0                                 | Verified          |
+| Extruder steps   | 418.5 steps/mm at 1/16 microstep (209.25 at 1/8)       | Verified          |
+| Extruder current | IRUN 600 mA RMS, IHOLD 300 mA RMS, not yet tested      | Previous codebase |
+| Hotend heater    | PB13, PWM                                              | Verified          |
+| Hotend sensor    | PA3, NTC 100 kOhm B3950 with a 4.7 kOhm pull-up        | Verified          |
+| Fan 1 / fan 2    | PA0 / PA1, PWM                                         | Verified          |
+| Accelerometer    | ADXL345 on SPI: PB2 MISO, PB10 CLK, PB11 MOSI, PB12 CS | Verified          |
+| Probe header     | PB8 probe input, PB9 servo output                      | Verified          |
+| I2C header       | PB3 SCL, PB4 SDA                                       | Verified          |
+| RGB header       | PD3                                                    | Verified          |
+| Endstop socket   | PB7, PB6, PB5                                          | Verified          |
 
 - The board has two CAN peripherals and uses the second. FDCAN1 is what most documents show; the
   wrong peripheral looks like a dead bus with every voltage correct.
@@ -104,8 +109,8 @@ pins that exist follow the package.
   STEP, reach no header, so a mirror on one of those pins stands in for them. The socket of PB7, PB6
   and PB5 is unused and poor for the analyser.
 - The pins of the headers have no function in the firmware.
-- The extruder's steps per millimetre and current, and the address of the driver on its UART, are
-  not recorded.
+- At 418.5 steps/mm the design rate of the extruder, 13,000 steps/s at 1/16 microstep, is 31 mm/s of
+  filament; 1/8 microstep gives the same speed at half the step rate.
 - The Cortex-M0+ has no FPU; every float operation is emulated in software.
 
 ## 3. TMC2209 STEP and DIR timing
