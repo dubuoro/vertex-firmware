@@ -9,7 +9,8 @@ namespace vertex::core
 // value, so a refused configuration names what is wrong (configuration §3).
 enum class Status : uint8_t {
     Ok,
-    Rejected, // an event that the state table does not accept (state §3)
+    Rejected,  // an event that the state table does not accept (state §3)
+    SkewRange, // a clock skew beyond what a crystal can have (time §3)
     StepsPerMmRange,
     TravelLimitsRange,
     SpeedRange,
