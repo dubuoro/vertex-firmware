@@ -2,7 +2,7 @@
 
 Status: IN PROGRESS
 Verdict: build system PASS (ADR 0001); step generation measured, no verdict yet
-CAN link (#19): link, clock and loss within the proposed limits; extruder step delivery modelled on the host, with the step interrupt of option A measured on the toolhead
+CAN link (#19): link, clock and loss within the proposed limits; extruder step delivery modelled on the host and option A measured on the bench over CAN against the main board's marker
 
 ## Scope
 
@@ -542,9 +542,11 @@ experiment 6 phases, IRAM-safe TWAI, fill in the interrupt, console only, one ru
 
 Status: questions 1 (link), 2 (clock) and 4 (loss) measured on 2026-11-19, each within the
 criteria as proposed in the issue, whose values are not confirmed. Question 3 (extruder step
-delivery) is modelled on the host, and the step interrupt of option A is measured on the toolhead
-with no CAN; the choice between step times and a rate is not made. The code is `spikes/can-link/`, one environment per experiment and
-board.
+delivery) is modelled on the host, and option A is measured on the bench: the step interrupt on
+the toolhead alone, and the segments over CAN against the main board's marker (the skew of
+criterion 3 and the bus load, within the proposed limits). Option B was not run on the bench and
+the choice between step times and a rate is not made. The code is `spikes/can-link/`, one
+environment per experiment and board.
 
 ### Setup
 
@@ -765,6 +767,62 @@ and includes two stores of the busy pin; the analyser's script was first checked
 capture and needed one fix on the real one (a single stray edge was taken for a run; `c67227c`).
 Option B was not run on the toolhead, and the skew against the XYZ steps of the main board, the
 criterion itself, was not measured: the main board was not part of the run.
+
+### L3a: step segments over CAN against the main board's marker (question 3, option A)
+
+Measured on 2026-11-20 with `main_l3a` and `toolhead_l3a` (`9918330`). The main board sends
+SYNC and FOLLOW_UP as in L2, sends each frame of a table (an anchor or a segment, 8 bytes) 60 ms
+before the first step it brings into play, and raises GPIO 2 (D0) at the planned time of every
+100th step on its own clock: the stand-in for an XYZ step. The toolhead places an anchor on its
+clock with its estimate of the main board's time, plays the segments in the step interrupt of the
+previous experiment and pulses PB4 (D1), with PB3 (D2) high for the length of that interrupt. The
+tables are those of the host model at 13,000 steps/s in ticks of 1 us (the toolhead's timer counts
+at 1 MHz in this mode, because the estimate is in us). Three runs follow once the estimate is
+locked: the constant rate, pressure advance and ripple. PD0 is not touched, the driver stays
+disabled, no motor. The skew is the distance between marker k and step 100 k.
+
+Second capture, the toolhead running throughout (the main board alone reset):
+
+| Run              | Steps  | Offset mean | Peak to peak | Largest distance from the mean | Interrupt duty |
+| ---------------- | ------ | ----------- | ------------ | ------------------------------ | -------------- |
+| Constant         | 39,000 | -0.39 us    | 9.6 us       | 5.5 us                         | 4.7%           |
+| Pressure advance | 55,510 | +0.58 us    | 11.5 us      | 6.4 us                         | 3.6%           |
+| Ripple           | 25,999 | -2.69 us    | 5.8 us       | 3.7 us                         | 4.8%           |
+
+- Every run has the table's step count and its 390, 555 and 259 markers (1,204 in all) against
+  the table's: no step late (`late` 0), no frame dropped from the receive queue, no frame refused
+  by the main board's driver (`rej_full` 0), `tec` and `rec` 0, no bus-off, both nodes ACTIVE. The offset
+  has no trend along a run (+0.1 us/s at most).
+- The variable part of the skew is at most 6.4 us, against 100 us proposed by criterion 3. The
+  fixed part, the mean of each run, is -2.7 to +0.6 us. Both include the resolution of the capture
+  (0.125 us) and the latencies of the two edges.
+- The load on the bus is the frames of the tables: the ripple, the heaviest, has 620 frames in 2 s,
+  310 frames/s, and with the 20 frames/s of SYNC and FOLLOW_UP it is about 4.7% of the 7,009
+  frames/s of the saturation run of L1, against 50% proposed. The figure is computed from the
+  tables and the console, not read on the analyser.
+- The duty of the step interrupt, 3.6% to 4.8%, is the same as without CAN. D2 covers the TIM2
+  interrupt only: the cost of the FDCAN receive interrupt is not in it.
+
+First capture, which gives the cold start: the EBB42 was reset 15 s after the main board, in the
+middle of its warm-up. The estimator of the toolhead started over (pairs 129 to 11, its skew
+estimate through -281 ppm to +24 ppm in 8 s), while the main board, whose last status had said
+`locked` at 15 s, began the first run; the reading is that it started from that stale flag. Run 1
+(constant) was played during the
+convergence: offset +89 to -42 us, 83 us at most from its mean, still under 100 us but not by
+much. Runs 2 and 3 of that capture, after the estimate had converged, agree with the second
+capture (largest distance from the mean 6.6 us and 2.7 us).
+
+Limits:
+
+- The queue of the toolhead (32 segments) was full at some point (`ring_max` 32) with the main
+  board 60 ms ahead; nothing was lost, but there is no margin. Neither value was measured to be
+  chosen.
+- The main board must know that the estimate is locked now, not that a status said so earlier: a
+  stale status let a run start before the estimate had converged.
+- Not measured: option B on the bench; the cost of the FDCAN receive interrupt alone; the heartbeat
+  and the 20 ms stop of L4 with a segment queue; a loss of frames during a run; a longer run than
+  the 11 s of the three tables; 73 spurious pulses of 20 us or more on D0 outside the runs, cause
+  not investigated.
 
 ### Bugs and constraints found in the link spike
 
@@ -1345,8 +1403,9 @@ no transceiver. No ADR yet for step generation; it waits for the verdict.
 - Issue #23: a second card, the WiFi upload during motion, the step stream and 30 minutes of
   file-fed motion; how the upload and the print share the card.
 - Issue #25: a real power cut, `storage.md` and the ADR.
-- Issue #19: question 3 on the bench beyond the step interrupt (the CAN receive path, the heartbeat
-  and option B on the toolhead, and the skew of STEP against the main board's XYZ marker); a
-  pulse made by the timer in hardware; the restated criterion 4; the cable-pull variant; #51 on the bench and the outlier bound of #50.
+- Issue #19: option B on the bench, and the choice between A and B; for option A, the cost of the
+  FDCAN receive interrupt alone, the heartbeat and a loss of frames during a run, and a check that
+  the estimate is locked now before a run; a pulse made by the timer in hardware; the restated
+  criterion 4; the cable-pull variant; #51 on the bench and the outlier bound of #50.
 - Issues #20, #21: the motion architecture and hotend control spikes; the measured parts of the
   first are in the sections above, the second is not started.
