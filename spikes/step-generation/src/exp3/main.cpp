@@ -136,6 +136,7 @@ struct Phase
     bool release = true;          // DRIVER_ENABLE goes high at the end (false keeps the motor held)
     uint32_t stop_at_ms = 0;      // e-stop this long after the start, 0: run to the end
     uint32_t pause_after_ms = 0;  // wait this long after the phase, for a look at the shaft (7B)
+    uint32_t window = RING_BUFS;  // buffers the fill commits ahead of the DMA (homing mode, #32)
 };
 
 #if PLAN == 1
@@ -197,6 +198,18 @@ constexpr Phase PHASES[] = {
     {"X back, peak 19202 steps/s", true, false, 19202, 2, LOAD_SG, 1, true, DIR_BACK, true, 0, 12000},
     {"X e-stop 1 s in, peak 6402 steps/s", true, false, 6402, 2, LOAD_SG, 1, true, DIR_OUT, true, 1000},
 };
+#elif PLAN == 10
+// Homing window of #32: the fill commits only `window` buffers ahead instead of the whole ring, under
+// the network and PSRAM load, at R on three axes (the largest fill). The last phase has a window of
+// 1, which the DMA cannot keep (it fetches the next descriptor at the end of a buffer), to see what
+// an underrun does: the descriptor error must stop the stream with no step replayed.
+constexpr Phase PHASES[] = {
+    {"window 8", false, false, 40000, 30, LOAD_CAN | LOAD_PSRAM, 7, false, DIR_BITS, true, 0, 0, 8},
+    {"window 4", false, false, 40000, 30, LOAD_CAN | LOAD_PSRAM, 7, false, DIR_BITS, true, 0, 0, 4},
+    {"window 3", false, false, 40000, 30, LOAD_CAN | LOAD_PSRAM, 7, false, DIR_BITS, true, 0, 0, 3},
+    {"window 2", false, false, 40000, 30, LOAD_CAN | LOAD_PSRAM, 7, false, DIR_BITS, true, 0, 0, 2},
+    {"window 1 (expected underrun)", false, false, 40000, 10, LOAD_CAN | LOAD_PSRAM, 7, false, DIR_BITS, true, 0, 0, 1},
+};
 #elif PLAN == 5
 constexpr Phase PHASES[] = {
     {"R + PSRAM", false, false, 40000, 20, LOAD_CAN | LOAD_PSRAM},
@@ -222,6 +235,7 @@ volatile uint32_t g_consumed = 0;
 volatile uint32_t g_errors = 0;
 volatile uint32_t g_late = 0;
 volatile uint32_t g_min_owned = 0;
+volatile uint32_t g_window = RING_BUFS;  // buffers committed ahead of the DMA
 volatile uint32_t g_dt_max = 0;  // longest gap between two end-of-buffer interrupts, cycles
 volatile uint32_t g_dt_min = 0;
 volatile uint32_t g_dt_max_beat = 0;  // the same since the last 10 s console line, cycles
@@ -377,6 +391,11 @@ uint32_t IRAM_ATTR refill()
 {
     uint32_t done = 0;
     for (;;) {
+        // The buffers the DMA owns are the ones filled and not yet played; with the window at the
+        // whole ring this is the owner test below.
+        if (g_next_abs - g_consumed >= g_window) {
+            break;
+        }
         const std::size_t slot = static_cast<std::size_t>(g_next_abs % RING_BUFS);
         volatile dma_descriptor_t* d = &g_desc[slot];
         if (d->dw0.owner != DMA_DESCRIPTOR_BUFFER_OWNER_CPU) {
@@ -1821,6 +1840,7 @@ void runPhase(int index, const Phase& ph)
     g_consumed = 0;
     g_errors = 0;
     g_late = 0;
+    g_window = ph.window;
     g_min_owned = RING_BUFS;
     g_dt_max = 0;
     g_dt_min = UINT32_MAX;
@@ -1902,8 +1922,8 @@ void runPhase(int index, const Phase& ph)
                 elapsed_us / 1e6, g_consumed, g_errors, g_late);
     std::printf("  lookahead floor: %" PRIu32 " of %u buffers owned by the DMA at an interrupt"
                 " = %.1f ms of %.1f ms\n",
-                g_min_owned, static_cast<unsigned>(RING_BUFS), g_min_owned * buf_us / 1000.0,
-                RING_BUFS * buf_us / 1000.0);
+                g_min_owned, static_cast<unsigned>(g_window), g_min_owned * buf_us / 1000.0,
+                g_window * buf_us / 1000.0);
     std::printf("  interrupt-to-interrupt: min %.1f us, max %.1f us (nominal %.1f us)\n",
                 static_cast<double>(g_dt_min) / CPU_MHZ, static_cast<double>(g_dt_max) / CPU_MHZ,
                 buf_us);

@@ -171,3 +171,29 @@ The analyser finds the phases as the runs of STEP activity, counts rising edges 
 the commanded count, and reports the gaps between consecutive STEP edges separately for gaps that
 overlap a marker-high window and for the others. Paste into the issue, for each environment: the
 per-phase console blocks and the analyser output.
+
+## Homing window (`exp3_window`, #32)
+
+The fill commits only `window` buffers ahead of the DMA instead of the whole ring of 64, under the
+network and PSRAM load of experiment 3 (`tools/load_pc.py`, 175 s, no CAN load). Three axes at
+40,000 steps/s, the largest fill. Run on 2026-11-21; the console log is in
+`captures/exp3_window_console.txt`, which is not tracked.
+
+| Window (ms)  | Run   | Lookahead floor | Interrupt gap (nominal 512 us) | Fill interrupt max | PCNT against the command |
+| ------------ | ----- | --------------- | ------------------------------ | ------------------ | ------------------------ |
+| 8 (4.10)     | 30 s  | 7 of 8          | 473.5 to 550.4 us              | 66.4 us            | equal on 3 axes          |
+| 4 (2.05)     | 30 s  | 3 of 4          | 483.2 to 540.8 us              | 66.6 us            | equal on 3 axes          |
+| 3 (1.54)     | 30 s  | 2 of 3          | 480.2 to 543.7 us              | 66.7 us            | equal on 3 axes          |
+| 2 (1.02)     | 0.1 s | 1 of 2          | not meaningful                 | 15.6 us            | 0: descriptor error after 2 buffers |
+| 1 (0.51)     | 0 s   | not meaningful  | not meaningful                 | 0                  | 0: descriptor error at the start    |
+
+- Windows of 8, 4 and 3 buffers: no descriptor error, no late pulse, the PCNT equal to the command
+  on every axis, and the floor is the window minus one, as with the whole ring (63 of 64).
+- A window of 2 stopped with a descriptor error after two buffers, 0.1 s into the run, with the
+  load running. A window of 1 stopped at the start. Not diagnosed: the failure comes at the start of
+  the run and not after a long time, so it is not a refill that the load made late. That the DMA
+  needs the descriptor after the one it plays to be owned already is a hypothesis.
+- Windows are of 30 s each, not a soak, with the synthetic load of experiment 3 on a station
+  connection. Not covered: a window under the load of a real client, a longer run, AP mode.
+- The underrun itself (a descriptor error stops the stream and nothing is replayed) is the result
+  of part A of experiment 4.
