@@ -16,6 +16,9 @@ struct AxisConfig
     float max_speed_mm_s;
     float max_accel_mm_s2;
     uint16_t current_ma;
+    float homing_fast_mm_s; // capped by max_speed_mm_s: the stop on a trigger has no deceleration
+    float homing_slow_mm_s; // the pass that sets the reference
+    float homing_retract_mm;
 };
 
 struct HeaterConfig

@@ -76,6 +76,14 @@ constexpr core::Status validateHeater(const core::HeaterConfig& h)
         if (a.current_ma == 0 || a.current_ma > limits::CURRENT_MA_MAX) {
             return core::Status::CurrentRange;
         }
+        if (!detail::positiveUpTo(a.homing_fast_mm_s, a.max_speed_mm_s) ||
+            !detail::positiveUpTo(a.homing_slow_mm_s, a.homing_fast_mm_s)) {
+            return core::Status::HomingSpeedRange;
+        }
+        // A retract as long as the travel would leave the axis at the other end stop.
+        if (!(a.homing_retract_mm > 0.0F && a.homing_retract_mm < a.max_mm - a.min_mm)) {
+            return core::Status::HomingRetractRange;
+        }
     }
     if (!detail::positiveUpTo(c.extruder_steps_per_mm, limits::STEPS_PER_MM_MAX)) {
         return core::Status::StepsPerMmRange;

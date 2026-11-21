@@ -15,6 +15,8 @@ enum class Status : uint8_t {
     SpeedRange,
     AccelRange,
     CurrentRange,
+    HomingSpeedRange,
+    HomingRetractRange,
     ThermistorBetaRange,
     ThermistorR25Range,
     PidRange,

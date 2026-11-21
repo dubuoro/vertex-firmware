@@ -17,7 +17,8 @@ namespace
 
 MachineConfig valid()
 {
-    const core::AxisConfig axis = {80.0F, false, 0.0F, 220.0F, 300.0F, 3000.0F, 800};
+    const core::AxisConfig axis = {80.0F,   false, 0.0F,  220.0F, 300.0F,
+                                   3000.0F, 800,   25.0F, 5.0F,   4.0F};
     const core::HeaterConfig heater = {3950.0F, 100'000.0F, 20.0F, 1.0F, 100.0F};
     MachineConfig c = {};
     for (core::AxisConfig& a : c.axes) {
@@ -64,6 +65,22 @@ void test_each_out_of_range_value_has_its_own_status()
     c = valid();
     c.axes[1].current_ma = 0;
     expect(Status::CurrentRange, c);
+
+    c = valid();
+    c.axes[1].homing_slow_mm_s = c.axes[1].homing_fast_mm_s + 1.0F;
+    expect(Status::HomingSpeedRange, c);
+
+    c = valid();
+    c.axes[2].homing_fast_mm_s = c.axes[2].max_speed_mm_s + 1.0F;
+    expect(Status::HomingSpeedRange, c);
+
+    c = valid();
+    c.axes[0].homing_retract_mm = 0.0F;
+    expect(Status::HomingRetractRange, c);
+
+    c = valid();
+    c.axes[0].homing_retract_mm = c.axes[0].max_mm - c.axes[0].min_mm;
+    expect(Status::HomingRetractRange, c);
 
     c = valid();
     c.extruder_steps_per_mm = 0.0F;
