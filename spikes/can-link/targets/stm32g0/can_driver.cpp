@@ -163,7 +163,7 @@ extern "C" void TIM16_FDCAN_IT0_IRQHandler(void)
     // adds its length (under 1 us here).
     const uint32_t entry_us = TIM2->CNT;
 #ifdef CAN_LINK_FDCAN_BUSY
-    GPIOB->BSRR = 1U << 5;  // PB5 high while this interrupt runs (L3a: its share of the CPU); after the timestamp
+    GPIOB->BSRR = 1U << 9;  // PB9 high while this interrupt runs (L3a: its share of the CPU); after the timestamp
 #endif
     const uint32_t ir = FDCAN2->IR;
     uint32_t fill = (FDCAN2->RXF0S & FDCAN_RXF0S_F0FL) >> FDCAN_RXF0S_F0FL_Pos;
@@ -196,7 +196,7 @@ extern "C" void TIM16_FDCAN_IT0_IRQHandler(void)
         fill = 0;
     }
 #ifdef CAN_LINK_FDCAN_BUSY
-    GPIOB->BSRR = 1U << 21;
+    GPIOB->BSRR = 1U << 25;
 #endif
 }
 

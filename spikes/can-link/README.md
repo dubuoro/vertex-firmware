@@ -361,7 +361,7 @@ main board prints a line a second with the frames sent, the markers, and what th
 | D0      | main board GPIO 2, the reference marker                                                    |
 | D1      | EBB42 PB4, the STEP mirror (reported free; not in `hardware.md`)                           |
 | D2      | EBB42 PB3, high while the step interrupt runs                                              |
-| D3      | EBB42 PB5, high while the FDCAN interrupt runs (reported accessible; not in `hardware.md`) |
+| D3      | EBB42 PB9, high while the FDCAN interrupt runs (reported accessible; not in `hardware.md`) |
 
 CAN between the boards as in L1. PD0 is not touched, the driver stays disabled, no motor.
 

@@ -4,7 +4,7 @@ Channels of a capture made by capture.py (one byte per sample, bit n = channel D
   D0  GPIO 2  main board marker, at the planned time of every 100th step of the table
   D1  PB4     STEP mirror of the toolhead
   D2  PB3     high while the toolhead's step interrupt runs
-  D3  PB5     high while the toolhead's FDCAN interrupt runs (optional)            ground to ground
+  D3  PB9     high while the toolhead's FDCAN interrupt runs (optional)            ground to ground
 
 The main board plays five runs: constant, pressure advance, ripple, pressure advance with a loss
 (GPIO 2 held high for 1 s from the transmit-done of the last frame of the stream, the toolhead must

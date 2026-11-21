@@ -20,7 +20,7 @@
 // which a step interrupt in the middle of it could undo (the end of a pulse would be lost).
 //
 // Channels on the analyser: D1 PB4 STEP mirror, D2 PB3 high while the step interrupt runs, D3
-// PB5 high while the FDCAN interrupt runs; D0 is the main board's reference marker. PD0 is not
+// PB9 high while the FDCAN interrupt runs; D0 is the main board's reference marker. PD0 is not
 // touched and the driver stays disabled.
 
 #include "board.hpp"
@@ -442,11 +442,11 @@ void runStepsCan()
     GPIOB->PUPDR &= ~(3U << (2U * STEP_SHIFT));
     GPIOB->MODER = (GPIOB->MODER & ~(3U << (2U * STEP_SHIFT))) | (1U << (2U * STEP_SHIFT));
 #ifdef CAN_LINK_FDCAN_BUSY
-    // PB5 as the FDCAN interrupt's busy pin, low. Reported accessible; not in hardware.md.
-    GPIOB->BSRR = 1U << 21;
-    GPIOB->OSPEEDR |= 3U << 10;
-    GPIOB->PUPDR &= ~(3U << 10);
-    GPIOB->MODER = (GPIOB->MODER & ~(3U << 10)) | (1U << 10);
+    // PB9 as the FDCAN interrupt's busy pin, low. Reported accessible; not in hardware.md.
+    GPIOB->BSRR = 1U << 25;
+    GPIOB->OSPEEDR |= 3U << 18;
+    GPIOB->PUPDR &= ~(3U << 18);
+    GPIOB->MODER = (GPIOB->MODER & ~(3U << 18)) | (1U << 18);
 #endif
 
     if (!can_driver::init(onRx)) {
