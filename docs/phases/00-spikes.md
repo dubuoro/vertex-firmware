@@ -2,7 +2,7 @@
 
 Status: IN PROGRESS
 Verdict: build system PASS (ADR 0001); step generation measured, no verdict yet
-Hotend control cost (#21): float 0.11% of the core and integers 87 times less, cut-off bound about 10.1 ms, measured without CAN
+Hotend control cost (#21): float 0.11% of the core and integers 87 times less, jitter 0.23% over ten minutes beside the extruder's stream, cut-off bound about 10.1 ms; the three criteria met
 CAN link (#19): link, clock and loss within the proposed limits; extruder step delivery: option A adopted (ADR 0006), measured on the bench over CAN with its stop on loss, also by a pulled cable; option B modelled on the host only
 
 ## Scope
@@ -12,7 +12,7 @@ criteria fixed in an issue before measuring. Measured so far, in the sections be
 build-system layout (#2), step generation on the ESP32-S3 (#12), CAN on the main board (#17),
 the TWAI to EBB42 link (#19, questions 1, 2 and 4), the motion architecture (#20, in part), the
 resource budget (#22), the SD feed under motion (#23), the flash layout and OTA (#25) and the
-hotend control cost on the STM32G0 (#21, without the CAN stream). Spikes with no measurement yet,
+hotend control cost on the STM32G0 (#21). Spikes with no measurement yet,
 with their issues: the toolhead footprint and CAN update path (#24), fail-safe and e-stop across
 both boards (#26) and the Moonraker-compatible subset (#27).
 
@@ -1509,11 +1509,12 @@ was read from `esp_intr_dump`). Upload 200 KB/s, statistics task off, one run ea
 
 ## Hotend control cost and local cut-off (#21)
 
-Status: the cost of the float and of the integer path and the cut-off measured on the toolhead alone,
-with no CAN and no step interrupt, on 2026-11-21; the jitter of the loop with the CAN stream of the
-extruder at its planned load is not measured, so criteria 1 and 2 are open. The code is
-`spikes/hotend-cost/` (the math, the host check and the analyser reading) and the image
-`toolhead_hotend` in `spikes/can-link` (`683a1df`, `50fefac`, `1df544f`).
+Status: measured on 2026-11-21 on the toolhead alone (the cost of the float and of the integer path, the
+cut-off) and beside the extruder's stream, with the CAN, the step interrupt and the stop deadline running (the
+jitter of the loop over ten minutes). All three criteria are measured; the decision between float and fixed
+point is not made, and the open sensor, the short and the ADC conversion are left to #68. The code is
+`spikes/hotend-cost/` (the math, the host check and the analyser readings) and the images `toolhead_hotend`
+and `toolhead_l3a_hotend` in `spikes/can-link` (`683a1df`, `50fefac`, `1df544f`, `4ac0771`, `b9d6050`).
 
 ### Host check
 
@@ -1564,14 +1565,52 @@ duty being computed), PB4 (rises where the compare finds a fault) and PB9 (the p
   seen (129 us) is 10.13 ms, against 20 ms proposed. The conversion of the ADC (173 cycles at 16 MHz by its
   configuration, about 11 us) and the overhead of the HAL are on no pin and are not in that figure.
 
+### Step 3: the loop beside the extruder's stream
+
+Measured on 2026-11-21 with `toolhead_l3a_hotend` (`4ac0771`, `13a3873`, `b9d6050`): the image of the L3a (the step
+stream over CAN, the receive path, the stop deadline) with the same loop running in its main loop, the main board on
+`main_l3a_pull` and then on `main_l3a_long`, the CAN connected, the heater PHYSICALLY DISCONNECTED and a 99 kOhm
+resistor on PA3. The PWM is fixed at 50% so that it has edges to time with a static reading; the PID still runs. The
+analyser reads PB3 (the heater mirror), PD3 (an iteration), PB4 (the STEP mirror), PB8 (the step interrupt) and PB9
+(the fault marker). Two captures: 100 s at 8 MHz with the 300 Ohm put in by hand, and 700 s at 4 MHz.
+
+Ten minutes, 700 s and 6,999 iterations of the loop, with 75 runs of pressure advance (plus the start of one that the
+reset of the main board cut) at 13,000 steps/s: 4,170,375 steps, as many as the toolhead counted, `late` 0, no frame
+dropped, `tec` and `rec` 0, no bus-off.
+
+| An iteration, width                                        | Float, mean (min to max) | Integer, mean (min to max) |
+| ---------------------------------------------------------- | ------------------------ | -------------------------- |
+| With a step in the last 20 ms (2,133 and 2,074 iterations) | 105.5 us (97.0 to 126.0) | 0.9 us (0.8 to 10.2)       |
+| With no step (1,366 and 1,426 iterations)                  | 99.2 us (97.0 to 118.2)  | 0.9 us (0.8 to 1.0)        |
+
+- The period of 100 ms with the stream on has 4,131 intervals between 99.895 and 100.127 ms, a jitter of **231.8 us
+  peak to peak, 0.23% of the period**, against 10% proposed; with the stream off it is 22.7 us (0.023%). The median
+  interval is 1.0 us from the mean, 99% are within 7.6 us, and 13 of 7,004 intervals (0.19%) are more than 50 us
+  away. The largest is one iteration that began 116 us late, followed by an interval that made it up (at 198.9 s);
+  the cause was not investigated. The first capture of 100 s gave 15 us, the second 232 us: the longer run found the rare
+  late start.
+- The step interrupt makes 8,340,826 entries (two a step), 2.11 us on average and 11.2 us at most, 2.70% of the core over
+  the 651 s in which steps were made. The loop adds about 0.1%.
+- The float iteration is slower by about 6 us on average when the stream is on, and up to 126 us, which is a step or
+  FDCAN interrupt preempting it; the integer one reaches 10.2 us for the same reason.
+- The high time of the PWM of 50% is 50.005 to 50.111 ms over 6,998 periods (105.8 us peak to peak).
+- In the first capture, with the 300 Ohm put in by hand in the second run, the heater output went off 0.12 us after
+  the marker in each of the two faults it showed (the second is probably the contact on the way back), under the load.
+  A reset of the toolhead at the start of that capture held PB3, PB8 and PB9 high for 181 ms, and was left out of the figures
+  (`analyze_hotend_load.py` recognises a long pulse on PB8). No fault happened in the ten minutes, and the worst case
+  from an over-temperature to the heater off stays at about 10.1 ms.
+- The float iteration takes 98 to 106 us here and took 113 to 116 us in the image of step 2, and the integer one 0.9 us
+  against 1.3 us, from the same source: the code is placed or inlined differently in the two images, which was not
+  investigated, so the absolute microseconds are not comparable from one image to the other.
+
 ### Against the criteria
 
-1. One iteration in float at most 5% of the core with CAN at the planned load: 0.11% without CAN; with CAN
-   not measured.
-2. Jitter of the period at most 10% of the period over 10 minutes: 0.0009% (0.9 us of 100 ms) without CAN
-   and over 20 to 45 s; with CAN and over 10 minutes not measured.
-3. Over-temperature to the heater off within 20 ms with the bus down: a bound of about 10.1 ms, with the
-   conversion left out; the image has no CAN, so the bus is down by construction.
+1. One iteration in float at most 5% of the core with CAN at the planned load: 0.11% (105.5 us at 10 Hz, 126 us
+   at most) beside the stream, which takes 2.70% for the step interrupt; met.
+2. Jitter of the period at most 10% of the period over 10 minutes: 0.23% (231.8 us peak to peak) over 700 s and
+   6,999 iterations with the stream on; met.
+3. Over-temperature to the heater off within 20 ms: the heater output goes off 0.12 us after the marker, with the
+   bus down and under the load; a bound of about 10.1 ms, with the conversion of the ADC left out (#68); met.
 4. Float or fixed point: float costs 0.11% of the core and the integer path 87 times less, with a table of
    0.18 C. Nothing measured calls for leaving float; the decision for `thermal` is not made here.
 
@@ -1621,6 +1660,6 @@ undecided, and `overview.md` links the new document.
   a bound on a segment's duration (#65); the pulse made by the timer in hardware (#66); the tick
   of 0.5 us end to end (#67); the cable-pull variant of L4 with its own images; #51 on the bench
   and the outlier bound of #50.
-- Issue #21: the jitter of the loop with the CAN stream of the extruder and the step interrupt, over
-  ten minutes; the open sensor and the short shown apart on the bench; the conversion of the ADC on a pin.
+- Issue #21 is closed with this report. What it leaves: the open sensor and the short on the bench and the
+  ADC conversion on a pin (#68); the choice between float and fixed point for `thermal`, not made.
 - Issue #20: the motion architecture spike; the measured parts are in the sections above.
