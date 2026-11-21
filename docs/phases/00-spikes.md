@@ -2,7 +2,7 @@
 
 Status: IN PROGRESS
 Verdict: build system PASS (ADR 0001); step generation measured, no verdict yet
-CAN link (#19): link, clock and loss within the proposed limits; extruder step delivery modelled on the host and option A measured on the bench over CAN against the main board's marker, with its stop on loss
+CAN link (#19): link, clock and loss within the proposed limits; extruder step delivery modelled on the host and option A measured on the bench over CAN against the main board's marker, with its stop on loss, also by a pulled cable
 
 ## Scope
 
@@ -545,7 +545,8 @@ criteria as proposed in the issue, whose values are not confirmed. Question 3 (e
 delivery) is modelled on the host, and option A is measured on the bench: the step interrupt on
 the toolhead alone, and the segments over CAN against the main board's marker (the skew of
 criterion 3 and the bus load, within the proposed limits) and its stop when the stream ceases
-(criterion 4, at the limit as in L4). Option B was not run on the bench and
+(criterion 4, at the limit as in L4, for a stream that ceases, a cable pulled and a restart of
+the main board). Option B was not run on the bench and
 the choice between step times and a rate is not made. The code is `spikes/can-link/`, one
 environment per experiment and board.
 
@@ -891,6 +892,57 @@ Limits:
   lost, not how much is queued at that moment.
 - The interrupt widths include two stores of each busy pin; 74 spurious pulses of 20 us or more on
   D0 outside the runs, cause not investigated; the run is shorter than a print.
+
+### L3a: loss by a pulled cable and by a restart of the main board (question 3, option A; criterion 4)
+
+Measured on 2026-11-20 with `main_l3a_pull` (`fc34209`) and `toolhead_l3a` with the status LED
+lit during a run (`39395dc`), one capture of 120 s at 8 MHz and the console of the main board. The
+main board plays eight runs of pressure advance, each with its own RESUME and a heartbeat every
+5 ms, and the toolhead is not reset after the capture begins. A person pulled the wires of the
+CAN cable while the LED showed a run: CAN_H first, then CAN_L, then both. The LED went off at
+each pull. D3 (PB9) is high while the FDCAN interrupt runs, so the last pulse before a silence
+marks the last frame the toolhead received.
+
+Four cuts of the link, from D3 and D1 (PB4, the STEP mirror):
+
+| Cut                                    | Silence of the link | Last step after the last frame received | Steps after it | Steps thrown away, running total |
+| -------------------------------------- | ------------------- | --------------------------------------- | -------------- | -------------------------------- |
+| Restart of the main board (not a pull) | 0.207 s             | 19.949 ms                               | 208            | 3,665                            |
+| CAN_H pulled                           | 2.984 s             | 19.953 ms                               | 208            | 4,743                            |
+| CAN_L pulled                           | 0.701 s             | 19.953 ms                               | 208            | 6,796                            |
+| CAN_H and CAN_L pulled                 | 3.131 s             | 19.957 ms                               | 208            | 8,160                            |
+
+- Criterion 4 (stop within 20 ms of the last frame): met in all four, 0.04 to 0.05 ms inside the
+  limit, with 0.008 ms between the extremes. As in L4 the proposed limit is the timeout itself, so
+  the last step is bound to be before the stop, which comes 20 ms after the last frame received.
+- The first cut is the restart of the main board by the capture script, which began while a run
+  was playing: a restart during a run, not a pull. The silences are those the analyser measured;
+  the second pull lasted 0.7 s, shorter than the 3 s asked for, and what the person did is not
+  remembered (a contact that came and went is possible: the FDCAN interrupt shows frames at
+  irregular intervals of 83 to 124 ms for 2 s after it).
+- No step of an interrupted run was played after the stop: the step count of the toolhead on the
+  console stood still while it was stopped (193,413 at 41 s and at 43 s of the console), and no
+  real step lies between a cut and the start of the next run, with the link back or not.
+- Recovery: after each cut the RESUME of the next run cleared the stop (`stops` 4 and `resumes` 4 at
+  the end) and the run played from its first step. The first complete run after the last pull has
+  all 55,510 steps and its 555 markers, with the largest distance from the mean at 6.4 us; the
+  five complete runs of the capture are at 5.8 to 6.7 us. The two runs that began right after a
+  cut were cut again by the next pull (34,352 and 39,136 steps), so their skew was not measured.
+- The main board refused 10,433 frames for a full driver queue during the cuts (no ACK), went
+  error-passive (`tec` 128) at the first pull and was ACTIVE again at the end; no bus-off. While
+  the link was down the toolhead ignored what the main board's driver still sent and what came
+  after it, until the next RESUME.
+- 53 edges on D1 closer than 20 us to the one before (groups of 113 and 8 edges as the wires were
+  reseated) are not steps: the shortest interval of any table is 76 us and the step count of the
+  toolhead did not change. Probably noise from handling the cable; `analyze_l3a.py` drops them.
+  The `late` 1 and `anchors_dropped` 1 of the console were already there when the capture began,
+  from an earlier reset of the toolhead in the middle of the main board's sequence.
+
+Limits: four cuts, three of them pulls, with the stop measured on the analyser at 8 MHz
+(0.125 us); the person's account of the order and the LED is by eye, not timed; the runs are
+shorter than a print; the segment queue (32) was full when cut and 8,160 steps in all were
+discarded across the four cuts, about 0.6 s of movement. The cable-pull variant of L4 itself, with
+its own images, was not run.
 
 ### Bugs and constraints found in the link spike
 
@@ -1471,9 +1523,8 @@ no transceiver. No ADR yet for step generation; it waits for the verdict.
 - Issue #23: a second card, the WiFi upload during motion, the step stream and 30 minutes of
   file-fed motion; how the upload and the print share the card.
 - Issue #25: a real power cut, `storage.md` and the ADR.
-- Issue #19: option B on the bench, and the choice between A and B; for option A, a loss by a
-  pulled cable or a restart of the main board during a run, a run longer than 11 s, and the length
-  of the segment queue against the lead; a pulse made by the timer in hardware; the restated
+- Issue #19: option B on the bench, and the choice between A and B; for option A, a run longer
+  than 11 s, and the length of the segment queue against the lead; a pulse made by the timer in hardware; the restated
   criterion 4; the cable-pull variant; #51 on the bench and the outlier bound of #50.
 - Issues #20, #21: the motion architecture and hotend control spikes; the measured parts of the
   first are in the sections above, the second is not started.
