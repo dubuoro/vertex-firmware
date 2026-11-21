@@ -33,7 +33,9 @@ both boards (§5).
   own, `main = (1 + skew) * toolhead + offset`, estimated from pairs of timestamps exchanged over
   CAN.
 - The map is applied in `proto`, once for each batch of steps and not for each step. The skew is
-  fixed point (parts per billion), not `float`, so the conversion does not accumulate error.
+  fixed point (parts per billion), not `float`, so the conversion does not accumulate error. It is
+  anchored at a pair of timestamps and computed from it each time, and the skew is refused beyond
+  1,000 ppm.
 - The conversion is monotonic: the map changes smoothly, and a batch never sees time go backwards.
 - The map is not a guarantee. It bounds the error of the commanded time against the executed one.
   With a SYNC every 100 ms the offset between a pin of each board stays within 4.75 us and its

@@ -1,6 +1,6 @@
 # 0005. Time base: a fixed 2 MHz tick on both boards, converted at the link
 
-Status: Proposed
+Status: Accepted
 Date: 2026-11-17
 Related: #33, #19, #12, #20, #50, [phase 0 report](../phases/00-spikes.md)
 
@@ -39,9 +39,12 @@ from timestamps over CAN and applied in `proto` once for each batch of steps. Th
 - The map bounds the error and does not remove it. If #19 measures more than its criterion, the
   ladder in [time](../architecture/time.md) §4 is the way forward: hardware timestamps, a sync
   pulse, then a shared clock line.
-- The host tests are those of the issue: arithmetic across a wrap, conversion between the boards
-  without accumulated error over ten hours of simulated time, and a `static_assert` that the
-  strong type costs nothing.
+- The host tests are those of the issue and are in `test/test_tick`: arithmetic across 32 bits,
+  conversion between the boards without accumulated error over ten hours of simulated time (at
+  most one tick from the integer ideal at 24 ppm), a monotonic map for either sign of the skew, and
+  a `static_assert` that the strong type costs nothing and that two absolute times do not add. The
+  types are in `lib/core/include/vertex/core/Tick.hpp` and the map in
+  `lib/proto/include/vertex/proto/TimeMap.hpp`.
 - Open: the width (measurement on both boards), the error, the rate and the precision of the
   synchronisation (#19), and the bound of the estimator re-lock, which is 8 outliers and not measured (#50). Revisit the width if the
   measured cost of 64-bit arithmetic on the STM32G0 is too high.
