@@ -1175,6 +1175,28 @@ position is exact and no step is closer than the pulse spacing.
 - Not covered: the effect on vibration, shaper delay at the resonances of the real machine, the
   cost in cycles on the ESP32-S3.
 
+## Moonraker subset: host part (#27)
+
+Mainsail v2.19.0 was run in Chrome on 2026-11-21 against a mock of a Moonraker subset
+(`spikes/moonraker-subset`, host only). The board part is not run.
+
+- **Pass criterion 1 on the host:** Mainsail connects, shows the temperatures, the position and the
+  files, and sends a console command, against a mock that answers 17 methods of connection and
+  state and `printer.gcode.script`. The three axes at R are not part of the host run.
+- **Size of the client (question 2):** 193 files, 9.97 MB raw and 3.10 MB with each file gzipped.
+  Where it lives (a flash partition beside the OTA slots, or the SD card) is not decided.
+- **Used and possible:** 17 methods and 2 HTTP paths for the connection and the daily use; the
+  client's code names 73 methods and 18 paths, most of them for features that an adapter can omit
+  (updates, services, timelapse, spoolman, device power).
+- **Found by running it:** the temperature panel needs a `heaters` object; a file in a directory is
+  `filename`, not `path`; the console text arrives as a `notify_gcode_response` notification and not
+  as the result of the call; a heater target is sent as the Klipper command
+  `SET_HEATER_TEMPERATURE`, which the adapter translates; and the client sends JSON-RPC batches.
+- **The internal state the objects need** is in the README of the spike.
+- **Not measured:** the RAM of a WebSocket client and of three, the CPU, the effect on the step
+  stream (question 3, criterion 2) and the cost of the server on the board. Printing, pausing, the
+  upload, the download and the emergency stop were not exercised through the interface.
+
 ## Flash layout, OTA rollback and resume (#25)
 
 Run on 2026-11-14 (IDF 6.0.1, `spikes/flash-storage`, main board, no motors). Not a power cut: the
