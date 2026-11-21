@@ -45,22 +45,22 @@ Notes on the order:
 Phase 0 is DONE when each risk below has a verdict in `00-spikes.md` and, where it decides the
 architecture, an ADR.
 
-| Spike                 | Question                                                                                  | Issue      |
-| --------------------- | ----------------------------------------------------------------------------------------- | ---------- |
-| Build system          | Does one library per layer build for host, esp32s3 and stm32g0? Done, ADR 0001            | #2, #3, #5 |
-| Step generation       | Clock, ring size and lookahead at 40,000 steps/s; experiment 3 adds WiFi and HTTP traffic | #12        |
-| CAN on the main board | Why TWAI goes bus-off with no toolhead; transmit at saturation                            | #17        |
-| TWAI to EBB42 link    | Frames both ways at 1 Mbit/s; how extruder steps and clock reach the toolhead             | #19        |
-| Motion architecture   | See below                                                                                 | #20        |
-| Hotend control cost   | Float cost and loop timing on the Cortex-M0+ without FPU                                  | #21        |
-| Resource budget       | RAM, CPU, DMA and interrupts with every main-board subsystem running                      | #22        |
-| SD feed under motion  | G-code from the SD card at R with an upload running; read-ahead size                      | #23        |
-| Toolhead footprint    | Image, bootloader and update path in 128 KB of flash                                      | #24        |
-| Partitions and OTA    | Flash layout, rollback, resume after power loss against rule 2                            | #25        |
-| Fail-safe             | Safe state and latencies on both boards, e-stop across the link                           | #26        |
-| Moonraker subset      | Mainsail against a minimal compatible API, its cost and the state it needs                | #27        |
-| Decision: state model | Global states, transitions, owners, mapping to Moonraker's                                | #28        |
-| Hardware gaps         | Signals missing from `hardware.md`, verified and documented                               | #29        |
+| Spike                 | Question                                                                                      | Issue      |
+| --------------------- | --------------------------------------------------------------------------------------------- | ---------- |
+| Build system          | Does one library per layer build for host, esp32s3 and stm32g0? Done, ADR 0001                | #2, #3, #5 |
+| Step generation       | Clock, ring size and lookahead at 40,000 steps/s; experiment 3 adds WiFi and HTTP traffic     | #12        |
+| CAN on the main board | Why TWAI goes bus-off with no toolhead; transmit at saturation                                | #17        |
+| TWAI to EBB42 link    | Frames both ways at 1 Mbit/s; how extruder steps and clock reach the toolhead. Done, ADR 0006 | #19        |
+| Motion architecture   | See below                                                                                     | #20        |
+| Hotend control cost   | Float cost and loop timing on the Cortex-M0+ without FPU                                      | #21        |
+| Resource budget       | RAM, CPU, DMA and interrupts with every main-board subsystem running                          | #22        |
+| SD feed under motion  | G-code from the SD card at R with an upload running; read-ahead size                          | #23        |
+| Toolhead footprint    | Image, bootloader and update path in 128 KB of flash                                          | #24        |
+| Partitions and OTA    | Flash layout, rollback, resume after power loss against rule 2                                | #25        |
+| Fail-safe             | Safe state and latencies on both boards, e-stop across the link                               | #26        |
+| Moonraker subset      | Mainsail against a minimal compatible API, its cost and the state it needs                    | #27        |
+| Decision: state model | Global states, transitions, owners, mapping to Moonraker's                                    | #28        |
+| Hardware gaps         | Signals missing from `hardware.md`, verified and documented                                   | #29        |
 
 **Motion architecture spike.** Mostly on the host, then the cost on the ESP32-S3. It fixes the
 shape of `motion` before phase 2 builds it. Questions, each with pass criteria written in the

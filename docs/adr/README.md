@@ -4,10 +4,11 @@ One short file per significant decision, numbered `NNNN-title.md`, written from
 [0000-template.md](0000-template.md). A record is not edited after it is accepted; a later
 decision supersedes it and says so in its `Status`.
 
-| ADR                                   | Title                                                                                  | Status   |
-| ------------------------------------- | -------------------------------------------------------------------------------------- | -------- |
-| [0001](0001-repository-layout.md)     | Repository layout: one library per layer, one directory per image                      | Accepted |
-| [0002](0002-step-generation.md)       | Step generation: a DMA-fed byte ring on the LCD_CAM peripheral                         | Proposed |
-| [0003](0003-machine-configuration.md) | Machine configuration: a validated binary blob that is the ceiling for the job         | Proposed |
-| [0004](0004-global-state-model.md)    | Global state: one top-level state and orthogonal facets, with a lock-free e-stop latch | Proposed |
-| [0005](0005-time-base.md)             | Time base: a fixed 2 MHz tick on both boards, converted at the link                    | Proposed |
+| ADR                                    | Title                                                                                  | Status   |
+| -------------------------------------- | -------------------------------------------------------------------------------------- | -------- |
+| [0001](0001-repository-layout.md)      | Repository layout: one library per layer, one directory per image                      | Accepted |
+| [0002](0002-step-generation.md)        | Step generation: a DMA-fed byte ring on the LCD_CAM peripheral                         | Proposed |
+| [0003](0003-machine-configuration.md)  | Machine configuration: a validated binary blob that is the ceiling for the job         | Proposed |
+| [0004](0004-global-state-model.md)     | Global state: one top-level state and orthogonal facets, with a lock-free e-stop latch | Proposed |
+| [0005](0005-time-base.md)              | Time base: a fixed 2 MHz tick on both boards, converted at the link                    | Proposed |
+| [0006](0006-extruder-step-delivery.md) | Extruder steps: timestamped segments over CAN, stopped by a deadline on the toolhead   | Accepted |

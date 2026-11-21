@@ -2,7 +2,7 @@
 
 Status: IN PROGRESS
 Verdict: build system PASS (ADR 0001); step generation measured, no verdict yet
-CAN link (#19): link, clock and loss within the proposed limits; extruder step delivery modelled on the host and option A measured on the bench over CAN against the main board's marker, with its stop on loss, also by a pulled cable
+CAN link (#19): link, clock and loss within the proposed limits; extruder step delivery: option A adopted (ADR 0006), measured on the bench over CAN with its stop on loss, also by a pulled cable; option B modelled on the host only
 
 ## Scope
 
@@ -546,9 +546,8 @@ delivery) is modelled on the host, and option A is measured on the bench: the st
 the toolhead alone, and the segments over CAN against the main board's marker (the skew of
 criterion 3 and the bus load, within the proposed limits) and its stop when the stream ceases
 (criterion 4, at the limit as in L4, for a stream that ceases, a cable pulled and a restart of
-the main board). Option B was not run on the bench and
-the choice between step times and a rate is not made. The code is `spikes/can-link/`, one
-environment per experiment and board.
+the main board). Option B was not run on the bench; option A is adopted
+(ADR 0006). The code is `spikes/can-link/`, one environment per experiment and board.
 
 ### Setup
 
@@ -943,6 +942,27 @@ Limits: four cuts, three of them pulls, with the stop measured on the analyser a
 shorter than a print; the segment queue (32) was full when cut and 8,160 steps in all were
 discarded across the four cuts, about 0.6 s of movement. The cable-pull variant of L4 itself, with
 its own images, was not run.
+
+### Decision on the extruder step delivery (#19)
+
+It was decided on 2026-11-20 that option A, timestamped segments over CAN, is the way the
+extruder's steps reach the toolhead, and that the L3 spike is closed with it. Option B, rate
+updates, was modelled on the host and not run on the bench. The reasons are in
+[ADR 0006](../adr/0006-extruder-step-delivery.md), accepted with this decision: A met the four
+criteria of the issue on the bench (the link with none lost, the offset between the boards within
+4.75 us, the skew of the extruder steps at most 6.7 us from the plan against 100 us, the bus at
+about 7.6% against 50%, and the stop 19.95 ms after the last frame, as in L4 decided by
+microseconds), and the model gave B the same skew only with updates every 1 ms, at about twice the
+bus load.
+
+- Pressure advance runs on the main board, because the steps it sends already include it; the
+  question left by the motion spike, where that function runs, is answered. The shape of
+  `motion::IExtrusionSink` is not designed here.
+- The design is in the new [extrusion](../architecture/extrusion.md); [time](../architecture/time.md)
+  carries the offset, jitter and skew measured in this spike.
+- Left open: the criterion 4 restated as the timeout plus one step pulse period (not decided); a run
+  of ten minutes, the queue depth against the lead and a bound on a segment's duration (#65); the pulse
+  made by the timer in hardware (#66); the tick of 0.5 us end to end (#67); #50 and #51 stay open.
 
 ### Bugs and constraints found in the link spike
 
@@ -1511,6 +1531,10 @@ only. It was decided that the spikes are exempt, for these reasons:
 quad flash, 8 MB embedded PSRAM), the SN65HVD230 on GPIO 14 / 21, and the TWAI behaviour with
 no transceiver. No ADR yet for step generation; it waits for the verdict.
 
+`extrusion.md` is new: the delivery of the extruder's steps to the toolhead, from ADR 0006.
+`time.md` §3 and §5 carry the offset, jitter and skew measured in #19 and no longer list them as
+undecided, and `overview.md` links the new document.
+
 ## Carried forward
 
 - Issue #5 (closed): `lib_ignore` against the `TARGETS` table.
@@ -1523,8 +1547,10 @@ no transceiver. No ADR yet for step generation; it waits for the verdict.
 - Issue #23: a second card, the WiFi upload during motion, the step stream and 30 minutes of
   file-fed motion; how the upload and the print share the card.
 - Issue #25: a real power cut, `storage.md` and the ADR.
-- Issue #19: option B on the bench, and the choice between A and B; for option A, a run longer
-  than 11 s, and the length of the segment queue against the lead; a pulse made by the timer in hardware; the restated
-  criterion 4; the cable-pull variant; #51 on the bench and the outlier bound of #50.
+- Issue #19 is closed with ADR 0006. What it leaves: the criterion 4 restated as the timeout plus
+  one step pulse period, not decided; a run of ten minutes, the queue depth against the lead and
+  a bound on a segment's duration (#65); the pulse made by the timer in hardware (#66); the tick
+  of 0.5 us end to end (#67); the cable-pull variant of L4 with its own images; #51 on the bench
+  and the outlier bound of #50.
 - Issues #20, #21: the motion architecture and hotend control spikes; the measured parts of the
   first are in the sections above, the second is not started.
