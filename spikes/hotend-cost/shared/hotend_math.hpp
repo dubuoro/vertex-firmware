@@ -24,6 +24,14 @@ inline constexpr float INV_R0 = 1.0f / R0_OHM;
 inline constexpr float INV_BETA = 1.0f / BETA;
 inline constexpr float KELVIN = 273.15f;
 
+// ---- the loop of the spike, shared by the host check and the board's image ---------------------
+inline constexpr float CONTROL_PERIOD_S = 0.1f;  // the control iteration, 10 Hz
+// Duty per degree, per degree and second, per degree/second. Chosen in the host check so that the loop
+// settles and the derivative does not amplify the quantisation of the ADC; not tuned for a real block.
+inline constexpr float KP = 0.06f, KI = 0.008f, KD = 0.03f;
+// The same gains in the integer path (the host check recomputes them from the ones above and compares).
+inline constexpr int32_t KP_Q16 = 246, KI_Q24 = 839, KD_Q16 = 1229;
+
 // ---- float path -------------------------------------------------------------------------------
 // F is `float` on the board; the host harness instantiates a type that counts operations.
 inline float intToF(int x, float) { return static_cast<float>(x); }
@@ -136,6 +144,10 @@ struct Limits {
     int adc_open;       // at or above: colder than any real hotend, or an NTC that is not there
     int adc_short;      // at or below: a short, no real NTC reads this
 };
+
+// The limits of the bench runs: 250 C (a count of 273 or less), -20 C (4076 or more) and a short
+// (20 or less). The host check recomputes them and compares.
+inline constexpr Limits BENCH_LIMITS{273, 4076, 20};
 
 inline bool fault(const Limits& limits, int adc)
 {

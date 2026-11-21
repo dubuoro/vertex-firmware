@@ -24,6 +24,7 @@ int main()
     case can_link::MODE_CLOCK: modes::runClock();
     case can_link::MODE_STEPS: modes::runSteps();
     case can_link::MODE_STEPS_CAN: modes::runStepsCan();
+    case can_link::MODE_HOTEND: modes::runHotend();
     default: modes::runLoss();
     }
 }

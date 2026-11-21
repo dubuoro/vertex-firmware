@@ -11,12 +11,15 @@ needs approval for each run.
 
 ## Layout
 
-| Path                     | What                                                                                      |
-| ------------------------ | ----------------------------------------------------------------------------------------- |
-| `shared/hotend_math.hpp` | The conversion of an ADC count, a PID and the raw-count cut-off, in float and in integers |
-| `sim/hotend_sim.cpp`     | Host check of that math, step 1; no board                                                 |
+| Path                      | What                                                                                      |
+| ------------------------- | ----------------------------------------------------------------------------------------- |
+| `shared/hotend_math.hpp`  | The conversion of an ADC count, a PID and the raw-count cut-off, in float and in integers |
+| `sim/hotend_sim.cpp`      | Host check of that math, step 1; no board; `--emit` writes `shared/ntc_table.hpp`         |
+| `shared/ntc_table.hpp`    | The table of the integer path, generated                                                  |
+| `tools/analyze_hotend.py` | The reading of an analyser capture of the board's image, step 2                           |
 
-The board's firmware and its analysis (step 2) are not written yet.
+The image of the board is `toolhead_hotend` in `../can-link` (mode 7, `targets/stm32g0/hotend_tool.cpp`): it
+reuses that spike's clocks, watchdog and safe state.
 
 ## Step 1: the host check
 
@@ -60,7 +63,33 @@ limit of the bench runs is 250 C, a count of 273 or less; the host check confirm
 
 ## Step 2: on the board
 
-Heater disconnected, analyser on the heater output, the loop's busy pin and the pin that marks the
-over-temperature reading; the cycle cost of the float and the integer path, the jitter of the loop with
-and without the CAN stream of the extruder, and the time from the over-temperature reading to the heater
-output off with the bus down. Not written yet.
+`toolhead_hotend`, the toolhead alone with no CAN, **the heater physically disconnected** and a resistor
+from PA3 to ground in place of the NTC:
+
+- every 10 ms the count of PA3 is read and compared with the limits of the cut-off on the raw count (250 C,
+  open sensor, short; a read that fails is a fault): the safety path, 100 Hz;
+- every 10th sample a control iteration runs, in float or in integers, taking turns every 5 s, and its duty
+  becomes a PWM of 100 ms on PB13. With a static reading far from the setpoint of 215 C the duty is
+  saturated, so PB13 stays high and the cost is what is measured.
+
+| Channel | Pin | Signal                                                                          |
+| ------- | --- | ------------------------------------------------------------------------------- |
+| D0      | PB3 | A mirror of the heater output PB13 (one store writes both)                      |
+| D1      | PD3 | High from the count being read to the duty computed: the cost of an iteration   |
+| D2      | PB4 | Rises where the safety compare finds a fault; falls when the count was good 1 s |
+| D3      | PB9 | High while the integer path is on, low while the float path is                  |
+
+**Procedure.** Flash `toolhead_hotend` over DFU with the heater disconnected and the 99 kOhm resistor in
+place. Capture 30 s at 8 MHz (about 240 MB) for each resistor of the cost measurements (99 kOhm, 10 kOhm,
+1 kOhm), and then one capture with the 99 kOhm in place, changed by hand to the 300 Ohm at about 10 s, back to
+the 99 kOhm after a few seconds, and then the sensor left open and a short, for the cut-off. Read each with
+
+```text
+C:\Python313\python.exe tools\analyze_hotend.py C:\vertex-captures\<file>.bin 8000000
+```
+
+It prints, for each path, the width of an iteration and its share of the CPU, the jitter of the period, and
+for each fault the time from the marker to the heater output off, with a bound on the worst case that adds the
+sample period of 10 ms to the longest iteration. The ADC conversion is on no pin and is left out of the
+bound. The firmware reports no count: the resistor in place is the one written down by hand. The jitter
+with the CAN stream of the extruder active is the next step, with the step interrupt and the main board.

@@ -414,6 +414,12 @@ steps after it, and when the frames came back. The run after it should be comple
 skew. The toolhead stays stopped when the cable is restored mid-run, and ignores what the main
 board's driver still sends, until the next run's RESUME.
 
+## Hotend loop (issue #21)
+
+`toolhead_hotend` (mode 7, `targets/stm32g0/hotend_tool.cpp`) is the toolhead alone with no CAN, for the cost
+of the hotend loop: the heater PHYSICALLY DISCONNECTED and a resistor on PA3. Its code, its pins and its
+procedure are in [../hotend-cost](../hotend-cost/README.md).
+
 ## L4 loss (question 4, criterion 4)
 
 **What it does.** The toolhead acts alone: the main board only produces traffic. In this mode
