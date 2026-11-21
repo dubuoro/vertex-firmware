@@ -67,7 +67,9 @@ configuration (see [configuration](configuration.md) §3) leaves `ERROR`.
 
 - The main board runs the machine above.
 - The toolhead runs its own, with the same top-level states, no job and no axes. Its facets are the
-  heater (with `AUTOTUNING`), the extruder and the link to the main board.
+  heater (with `AUTOTUNING`), the extruder and the link to the main board. Its transition table is
+  its own, in `toolhead`, not shared with the main board, so that it needs nothing of it; a host test
+  compares the rows that matter for safety (`estop` from every state, and nothing leaving `ESTOP`).
 - Without the configuration handshake the toolhead stays in `INIT`: it neither heats nor moves the
   extruder.
 - With the heater on and the link `DOWN` for longer than a compiled timeout the toolhead cuts the

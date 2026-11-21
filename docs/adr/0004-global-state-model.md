@@ -39,6 +39,11 @@ mapping are in [state](../architecture/state.md).
   pair moves to a defined state or is rejected. The facet invariants are host tests as well. The
   table is in `lib/app/include/vertex/app/state_table.hpp` and the test restates it from
   [state](../architecture/state.md) §3 in `test/test_state`.
+- The toolhead has a table of its own in `lib/toolhead/include/vertex/toolhead/state_table.hpp`,
+  and the rule that cuts its heater when the link is lost, tested in `test/test_toolhead_state`.
+  Two tables can diverge, and the test of the safety rows is what keeps them apart. A shared table
+  in `core` was set aside because `core` holds types and constants, and because it would couple
+  the two boards to one set of events.
 - The stop does not wait for the state task, at the cost of a second path into `ESTOP` (the latch)
   beside the queue. The latch can only be set, so it cannot disagree with the state task for long.
 - A cross-facet combination can be invalid, so each invariant is an assertion and a test.

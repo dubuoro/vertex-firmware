@@ -45,6 +45,11 @@ enum class HeaterState : uint8_t {
     Autotuning,
 };
 
+enum class LinkState : uint8_t {
+    Down,
+    Up,
+};
+
 constexpr uint8_t TOP_STATE_COUNT = 5;
 constexpr uint8_t EVENT_COUNT = 7;
 constexpr uint8_t HEATER_COUNT = 2; // bed and hotend
