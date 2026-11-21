@@ -11,15 +11,17 @@ needs approval for each run.
 
 ## Layout
 
-| Path                      | What                                                                                      |
-| ------------------------- | ----------------------------------------------------------------------------------------- |
-| `shared/hotend_math.hpp`  | The conversion of an ADC count, a PID and the raw-count cut-off, in float and in integers |
-| `sim/hotend_sim.cpp`      | Host check of that math, step 1; no board; `--emit` writes `shared/ntc_table.hpp`         |
-| `shared/ntc_table.hpp`    | The table of the integer path, generated                                                  |
-| `tools/analyze_hotend.py` | The reading of an analyser capture of the board's image, step 2                           |
+| Path                           | What                                                                                      |
+| ------------------------------ | ----------------------------------------------------------------------------------------- |
+| `shared/hotend_math.hpp`       | The conversion of an ADC count, a PID and the raw-count cut-off, in float and in integers |
+| `sim/hotend_sim.cpp`           | Host check of that math, step 1; no board; `--emit` writes `shared/ntc_table.hpp`         |
+| `shared/ntc_table.hpp`         | The table of the integer path, generated                                                  |
+| `tools/analyze_hotend.py`      | The reading of an analyser capture of the board's image, step 2                           |
+| `tools/analyze_hotend_load.py` | The reading of a capture of step 3, the loop beside the step stream, in blocks            |
 
-The image of the board is `toolhead_hotend` in `../can-link` (mode 7, `targets/stm32g0/hotend_tool.cpp`): it
-reuses that spike's clocks, watchdog and safe state.
+The images of the board are in `../can-link`: `toolhead_hotend` (mode 7, `targets/stm32g0/hotend_tool.cpp`) and
+`toolhead_l3a_hotend` (mode 6 with the loop, step 3); both run the loop of `targets/stm32g0/hotend_loop.hpp` and
+reuse that spike's clocks, watchdog and safe state.
 
 ## Step 1: the host check
 
@@ -92,4 +94,34 @@ It prints, for each path, the width of an iteration and its share of the CPU, th
 for each fault the time from the marker to the heater output off, with a bound on the worst case that adds the
 sample period of 10 ms to the longest iteration. The ADC conversion is on no pin and is left out of the
 bound. The firmware reports no count: the resistor in place is the one written down by hand. The jitter
-with the CAN stream of the extruder active is the next step, with the step interrupt and the main board.
+with the CAN stream of the extruder active is step 3.
+
+## Step 3: the loop beside the extruder's stream
+
+`toolhead_l3a_hotend` is the image of the L3a (`../can-link`: the step stream over CAN, the receive path, the
+stop deadline) with the same loop running in its main loop, so that the jitter of the loop, the PWM and the
+cut-off are read with the load of the extruder on the core. The main board runs `main_l3a_pull` (or a longer
+image) and the CAN is connected. **The heater stays physically disconnected** and a resistor replaces the NTC on
+PA3. The PWM has a fixed duty of 50%, so that it has edges to time with a static reading; the PID still runs.
+
+| Channel | Pin | Signal                                                              |
+| ------- | --- | ------------------------------------------------------------------- |
+| D0      | PB3 | A mirror of the heater output PB13                                  |
+| D1      | PD3 | High from the count being read to the duty computed (one iteration) |
+| D2      | PB4 | The STEP mirror of the toolhead                                     |
+| D3      | PB8 | High while the step interrupt runs (PB3 is the heater mirror here)  |
+| D4      | PB9 | The fault marker (the FDCAN interrupt's busy pin is not used here)  |
+
+**Procedure.** Flash `toolhead_l3a_hotend` over DFU and reset the EBB42, with the main board on
+`main_l3a_pull` and the CAN connected. Capture 100 s at 8 MHz (about 800 MB) while the runs of the main
+board play, with the 99 kOhm in place and, for the cut-off, a change to the 300 Ohm by hand during a run, then:
+
+```text
+C:\Python313\python.exe tools\analyze_hotend_load.py C:\vertex-captures\<file>.bin 8000000
+```
+
+It prints the width of an iteration, the jitter of the period of the loop against the 10% the criterion proposes,
+the spread of the high time of the PWM, the share of the core taken by the step interrupt, and the time from a
+fault marker to the heater off (a fault that falls in a low phase of the PWM has nothing to time and is said so).
+The criterion asks for ten minutes: a capture of that length needs a main-board image that plays longer than
+the eight runs of `main_l3a_pull`, and about 2.4 GB at 4 MHz or 4.8 GB at 8 MHz.

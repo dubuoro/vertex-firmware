@@ -418,7 +418,9 @@ board's driver still sends, until the next run's RESUME.
 
 `toolhead_hotend` (mode 7, `targets/stm32g0/hotend_tool.cpp`) is the toolhead alone with no CAN, for the cost
 of the hotend loop: the heater PHYSICALLY DISCONNECTED and a resistor on PA3. Its code, its pins and its
-procedure are in [../hotend-cost](../hotend-cost/README.md).
+procedure are in [../hotend-cost](../hotend-cost/README.md). `toolhead_l3a_hotend` is the same loop beside the
+step stream of the L3a (`CAN_LINK_HOTEND`): the heater mirror stays on PB3, the step interrupt's busy pin moves to
+PB8 and the fault marker is PB9.
 
 ## L4 loss (question 4, criterion 4)
 
