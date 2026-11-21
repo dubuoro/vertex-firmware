@@ -72,8 +72,8 @@ configuration (see [configuration](configuration.md) §3) leaves `ERROR`.
   compares the rows that matter for safety (`estop` from every state, and nothing leaving `ESTOP`).
 - Without the configuration handshake the toolhead stays in `INIT`: it neither heats nor moves the
   extruder.
-- With the heater on and the link `DOWN` for longer than a compiled timeout the toolhead cuts the
-  heater alone and moves to `ESTOP`. Only a reset of the toolhead leaves its `ESTOP`.
+- With the heater on and the link `DOWN` for 300 ms (three SYNC periods of 100 ms) the toolhead cuts
+  the heater alone and moves to `ESTOP`; without a run the SYNC is the only periodic frame. Only a reset of the toolhead leaves its `ESTOP`.
 - The boards exchange events over CAN (`ESTOP`, the heater state). Neither depends on the other to
   protect itself.
 
@@ -103,5 +103,4 @@ job and keeps it. `clear` is offered as `RESTART`, and the reset of the board as
 - Whether a reset of the main board restarts the toolhead, or a CAN command resets it (#26).
 - The e-stop input: it is not in [hardware](hardware.md). If it exists and stays asserted, `INIT`
   reads it and does not leave `ESTOP` (#26, #29).
-- The compiled timeout of the toolhead link (#26).
 - The 32-bit layout of the snapshot.

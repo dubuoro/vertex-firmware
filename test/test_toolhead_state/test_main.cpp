@@ -84,11 +84,12 @@ void test_a_fault_does_not_leave_estop_and_a_clear_does_not_leave_it_either()
 
 void test_the_heater_is_cut_when_the_link_is_down_for_the_timeout()
 {
-    const Ticks timeout(40'000); // 20 ms at 2 MHz, the value of the extruder deadline of ADR 0006
+    const Ticks timeout = toolhead::HEATER_LINK_TIMEOUT; // 300 ms: three SYNC periods
     for (const HeaterState heater :
          {HeaterState::Heating, HeaterState::Holding, HeaterState::Autotuning}) {
-        TEST_ASSERT_FALSE(toolhead::mustCutHeater(heater, LinkState::Down, Ticks(39'999), timeout));
-        TEST_ASSERT_TRUE(toolhead::mustCutHeater(heater, LinkState::Down, Ticks(40'000), timeout));
+        TEST_ASSERT_FALSE(
+            toolhead::mustCutHeater(heater, LinkState::Down, Ticks(599'999), timeout));
+        TEST_ASSERT_TRUE(toolhead::mustCutHeater(heater, LinkState::Down, Ticks(600'000), timeout));
         TEST_ASSERT_TRUE(
             toolhead::mustCutHeater(heater, LinkState::Down, Ticks(0xFFFF'FFFFU), timeout));
         TEST_ASSERT_FALSE_MESSAGE(
@@ -100,7 +101,7 @@ void test_the_heater_is_cut_when_the_link_is_down_for_the_timeout()
 void test_a_heater_that_is_off_is_not_cut_by_the_link()
 {
     TEST_ASSERT_FALSE(toolhead::mustCutHeater(HeaterState::Off, LinkState::Down,
-                                              Ticks(0xFFFF'FFFFU), Ticks(40'000)));
+                                              Ticks(0xFFFF'FFFFU), toolhead::HEATER_LINK_TIMEOUT));
 }
 
 int main()

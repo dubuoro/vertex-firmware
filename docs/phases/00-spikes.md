@@ -1304,6 +1304,26 @@ No factory app: the rollback is the second OTA slot. A 1.26 MB test image uses 4
   running one, a resume record while the planner is running, and the
   `storage.md` and ADR of the issue, which wait for a decision.
 
+## Fail-safe (#26): the values fixed before measuring
+
+Nothing is measured yet. On 2026-11-21 the proposed values of the issue were checked against the
+repository and these were fixed:
+
+1. **The toolhead cuts its heater when the link has been down for 300 ms**, three SYNC periods of
+   100 ms (`HEATER_LINK_TIMEOUT` in `toolhead`). The 20 ms of the extruder stream applies only while a
+   run is on; without one the SYNC is the only periodic frame. Criterion 2 is the heater off within
+   this timeout of the last frame plus the local cut-off bound of #21, about 10.1 ms.
+2. **An e-stop on one board reaches the outputs of the other within 20 ms**, as proposed. A frame
+   takes 143 us, so the limit is loose; the measured value is recorded.
+3. **The last STEP edge after an e-stop is within 100 us**, as #12, from an IRAM-safe interrupt.
+
+Not fixed: the watchdog timeout of the main board. The task watchdog is 5 s and the interrupt
+watchdog 300 ms in `sdkconfig.esp32s3`, the defaults of the IDF and never chosen. The STEP stops by
+itself in about 32 ms when the ring runs dry (31.20 ms measured), but DRIVER_ENABLE keeps its level and
+the bed heater gate may keep it if its PWM is in hardware, which was not checked. It is decided after
+the bench measurement of what each output does during a hang. The pull-downs of the heater gate of
+the toolhead (PB13) and of STEP and DIR of the main board are not recorded in `hardware.md`.
+
 ## Print from SD with an upload running (#23)
 
 Run on 2026-11-14 and 15 (IDF 6.0.1, `spikes/sd-print`, main board, no motors, no step stream). One
