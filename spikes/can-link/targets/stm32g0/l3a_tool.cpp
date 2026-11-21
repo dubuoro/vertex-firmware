@@ -35,6 +35,10 @@
 #include "link_stats.hpp"
 #include "sync_estimator.hpp"
 
+#ifdef CAN_LINK_HOTEND
+#include "hotend_loop.hpp"  // the hotend loop of #21 beside the step stream
+#endif
+
 namespace {
 
 namespace wire = can_link::wire;
@@ -44,7 +48,11 @@ constexpr uint32_t RING = 32U;
 constexpr uint32_t RXQ = 64U;
 constexpr uint32_t DEADLINE_TICKS = can_link::L4_TIMEOUT_MS * 1000U;
 constexpr uint32_t STEP_SHIFT = 4U;      // PB4
+#ifdef CAN_LINK_HOTEND
+constexpr uint32_t BUSY_MASK = 1U << 8;  // PB8: PB3 is the heater mirror of the hotend loop
+#else
 constexpr uint32_t BUSY_MASK = 1U << 3;  // PB3
+#endif
 constexpr int64_t HALF = int64_t{1} << (l3::PHASE_FRACTION_BITS - 1);
 
 // ---- estimate of the main board's time (as clock_tool.cpp) -------------------------------------
@@ -458,6 +466,14 @@ void runStepsCan()
     GPIOB->MODER = (GPIOB->MODER & ~(3U << 18)) | (1U << 18);
 #endif
 
+#ifdef CAN_LINK_HOTEND
+    // The hotend loop of #21, heater PHYSICALLY DISCONNECTED and a resistor on PA3; PB8 is the step interrupt's busy pin.
+    hotend_loop::Loop hotend;
+    hotend_loop::makeOutput(GPIOB, 8);
+    if (!hotend.init()) {
+        board::fatalBlink(250);
+    }
+#endif
     if (!can_driver::init(onRx)) {
         board::fatalBlink(250);
     }
@@ -476,6 +492,9 @@ void runStepsCan()
         }
         pump();
         runControl();
+#ifdef CAN_LINK_HOTEND
+        hotend.service();
+#endif
         const uint32_t now = board::nowUs();
         if (status_stage == 5 && static_cast<int32_t>(now - next_status_us) >= 0) {
             next_status_us += 1'000'000U;

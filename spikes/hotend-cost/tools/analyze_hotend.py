@@ -79,8 +79,11 @@ if len(mark_r) == 0:
 for k, m in enumerate(mark_r):
     off = heat_f[heat_f >= m]
     cleared = mark_f[mark_f > m]
+    if (int(a[m]) & 1) == 0:
+        print(f"  fault {k + 1} at {m / rate:.3f} s: the heater was already off (a low phase of the PWM), nothing to time")
+        continue
     if len(off) == 0 or (len(cleared) and off[0] > cleared[0]):
-        print(f"  fault {k + 1} at {m / rate:.3f} s: the heater output did not go off (it was already off?)")
+        print(f"  fault {k + 1} at {m / rate:.3f} s: the heater output did not go off while the marker was up")
         continue
     lat = (off[0] - m) / rate * 1e6
     held = (cleared[0] - m) / rate if len(cleared) else float("nan")
