@@ -25,11 +25,11 @@ what stands between this code and a result.
 One environment per experiment and board. The two boards' environments of an experiment have
 matching names and must be flashed as a pair.
 
-| Experiment | Main board (ESP32-S3) | Toolhead (EBB42)  |
-| ---------- | --------------------- | ----------------- |
-| L1 link    | `main_link`           | `toolhead_link`   |
-| L2 clock   | `main_clock`          | `toolhead_clock`  |
-| L4 loss    | `main_loss`           | `toolhead_loss`   |
+| Experiment | Main board (ESP32-S3) | Toolhead (EBB42) |
+| ---------- | --------------------- | ---------------- |
+| L1 link    | `main_link`           | `toolhead_link`  |
+| L2 clock   | `main_clock`          | `toolhead_clock` |
+| L4 loss    | `main_loss`           | `toolhead_loss`  |
 
 Build from this directory, in PowerShell:
 
@@ -53,20 +53,20 @@ the like are not implemented, because nothing here uses stdio on the toolhead.
 
 ## Layout
 
-| Path                                  | What                                                                  |
-| ------------------------------------- | --------------------------------------------------------------------- |
-| `platformio.ini`                      | The six environments                                                  |
-| `CMakeLists.txt`, `targets/CMakeLists.txt`, `sdkconfig.defaults` | ESP-IDF project for the main board         |
-| `shared/can_link_wire.hpp`            | Wire format: identifiers, payload structs, `static_assert` on sizes   |
-| `shared/can_link_config.hpp`          | Run parameters and the issue's criteria values, all named constants   |
-| `shared/link_stats.hpp`               | Sequence accounting (lost, gaps, duplicates, out of order, corrupt)   |
-| `shared/sync_estimator.hpp`           | Integer offset and rate estimator (toolhead)                          |
-| `targets/esp32s3/`                    | `can_node` (TWAI), one file per mode: `link_main`, `clock_main`, `loss_main` |
-| `targets/stm32g0/`                    | `board`, `can_driver` (FDCAN2), one file per mode: `link_tool`, `clock_tool`, `loss_tool` |
-| `tools/capture.py`                    | Record the analyser with `sigrok-cli`                                 |
-| `tools/analyze_clock.py`              | Offset and jitter (L2) and stop latency (L4) from a capture           |
-| `tools/pio_flags.py`                  | C++17 and no-exceptions flags for the toolhead's C++ only             |
-| `sim/estimator_sim.cpp`               | Host simulation of the estimator, see below                           |
+| Path                                                             | What                                                                                      |
+| ---------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| `platformio.ini`                                                 | The six environments                                                                      |
+| `CMakeLists.txt`, `targets/CMakeLists.txt`, `sdkconfig.defaults` | ESP-IDF project for the main board                                                        |
+| `shared/can_link_wire.hpp`                                       | Wire format: identifiers, payload structs, `static_assert` on sizes                       |
+| `shared/can_link_config.hpp`                                     | Run parameters and the issue's criteria values, all named constants                       |
+| `shared/link_stats.hpp`                                          | Sequence accounting (lost, gaps, duplicates, out of order, corrupt)                       |
+| `shared/sync_estimator.hpp`                                      | Integer offset and rate estimator (toolhead)                                              |
+| `targets/esp32s3/`                                               | `can_node` (TWAI), one file per mode: `link_main`, `clock_main`, `loss_main`              |
+| `targets/stm32g0/`                                               | `board`, `can_driver` (FDCAN2), one file per mode: `link_tool`, `clock_tool`, `loss_tool` |
+| `tools/capture.py`                                               | Record the analyser with `sigrok-cli`                                                     |
+| `tools/analyze_clock.py`                                         | Offset and jitter (L2) and stop latency (L4) from a capture                               |
+| `tools/pio_flags.py`                                             | C++17 and no-exceptions flags for the toolhead's C++ only                                 |
+| `sim/estimator_sim.cpp`                                          | Host simulation of the estimator, see below                                               |
 
 ## Wire format
 
@@ -307,9 +307,9 @@ RAM.
 
 **Wiring** (analyser ground to the EBB42 ground):
 
-| Channel | Signal                                                          |
-| ------- | --------------------------------------------------------------- |
-| D0      | PB4, the STEP mirror (reported free; not in `hardware.md`)      |
+| Channel | Signal                                                           |
+| ------- | ---------------------------------------------------------------- |
+| D0      | PB4, the STEP mirror (reported free; not in `hardware.md`)       |
 | D1      | PB3, high while the step interrupt runs (the same pin as before) |
 
 PD0, the real STEP, is not touched: the driver stays disabled (PD2 high) and no motor is needed.
@@ -344,32 +344,40 @@ of a table (an anchor or a segment, 8 bytes) 60 ms before the first step it brin
 raises GPIO 2 at the planned time of every 100th step: the stand-in for an XYZ step. The toolhead
 places an anchor on its clock with its estimate of the main board's time, plays the segments in
 the step interrupt of L3 step 2 and pulses PB4. The skew of the criterion is the distance between
-the marker k and step 100 k. Three runs follow, after the estimate has locked (15 s at least):
-the constant rate, pressure advance, ripple. The main board prints a line a second with the
-frames sent, the markers, and what the toolhead reports (steps, late, queue depth, dropped
-frames).
+the marker k and step 100 k. Five runs follow, once the toolhead reports a locked estimate (at
+least 16 pairs) in a status less than 1.5 s old, 15 s after the main board starts: the constant
+rate, pressure advance, ripple, pressure advance with a loss, and pressure advance again after a
+RESUME. Each run starts with a RESUME and a heartbeat every 5 ms until its last frame is out. In
+the loss run the main board stops sending at 2.0 s, raising GPIO 2 at the transmit-done of its last
+frame (the heartbeat) and holding it for 1 s; the toolhead must stop by itself 20 ms after the last
+frame of the stream (`L4_TIMEOUT_MS`), throw its queue away and wait for the RESUME, as in L4. The
+main board prints a line a second with the frames sent, the markers, and what the toolhead reports
+(steps, late, queue depth, dropped frames, stops, resumes, steps discarded).
 
 **Wiring** (analyser ground to both boards' ground):
 
-| Channel | Signal                                                       |
-| ------- | ------------------------------------------------------------ |
-| D0      | main board GPIO 2, the reference marker                      |
-| D1      | EBB42 PB4, the STEP mirror (reported free; not in `hardware.md`) |
-| D2      | EBB42 PB3, high while the step interrupt runs                |
+| Channel | Signal                                                                                     |
+| ------- | ------------------------------------------------------------------------------------------ |
+| D0      | main board GPIO 2, the reference marker                                                    |
+| D1      | EBB42 PB4, the STEP mirror (reported free; not in `hardware.md`)                           |
+| D2      | EBB42 PB3, high while the step interrupt runs                                              |
+| D3      | EBB42 PB5, high while the FDCAN interrupt runs (reported accessible; not in `hardware.md`) |
 
 CAN between the boards as in L1. PD0 is not touched, the driver stays disabled, no motor.
 
-**Procedure.** Flash `toolhead_l3a` over DFU and `main_l3a`. Start the capture, 60 s at 8 MHz
-(about 480 MB), then reset the main board and the EBB42, and read the capture:
+**Procedure.** Flash `toolhead_l3a` over DFU and `main_l3a`. Start the capture, 90 s at 8 MHz
+(about 720 MB, on a disk with room), then reset the main board and the EBB42, and read the capture:
 
 ```text
-C:\Python313\python.exe tools\capture.py 60 8000000 l3a C:\vertex-captures
+C:\Python313\python.exe tools\capture.py 90 8000000 l3a C:\vertex-captures
 C:\Python313\python.exe tools\analyze_l3a.py C:\vertex-captures\<file>.bin 8000000
 ```
 
 The script pairs the markers with the steps of each run, and reports the offset STEP minus
 marker (its mean is the fixed latency of the two edges, its distance from the mean the variable
-part, which is what criterion 3 limits), its trend, and the CPU duty of the interrupt. It was
+part, which is what criterion 3 limits), its trend, the CPU duty of the step interrupt and of the
+FDCAN interrupt; for the loss run, the steps after the stop marker and the time from the marker to
+the last step, which criterion 4 limits to 20 ms. It was
 checked on a synthetic capture built from the tables, not on the bench. The frames per second and
 the bus load are read from the main board's console, not from the analyser.
 

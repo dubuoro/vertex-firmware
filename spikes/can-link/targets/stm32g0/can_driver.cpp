@@ -162,6 +162,9 @@ extern "C" void TIM16_FDCAN_IT0_IRQHandler(void)
     // cycles, 0.25 us at 64 MHz) plus the prologue; a higher-priority TIM2 interrupt in progress
     // adds its length (under 1 us here).
     const uint32_t entry_us = TIM2->CNT;
+#ifdef CAN_LINK_FDCAN_BUSY
+    GPIOB->BSRR = 1U << 5;  // PB5 high while this interrupt runs (L3a: its share of the CPU); after the timestamp
+#endif
     const uint32_t ir = FDCAN2->IR;
     uint32_t fill = (FDCAN2->RXF0S & FDCAN_RXF0S_F0FL) >> FDCAN_RXF0S_F0FL_Pos;
 
@@ -192,6 +195,9 @@ extern "C" void TIM16_FDCAN_IT0_IRQHandler(void)
         // when fill is 1, which only the first frame can have.
         fill = 0;
     }
+#ifdef CAN_LINK_FDCAN_BUSY
+    GPIOB->BSRR = 1U << 21;
+#endif
 }
 
 // FDCAN MSP: clocks and pins. Called by HAL_FDCAN_Init.

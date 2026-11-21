@@ -3,9 +3,12 @@
 Channels of a capture made by capture.py (one byte per sample, bit n = channel Dn):
   D0  GPIO 2  main board marker, at the planned time of every 100th step of the table
   D1  PB4     STEP mirror of the toolhead
-  D2  PB3     high while the toolhead's step interrupt runs                       ground to ground
+  D2  PB3     high while the toolhead's step interrupt runs
+  D3  PB5     high while the toolhead's FDCAN interrupt runs (optional)            ground to ground
 
-The main board plays three tables (constant, pressure advance, ripple); for each run this pairs
+The main board plays five runs: constant, pressure advance, ripple, pressure advance with a loss
+(GPIO 2 held high for 1 s from the transmit-done of the last frame of the stream, the toolhead must
+stop by itself) and pressure advance again after a RESUME. For each normal run this pairs
 marker k with step 100 k of the same run and reports the offset STEP minus marker, which is the
 skew of the criterion plus the fixed latency of the two edges (the interrupt entry of the toolhead,
 the spin of the main board's timer). The steps of the run must equal the table's count, or the
@@ -22,7 +25,8 @@ import numpy as np
 path = sys.argv[1]
 rate = int(float(sys.argv[2])) if len(sys.argv) > 2 else 8_000_000
 tables = pathlib.Path(sys.argv[3]) if len(sys.argv) > 3 else pathlib.Path(__file__).resolve().parent.parent / "shared" / "l3_tables_us.hpp"
-NAMES = ["CONSTANT", "PRESSURE_ADVANCE", "RIPPLE"]
+NAMES = ["CONSTANT", "PRESSURE_ADVANCE", "RIPPLE", "PRESSURE_ADVANCE", "PRESSURE_ADVANCE"]
+LOSS_HOLD_S = 0.1  # a marker held high at least this long is the stop of the loss run
 EVERY = 100
 MARKER_MIN_US = 20.0  # the marker is 100 us wide; channel noise is under 1 us
 
@@ -58,8 +62,12 @@ def pulses(rise, fall):
 m_rise, m_fall = edges(0)
 s_rise, _ = edges(1)
 b_rise, b_fall = edges(2)
-mk = pulses(m_rise, m_fall)
-mk = mk[(mk[:, 1] - mk[:, 0]) / rate * 1e6 >= MARKER_MIN_US][:, 0]  # real markers only
+mk_all = pulses(m_rise, m_fall)
+width_us = (mk_all[:, 1] - mk_all[:, 0]) / rate * 1e6
+stops = mk_all[width_us >= LOSS_HOLD_S * 1e6][:, 0]  # the loss run's stop marker
+mk = mk_all[(width_us >= MARKER_MIN_US) & (width_us < LOSS_HOLD_S * 1e6)][:, 0]  # step markers only
+d_rise, d_fall = edges(3)
+fdcan = pulses(d_rise, d_fall)
 busy = pulses(b_rise, b_fall)
 print(f"{path}: {n_samples / rate:.1f} s at {rate / 1e6:.0f} MHz; STEP edges {len(s_rise)}, markers {len(mk)}, interrupt highs {len(busy)}")
 if len(s_rise) < 100 or len(mk) < 2:
@@ -68,13 +76,26 @@ if len(s_rise) < 100 or len(mk) < 2:
 
 cuts = np.nonzero(np.diff(s_rise) > 0.2 * rate)[0] + 1
 runs = [idx for idx in np.split(np.arange(len(s_rise)), cuts) if len(idx) >= 100]
+print(f"runs of steps: {len(runs)}; stop markers: {len(stops)}; FDCAN interrupt highs: {len(fdcan)}")
 ok = True
 all_dev = []
 for k, idx in enumerate(runs):
-    name = NAMES[k % 3]
+    name = NAMES[k] if k < len(NAMES) else NAMES[k % 3]
     steps = s_rise[idx]
     t0, t1 = steps[0], steps[-1]
     expected = steps_of(name)
+    stop = stops[(stops >= t0 - int(0.01 * rate)) & (stops <= t1 + int(0.2 * rate))]
+    if len(stop):
+        # the loss run: the stream stopped at the marker, the toolhead had to stop by itself
+        tm = stop[0]
+        after = steps[steps > tm]
+        last = steps[-1]
+        print(f"\nrun {k + 1}: {name} with a loss: {len(steps)} steps of {expected}, stop marker at {(tm - t0) / rate:.3f} s into the run")
+        print(f"  steps after the marker: {len(after)}; the last step is {(last - tm) / rate * 1e3:.3f} ms after it (deadline 20 ms)")
+        if len(after):
+            iv = np.diff(np.concatenate(([tm], after))) / rate * 1e3
+            print(f"  gaps from the marker through the last steps: first {iv[0]:.3f} ms, longest {iv.max():.3f} ms")
+        continue
     mrun = mk[(mk >= t0 - int(0.01 * rate)) & (mk <= t1 + int(0.01 * rate))]
     print(f"\nrun {k + 1}: {name}, {len(steps)} steps (table {expected}), {len(mrun)} markers (expected {expected // EVERY})")
     if len(steps) != expected or len(mrun) != expected // EVERY:
@@ -92,6 +113,11 @@ for k, idx in enumerate(runs):
     sel = busy[(busy[:, 0] >= t0 - int(1e-3 * rate)) & (busy[:, 0] <= t1 + int(1e-3 * rate))]
     duty = (sel[:, 1] - sel[:, 0]).sum() / ((t1 - t0) + 2e-3 * rate)
     print(f"  interrupt duty {duty * 100:.1f}% of the CPU")
+    if len(fdcan):
+        fsel = fdcan[(fdcan[:, 0] >= t0) & (fdcan[:, 0] <= t1)]
+        if len(fsel):
+            fw = (fsel[:, 1] - fsel[:, 0]) / rate * 1e6
+            print(f"  FDCAN interrupt: {len(fsel) / ((t1 - t0) / rate):.0f} entries/s, duty {fw.sum() * 1e-6 / ((t1 - t0) / rate) * 100:.2f}% of the CPU, width us mean {fw.mean():.2f} max {fw.max():.2f}")
 
 if all_dev:
     d = np.concatenate(all_dev)

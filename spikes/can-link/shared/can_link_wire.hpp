@@ -29,6 +29,7 @@ enum class Id : uint16_t {
     Resume = 0x031,    // main -> tool, L4: explicit resume
     StepAnchor = 0x040,  // main -> tool, L3a: main time of a virtual previous step, or the end of a run
     StepSeg = 0x041,     // main -> tool, L3a: one segment of steps
+    StepBeat = 0x042,    // main -> tool, L3a: heartbeat of a run, keeps the stop deadline from expiring
     LinkMain = 0x100,  // main -> tool, L1 planned load
     LinkTool = 0x101,  // tool -> main, L1 (both runs)
     StatusLink1 = 0x200,
@@ -42,6 +43,7 @@ enum class Id : uint16_t {
     StatusLoss3 = 0x222,
     StatusStep1 = 0x230,
     StatusStep2 = 0x231,
+    StatusStep3 = 0x232,
     LinkMainSat = 0x300,  // main -> tool, L1 saturation run, lowest priority
 };
 
@@ -101,6 +103,13 @@ static_assert(sizeof(ResumePayload) == 8);
 
 inline constexpr uint32_t STEP_ANCHOR_END = 0x1;  // flag: the run is over, nothing else follows
 
+// Frames of the heartbeat: 8 bytes, a sequence number and a spare word.
+struct StepBeatPayload {
+    uint32_t seq;
+    uint32_t reserved;
+};
+static_assert(sizeof(StepBeatPayload) == 8);
+
 // The main board's time (1 us, low 32 bits) of the step before the next segment's first one, so
 // that the toolhead can place the segment on its own clock with its estimate of the map.
 struct StepAnchorPayload {
@@ -122,6 +131,7 @@ static_assert(sizeof(StepSegPayload) == 8);
 // ---- toolhead -> main: L3a status ---------------------------------------------------------------
 
 inline constexpr uint8_t STEP_FLAG_RUNNING = 0x1;
+inline constexpr uint8_t STEP_FLAG_LATCHED = 0x2;  // stopped by the deadline, waiting for a RESUME
 
 struct StatusStep1 {
     uint32_t steps;  // steps played since boot
@@ -139,6 +149,13 @@ struct StatusStep2 {
     uint8_t flags;
 };
 static_assert(sizeof(StatusStep2) == 8);
+
+struct StatusStep3 {
+    uint16_t stops;          // stops by the deadline since boot
+    uint16_t resumes;        // RESUME frames that cleared a stop
+    uint32_t discarded;      // steps queued at a stop and thrown away, never played
+};
+static_assert(sizeof(StatusStep3) == 8);
 
 // ---- toolhead -> main: L1 status set, once per second ---------------------------------------
 

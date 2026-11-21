@@ -8,8 +8,13 @@
 //   - GPIO 2 (analyser D0) rises at the planned time of every 100th step of the table, on the main
 //     board's own clock: the stand-in for an XYZ step. The toolhead's STEP mirror on PB4 (D1) is
 //     compared with it, step 100 k against marker k, by tools/analyze_l3a.py.
-// Three runs (constant rate, pressure advance, ripple) with 2 s between them, once the toolhead
-// reports a locked estimate. The main board prints one line a second.
+// Five runs with 2 s between them: the constant rate, pressure advance, ripple, pressure advance
+// with a loss (the main board stops sending at 2.0 s, GPIO 2 held high from the transmit-done of
+// its last frame, for 1 s) and pressure advance again after a RESUME. Each run starts with a
+// RESUME and a heartbeat every 5 ms until its last frame goes out; the toolhead stops 20 ms after
+// the last frame of the stream if the heartbeat does not come. A run starts only when the toolhead
+// reports an estimate that is locked and a status that is recent. The main board prints one line
+// a second.
 
 #include "modes.hpp"
 
@@ -49,6 +54,10 @@ constexpr int64_t START_AHEAD_US = 700'000;   // the run's time zero is this far
 constexpr int64_t TAIL_US = 200'000;          // after the last step, before the run is wound up
 constexpr int64_t GAP_US = 2'000'000;         // between runs
 constexpr uint32_t WARMUP_S = 15;             // before the first run, for the estimate to lock
+constexpr int32_t STATUS_FRESH_MS = 1500;     // a status older than this says nothing about now
+constexpr uint16_t LOCK_MIN_PAIRS = 16;
+constexpr uint32_t BEAT_PERIOD_MS = 5;
+constexpr int64_t LOSS_HOLD_US = 1'000'000;   // silence of the loss run
 constexpr uint32_t MARKER_EVERY = 100;        // steps
 constexpr uint64_t MARKER_PULSE_US = 100;
 constexpr uint64_t MARKER_LEAD_US = 20;
@@ -75,6 +84,20 @@ static_assert(l3::PRESSURE_ADVANCE_STEPS / MARKER_EVERY <= MAX_MARKERS && l3::RI
                   l3::CONSTANT_STEPS / MARKER_EVERY <= MAX_MARKERS,
               "a table must fit the marker schedule");
 
+struct RunSpec {
+    unsigned table;
+    int64_t loss_at_us;  // 0: no loss; else the stream stops this long after time zero
+    const char* label;
+};
+const RunSpec RUNS[] = {
+    {0, 0, "constant"},
+    {1, 0, "pressure advance"},
+    {2, 0, "ripple"},
+    {1, 2'000'000, "pressure advance, loss"},
+    {1, 0, "pressure advance, resumed"},
+};
+constexpr unsigned N_RUNS = sizeof(RUNS) / sizeof(RUNS[0]);
+
 gptimer_handle_t g_timer = nullptr;  // main time: 1 us, from zero at its start
 volatile bool g_clock_ready = false;
 volatile uint16_t g_sync_seq = 0;
@@ -98,9 +121,12 @@ struct ToolStatus {
     wire::StatusClock2 c2;
     wire::StatusStep1 s1;
     wire::StatusStep2 s2;
+    wire::StatusStep3 s3;
 };
 ToolStatus g_tool{};
 volatile int64_t g_tool_last_us = 0;
+volatile bool g_arm_stop = false;  // the next heartbeat's transmit-done raises GPIO 2 and holds it
+uint32_t g_beat_seq = 0;
 
 int64_t g_frame_need[MAX_FRAMES];
 
@@ -159,6 +185,14 @@ bool IRAM_ATTR onMarkerAlarm(gptimer_handle_t timer, const gptimer_alarm_event_d
 
 void IRAM_ATTR onTxDone(uint16_t id, bool ok)
 {
+    if (id == wire::raw(wire::Id::StepBeat)) {
+        // outstanding() already excludes this frame: zero means nothing is queued behind it.
+        if (ok && g_arm_stop && can_node::outstanding() == 0) {
+            gpio_ll_set_level(&GPIO, board::MARKER, 1);
+            g_arm_stop = false;
+        }
+        return;
+    }
     if (id != wire::raw(wire::Id::Sync)) {
         return;
     }
@@ -189,9 +223,10 @@ void IRAM_ATTR onRx(const can_node::RxFrame& f)
     case wire::raw(wire::Id::StatusClock1): g_tool.c1 = wire::unpack<wire::StatusClock1>(f.data); break;
     case wire::raw(wire::Id::StatusClock2): g_tool.c2 = wire::unpack<wire::StatusClock2>(f.data); break;
     case wire::raw(wire::Id::StatusStep1): g_tool.s1 = wire::unpack<wire::StatusStep1>(f.data); break;
-    case wire::raw(wire::Id::StatusStep2):
-        g_tool.s2 = wire::unpack<wire::StatusStep2>(f.data);
-        g_tool_last_us = esp_timer_get_time();
+    case wire::raw(wire::Id::StatusStep2): g_tool.s2 = wire::unpack<wire::StatusStep2>(f.data); break;
+    case wire::raw(wire::Id::StatusStep3):
+        g_tool.s3 = wire::unpack<wire::StatusStep3>(f.data);
+        g_tool_last_us = esp_timer_get_time();  // the last frame of the set
         break;
     default: break;
     }
@@ -230,6 +265,33 @@ bool sendFrame(const Table& t, unsigned i, int64_t t0)
     return can_node::submit(wire::raw(wire::Id::StepSeg), buf, sizeof(p));
 }
 
+bool sendResume()
+{
+    uint8_t buf[wire::MAX_PAYLOAD];
+    wire::ResumePayload p{};
+    p.seq = g_beat_seq;
+    wire::pack(p, buf);
+    return can_node::submit(wire::raw(wire::Id::Resume), buf, sizeof(p));
+}
+
+bool sendBeat()
+{
+    uint8_t buf[wire::MAX_PAYLOAD];
+    wire::StepBeatPayload p{g_beat_seq, 0U};
+    wire::pack(p, buf);
+    if (!can_node::submit(wire::raw(wire::Id::StepBeat), buf, sizeof(p))) {
+        return false;
+    }
+    ++g_beat_seq;
+    return true;
+}
+
+bool toolReady()
+{
+    const int32_t age_ms = g_tool_last_us == 0 ? 1 << 30 : static_cast<int32_t>((esp_timer_get_time() - g_tool_last_us) / 1000);
+    return (g_tool.c1.flags & wire::CLOCK_FLAG_LOCKED) != 0U && g_tool.c1.pairs_used >= LOCK_MIN_PAIRS && age_ms < STATUS_FRESH_MS;
+}
+
 bool sendEnd()
 {
     uint8_t buf[wire::MAX_PAYLOAD];
@@ -263,14 +325,15 @@ void printLine(uint32_t elapsed_s, const char* what, unsigned frames_sent, unsig
     const int32_t age_ms = g_tool_last_us == 0 ? -1 : static_cast<int32_t>((esp_timer_get_time() - g_tool_last_us) / 1000);
     std::printf("L3A %4" PRIu32 " s %-16s frames %3u/%3u | main submitted=%" PRIu32 " rej_full=%" PRIu32 " markers=%" PRIu32 " marker_late=%" PRIu32
                 " max_late=%" PRIu32 " us tec=%u rec=%u %s busoff=%" PRIu32 " | tool steps=%" PRIu32 " late=%u runs=%u anchors=%u segs=%u ring_max=%u rx_dropped=%u"
-                " anchors_dropped=%u running=%d pairs=%u locked=%d skew=%+" PRId32 " ppb age=%" PRId32 " ms\n",
+                " anchors_dropped=%u running=%d latched=%d stops=%u resumes=%u discarded=%" PRIu32 " pairs=%u locked=%d skew=%+" PRId32 " ppb age=%" PRId32 " ms\n",
                 elapsed_s, what, frames_sent, frames, c.submitted, c.rejected_full, g_marker_edges, g_marker_late, g_marker_max_late_us, info.tec,
                 info.rec, can_node::stateName(info.state), c.bus_off_events, tool.s1.steps, tool.s1.late, tool.s1.runs, tool.s2.anchors, tool.s2.segs,
-                tool.s2.ring_max, tool.s2.rx_dropped, tool.s2.anchors_dropped, (tool.s2.flags & wire::STEP_FLAG_RUNNING) != 0, tool.c1.pairs_used,
+                tool.s2.ring_max, tool.s2.rx_dropped, tool.s2.anchors_dropped, (tool.s2.flags & wire::STEP_FLAG_RUNNING) != 0,
+                (tool.s2.flags & wire::STEP_FLAG_LATCHED) != 0, tool.s3.stops, tool.s3.resumes, tool.s3.discarded, tool.c1.pairs_used,
                 (tool.c1.flags & wire::CLOCK_FLAG_LOCKED) != 0, tool.c1.skew_ppb, age_ms);
 }
 
-enum class Phase { Warmup, Sending, Tail, Gap, Done };
+enum class Phase { Warmup, Sending, Tail, Lost, Gap, Done };
 
 }  // namespace
 
@@ -293,8 +356,9 @@ void runStepsCan()
     unsigned frames = 0;
     bool end_sent = false;
     int64_t t0 = 0;
-    int64_t phase_until = 0;  // main time at which Tail or Gap ends
+    int64_t phase_until = 0;  // main time at which Tail, Lost or Gap ends
     int64_t last_tick = 0;
+    bool waiting_said = false;
 
     TickType_t wake = xTaskGetTickCount();
     uint32_t tick = 0;
@@ -314,19 +378,32 @@ void runStepsCan()
 
         switch (phase) {
         case Phase::Warmup:
-            if (seconds >= WARMUP_S && (g_tool.c1.flags & wire::CLOCK_FLAG_LOCKED) != 0U) {
+            if (seconds >= WARMUP_S) {
                 phase = Phase::Gap;
-                phase_until = now;  // straight to the first run
+                phase_until = now;  // straight to the first run, once the toolhead is ready
             }
             break;
         case Phase::Gap:
-            if (now >= phase_until) {
-                if (run >= sizeof(TABLES) / sizeof(TABLES[0])) {
-                    phase = Phase::Done;
-                    std::printf("L3A DONE: %u runs sent\n", run);
-                    break;
+            if (now < phase_until) {
+                break;
+            }
+            if (run >= N_RUNS) {
+                phase = Phase::Done;
+                std::printf("L3A DONE: %u runs sent\n", run);
+                break;
+            }
+            if (!toolReady()) {
+                // a status that said locked a while ago is not enough: wait for a fresh one
+                if (!waiting_said) {
+                    std::printf("L3A waiting for a locked estimate and a fresh status before run %u\n", run + 1U);
+                    waiting_said = true;
                 }
-                const Table& t = TABLES[run];
+                break;
+            }
+            waiting_said = false;
+            {
+                const RunSpec& spec = RUNS[run];
+                const Table& t = TABLES[spec.table];
                 frames = t.n;
                 (void)l3::frameNeededTicks(t.seg, t.n, g_frame_need);
                 t0 = now + START_AHEAD_US;
@@ -335,13 +412,35 @@ void runStepsCan()
                 int64_t last = 0;
                 l3::forEachStep(t.seg, t.n, [&](uint32_t, int64_t tk) { last = tk; });
                 last_tick = last;
-                armMarkers(t, t0);
-                std::printf("L3A run %u (%s): %u steps, %u frames, time zero at main %" PRId64 " us\n", run + 1U, t.name, t.steps, t.n, t0);
+                if (spec.loss_at_us == 0) {
+                    armMarkers(t, t0);
+                } else {
+                    g_marker_n = 0;  // the loss run has no step markers: GPIO 2 carries the stop
+                }
+                std::printf("L3A run %u of %u (%s): %u steps, %u frames, time zero at main %" PRId64 " us\n", run + 1U, N_RUNS, spec.label,
+                            t.steps, t.n, t0);
+                (void)sendResume();
                 phase = Phase::Sending;
             }
             break;
         case Phase::Sending: {
-            const Table& t = TABLES[run];
+            const RunSpec& spec = RUNS[run];
+            const Table& t = TABLES[spec.table];
+            if (tick % BEAT_PERIOD_MS == 0 && !end_sent) {
+                (void)sendBeat();
+            }
+            if (spec.loss_at_us != 0 && now >= t0 + spec.loss_at_us) {
+                // The last frame of the stream: its transmit-done raises GPIO 2 and the main board goes silent.
+                g_arm_stop = true;
+                if (sendBeat()) {
+                    std::printf("L3A stop: the stream ends here, %u of %u frames sent\n", idx, frames);
+                    phase = Phase::Lost;
+                    phase_until = now + LOSS_HOLD_US;
+                } else {
+                    g_arm_stop = false;
+                }
+                break;
+            }
             while (idx < frames && now >= t0 + g_frame_need[idx] - LEAD_US) {
                 if (!sendFrame(t, idx, t0)) {
                     break;  // the driver queue is full: try again next millisecond
@@ -362,13 +461,21 @@ void runStepsCan()
                 phase_until = now + GAP_US;
             }
             break;
+        case Phase::Lost:
+            if (now >= phase_until) {
+                gpio_ll_set_level(&GPIO, board::MARKER, 0);
+                ++run;
+                phase = Phase::Gap;
+                phase_until = now + GAP_US;
+            }
+            break;
         case Phase::Done: break;
         }
 
         if (tick % 1000 == 0) {
             ++seconds;
             can_node::serviceBusOff(can_link::L1_BUS_OFF_RECOVERY_DELAY_MS);
-            const char* what = phase == Phase::Warmup ? "warmup" : phase == Phase::Done ? "done" : run < sizeof(TABLES) / sizeof(TABLES[0]) ? TABLES[run].name : "-";
+            const char* what = phase == Phase::Warmup ? "warmup" : phase == Phase::Done ? "done" : run < N_RUNS ? RUNS[run].label : "-";
             printLine(seconds, what, idx, frames);
         }
     }

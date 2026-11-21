@@ -12,8 +12,16 @@
 // two contexts. TIM2 counts at 1 MHz here (the estimate is in us), so a step is placed to the
 // microsecond; l3_tool.cpp, with no CAN, runs at 2 MHz.
 //
-// Channels on the analyser: D1 PB4 STEP mirror, D2 PB3 high while the step interrupt runs; D0 is
-// the main board's reference marker. PD0 is not touched and the driver stays disabled.
+// Loss of the main board (CLAUDE.md rule 3: the toolhead acts alone): while a run is on, every frame
+// of the step stream (anchor, segment, heartbeat) moves a deadline L4_TIMEOUT_MS ahead on compare 3
+// of TIM2. If it expires, the toolhead stops pulsing, throws the queue away and ignores the
+// stream until a RESUME, as in L4. The end-of-run anchor takes the deadline off. The deadline is
+// moved by one store to CCR3 and never by a read-modify-write of DIER from the FDCAN interrupt,
+// which a step interrupt in the middle of it could undo (the end of a pulse would be lost).
+//
+// Channels on the analyser: D1 PB4 STEP mirror, D2 PB3 high while the step interrupt runs, D3
+// PB5 high while the FDCAN interrupt runs; D0 is the main board's reference marker. PD0 is not
+// touched and the driver stays disabled.
 
 #include "board.hpp"
 #include "can_link_config.hpp"
@@ -34,6 +42,7 @@ namespace wire = can_link::wire;
 constexpr uint32_t PULSE_TICKS = 2U;  // 2 us at 1 MHz
 constexpr uint32_t RING = 32U;
 constexpr uint32_t RXQ = 64U;
+constexpr uint32_t DEADLINE_TICKS = can_link::L4_TIMEOUT_MS * 1000U;
 constexpr uint32_t STEP_SHIFT = 4U;      // PB4
 constexpr uint32_t BUSY_MASK = 1U << 3;  // PB3
 constexpr int64_t HALF = int64_t{1} << (l3::PHASE_FRACTION_BITS - 1);
@@ -74,6 +83,17 @@ uint32_t g_anchors = 0;
 uint32_t g_segs = 0;
 uint32_t g_anchors_dropped = 0;
 
+// Stop by the deadline.
+volatile bool g_deadline_on = false;
+volatile bool g_latched = false;
+volatile bool g_resume_req = false;
+volatile uint32_t g_last_stream_us = 0;
+volatile uint32_t g_stops = 0;
+volatile uint32_t g_ignored = 0;
+uint32_t g_resumes = 0;
+uint32_t g_discarded = 0;
+bool g_cleaned = false;
+
 void onRx(const can_driver::RxMsg& m, uint32_t entry_us, uint32_t fifo_fill)
 {
     if (m.id == wire::raw(wire::Id::Sync) && m.dlc == sizeof(wire::SyncPayload)) {
@@ -86,13 +106,32 @@ void onRx(const can_driver::RxMsg& m, uint32_t entry_us, uint32_t fifo_fill)
         g_fu.time_us = p.sync_time_us;
         g_fu.seq = p.seq;
         g_fu_pending = true;
-    } else if ((m.id == wire::raw(wire::Id::StepAnchor) || m.id == wire::raw(wire::Id::StepSeg)) && m.dlc == 8U) {
+    } else if (m.id == wire::raw(wire::Id::Resume) && m.dlc == sizeof(wire::ResumePayload)) {
+        g_resume_req = true;
+    } else if ((m.id == wire::raw(wire::Id::StepAnchor) || m.id == wire::raw(wire::Id::StepSeg) || m.id == wire::raw(wire::Id::StepBeat)) &&
+               m.dlc == 8U) {
+        if (g_latched) {
+            g_ignored = g_ignored + 1U;  // stopped: only a RESUME clears it
+            return;
+        }
+        const bool is_anchor = m.id == wire::raw(wire::Id::StepAnchor);
+        const bool end = is_anchor && (wire::unpack<wire::StepAnchorPayload>(m.data).flags & wire::STEP_ANCHOR_END) != 0U;
+        if (end) {
+            g_deadline_on = false;  // the run is over on purpose
+        } else {
+            TIM2->CCR3 = entry_us + DEADLINE_TICKS;  // one store; see the header comment
+            g_deadline_on = true;
+        }
+        g_last_stream_us = entry_us;
+        if (m.id == wire::raw(wire::Id::StepBeat)) {
+            return;
+        }
         if (g_rx_head - g_rx_tail >= RXQ) {
             g_rx_dropped = g_rx_dropped + 1U;
             return;
         }
         RxItem& item = g_rxq[g_rx_head % RXQ];
-        item.anchor = m.id == wire::raw(wire::Id::StepAnchor) ? 1U : 0U;
+        item.anchor = is_anchor ? 1U : 0U;
         for (uint32_t i = 0; i < 8U; ++i) {
             item.data[i] = m.data[i];
         }
@@ -214,9 +253,36 @@ void pump()
     }
 }
 
-// Main loop, idle: begin a run when the queue holds an anchor and its first segment; wrap one up.
+// Main loop, idle: begin a run when the queue holds an anchor and its first segment; wrap one up;
+// clear a stop when a RESUME has come.
 void runControl()
 {
+    if (g_latched) {
+        if (!g_cleaned) {
+            // The step interrupt has stopped: what is queued will never be played.
+            uint32_t pending = g_remaining;
+            for (uint32_t k = g_tail; k != g_head; ++k) {
+                pending += g_ring[k % RING].count;
+            }
+            g_discarded += pending;
+            g_head = 0;
+            g_tail = 0;
+            g_remaining = 0;
+            g_rx_tail = g_rx_head;
+            g_running = false;
+            g_done = false;
+            g_feed_done = false;
+            g_cleaned = true;
+        }
+        if (g_resume_req) {
+            g_resume_req = false;
+            g_latched = false;
+            g_cleaned = false;
+            ++g_resumes;
+        }
+        return;
+    }
+    g_resume_req = false;
     if (g_running) {
         if (g_done) {
             ++g_runs;
@@ -239,9 +305,11 @@ void runControl()
     g_remaining = 0;
     uint32_t first = 0;
     if (advance(first) && static_cast<int32_t>(first - board::nowUs()) > 3) {
+        __disable_irq();
         TIM2->CCR1 = first;
         TIM2->SR = ~TIM_SR_CC1IF;
         TIM2->DIER |= TIM_DIER_CC1IE;
+        __enable_irq();
         g_running = true;
     } else {
         g_late = g_late + 1U;  // the run's first step was already past: the whole run is lost
@@ -290,50 +358,70 @@ bool sendStatus(uint32_t stage)
         wire::pack(p, buf);
         return can_driver::send(wire::raw(wire::Id::StatusStep1), buf, sizeof(p));
     }
-    wire::StatusStep2 p{};
-    p.anchors = can_link::saturate16(g_anchors);
-    p.segs = can_link::saturate16(g_segs);
-    p.ring_max = can_link::saturate8(g_ring_max);
-    p.rx_dropped = can_link::saturate8(g_rx_dropped);
-    p.anchors_dropped = can_link::saturate8(g_anchors_dropped);
-    p.flags = g_running ? wire::STEP_FLAG_RUNNING : 0U;
+    if (stage == 3) {
+        wire::StatusStep2 p{};
+        p.anchors = can_link::saturate16(g_anchors);
+        p.segs = can_link::saturate16(g_segs);
+        p.ring_max = can_link::saturate8(g_ring_max);
+        p.rx_dropped = can_link::saturate8(g_rx_dropped);
+        p.anchors_dropped = can_link::saturate8(g_anchors_dropped);
+        p.flags = static_cast<uint8_t>((g_running ? wire::STEP_FLAG_RUNNING : 0U) | (g_latched ? wire::STEP_FLAG_LATCHED : 0U));
+        wire::pack(p, buf);
+        return can_driver::send(wire::raw(wire::Id::StatusStep2), buf, sizeof(p));
+    }
+    wire::StatusStep3 p{};
+    p.stops = can_link::saturate16(g_stops);
+    p.resumes = can_link::saturate16(g_resumes);
+    p.discarded = g_discarded;
     wire::pack(p, buf);
-    return can_driver::send(wire::raw(wire::Id::StatusStep2), buf, sizeof(p));
+    return can_driver::send(wire::raw(wire::Id::StatusStep3), buf, sizeof(p));
 }
 
 }  // namespace
 
-// ISR-SAFE: the rise of a step on compare 1, which also computes the next one, and its fall on
-// compare 2 (as l3_tool.cpp). No allocation, no blocking. A compare behind the counter would not
-// fire for 71 minutes, so a target already past is moved to just ahead of the counter and
-// counted in g_late.
+// ISR-SAFE: the stop deadline on compare 3, the rise of a step on compare 1, which also computes
+// the next one, and its fall on compare 2 (as l3_tool.cpp). No allocation, no blocking. A compare
+// behind the counter would not fire for 71 minutes, so a target already past is moved to just
+// ahead of the counter and counted in g_late. Compare 3 stays enabled for good and g_deadline_on
+// says whether a match means anything.
 extern "C" void TIM2_IRQHandler(void)
 {
     GPIOB->BSRR = BUSY_MASK;
     const uint32_t sr = TIM2->SR;
+    if ((sr & TIM_SR_CC3IF) != 0U) {
+        TIM2->SR = ~TIM_SR_CC3IF;
+        if (g_deadline_on && !g_latched) {
+            g_deadline_on = false;
+            g_latched = true;
+            g_stops = g_stops + 1U;
+            TIM2->DIER &= ~TIM_DIER_CC1IE;  // no further step is made
+        }
+    }
     if ((sr & TIM_SR_CC1IF) != 0U) {
         TIM2->SR = ~TIM_SR_CC1IF;
-        GPIOB->BSRR = 1U << STEP_SHIFT;
-        uint32_t fall = TIM2->CCR1 + PULSE_TICKS;
-        const uint32_t cnt = TIM2->CNT;
-        if (static_cast<int32_t>(fall - cnt) < 2) {
-            fall = cnt + 2U;
-        }
-        TIM2->CCR2 = fall;
-        TIM2->SR = ~TIM_SR_CC2IF;
-        TIM2->DIER |= TIM_DIER_CC2IE;
-        g_steps = g_steps + 1U;
-        uint32_t next = 0;
-        if (advance(next)) {
-            if (static_cast<int32_t>(next - TIM2->CNT) < 3) {
-                next = TIM2->CNT + 3U;
-                g_late = g_late + 1U;
+        if (!g_latched) {
+            GPIOB->BSRR = 1U << STEP_SHIFT;
+            uint32_t fall = TIM2->CCR1 + PULSE_TICKS;
+            const uint32_t cnt = TIM2->CNT;
+            if (static_cast<int32_t>(fall - cnt) < 2) {
+                fall = cnt + 2U;
             }
-            TIM2->CCR1 = next;
-        } else {
-            TIM2->DIER &= ~TIM_DIER_CC1IE;
-            g_underrun = !g_feed_done;
-            g_done = true;
+            TIM2->CCR2 = fall;
+            TIM2->SR = ~TIM_SR_CC2IF;
+            TIM2->DIER |= TIM_DIER_CC2IE;
+            g_steps = g_steps + 1U;
+            uint32_t next = 0;
+            if (advance(next)) {
+                if (static_cast<int32_t>(next - TIM2->CNT) < 3) {
+                    next = TIM2->CNT + 3U;
+                    g_late = g_late + 1U;
+                }
+                TIM2->CCR1 = next;
+            } else {
+                TIM2->DIER &= ~TIM_DIER_CC1IE;
+                g_underrun = !g_feed_done;
+                g_done = true;
+            }
         }
     }
     if ((sr & TIM_SR_CC2IF) != 0U) {
@@ -353,14 +441,23 @@ void runStepsCan()
     GPIOB->OSPEEDR |= 3U << (2U * STEP_SHIFT);
     GPIOB->PUPDR &= ~(3U << (2U * STEP_SHIFT));
     GPIOB->MODER = (GPIOB->MODER & ~(3U << (2U * STEP_SHIFT))) | (1U << (2U * STEP_SHIFT));
+#ifdef CAN_LINK_FDCAN_BUSY
+    // PB5 as the FDCAN interrupt's busy pin, low. Reported accessible; not in hardware.md.
+    GPIOB->BSRR = 1U << 21;
+    GPIOB->OSPEEDR |= 3U << 10;
+    GPIOB->PUPDR &= ~(3U << 10);
+    GPIOB->MODER = (GPIOB->MODER & ~(3U << 10)) | (1U << 10);
+#endif
 
     if (!can_driver::init(onRx)) {
         board::fatalBlink(250);
     }
+    TIM2->SR = ~TIM_SR_CC3IF;
+    TIM2->DIER |= TIM_DIER_CC3IE;  // once, here: g_deadline_on decides whether a match counts
     HAL_NVIC_EnableIRQ(TIM2_IRQn);
 
     uint32_t next_status_us = board::nowUs() + 1'000'000U;
-    uint32_t status_stage = 4;  // 4 = idle, 0..3 = frame to send next
+    uint32_t status_stage = 5;  // 5 = idle, 0..4 = frame to send next
     for (;;) {
         board::kickWatchdog();
         can_driver::serviceBusOff(can_link::L1_BUS_OFF_RECOVERY_DELAY_MS);
@@ -371,11 +468,11 @@ void runStepsCan()
         pump();
         runControl();
         const uint32_t now = board::nowUs();
-        if (status_stage == 4 && static_cast<int32_t>(now - next_status_us) >= 0) {
+        if (status_stage == 5 && static_cast<int32_t>(now - next_status_us) >= 0) {
             next_status_us += 1'000'000U;
             status_stage = 0;
         }
-        if (status_stage < 4 && sendStatus(status_stage)) {
+        if (status_stage < 5 && sendStatus(status_stage)) {
             ++status_stage;
         }
     }
