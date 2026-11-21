@@ -2,7 +2,7 @@
 
 Status: IN PROGRESS
 Verdict: build system PASS (ADR 0001); step generation measured, no verdict yet
-CAN link (#19): link, clock and loss within the proposed limits; extruder step delivery modelled on the host only
+CAN link (#19): link, clock and loss within the proposed limits; extruder step delivery modelled on the host, with the step interrupt of option A measured on the toolhead
 
 ## Scope
 
@@ -542,8 +542,8 @@ experiment 6 phases, IRAM-safe TWAI, fill in the interrupt, console only, one ru
 
 Status: questions 1 (link), 2 (clock) and 4 (loss) measured on 2026-11-19, each within the
 criteria as proposed in the issue, whose values are not confirmed. Question 3 (extruder step
-delivery) is modelled on the host only: it has no firmware, and the choice between step times
-and a rate is not made. The code is `spikes/can-link/`, one environment per experiment and
+delivery) is modelled on the host, and the step interrupt of option A is measured on the toolhead
+with no CAN; the choice between step times and a rate is not made. The code is `spikes/can-link/`, one environment per experiment and
 board.
 
 ### Setup
@@ -727,6 +727,44 @@ Limits of the model:
 Next, on the bench: a mirror of STEP on PB4 and the main board's reference marker on the
 analyser with the driver disabled (PD2 high, no motor), then the interrupt load of the toolhead
 playing segments at 13,000 steps/s. The decision between A and B is not made.
+
+### L3: step interrupt on the toolhead (question 3, option A)
+
+Measured on 2026-11-20 with `toolhead_l3` (`350642e`): the toolhead plays the segment tables of the
+host model at 13,000 steps/s with no CAN, and the main board is not connected. The image is 22 KB
+of flash and 732 bytes of static RAM. The analyser at 8 MHz reads STEP mirrored on PB4 (D0; PB4 is
+reported free and is not in `hardware.md`) and PB3 held high for the length of the interrupt (D1),
+so the duty of D1 is the CPU load of the step path. PD0 is not touched and the driver stays
+disabled (PD2 high); no motor. The pulse is made by two compares of TIM2 at 2 MHz, which is two
+interrupts per step. A capture of 25 s held four complete runs (the constant rate twice) and a
+fifth cut by the end of the capture, which does not count.
+
+| Profile             | Steps (table)   | Duty of the interrupt | Rise interrupt, mean and longest | Fall interrupt | Step time against the table |
+| ------------------- | --------------- | --------------------- | -------------------------------- | -------------- | --------------------------- |
+| Constant, 13,000/s  | 39,000 (39,000) | 5.0%                  | 3.33 us, 10.62 us                | 0.48 us        | at most 0.11 us, sigma 0.04 |
+| Pressure advance    | 55,510 (55,510) | 3.8%                  | 3.35 us, 10.62 us                | 0.48 us        | at most 0.15 us, sigma 0.04 |
+| Ripple 10% at 50 Hz | 25,999 (25,999) | 5.1%                  | 3.41 us, 10.62 us                | 0.48 us        | at most 0.11 us, sigma 0.04 |
+
+- Every complete run has the table's step count; the second constant run equals the first. The
+  step interval of the constant rate is 76.38 to 77.12 us.
+- The step path costs about 3.85 us a step (the two interrupts), 5% of the CPU at 13,000
+  steps/s; 10% at 26,000 steps/s is an extrapolation, not a measurement. The longest interrupt,
+  10.62 us, is at the change of segment (a 16-byte copy and the 64-bit arithmetic of the model)
+  and is 14% of the step interval at the design rate.
+- The step times, after removing a linear drift of +107 ppm (the toolhead's crystal against the
+  analyser's), are within 0.15 us of the tables, about the resolution of the capture (0.125 us).
+  No step was late: a late step is moved ahead of the counter and would show as a short interval.
+- The STEP pulse is 3.25 to 11.38 us wide, 4.05 to 4.13 us on average, against 2 us by design:
+  the interrupt that makes the rise lasts longer than the 2 us to the fall, so the fall waits for
+  it. 4 us is accepted by the driver, but it is a flaw of the two-interrupt form; a pulse made by
+  the timer in hardware would remove it and halve the entries.
+
+Not in these figures: the CAN receive path of the segments (70 to 500 frames/s in the model), the
+heartbeat, the temperature loop and any other task of the toolhead; the interrupt runs from flash
+and includes two stores of the busy pin; the analyser's script was first checked on a synthetic
+capture and needed one fix on the real one (a single stray edge was taken for a run; `c67227c`).
+Option B was not run on the toolhead, and the skew against the XYZ steps of the main board, the
+criterion itself, was not measured: the main board was not part of the run.
 
 ### Bugs and constraints found in the link spike
 
@@ -1307,7 +1345,8 @@ no transceiver. No ADR yet for step generation; it waits for the verdict.
 - Issue #23: a second card, the WiFi upload during motion, the step stream and 30 minutes of
   file-fed motion; how the upload and the print share the card.
 - Issue #25: a real power cut, `storage.md` and the ADR.
-- Issue #19: question 3 on the bench (the model is in its section), with STEP mirrored on PB4 and
-  the interrupt load of the toolhead at 13,000 steps/s; the restated criterion 4; the cable-pull variant; #51 on the bench and the outlier bound of #50.
+- Issue #19: question 3 on the bench beyond the step interrupt (the CAN receive path, the heartbeat
+  and option B on the toolhead, and the skew of STEP against the main board's XYZ marker); a
+  pulse made by the timer in hardware; the restated criterion 4; the cable-pull variant; #51 on the bench and the outlier bound of #50.
 - Issues #20, #21: the motion architecture and hotend control spikes; the measured parts of the
   first are in the sections above, the second is not started.
