@@ -1118,8 +1118,18 @@ It was decided on 2026-11-17 that:
 Not decided in #33: the unit of the tick (2 MHz fixed or the step clock period), one tick per
 board or a shared one, and the correction of drift between the boards' crystals (#19).
 
-The structure of `motion` is not decided as a whole: the homing mode (#32), the integer or
-float fill and the extrusion sink are open.
+The structure of `motion` is not decided as a whole: the homing mode (#32) and the integer or
+float fill are open.
+
+### Decision on the extrusion sink
+
+It was decided on 2026-11-21 that `motion::IExtrusionSink` takes a batch of absolute step times
+with pressure advance applied, so that `motion` knows neither the wire format nor the unit of a
+segment, and that the encoder from step times to segments is a pure function in `proto`. Two
+alternatives were set aside: one call for each step (13,000 virtual calls a second through a seam)
+and segments produced by `motion` (the 16.12 format and the 5 us tolerance would sit in `motion`,
+and the unit of the tick, open in #33, would be fixed there). The design is in
+[extrusion](../architecture/extrusion.md) §5. Not measured: the cost of the encoder on the ESP32-S3.
 
 ### Shapers of two and three impulses
 

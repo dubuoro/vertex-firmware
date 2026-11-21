@@ -19,7 +19,7 @@ priority below SYNC and FOLLOW_UP:
 
 - **Anchor.** The main board's time, in whole us (low 32 bits), of a virtual previous step. A run
   starts with one, and one follows every pause and about every 100 ms at the boundary of a
-  segment, so that rounding does not accumulate (a long segment carries none: §5). It carries a flag
+  segment, so that rounding does not accumulate (a long segment carries none: §6). It carries a flag
   that ends the run.
 - **Segment.** The steps of a stretch in one 8-byte frame: an interval in ticks (16.12 fixed point),
   the change of the interval per step (2^-16 tick) and the number of steps (up to 4,095). A segment
@@ -49,12 +49,27 @@ all end this way, 19.95 ms after the last frame the toolhead received, with no s
 queue played. The deadline is moved by a single store, not by a read-modify-write of a register
 shared with the step interrupt.
 
-## 5. Not decided
+## 5. The sink on the main board
+
+- `motion` hands the extruder steps to `motion::IExtrusionSink`, owned by `motion` and implemented
+  in `app` ([overview](overview.md) §2: `motion` and `proto` do not include each other).
+- What crosses it is a batch of absolute step times with pressure advance already applied, not
+  segments and not the velocity profile. `motion` knows neither the wire format nor the unit of a
+  segment.
+- The interface has three operations: push a batch of step times, end a run (a pause or the end of a
+  job), and abort. A push returns `Busy` when the queue is full and never blocks. An abort never
+  waits and is safe to call from the stop path ([state](state.md) §4).
+- The encoder from step times to anchors and segments (§2) is a pure function in `proto`, which owns
+  the wire format. `app` connects the sink to the encoder and to the CAN interface.
+- The call is virtual once for a batch, not once for a step: the generator binds the sink at compile
+  time inside its loop ([conventions](conventions.md) §5).
+
+## 6. Not decided
 
 - The unit of the tick in the segments: the spike counts 1 us, [time](time.md) §1 fixes 0.5 us.
 - The depth of the queue against the lead and the heartbeat period, neither measured; a bound on the
   duration of a segment, so that a resynchronising anchor comes at least every 100 ms; a run longer
   than 11 s.
 - A step pulse made by the timer in hardware.
-- The shape of `motion::IExtrusionSink` and the layer that encodes the segments: this document fixes
-  what crosses the link, not the modules on either side.
+- The size of a batch and the signature of the three operations; the host recorder of the step times
+  and the encoder's test against the 5 us tolerance are not written.
