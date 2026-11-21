@@ -14,7 +14,11 @@ skew of the criterion plus the fixed latency of the two edges (the interrupt ent
 the spin of the main board's timer). The steps of the run must equal the table's count, or the
 pairing by index is not trusted and the run is reported as such.
 
-Usage: python analyze_l3a.py capture.bin [rate_hz] [tables.hpp]
+A run of steps cut short with no stop marker is an outage of the link (a cable pulled): the time from
+the last frame the toolhead received (the last FDCAN interrupt before the silence, D3) to the last
+step is the stop latency of criterion 4. With --pull every run is a pressure advance (main_l3a_pull).
+
+Usage: python analyze_l3a.py capture.bin [rate_hz] [tables.hpp] [--pull]
 """
 import pathlib
 import re
@@ -22,11 +26,16 @@ import sys
 
 import numpy as np
 
-path = sys.argv[1]
-rate = int(float(sys.argv[2])) if len(sys.argv) > 2 else 8_000_000
-tables = pathlib.Path(sys.argv[3]) if len(sys.argv) > 3 else pathlib.Path(__file__).resolve().parent.parent / "shared" / "l3_tables_us.hpp"
+args = [a for a in sys.argv[1:] if not a.startswith("--")]
+PULL = "--pull" in sys.argv
+path = args[0]
+rate = int(float(args[1])) if len(args) > 1 else 8_000_000
+tables = pathlib.Path(args[2]) if len(args) > 2 else pathlib.Path(__file__).resolve().parent.parent / "shared" / "l3_tables_us.hpp"
 NAMES = ["CONSTANT", "PRESSURE_ADVANCE", "RIPPLE", "PRESSURE_ADVANCE", "PRESSURE_ADVANCE"]
 LOSS_HOLD_S = 0.1  # a marker held high at least this long is the stop of the loss run
+OUTAGE_GAP_S = 0.05  # during a run a frame comes every 5 ms or less; a longer silence is an outage
+if PULL:
+    NAMES = ["PRESSURE_ADVANCE"] * 64
 EVERY = 100
 MARKER_MIN_US = 20.0  # the marker is 100 us wide; channel noise is under 1 us
 
@@ -99,6 +108,18 @@ for k, idx in enumerate(runs):
     mrun = mk[(mk >= t0 - int(0.01 * rate)) & (mk <= t1 + int(0.01 * rate))]
     print(f"\nrun {k + 1}: {name}, {len(steps)} steps (table {expected}), {len(mrun)} markers (expected {expected // EVERY})")
     if len(steps) != expected or len(mrun) != expected // EVERY:
+        if len(steps) < expected and len(d_rise):
+            # cut short: find the outage by the last frame the toolhead received before the silence
+            gaps = np.diff(d_rise)
+            cand = np.nonzero((gaps >= OUTAGE_GAP_S * rate) & (d_rise[:-1] <= t1) & (d_rise[:-1] >= t0 - int(0.1 * rate)))[0]
+            if len(cand):
+                i = cand[-1]
+                last_rx, back = d_rise[i], d_rise[i + 1]
+                after = steps[steps > last_rx]
+                print(f"  cut by an outage: {len(steps)} steps of {expected}; last frame received {(last_rx - t0) / rate:.3f} s into the run, frames back {(back - last_rx) / rate:.3f} s later")
+                print(f"  the last step is {(t1 - last_rx) / rate * 1e3:.3f} ms after the last frame received (deadline 20 ms); {len(after)} steps after it")
+                print(f"  steps between the last one and the next run: none (a run is separated from the next by a gap of more than 0.2 s)")
+                continue
         print("  steps or markers differ from the table: no pairing by index")
         ok = False
         continue

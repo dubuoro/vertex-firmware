@@ -393,6 +393,25 @@ schedule):
 g++ -std=c++17 -O2 -Wall -Wextra -Wconversion -Ishared sim/l3_plan_check.cpp -o l3_plan_check
 ```
 
+### L3a with a cable pulled by hand
+
+`main_l3a_pull` is the same main board image with eight runs of pressure advance (about 70 s after
+the warm-up), each with its own RESUME, so that a cable can be pulled at any moment of a long
+window; the toolhead stays on `toolhead_l3a` and is not reflashed. Pull CAN_H, restore it after
+about 3 s, and repeat later with CAN_L and with both wires (at least 15 s between pulls). The
+analyser needs the same four channels; D3 (the FDCAN interrupt of the toolhead) is what marks the
+last frame the toolhead received. Capture 120 s at 8 MHz (about 960 MB), then:
+
+```text
+C:\Python313\python.exe tools\analyze_l3a.py C:\vertex-captures\<file>.bin 8000000 --pull
+```
+
+A run cut short with no stop marker is reported as an outage: the time from the last frame
+received, the last FDCAN interrupt before the silence, to the last step (criterion 4, 20 ms), the
+steps after it, and when the frames came back. The run after it should be complete, with its
+skew. The toolhead stays stopped when the cable is restored mid-run, and ignores what the main
+board's driver still sends, until the next run's RESUME.
+
 ## L4 loss (question 4, criterion 4)
 
 **What it does.** The toolhead acts alone: the main board only produces traffic. In this mode

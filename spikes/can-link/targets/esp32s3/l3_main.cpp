@@ -89,6 +89,14 @@ struct RunSpec {
     int64_t loss_at_us;  // 0: no loss; else the stream stops this long after time zero
     const char* label;
 };
+#ifdef CAN_LINK_L3A_PULL
+// A cable pulled by hand: pressure advance eight times, each with its own RESUME, so that the
+// outage can come at any moment of a long window (about 70 s) and the run after it shows the recovery.
+const RunSpec RUNS[] = {
+    {1, 0, "pull test 1"}, {1, 0, "pull test 2"}, {1, 0, "pull test 3"}, {1, 0, "pull test 4"},
+    {1, 0, "pull test 5"}, {1, 0, "pull test 6"}, {1, 0, "pull test 7"}, {1, 0, "pull test 8"},
+};
+#else
 const RunSpec RUNS[] = {
     {0, 0, "constant"},
     {1, 0, "pressure advance"},
@@ -96,6 +104,7 @@ const RunSpec RUNS[] = {
     {1, 2'000'000, "pressure advance, loss"},
     {1, 0, "pressure advance, resumed"},
 };
+#endif
 constexpr unsigned N_RUNS = sizeof(RUNS) / sizeof(RUNS[0]);
 
 gptimer_handle_t g_timer = nullptr;  // main time: 1 us, from zero at its start
