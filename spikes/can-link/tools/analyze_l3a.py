@@ -70,6 +70,14 @@ def pulses(rise, fall):
 
 m_rise, m_fall = edges(0)
 s_rise, _ = edges(1)
+# The shortest step interval of any table is 76 us. Edges closer than 20 us to the one before are
+# not steps but noise on D1 (seen while a cable was reseated); the toolhead's own step count shows
+# that it played none of them.
+MIN_STEP_INTERVAL_US = 20.0
+noise = np.concatenate(([False], np.diff(s_rise) < MIN_STEP_INTERVAL_US * 1e-6 * rate))
+if noise.any():
+    print(f"ignored {int(noise.sum())} edges on D1 closer than {MIN_STEP_INTERVAL_US:.0f} us to the one before (noise)")
+s_rise = s_rise[~noise]
 b_rise, b_fall = edges(2)
 mk_all = pulses(m_rise, m_fall)
 width_us = (mk_all[:, 1] - mk_all[:, 0]) / rate * 1e6
