@@ -82,6 +82,11 @@ runs = np.split(np.arange(len(s_rise)), cuts)
 busy = pulses(b_rise, b_fall)
 stepp = pulses(s_rise, s_fall)
 ok = True
+# A few edges of channel noise before or after the trains are not a run.
+stray = [idx for idx in runs if len(idx) < 100]
+if stray:
+    print(f"ignored {len(stray)} stray groups of {sum(len(i) for i in stray)} edges")
+runs = [idx for idx in runs if len(idx) >= 100]
 for k, idx in enumerate(runs):
     name = NAMES[k % 3]
     r = s_rise[idx]
