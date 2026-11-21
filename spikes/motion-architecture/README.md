@@ -160,6 +160,26 @@ floor measured in #12 is 63 of 64 (32.3 ms) with load; a short ring needs the re
 deadline of N x 0.512 ms, and #12 measured 14 of 64 buffers (7.2 ms) under an NVS write.
 This is evidence for the decision in #32; no option is chosen.
 
+Sweep of the short ring with a homing deceleration higher than the print acceleration
+(`SPIKE_TESTS=C`, `testCHomingSweep`, 24 triggers for each cell, 100 us of latency). Run out of the
+ring, then a controlled deceleration, maximum overshoot in mm:
+
+| Ring N (ms) | 10 mm/s at 5k / 10k / 20k | 25 mm/s at 5k / 10k / 20k | 50 mm/s at 5k / 10k / 20k |
+| ----------- | ------------------------- | ------------------------- | ------------------------- |
+| 16 (8.19)   | 0.100 / 0.087 / 0.087     | 0.275 / 0.237 / 0.225     | 0.662 / 0.537 / 0.475     |
+| 8 (4.10)    | 0.062 / 0.050 / 0.050     | 0.175 / 0.138 / 0.125     | 0.463 / 0.338 / 0.275     |
+| 4 (2.05)    | 0.037 / 0.037 / 0.025     | 0.125 / 0.087 / 0.075     | 0.362 / 0.237 / 0.175     |
+| 2 (1.02)    | 0.025 / 0.025 / 0.025     | 0.100 / 0.062 / 0.050     | 0.312 / 0.188 / 0.125     |
+| 1 (0.51)    | 0.025 / 0.013 / 0.013     | 0.087 / 0.050 / 0.037     | 0.287 / 0.163 / 0.100     |
+
+- The overshoot follows `v * N * 0.512 ms + v^2 / (2a)`: estimated 0.35 mm and 0.16 mm for N = 4
+  at 50 mm/s with 5,000 and 20,000 mm/s^2, measured 0.362 and 0.175.
+- Above a few mm/s the deceleration distance sets the floor, not the ring: raising the deceleration
+  four times cuts the overshoot at N = 4 and 50 mm/s from 0.362 to 0.175 mm.
+- Not modelled: whether a ring of N buffers is refilled in time under load (the model has no
+  timing), the behaviour of an underrun, and the mechanical effect of a homing deceleration above
+  the print acceleration.
+
 ### D. Float accuracy over time (#33)
 
 Measured. Time is an integer tick count; `float` maths on segment-relative time.

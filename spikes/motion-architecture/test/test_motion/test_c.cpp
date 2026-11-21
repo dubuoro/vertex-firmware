@@ -222,4 +222,52 @@ void testCHoming()
     }
 }
 
+/// Sweep for the homing mode of #32: run out of a short ring, then a controlled deceleration at a
+/// homing rate that may be higher than the print acceleration. Host model only; whether a short
+/// ring is refilled in time under load is not modelled here.
+void testCHomingSweep()
+{
+    const float speeds[3] = {10.0F, 25.0F, 50.0F};
+    const size_t depths[5] = {16, 8, 4, 2, 1};
+    const float decels[3] = {5000.0F, 10000.0F, 20000.0F};
+    constexpr Tick LATENCY = 200;
+    for (float v : speeds) {
+        for (size_t depth : depths) {
+            for (float decel : decels) {
+                ModelConfig cfg;
+                cfg.mode = FillMode::Float;
+                cfg.ring_depth = depth;
+                cfg.pause_decel = decel;
+                Over over;
+                Rng rng(4242U);
+                for (int trial = 0; trial < 24; ++trial) {
+                    const Tick p_trigger = 400000U + rng.below(600000U);
+                    const uint64_t buffers = (p_trigger + LATENCY) / BUF_BYTES;
+                    setupMove(cfg, 150.0F, 0.0F, 0.0F, v);
+                    MotionModel& m = sharedModel();
+                    for (uint64_t i = 0; i < buffers; ++i) {
+                        m.step();
+                    }
+                    const uint64_t at_p = xEdgesBefore(m.sink.record(), p_trigger);
+                    PauseReport rep;
+                    TEST_ASSERT_EQUAL(static_cast<int>(Status::Ok),
+                                      static_cast<int>(m.pause(&rep)));
+                    size_t guard = 0;
+                    while (!m.generator.stopped() && guard++ < 20000) {
+                        m.step();
+                    }
+                    TEST_ASSERT_TRUE(m.generator.stopped());
+                    over.add(static_cast<double>(m.sink.totalCounts().edges[0] - at_p));
+                }
+                MEASURE("C homing sweep %4.0f mm/s, ring %2zu (%5.2f ms), decel %6.0f mm/s^2: "
+                        "run out + decel max %6.1f steps (%.3f mm) mean %6.1f",
+                        static_cast<double>(v), depth,
+                        static_cast<double>(depth) * BUF_BYTES * 1000.0 / TICK_HZ,
+                        static_cast<double>(decel), over.max_steps,
+                        over.max_steps / static_cast<double>(STEPS_PER_MM), over.mean());
+            }
+        }
+    }
+}
+
 }  // namespace vertex::spike

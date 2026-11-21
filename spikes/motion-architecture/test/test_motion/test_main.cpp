@@ -14,6 +14,7 @@ void testAExactness();
 void testBPauseResume();
 void testCAbortPosition();
 void testCHoming();
+void testCHomingSweep();
 void testDLongMoves();
 void testDTenHours();
 void testEShaper();
@@ -54,6 +55,7 @@ int main()
     RUN_IF('B', vertex::spike::testBPauseResume);
     RUN_IF('C', vertex::spike::testCAbortPosition);
     RUN_IF('C', vertex::spike::testCHoming);
+    RUN_IF('C', vertex::spike::testCHomingSweep);
     RUN_IF('D', vertex::spike::testDLongMoves);
     RUN_IF('D', vertex::spike::testDTenHours);
     RUN_IF('E', vertex::spike::testEShaper);
