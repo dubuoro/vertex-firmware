@@ -41,6 +41,23 @@ assumed; that is the measurement of step 2. The plant, the gains and the limits 
 so the loop settles in the model, not tuned for a real block. The NTC is the one of `hardware.md`
 (PA3, 100 kOhm B3950, 4.7 kOhm pull-up).
 
+## The resistors of the bench
+
+A static value stands in for the thermistor, between PA3 and ground with the NTC disconnected; the
+board's 4.7 kOhm pull-up stays. The cost and the jitter are read at several fixed values, and the
+cut-off with the value changed by hand: the latency measured is from the firmware's own detection (the
+marker pin) to the heater output, so when the resistor is changed does not matter. The over-temperature
+limit of the bench runs is 250 C, a count of 273 or less; the host check confirms the parts at 5%:
+
+| Resistor | Counts at -5% to +5% | About | Cut-off |
+| -------- | -------------------- | ----- | ------- |
+| 99 kOhm  | 3,900 to 3,918       | 25 C  | No      |
+| 10 kOhm  | 2,740 to 2,829       | 88 C  | No      |
+| 1 kOhm   | 689 to 748           | 184 C | No      |
+| 300 Ohm  | 234 to 257           | 258 C | Trips   |
+| none     | 4,095                | open  | Trips   |
+| a short  | 0                    | short | Trips   |
+
 ## Step 2: on the board
 
 Heater disconnected, analyser on the heater output, the loop's busy pin and the pin that marks the

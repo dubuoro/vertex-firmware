@@ -271,17 +271,37 @@ int main()
     ok = ok && same1 && same10 && overflow_free;
 
     // 5. the cut-off on raw counts
-    const hotend::Limits limits{static_cast<int>(std::ceil(adcAt(290.0))), static_cast<int>(std::floor(adcAt(-20.0))), 20};
+    constexpr double OVER_TEMP_C = 250.0;  // the limit of the bench runs: a 300 Ohm resistor (258 C) must trip it
+    const hotend::Limits limits{static_cast<int>(std::ceil(adcAt(OVER_TEMP_C))), static_cast<int>(std::floor(adcAt(-20.0))), 20};
     bool cut_ok = hotend::fault(limits, limits.adc_over_temp) && !hotend::fault(limits, limits.adc_over_temp + 1);
     cut_ok = cut_ok && hotend::fault(limits, hotend::ADC_MAX) && hotend::fault(limits, limits.adc_open) && !hotend::fault(limits, limits.adc_open - 1);
     cut_ok = cut_ok && hotend::fault(limits, 0) && hotend::fault(limits, limits.adc_short);
     for (int adc = limits.adc_over_temp + 1; adc < limits.adc_open; ++adc) {
         const double c = refTemp(adc);
-        cut_ok = cut_ok && !hotend::fault(limits, adc) && c < 290.5 && c > -20.5;
+        cut_ok = cut_ok && !hotend::fault(limits, adc) && c < OVER_TEMP_C + 0.5 && c > -20.5;
     }
-    std::printf("\nCut-off on the raw count: over temperature at count %d or less (290 C), open sensor at %d or more (-20 C), short at %d or less; %s.\n",
-                limits.adc_over_temp, limits.adc_open, limits.adc_short, cut_ok ? "the compare trips exactly there and nowhere between" : "FAILED");
+    std::printf("\nCut-off on the raw count: over temperature at count %d or less (%.0f C), open sensor at %d or more (-20 C), short at %d or less; %s.\n",
+                limits.adc_over_temp, OVER_TEMP_C, limits.adc_open, limits.adc_short,
+                cut_ok ? "the compare trips exactly there and nowhere between" : "FAILED");
     ok = ok && cut_ok;
+
+    // the resistors of the bench, 5% parts: which of them must trip the cut-off
+    std::printf("\nBench resistors, a 4.7 kOhm pull-up, counts at -5%%, nominal and +5%% of the resistor:\n");
+    struct Part { double ohm; bool must_trip; };
+    for (const Part part : {Part{99000.0, false}, Part{10000.0, false}, Part{1000.0, false}, Part{300.0, true}}) {
+        int counts[3];
+        bool all_as_expected = true;
+        for (int i = 0; i < 3; ++i) {
+            const double r = part.ohm * (i == 0 ? 0.95 : (i == 1 ? 1.0 : 1.05));
+            counts[i] = static_cast<int>(std::lround(hotend::ADC_MAX * r / (r + hotend::PULLUP_OHM)));
+            all_as_expected = all_as_expected && hotend::fault(limits, counts[i]) == part.must_trip;
+        }
+        std::printf("  %6.0f Ohm: counts %4d %4d %4d, about %.0f C: %s%s\n", part.ohm, counts[0], counts[1], counts[2], refTemp(counts[1]),
+                    part.must_trip ? "trips the cut-off" : "does not trip", all_as_expected ? "" : "  <-- NOT AS EXPECTED");
+        ok = ok && all_as_expected;
+    }
+    std::printf("  no resistor (open) reads %d, a short reads 0: both trip\n", hotend::ADC_MAX);
+    ok = ok && hotend::fault(limits, hotend::ADC_MAX) && hotend::fault(limits, 0);
 
     std::printf("\n%s\n", ok ? "self-checks: OK" : "self-checks: FAILED");
     return ok ? 0 : 1;
