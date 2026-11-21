@@ -6,6 +6,8 @@ anything is built on it.
 
 Each table row carries a status. **Verified**: checked on the built board.
 **Previous codebase**: taken from the earlier firmware and not yet checked on this hardware.
+**Reported**: given in the pinout list of the board and not yet checked on it. Nothing is built on
+a reported row before it is checked.
 
 ## 1. Main board
 
@@ -45,7 +47,9 @@ none is recorded.
 | USB D- / D+               | 19 / 20           | Console, flashing                                             |
 
 Status of the whole table: Verified. Free: GPIO 2 (ADC1), 43, 44. GPIO 43 and 44 are UART0 and
-stay free so a serial fallback exists.
+stay free so a serial fallback exists. GPIO 2 is the marker output of the phase 0 spikes. GPIO 9 and
+10 are listed above for a toolhead console that the firmware does not use; they can serve as a UART
+and are free for another purpose if one is needed.
 
 ### 1.2 Wiring facts
 
@@ -76,18 +80,34 @@ A BTT EBB42 CAN v1.2. The vendor's schematic is kept in [references](../referenc
 and the pinout was tested on the board. The MCU is an STM32G0B1CBT6, the CB suffix (128 KB flash, LQFP48), not RE; the
 pins that exist follow the package.
 
-| Signal          | Pin                         | Status   |
-| --------------- | --------------------------- | -------- |
-| CAN             | FDCAN2, PB0 RX / PB1 TX     | Verified |
-| Status LED      | PA13, also SWDIO            | Verified |
-| System clock    | 8 MHz HSE                   | Verified |
-| CAN transceiver | No enable or standby line   | Verified |
-| Extruder driver | PD0 STEP / PD1 DIR / PD2 EN | Verified |
-| Driver UART     | PA15                        | Verified |
+| Signal          | Pin                                                    | Status   |
+| --------------- | ------------------------------------------------------ | -------- |
+| CAN             | FDCAN2, PB0 RX / PB1 TX                                | Verified |
+| Status LED      | PA13, also SWDIO                                       | Verified |
+| System clock    | 8 MHz HSE                                              | Verified |
+| CAN transceiver | No enable or standby line                              | Verified |
+| Extruder driver | PD0 STEP / PD1 DIR / PD2 EN                            | Verified |
+| Driver UART     | PA15, single wire                                      | Verified |
+| Hotend heater   | PB13, PWM                                              | Reported |
+| Hotend sensor   | PA3, NTC 100 kOhm B3950 with a 4.7 kOhm pull-up        | Reported |
+| Fan 1 / fan 2   | PA0 / PA1, PWM                                         | Reported |
+| Accelerometer   | ADXL345 on SPI: PB2 MISO, PB10 CLK, PB11 MOSI, PB12 CS | Reported |
+| Probe header    | PB8 probe input, PB9 servo output                      | Reported |
+| I2C header      | PB3 SCL, PB4 SDA                                       | Reported |
+| RGB header      | PD3                                                    | Reported |
+| Endstop socket  | PB7, PB6, PB5                                          | Reported |
 
 - The board has two CAN peripherals and uses the second. FDCAN1 is what most documents show; the
   wrong peripheral looks like a dead bus with every voltage correct.
 - The LED shares PA13 with SWDIO: free over DFU, a conflict with a probe attached.
+- The analyser reaches the pins of the probe, I2C and RGB headers: PB8, PB9, PB3, PB4 and PD3. The
+  phase 0 spikes drove PB3, PB4 and PB9 as outputs and read them on the analyser (Verified as
+  outputs; the pinout list gives them no other function). PA13, the LED, and PD0, the real
+  STEP, reach no header, so a mirror on one of those pins stands in for them. The socket of PB7, PB6
+  and PB5 is unused and poor for the analyser.
+- The pins of the headers have no function in the firmware.
+- The extruder's steps per millimetre and current, and the address of the driver on its UART, are
+  not recorded.
 - The Cortex-M0+ has no FPU; every float operation is emulated in software.
 
 ## 3. TMC2209 STEP and DIR timing
