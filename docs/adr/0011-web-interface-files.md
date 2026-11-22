@@ -1,6 +1,6 @@
 # 0011. The files of the web interface: a 4 MB partition, gzipped one by one, read through the cache
 
-Status: Proposed
+Status: Accepted
 Date: 2026-11-22
 Related: #27, #25, [ADR 0009](0009-flash-layout.md), [storage](../architecture/storage.md),
 [phase 0 report](../phases/00-spikes.md)

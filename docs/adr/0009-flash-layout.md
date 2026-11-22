@@ -1,6 +1,6 @@
 # 0009. Flash layout: two OTA slots without a factory image, a log for the print state
 
-Status: Proposed
+Status: Accepted
 Date: 2026-11-21
 Related: #25, #34, #35, #27, [ADR 0003](0003-machine-configuration.md),
 [phase 0 report](../phases/00-spikes.md)

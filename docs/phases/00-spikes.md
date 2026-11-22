@@ -5,8 +5,8 @@ Verdict: build system PASS (ADR 0001); step generation PASS, mechanism A adopted
 Hotend control cost (#21): float 0.11% of the core and integers 87 times less, jitter 0.23% over ten minutes beside the extruder's stream, cut-off bound about 10.1 ms; the three criteria met
 CAN link (#19): link, clock and loss within the proposed limits; extruder step delivery: option A adopted (ADR 0006), measured on the bench over CAN with its stop on loss, also by a pulled cable; option B modelled on the host only
 Fail-safe (#26): the e-stop across the link (0.14 ms and 0.08 ms) and the heater cut on silence (300.1 ms) meet their criteria; after a hang of the main board DRIVER_ENABLE is safe only 0.95 s after the reset, and a hardware PWM on the gate survives it; the watchdog timeout is not decided
-Moonraker subset (#27): Mainsail connects to the API on the board with three axes stepping and the step stream stays exact (PCNT equal over 900 s, floor 63 of 64); up to 6 websockets cost 3.2 KB of steady RAM and no leak was seen; the files of Mainsail are served from a 4 MB flash partition (3.1 MB packed) at 4.5 to 5.6 s for the 193 files, also with the stream, which stays exact (ADR 0011, proposed)
-Toolhead update path (#24): Katapult (3,772 bytes, application at 0x08002000) updates the toolhead from the main board over CAN, 7,572 bytes in about 0.43 s with 0 differences on read back; an interrupted transfer leaves a toolhead that does not run until a double reset as built, but not when the host writes a launch stub last (2 of 2 power cuts stayed in the bootloader); Katapult with that order is adopted (ADR 0010, proposed), and a host that stops in the middle of a command wedges it until its power is cut
+Moonraker subset (#27): Mainsail connects to the API on the board with three axes stepping and the step stream stays exact (PCNT equal over 900 s, floor 63 of 64); up to 6 websockets cost 3.2 KB of steady RAM and no leak was seen; the files of Mainsail are served from a 4 MB flash partition (3.1 MB packed) at 4.5 to 5.6 s for the 193 files, also with the stream, which stays exact (ADR 0011, accepted)
+Toolhead update path (#24): Katapult (3,772 bytes, application at 0x08002000) updates the toolhead from the main board over CAN, 7,572 bytes in about 0.43 s with 0 differences on read back; an interrupted transfer leaves a toolhead that does not run until a double reset as built, but not when the host writes a launch stub last (2 of 2 power cuts stayed in the bootloader); Katapult with that order is adopted (ADR 0010, accepted), and a host that stops in the middle of a command wedges it until its power is cut
 
 ## Scope
 
@@ -1253,7 +1253,7 @@ position is exact and no step is closer than the pulse spacing.
 
 Status: the host part (2026-11-21) and the API on the board beside the step stream (2026-11-22) are measured;
 criteria 1, 2 and 3 are met. The files of Mainsail were served from a flash partition on 2026-11-22 and it was decided
-to keep them there ([ADR 0011](../adr/0011-web-interface-files.md), proposed). The CPU of the API and a print
+to keep them there ([ADR 0011](../adr/0011-web-interface-files.md), accepted). The CPU of the API and a print
 through the interface are not measured.
 
 ### Host part
@@ -1383,7 +1383,7 @@ Status: the size of an existing image was measured on 2026-11-21 and Katapult as
 board over CAN. Questions 1 (size of a skeleton) and 4 (where the configuration lives) are not answered. The
 criterion that an interrupted transfer leaves a bootable image is not met by Katapult as built, and is met in the
 tested cases when the host writes a launch stub last (the last section). It was decided on 2026-11-22 to adopt Katapult
-with that order ([ADR 0010](../adr/0010-toolhead-update.md), proposed).
+with that order ([ADR 0010](../adr/0010-toolhead-update.md), accepted).
 
 ### The size of an existing image
 
@@ -2266,13 +2266,13 @@ undecided, and `overview.md` links the new document.
   and the cap on the fast speed (a bench with the machine). The decision is not revised by these measurements.
 - Issue #27: the CPU of the API, the cost of a JSON library, the answer time of the API during a page load, the update of
   the `www` partition over the network and a cut of power during it, the cache headers, a print, an upload and the
-  emergency stop through the interface. The files are in a 4 MB partition (ADR 0011, proposed); the adapter's scope is
+  emergency stop through the interface. The files are in a 4 MB partition (ADR 0011, accepted); the adapter's scope is
   in the section above and the host spike is `spikes/moonraker-subset`.
 - Issue #24: criterion 3 (the version checked at the handshake), where the configuration lives, the RAM and the
   option bytes, the stub write cut by a loss of power, a cut at random points of the update, the wedge of the
   bootloader after a host that stops in the middle of a command (a one-line fix of its parser is not tested), and a
   committed image that crashes at start (no second slot). The host side of Katapult is a spike on the main board;
-  ADR 0010 is proposed and `update.md` describes the layout and the order.
+  ADR 0010 is accepted and `update.md` describes the layout and the order.
 - Issue #26: the watchdog timeout (phase 2, with a real planner), the design of the heater gate (phase 7), the
   STEP pulse of 1 us on X 22.8 ms after a reset (not isolated), the brown-out and the power-up with VM on.
   Neither the pull-up on DRIVER_ENABLE nor the pull-down on GPIO 38 is on the board and neither is added for now.

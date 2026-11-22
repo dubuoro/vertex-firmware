@@ -1,6 +1,6 @@
 # 0010. Toolhead update: Katapult behind a launch stub that is written last
 
-Status: Proposed
+Status: Accepted
 Date: 2026-11-22
 Related: #24, #19, [ADR 0006](0006-extruder-step-delivery.md), [update](../architecture/update.md),
 [phase 0 report](../phases/00-spikes.md)
