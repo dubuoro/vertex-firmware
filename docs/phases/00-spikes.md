@@ -5,6 +5,7 @@ Verdict: build system PASS (ADR 0001); step generation PASS, mechanism A adopted
 Hotend control cost (#21): float 0.11% of the core and integers 87 times less, jitter 0.23% over ten minutes beside the extruder's stream, cut-off bound about 10.1 ms; the three criteria met
 CAN link (#19): link, clock and loss within the proposed limits; extruder step delivery: option A adopted (ADR 0006), measured on the bench over CAN with its stop on loss, also by a pulled cable; option B modelled on the host only
 Fail-safe (#26): the e-stop across the link (0.14 ms and 0.08 ms) and the heater cut on silence (300.1 ms) meet their criteria; after a hang of the main board DRIVER_ENABLE is safe only 0.95 s after the reset, and a hardware PWM on the gate survives it; the watchdog timeout is not decided
+Toolhead update path (#24): Katapult (3,772 bytes, application at 0x08002000) updates the toolhead from the main board over CAN, 7,572 bytes in about 0.43 s with 0 differences on read back; an interrupted transfer leaves a toolhead that does not run until a double reset, so the criterion of a bootable image is not met as built; no bootloader is chosen
 
 ## Scope
 
@@ -13,9 +14,9 @@ criteria fixed in an issue before measuring. Measured so far, in the sections be
 build-system layout (#2), step generation on the ESP32-S3 (#12), CAN on the main board (#17),
 the TWAI to EBB42 link (#19, questions 1, 2 and 4), the motion architecture (#20, in part), the
 resource budget (#22), the SD feed under motion (#23), the flash layout and OTA (#25) and the
-hotend control cost on the STM32G0 (#21) and fail-safe and e-stop across both boards (#26, in part).
-Spikes with no measurement yet, with their issues: the toolhead footprint and CAN update path (#24)
-and the Moonraker-compatible subset (#27).
+hotend control cost on the STM32G0 (#21), fail-safe and e-stop across both boards (#26, in part) and the
+toolhead footprint and CAN update path (#24, in part). The spike with no measurement of the board yet, with
+its issue: the Moonraker-compatible subset (#27).
 
 ## Built
 
@@ -1224,7 +1225,15 @@ Mainsail v2.19.0 was run in Chrome on 2026-11-21 against a mock of a Moonraker s
   stream (question 3, criterion 2) and the cost of the server on the board. Printing, pausing, the
   upload, the download and the emergency stop were not exercised through the interface.
 
-## Toolhead footprint (#24): the size of an existing image
+## Toolhead footprint and CAN update path (#24)
+
+Status: the size of an existing image was measured on 2026-11-21 and Katapult as the bootloader on
+2026-11-22, on the bench toolhead (an EBB42 with its heater disconnected), with the update sent from the main
+board over CAN. Questions 1 (size of a skeleton) and 4 (where the configuration lives) are not answered. The
+criterion that an interrupted transfer leaves a bootable image is not met by Katapult as built. Nothing is
+decided.
+
+### The size of an existing image
 
 Measured on 2026-11-21 by building `toolhead_l3a_hotend` of `spikes/can-link` (`ststm32@19.7.0`,
 GCC 14.2.1, the framework's default flags, `arm-none-eabi-size`). It is the closest image to a
@@ -1243,6 +1252,100 @@ bootloader, and the flags are not those of `conventions.md` §2 checked for `-Os
 Katapult at the start of the flash, the application offset it forces, and what an interrupted
 update leaves behind were not measured and need the board. The questions of #24 on the update path
 and on where the configuration lives are open.
+
+### Katapult on the toolhead (2026-11-22)
+
+Katapult was already assumed on the EBB42, so the flash was read first (DFU upload, no write): 131,072 bytes
+from 0x08000000, 64 pages of 2 KB. It held no Katapult: the vector table at 0x08000000 was that of the
+fail-safe image of the day before (reset handler 0x08001BFD, code ending at 0x1D38), 0xFF up to 0x2000, no vector
+table at 0x2000, and stale data of older images up to 0x1042B. Every DFU flash of the spikes writes from
+0x08000000 and had overwritten the bootloader. The option bytes were not read, so it is not known whether the
+dual-bank mode of the STM32G0B1 is enabled.
+
+**The binary.** A build tree of Katapult exists on the PC (commit `ec59b9b` of 2026-03-20, built on 2026-08-22, the
+`Makefile` changed in two lines for symbolic links). Its configuration: STM32G0B1, 64 MHz from an 8 MHz
+crystal, bootloader at 0x08000000, **application at 0x08002000** (8 KiB reserved), FDCAN on PB0 and PB1 at
+1 Mbit/s, PB13 forced low at start (the heater), double reset enabled, `-Os`, block of 64 bytes.
+`katapult.bin` is **3,772 bytes** (46% of the 8 KiB reserved); `canboot.bin` is identical. The flash was
+erased with the mass-erase command of the DFU loader and `katapult.bin` written; a read back showed it identical
+at 0x08000000 and **no byte other than 0xFF after it** (127,300 of the 131,072 bytes read, 0 different from 0xFF).
+
+**The protocol on the bench.** The host side runs on the main board (`spikes/can-link`, mode 9, 428 lines in
+`katapult_main.cpp`): the admin identifiers 0x3F0 and 0x3F1, a node id of 128 (the first one `flashtool.py`
+hands out, so the commands go on 0x200 and the replies on 0x201), commands in frames of 8 bytes with the
+CRC16 of `flashtool.py`. The bootloader answered the query 0.1 s after it started, with the UUID
+`429e349a711a` and the application byte 0x11 (Katapult). `CONNECT` returned protocol 1.1.0, application
+address 0x08002000, block of 64 bytes, MCU `stm32g0b1xx` and an empty software version (built with
+`KATAPULT_VERSION ""`).
+
+**The application behind it.** The fail-safe image of #26 was linked at 0x08002000 (`app_2000.ld`, a copy of the
+framework's script with the flash origin moved and RAM shortened by 8 bytes so that the stack ends at
+0x20023FF8, the slot where Katapult reads the request to stay in the bootloader). The image is 7,572 bytes. The
+vector table must be moved: the start-up code of the HAL leaves VTOR at 0, so `main` sets it to 0x08002000
+before anything is enabled. To enter the bootloader from the running image it writes the request code at the
+address in the first word of the bootloader's vector table and resets (`can_driver.cpp`, on the admin frame
+with the command 0x02; the UUID that follows is not checked).
+
+| Step (one update of 7,572 bytes)                   | Measured                                                                               |
+| -------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| Reboot request to the bootloader answering         | about 110 ms                                                                           |
+| 119 blocks of 64 bytes, one acknowledgement each   | 422.6 to 444.6 ms (3 runs), 0 retries                                                  |
+| Slowest block (block 32, first of the second page) | 25.00 ms in all 3 runs (the page erase)                                                |
+| EOF                                                | acknowledged, 4 pages written (3 once, when block 0 was identical to the one in flash) |
+| Read back of the 119 blocks and comparison         | 237.9 ms in all 3 runs, 0 differences                                                  |
+| `COMPLETE`, then the application's status frames   | back within about 2 s                                                                  |
+
+- The first update after the flash of the main board was not observed (the console was opened later); the three
+  rows are from the runs that were.
+- Katapult refuses a block below the application address (`flashcmd.c`), so a transfer cannot touch the
+  bootloader.
+
+### Interrupted transfers (2026-11-22)
+
+The interruption was made from the host side (the main board stops sending), so it is the state of a transfer
+that stopped and not that of a cut at an arbitrary point. "Silent" means that none of the status frames that the
+image sends every second arrived; a hang and an image that does not run were not told apart. The new image was
+identical to the one in flash, so the incomplete image of the second test has a hole of 4 blocks (256 bytes at
+0x2F00 to 0x2FFF, inside `HAL_RCC_OscConfig`, the clock set-up), a milder case than a different image.
+
+- **What the code allows.** `application_check_valid` (`armcm_canboot.c`) accepts the application when its first word
+  is neither 0 nor 0xFFFFFFFF, and the first block sent is the one that holds it. On the STM32G0
+  (`stm32/flash.c`) the first block of a page erases the page and the other blocks of the page are refused unless
+  they are erased, so block 0 cannot be written last. After block 0 any reset starts a partial image.
+- **One block, then `COMPLETE`.** The bootloader reset and jumped; the toolhead was silent for the 10 s read, the
+  main board's transmit counter rose to 114 (nothing acknowledged its frames). A double reset brought the bootloader
+  back (it answered the query at 0.106 s) and a full update restored the application (119 blocks, 0 differences).
+- **60 blocks, no `COMPLETE`, then the power of the toolhead cut** (done twice; the second with one action at a
+  time, the console running and each line timed):
+
+  | Action                          | What followed                                                     |
+  | ------------------------------- | ----------------------------------------------------------------- |
+  | Transfer stopped after 60 blocks | the bootloader stayed, CAN alive, `tec` 0                        |
+  | USB power cut and restored       | silent for more than 40 s (37 s in the first attempt)           |
+  | One reset                        | silent for 25 s                                                   |
+  | Double reset                     | no frames for 20 s; the query was answered at 0.106 s            |
+
+  A full update then restored the application. An earlier attempt of the same test showed the application
+  running after a double reset, with frames at 0.43 s of the next run; it did not repeat in the second test and is
+  not explained (a double tap that missed the window of the bootloader is the likely cause).
+- **The criterion is not met as built.** An interrupted transfer after block 0, with a reset or a power cut, leaves
+  a toolhead that does not run until a double reset by hand (or DFU). The old image is gone, as the pages are erased
+  as they are written. Ways out that were not tried: a bootloader that keeps the old image until the new one is
+  complete (two banks), a change to Katapult, or accepting the double reset as the recovery.
+
+### Not covered by the measurements of #24
+
+- Criterion 3 (the version of the other board checked at the handshake): nothing exists yet.
+- Question 4 (where the configuration lives and when it may be written).
+- The RAM of Katapult, a realistic image beside it (the 20 KB image of the previous section would use about 28 KB
+  of the 128 KB with the 8 KiB of the bootloader) and the option bytes (dual bank).
+- A cut at a random moment of the transfer and 20 repetitions (the bench has no switchable supply), a corrupted
+  block, and the time of a transfer with the application's CAN traffic on the bus.
+- The state of PB13, the heater gate, while a partial image is jumped to or hangs: Katapult drives it low, the chip
+  resets its pins at the jump, and whether the board has a pull-down on it is not recorded.
+- The effort of the host side in the product: 428 lines on the main board include the throwaway console and the
+  variants of the test; the part that talks the protocol is the CRC, the framing and one function per command.
+- No ADR and no `update.md`; the choice between Katapult and an own bootloader is not made.
 
 ## Flash layout, OTA rollback and resume (#25)
 
@@ -1914,6 +2017,9 @@ undecided, and `overview.md` links the new document.
 - Issue #21 is closed with this report. What it leaves: the open sensor and the short on the bench and the
   ADC conversion on a pin (#68); the choice between float and fixed point for `thermal`, not made.
 - Issue #20: the motion architecture spike; the measured parts are in the sections above.
+- Issue #24: criterion 3 (the version checked at the handshake), where the configuration lives, the RAM and the
+  option bytes, a bootloader that keeps the old image until the new one is complete or the acceptance of the double
+  reset, the ADR on the update path and `update.md`. The host side of Katapult is a spike on the main board.
 - Issue #26: the watchdog timeout of the main board, the pull-up on DRIVER_ENABLE, the gate PWM that
   survives a reset, the STEP edge 22.8 ms after a reset, the value of the pull-down of GPIO 38, the
   brown-out and the power-up with VM on. `safety.md` is not written.
