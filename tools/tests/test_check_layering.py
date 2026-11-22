@@ -139,6 +139,12 @@ class LayerAllowlist(unittest.TestCase):
         for header in ("cstdint", "array", "string.h", "stdint.h"):
             self.assertEqual(layering.check_include("lib/motion/src/A.cpp", 1, header), [], header)
 
+    def test_the_generated_build_id_header_passes(self):
+        self.assertEqual(
+            layering.check_include("lib/core/include/vertex/core/BuildId.hpp", 1, "vertex_build_id.h", True),
+            [],
+        )
+
     def test_forbidden_standard_headers_get_the_language_subset_message(self):
         for header in ("vector", "string", "functional"):
             problems = layering.check_include("lib/motion/src/A.cpp", 1, header)

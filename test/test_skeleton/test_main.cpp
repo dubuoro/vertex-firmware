@@ -7,6 +7,7 @@
 #include "../../targets/host/platform/Fakes.hpp"
 #include "../heap_trap.hpp"
 #include "vertex/app/MainBoard.hpp"
+#include "vertex/core/BuildId.hpp"
 #include "vertex/proto/Messages.hpp"
 #include "vertex/storage/MachineConfigBlob.hpp"
 #include "vertex/toolhead/Toolhead.hpp"
@@ -22,8 +23,8 @@ void tearDown() {}
 namespace
 {
 
-constexpr uint32_t VERSION = 0xCAFE'0001U;
-constexpr uint32_t STEP = 20'000; // 10 ms of ticks for each pass of the loop
+constexpr uint32_t VERSION = core::BUILD_ID; // the value an image carries, from the same source
+constexpr uint32_t STEP = 20'000;            // 10 ms of ticks for each pass of the loop
 
 core::MachineConfig validConfig()
 {

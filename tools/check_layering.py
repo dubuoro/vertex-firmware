@@ -96,6 +96,10 @@ ALLOWED_STD_HEADERS = frozenset({
     "stdint.h", "string.h",
 })
 
+# Headers that the build writes (tools/pio_build_id.py) and that are on the include path of every
+# environment; core/BuildId.hpp is the one file that includes it.
+GENERATED_HEADERS = frozenset({"vertex_build_id.h"})
+
 # Standard headers the language subset rules out; listed apart so the message can say why
 # rather than only "not on the allowlist".
 FORBIDDEN_STD_HEADERS = frozenset({
@@ -210,7 +214,7 @@ def check_include(rel: str, number: int, header: str, quoted: bool = False, exis
 
 def is_allowed_in_layer(rel: str, layer: str, header: str, quoted: bool, exists) -> bool:
     """Allowlist for a non-project include in a layer file."""
-    if header in ALLOWED_STD_HEADERS:
+    if header in ALLOWED_STD_HEADERS or header in GENERATED_HEADERS:
         return True
     return quoted and is_private_header(rel, layer, header, exists)
 

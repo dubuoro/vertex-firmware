@@ -24,7 +24,9 @@ Integers are little-endian. The extruder stream has identifiers of its own, belo
 ## 2. Handshake
 
 Each board is built with an identifier of its firmware, and the boards version together (a mismatch
-is a boot failure, [conventions](conventions.md) §9).
+is a boot failure, [conventions](conventions.md) §9). The identifier is a hash of the firmware sources,
+equal in the two images of one checkout; it does not change with a document, a test or a check
+([ADR 0013](../adr/0013-link-messages.md)).
 
 - The main board, in `INIT` with a valid configuration, sends `HELLO_MAIN` every `SYNC` period
   (100 ms) until the toolhead answers.
@@ -58,7 +60,6 @@ last one and the link facet: `UP` on receipt, `DOWN` when 300 ms (three periods)
 ## 5. Not decided
 
 - The identifiers of the extruder stream and of the configuration page of the toolhead.
-- How the identifier of the firmware build is produced (#73).
 - Whether a main board whose toolhead never answers gives up: it stays in `INIT` and asks again.
 - The periodic frame of the toolhead towards the main board, which the main board's link facet
   would need to go `DOWN`.
