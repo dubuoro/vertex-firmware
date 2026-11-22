@@ -162,6 +162,9 @@ family (placement new passes; a line that may allocate at startup carries `// he
 `test/heap_trap.hpp`, arms it once the composition root has finished and asserts that no
 allocation went through the global `operator new` (a direct `malloc` and over-aligned new are
 not seen).
+The identifier of the build that the boards compare at the handshake is a header that
+`tools/pio_build_id.py` writes under `.pio/generated/` from `tools/build_id.py`; `core/BuildId.hpp`
+includes it ([link messages](link.md)).
 On the ESP32-S3 ESP-IDF appends its own `-std` after the project's, so a layer's flags carry
 `-std=c++17` (a spelling the build does not drop as a duplicate of `-std=gnu++17`) and
 `targets/CMakeLists.txt` repeats `-std=gnu++17` last for the entry point.

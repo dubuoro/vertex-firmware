@@ -33,8 +33,10 @@ The exit criteria are in `README.md`.
   `toolhead::Toolhead` and `app::MainBoard`. `test/test_skeleton` runs both boards on the virtual bus:
   boot to IDLE, a move counted in step edges, the e-stop from the console and from the toolhead, a
   stop through a bus-off, the reset of a latched toolhead, and no allocation after initialisation.
-- The platform code of both images and the bench run of the skeleton are open (#74, #75), and so is
-  the build identifier (#73).
+- The build identifier (#73): `tools/build_id.py` hashes the firmware sources, `tools/pio_build_id.py`
+  writes it under `.pio/generated/` for every environment, and `core/BuildId.hpp` exposes it. A
+  change of a lib file recompiles the ESP32-S3 image in 4.4 s.
+- The platform code of both images and the bench run of the skeleton are open (#74, #75).
 
 ## Measurements
 

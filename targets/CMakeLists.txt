@@ -3,6 +3,9 @@
 idf_component_register(SRCS "esp32s3/main.cpp")
 
 # ESP-IDF appends its own -std after the project's; the project's version has to come last.
+# The build identifier (ADR 0013) is a header that tools/pio_build_id.py writes there.
+target_include_directories(${COMPONENT_LIB} PRIVATE "${CMAKE_CURRENT_LIST_DIR}/../.pio/generated")
+
 target_compile_options(${COMPONENT_LIB} PRIVATE
     $<$<COMPILE_LANGUAGE:CXX>:-std=gnu++17>
     -Wall -Wextra -Wshadow -Wdouble-promotion -Wconversion -Wsign-conversion
