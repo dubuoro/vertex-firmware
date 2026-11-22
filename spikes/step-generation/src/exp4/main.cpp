@@ -78,6 +78,12 @@
 #ifndef EXP4_FLASH
 #define EXP4_FLASH 0
 #endif
+// EXP4_D=1 (#32): part D only. The abort is requested by a rising edge on the X_MIN pin (GPIO 11), as a homing
+// trigger would, instead of by the timer or a task. The marker pad (GPIO 2) is wired to GPIO 11 and the timer only
+// raises it, so the analyser's t = 0 is the trigger edge itself. Needs CONFIG_GPIO_ISR_IRAM_SAFE (exp4_homing.defaults).
+#ifndef EXP4_D
+#define EXP4_D 0
+#endif
 #ifndef EXP4_A_REPS
 #define EXP4_A_REPS 12
 #endif
@@ -190,6 +196,7 @@ struct StopSnap
     uint32_t t_req;       // CPU cycles, same core as t_ret
     uint32_t t_ret;
     uint32_t irq_ticks;   // GPTimer ticks (10 MHz) from the alarm to the callback; 0 for a task
+    uint32_t t_trig;      // CPU cycles when the trigger edge was written (EXP4_D)
     uint32_t step_high;   // STEP pad bits (GPIO_IN) when the force-low write executed
     uint32_t dscr_addr;   // out.state.dscr_addr, 18 bits
     uint32_t dscr;        // out.dscr, the prefetched descriptor
@@ -207,6 +214,8 @@ struct StopSnap
 StopSnap g_snap = {};
 volatile bool g_abort_done = false;
 volatile uint32_t g_abort_mode = 0;
+volatile bool g_via_pin = false;      // the timer only raises the trigger pad; the pin interrupt aborts (EXP4_D)
+constexpr gpio_num_t TRIGGER_PIN = GPIO_NUM_11;  // X_MIN
 volatile bool g_flash_busy = false;  // set by the flash task around each erase or write
 int64_t g_abort_target_us = 0;       // when the abort was planned to start
 
@@ -460,8 +469,19 @@ void IRAM_ATTR abortNow(uint32_t mode)
 bool IRAM_ATTR onTimer(gptimer_handle_t, const gptimer_alarm_event_data_t* ev, void*)
 {
     g_snap.irq_ticks = static_cast<uint32_t>(ev->count_value - ev->alarm_value);
+    if (g_via_pin) {
+        g_snap.t_trig = esp_cpu_get_cycle_count();
+        markerHigh();  // the edge reaches GPIO 11 through the jumper; the pin interrupt does the abort
+        return false;
+    }
     abortNow(g_abort_mode);
     return false;
+}
+
+// The homing trigger: the GPIO interrupt of X_MIN. In IRAM, through the IRAM-safe GPIO interrupt service.
+void IRAM_ATTR onTriggerPin(void*)
+{
+    abortNow(g_abort_mode);
 }
 
 // ---- Generator and position model (task context) ------------------------------------------
@@ -1011,6 +1031,9 @@ void runAbortRep(bool isr_ctx, uint32_t rate, uint32_t mode, int rep, RepData& r
         ac.flags.auto_reload_on_alarm = false;
         ESP_ERROR_CHECK(gptimer_set_raw_count(g_timer, 0));
         ESP_ERROR_CHECK(gptimer_set_alarm_action(g_timer, &ac));
+        if (g_via_pin) {
+            gpio_intr_enable(TRIGGER_PIN);
+        }
         beginStream(false);
         g_abort_target_us = g_t0_us + delay_us;
         ESP_ERROR_CHECK(gptimer_start(g_timer));
@@ -1033,6 +1056,9 @@ void runAbortRep(bool isr_ctx, uint32_t rate, uint32_t mode, int rep, RepData& r
     }
     if (isr_ctx) {
         gptimer_stop(g_timer);
+    }
+    if (g_via_pin) {
+        gpio_intr_disable(TRIGGER_PIN);
     }
     esp_rom_delay_us(MARK_ABORT_US);
     markerLow();
@@ -1086,6 +1112,10 @@ void runAbortRep(bool isr_ctx, uint32_t rate, uint32_t mode, int rep, RepData& r
     if (isr_ctx) {
         std::printf(", alarm to callback %.1f us", static_cast<double>(s.irq_ticks) / 10.0);
     }
+    if (g_via_pin) {
+        std::printf(", trigger edge to abort start %.2f us, trigger edge to stopped %.2f us",
+                    static_cast<double>(s.t_req - s.t_trig) / CPU_MHZ, static_cast<double>(s.t_ret - s.t_trig) / CPU_MHZ);
+    }
 #if EXP4_FLASH
     // Flash operation running at the abort, and how long after its planned time the abort began.
     std::printf(", flash op %s, %lld us after the planned time", s.flash_busy ? "RUNNING" : "idle",
@@ -1112,8 +1142,8 @@ void runPartB(int group_index, bool isr_ctx, uint32_t rate, uint32_t mode)
     static RepData reps[REPS];
     markGroup(3 + group_index);
     std::printf("\n-- group %d: abort from %s at %u steps/s, stop order %s, %d reps --\n",
-                3 + group_index, isr_ctx ? "a GPTimer interrupt" : "a task", static_cast<unsigned>(rate),
-                MODE_NAME[mode], REPS);
+                3 + group_index, isr_ctx ? (g_via_pin ? "the X_MIN pin interrupt" : "a GPTimer interrupt") : "a task",
+                static_cast<unsigned>(rate), MODE_NAME[mode], REPS);
     GroupStat& gs = g_stats[g_n_stats++];
     gs = GroupStat{};
     gs.ctx = isr_ctx ? "isr" : "task";
@@ -1210,7 +1240,35 @@ void experimentTask(void*)
     tcb.on_alarm = onTimer;
     ESP_ERROR_CHECK(gptimer_register_event_callbacks(g_timer, &tcb, nullptr));
     ESP_ERROR_CHECK(gptimer_enable(g_timer));  // the interrupt is allocated on this core (0)
+#if EXP4_D
+    {
+        gpio_config_t pin{};
+        pin.pin_bit_mask = 1ULL << static_cast<uint32_t>(TRIGGER_PIN);
+        pin.mode = GPIO_MODE_INPUT;
+        pin.pull_down_en = GPIO_PULLDOWN_ENABLE;
+        pin.intr_type = GPIO_INTR_POSEDGE;
+        ESP_ERROR_CHECK(gpio_config(&pin));
+        gpio_intr_disable(TRIGGER_PIN);  // enabled around each abort only
+        ESP_ERROR_CHECK(gpio_install_isr_service(ESP_INTR_FLAG_IRAM));
+        ESP_ERROR_CHECK(gpio_isr_handler_add(TRIGGER_PIN, onTriggerPin, nullptr));
+        g_via_pin = true;
+        std::printf("\n== Part D (#32): homing trigger on GPIO %d (X_MIN) wired to the marker pad GPIO 2 ==\n", static_cast<int>(TRIGGER_PIN));
+    }
+#endif
 
+#if EXP4_D
+    {
+        int group_d = 0;
+        for (const uint32_t rate : {uint32_t{800}, uint32_t{2000}, uint32_t{4000}, R}) {  // 10, 25 and 50 mm/s at 80 steps/mm, and R
+            runPartB(group_d++, true, rate, FORCE_FIRST);
+        }
+        std::printf("\n=== part D complete; reset the board to run again ===\n");
+        std::fflush(stdout);
+        for (;;) {
+            vTaskDelay(pdMS_TO_TICKS(5000));
+        }
+    }
+#endif
     std::printf("\n== Part A: underrun at %u steps/s ==\n", static_cast<unsigned>(R));
     PartAStat as[2];
     for (int g = 0; g < 2; ++g) {

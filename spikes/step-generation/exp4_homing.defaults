@@ -1,0 +1,3 @@
+# Homing trigger of #32 (part D of experiment 4): the GPIO interrupt service is allocated IRAM-safe, so the
+# X_MIN interrupt can run while the cache is off, as the e-stop interrupt of #12 has to.
+CONFIG_GPIO_ISR_IRAM_SAFE=y
