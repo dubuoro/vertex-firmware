@@ -19,6 +19,23 @@ The exit criteria are in `README.md`.
 
 ## Built
 
+- `core`: `VERTEX_ASSERT` and `VERTEX_ALWAYS_ASSERT` with a failure hook that each image defines (#69),
+  `EstopLatch` (a load and a store, since the Cortex-M0+ has no compare-exchange), and the `Status`
+  values the seams and the skeleton need.
+- `hal`: seven seams for the skeleton and the serial console, with host fakes and contract tests
+  (#70): `ITickSource`, `ICanBus`, `IDriverEnable`, `IWatchdog`, `IBoardReset`, `IStepOutput`,
+  `IBlobStore`, `IConsole`.
+- Language subset (#36): `tools/check_heap_token.py` for `new`, `delete` and the `malloc` family in
+  `lib/` and `targets/`, and `test/heap_trap.hpp`, a host trap on the global `operator new` that a
+  test arms once the composition root has finished.
+- Walking skeleton on the host (#30): `proto` messages and the handshake of equal builds (ADR 0013),
+  `gcode` for `G0`/`G1` and `M112`, `motion::AxisMove` (one axis, one trapezoid, to be replaced in #72),
+  `toolhead::Toolhead` and `app::MainBoard`. `test/test_skeleton` runs both boards on the virtual bus:
+  boot to IDLE, a move counted in step edges, the e-stop from the console and from the toolhead, a
+  stop through a bus-off, the reset of a latched toolhead, and no allocation after initialisation.
+- The platform code of both images and the bench run of the skeleton are open (#74, #75), and so is
+  the build identifier (#73).
+
 ## Measurements
 
 ## Bugs found

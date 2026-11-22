@@ -91,16 +91,16 @@ experiment 3, then the link spike, then the motion spike (its host part can star
 
 Phase 1 is DONE when each row below holds and is written in `01-foundations.md`.
 
-| Criterion                                                                                          | Issue |
-| -------------------------------------------------------------------------------------------------- | ----- |
-| `core` provides `Status`, `VERTEX_ASSERT`, `VERTEX_ALWAYS_ASSERT`, `Tick` and `Ticks`, with tests  | #69   |
-| `hal` seams exist as `I`-prefixed interfaces with host fakes; nothing above `hal/` includes vendor | #70   |
-| `python tools/check_all.py` and `pio test -e native-test` run in CI and pass                       | #71   |
-| Warnings are errors in `lib/` and `targets/`; `double`, forbidden headers and late heap fail CI    | #36   |
-| `// ISR-SAFE` is tied to its placement attribute; `check_iram` runs in CI and covers data          | #38   |
-| One gate owns every flash write and refuses it during motion; bypasses trip a trap                 | #35   |
-| Walking skeleton passes on the host with the virtual CAN bus, a fake step sink and the e-stop      | #30   |
-| Walking skeleton on the bench, after approval: one long move from the web console, then an e-stop  | #30   |
+| Criterion                                                                                          | Issue         |
+| -------------------------------------------------------------------------------------------------- | ------------- |
+| `core` provides `Status`, `VERTEX_ASSERT`, `VERTEX_ALWAYS_ASSERT`, `Tick` and `Ticks`, with tests  | #69           |
+| `hal` seams exist as `I`-prefixed interfaces with host fakes; nothing above `hal/` includes vendor | #70           |
+| `python tools/check_all.py` and `pio test -e native-test` run in CI and pass                       | #71           |
+| Warnings are errors in `lib/` and `targets/`; `double`, forbidden headers and late heap fail CI    | #36           |
+| `// ISR-SAFE` is tied to its placement attribute; `check_iram` runs in CI and covers data          | #38           |
+| One gate owns every flash write and refuses it during motion; bypasses trip a trap                 | #35           |
+| Walking skeleton passes on the host with the virtual CAN bus, a fake step sink and the e-stop      | #30           |
+| Walking skeleton on the bench, after approval: one long move from the serial console, then `M112`  | #30, #74, #75 |
 
 ## Report skeleton
 
