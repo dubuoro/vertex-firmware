@@ -4,7 +4,7 @@
 # empty unless its mode is selected.
 idf_component_register(
     SRCS esp32s3/main.cpp esp32s3/can_node.cpp esp32s3/link_main.cpp esp32s3/clock_main.cpp
-         esp32s3/loss_main.cpp esp32s3/l3_main.cpp esp32s3/failsafe_main.cpp
+         esp32s3/loss_main.cpp esp32s3/l3_main.cpp esp32s3/failsafe_main.cpp esp32s3/katapult_main.cpp
     INCLUDE_DIRS esp32s3 ../shared
     PRIV_REQUIRES esp_driver_twai esp_driver_gpio esp_driver_gptimer esp_hw_support esp_timer
                   esp_common freertos hal soc)
@@ -18,6 +18,12 @@ if(DEFINED CAN_LINK_LATE_ISR_US)
 endif()
 if(DEFINED CAN_LINK_L3A_PULL)
     target_compile_definitions(${COMPONENT_LIB} PRIVATE CAN_LINK_L3A_PULL=${CAN_LINK_L3A_PULL})
+endif()
+if(DEFINED CAN_LINK_KAT_STOP_AFTER)
+    target_compile_definitions(${COMPONENT_LIB} PRIVATE CAN_LINK_KAT_STOP_AFTER=${CAN_LINK_KAT_STOP_AFTER})
+endif()
+if(DEFINED CAN_LINK_KAT_COMPLETE_ANYWAY)
+    target_compile_definitions(${COMPONENT_LIB} PRIVATE CAN_LINK_KAT_COMPLETE_ANYWAY=${CAN_LINK_KAT_COMPLETE_ANYWAY})
 endif()
 if(DEFINED CAN_LINK_L3A_LONG)
     target_compile_definitions(${COMPONENT_LIB} PRIVATE CAN_LINK_L3A_LONG=${CAN_LINK_L3A_LONG})

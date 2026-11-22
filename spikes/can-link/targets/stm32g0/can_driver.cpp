@@ -171,6 +171,22 @@ bool serviceBusOff(uint32_t delay_ms)
 
 // ---- Interrupt ---------------------------------------------------------------------------------
 
+#ifdef CAN_LINK_APP_OFFSET
+// Katapult's own contract (src/bootentry.c, armcm_reset.c): the first word of its vector table is the address of an
+// 8-byte slot in RAM; writing REQUEST_CANBOOT there and resetting makes it stay in the bootloader. This image's
+// stack ends below that slot (app_2000.ld). The reset also stops the watchdog, which cannot be stopped otherwise.
+[[noreturn]] static void requestBootloader()
+{
+    __disable_irq();
+    const uint32_t* bootloader_vectors = reinterpret_cast<const uint32_t*>(FLASH_BASE);
+    volatile uint64_t* request = reinterpret_cast<volatile uint64_t*>(bootloader_vectors[0]);
+    *request = 0x5984E3FA6CA1589BULL;
+    NVIC_SystemReset();
+    for (;;) {
+    }
+}
+#endif
+
 // ISR-SAFE: reads TIM2 first, then drains RX FIFO 0 into the hook. No allocation, no blocking.
 extern "C" void TIM16_FDCAN_IT0_IRQHandler(void)
 {
@@ -220,6 +236,12 @@ extern "C" void TIM16_FDCAN_IT0_IRQHandler(void)
         }
         msg.id = static_cast<uint16_t>(header.Identifier);
         msg.dlc = static_cast<uint8_t>(header.DataLength);
+#ifdef CAN_LINK_APP_OFFSET
+        // Klipper's admin frame "reboot" (0x02); the UUID that follows is not checked: one toolhead on the bench.
+        if (msg.id == 0x3F0 && msg.dlc >= 1 && msg.data[0] == 0x02) {
+            requestBootloader();
+        }
+#endif
         if (can_driver::g_hook != nullptr) {
             can_driver::g_hook(msg, entry_us, fill);
         }

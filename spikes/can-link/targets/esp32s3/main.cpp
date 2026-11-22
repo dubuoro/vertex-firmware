@@ -35,6 +35,7 @@ void modeTask(void*)
     case can_link::MODE_LOSS: modes::runLoss(); break;
     case can_link::MODE_STEPS_CAN: modes::runStepsCan(); break;
     case can_link::MODE_FAILSAFE: modes::runFailsafe(); break;
+    case can_link::MODE_KATAPULT: modes::runKatapult(); break;
     default: break;
     }
     vTaskDelete(nullptr);
@@ -50,6 +51,7 @@ extern "C" void app_main(void)
                 : can_link::MODE == can_link::MODE_CLOCK       ? "L2 clock"
                 : can_link::MODE == can_link::MODE_STEPS_CAN   ? "L3a steps"
                 : can_link::MODE == can_link::MODE_FAILSAFE    ? "#26 fail-safe"
+                : can_link::MODE == can_link::MODE_KATAPULT    ? "#24 katapult host"
                                                                : "L4 loss",
                 __DATE__, __TIME__);
     std::printf("pins: CAN_TX GPIO %d, CAN_RX GPIO %d, marker GPIO %d, DRIVER_ENABLE GPIO %d (held high)\n",

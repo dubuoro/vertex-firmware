@@ -9,5 +9,6 @@ void runClock();  // L2, clock_main.cpp
 void runLoss();   // L4, loss_main.cpp
 void runStepsCan();  // L3a, l3_main.cpp
 void runFailsafe();  // #26, failsafe_main.cpp
+void runKatapult();  // #24, katapult_main.cpp
 
 }  // namespace modes

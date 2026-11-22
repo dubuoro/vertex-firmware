@@ -11,6 +11,11 @@
 
 int main()
 {
+#ifdef CAN_LINK_APP_OFFSET
+    // Behind Katapult the vector table is at the start of this image, not at the start of the flash, and the
+    // startup code of the HAL leaves VTOR at 0. Nothing is enabled yet, so no interrupt can see the wrong table.
+    SCB->VTOR = FLASH_BASE + CAN_LINK_APP_OFFSET;
+#endif
     // Before anything else: the extruder driver off, STEP and DIR low, the marker low.
     board::enterSafeState();
     if (!board::initClocks()) {

@@ -22,9 +22,10 @@ inline constexpr int MODE_STEPS = 5;  // question 3, toolhead only (l3_tool.cpp)
 inline constexpr int MODE_STEPS_CAN = 6;  // question 3 over CAN, both boards (l3a_tool.cpp, l3_main.cpp)
 inline constexpr int MODE_HOTEND = 7;     // issue #21, toolhead alone, no CAN (hotend_tool.cpp)
 inline constexpr int MODE_FAILSAFE = 8;   // issue #26 over CAN, both boards (failsafe_tool.cpp, failsafe_main.cpp)
+inline constexpr int MODE_KATAPULT = 9;   // issue #24, main board only: the host side of Katapult (katapult_main.cpp)
 inline constexpr int MODE = CAN_LINK_MODE;
 static_assert(MODE == MODE_LINK || MODE == MODE_CLOCK || MODE == MODE_LOSS || MODE == MODE_STEPS || MODE == MODE_STEPS_CAN ||
-                  MODE == MODE_HOTEND || MODE == MODE_FAILSAFE,
+                  MODE == MODE_HOTEND || MODE == MODE_FAILSAFE || MODE == MODE_KATAPULT,
               "unknown CAN_LINK_MODE");
 
 inline constexpr uint32_t BITRATE_BPS = 1'000'000;
