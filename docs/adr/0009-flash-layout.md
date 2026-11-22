@@ -47,8 +47,8 @@ valid record winning. Both are written only while the machine is stopped. The la
   tests of the host cover the configuration at every byte of a write.
 - A save takes at most about 37 ms and happens at a pause or a change of layer, not while the machine
   moves.
-- The `www` partition of 2 MB does not hold the 3.1 MB of the interface, and 7.75 MB are unassigned:
-  either `www` is enlarged or the files are on the SD card. This is not decided.
+- The `www` partition is 4 MB, not the 2 MB first proposed, to hold the 3.1 MB of the interface
+  ([ADR 0011](0011-web-interface-files.md)); 3.75 MB are then unassigned.
 - Secure boot and flash encryption are not decided and each changes the bootloader and the partition
   table offset; they burn eFuses and cannot be undone.
 - None of the measurements is a loss of power, an image different from the running one, or a state

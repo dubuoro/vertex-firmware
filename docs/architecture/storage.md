@@ -18,10 +18,11 @@ not a loss of power.
 | `resume`   | 64 KB | The log of the print state                                 |
 | `ota_0`    | 3 MB  | An application image                                       |
 | `ota_1`    | 3 MB  | The other application image                                |
-| `www`      | 2 MB  | The files of the web interface                             |
+| `www`      | 4 MB  | The files of the web interface, gzipped one by one         |
 
-7.75 MB are unassigned. There is no factory application: the rollback is the second OTA slot. A test
-image of 1.26 MB takes 40% of a slot. The `config` partition and the size of `www` are proposals (§6).
+3.75 MB are unassigned. There is no factory application: the rollback is the second OTA slot. A test
+image of 1.26 MB takes 40% of a slot. The `config` partition is a proposal (§6). The files of `www` are
+read through the cache and written only while the machine is stopped ([ADR 0011](../adr/0011-web-interface-files.md)).
 
 ## 2. Update and rollback
 
@@ -56,9 +57,6 @@ passes is not decided (#35).
 - Whether secure boot and flash encryption are used. Both burn eFuses and are irreversible, and both
   grow the bootloader, so the offset of the partition table may have to move. Encryption writes in
   blocks of 16 bytes aligned to 16, and `nvs` needs its own encryption.
-- The size of `www`: the Mainsail release of the web spike is 3.1 MB with each file compressed, so 2 MB
-  does not hold it, and 7.75 MB are free. The alternative is the SD card
-  ([web spike](../../spikes/moonraker-subset/README.md)).
 - The `config` partition and where the toolhead keeps its own configuration (#24).
 - A real power cut, an image different from the running one, and a print state written while the
   planner is running: none was measured.

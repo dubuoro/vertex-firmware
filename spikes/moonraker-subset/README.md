@@ -85,6 +85,8 @@ client's code only.
 
 The mock answers with fixed values. The cost on the board is in `docs/phases/00-spikes.md` ("Moonraker subset
 (#27)"). `tools/gen_board_data.py` turns the mock's answers into `moonraker_data.inc`, which the board image
-includes. To run it: flash `exp3_moonraker`, serve Mainsail from the PC with its `config.json` listing the board in
+includes. `tools/pack_www.py` packs the files into the image of the `www` partition and `tools/load_www.py` loads them from the board the way a
+browser does (the board is flashed with `partitions_exp3_www.csv` and the image is written at 0x120000 with `esptool`).
+To run it: flash `exp3_moonraker`, serve Mainsail from the PC with its `config.json` listing the board in
 `instances` (and `instancesDB` set to `json`), send `/go` to the board and open the page; the board prints its
 RAM and request counters every 5 s.

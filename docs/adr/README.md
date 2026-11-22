@@ -16,3 +16,4 @@ decision supersedes it and says so in its `Status`.
 | [0008](0008-main-board-resources.md)   | Main-board resources: the whole print path on core 1, and budgets measured by a soak        | Proposed |
 | [0009](0009-flash-layout.md)           | Flash layout: two OTA slots without a factory image, a log for the print state              | Proposed |
 | [0010](0010-toolhead-update.md)        | Toolhead update: Katapult behind a launch stub that is written last                         | Proposed |
+| [0011](0011-web-interface-files.md)    | Web interface files: a 4 MB partition, gzipped one by one, read through the cache           | Proposed |

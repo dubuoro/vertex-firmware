@@ -5,7 +5,7 @@ Verdict: build system PASS (ADR 0001); step generation PASS, mechanism A adopted
 Hotend control cost (#21): float 0.11% of the core and integers 87 times less, jitter 0.23% over ten minutes beside the extruder's stream, cut-off bound about 10.1 ms; the three criteria met
 CAN link (#19): link, clock and loss within the proposed limits; extruder step delivery: option A adopted (ADR 0006), measured on the bench over CAN with its stop on loss, also by a pulled cable; option B modelled on the host only
 Fail-safe (#26): the e-stop across the link (0.14 ms and 0.08 ms) and the heater cut on silence (300.1 ms) meet their criteria; after a hang of the main board DRIVER_ENABLE is safe only 0.95 s after the reset, and a hardware PWM on the gate survives it; the watchdog timeout is not decided
-Moonraker subset (#27): Mainsail connects to the API on the board with three axes stepping and the step stream stays exact (PCNT equal over 900 s, floor 63 of 64); up to 6 websockets cost 3.2 KB of steady RAM and no leak was seen; the storage of the Mainsail files is not measured
+Moonraker subset (#27): Mainsail connects to the API on the board with three axes stepping and the step stream stays exact (PCNT equal over 900 s, floor 63 of 64); up to 6 websockets cost 3.2 KB of steady RAM and no leak was seen; the files of Mainsail are served from a 4 MB flash partition (3.1 MB packed) at 4.5 to 5.6 s for the 193 files, also with the stream, which stays exact (ADR 0011, proposed)
 Toolhead update path (#24): Katapult (3,772 bytes, application at 0x08002000) updates the toolhead from the main board over CAN, 7,572 bytes in about 0.43 s with 0 differences on read back; an interrupted transfer leaves a toolhead that does not run until a double reset as built, but not when the host writes a launch stub last (2 of 2 power cuts stayed in the bootloader); Katapult with that order is adopted (ADR 0010, proposed), and a host that stops in the middle of a command wedges it until its power is cut
 
 ## Scope
@@ -1252,8 +1252,9 @@ position is exact and no step is closer than the pulse spacing.
 ## Moonraker subset (#27)
 
 Status: the host part (2026-11-21) and the API on the board beside the step stream (2026-11-22) are measured;
-criteria 1, 2 and 3 are met. The storage of the Mainsail files, the CPU of the API and a print through the interface
-are not measured. No ADR; the adapter's scope is the list below.
+criteria 1, 2 and 3 are met. The files of Mainsail were served from a flash partition on 2026-11-22 and it was decided
+to keep them there ([ADR 0011](../adr/0011-web-interface-files.md), proposed). The CPU of the API and a print
+through the interface are not measured.
 
 ### Host part
 
@@ -1335,6 +1336,45 @@ a request are a lower bound for a library.
   cost of a JSON library, subscriptions that name fields, a print through the interface, the assets served by the
   board (flash partition or SD card), more than 6 websockets (the server purges the oldest at 8 sockets), and a
   second run.
+
+### The files of the interface (2026-11-22)
+
+The same image, `exp3_moonraker`, with a partition table that adds a `www` partition of 4 MB at 0x120000
+(`partitions_exp3_www.csv`; `factory` stays at 0x10000 with 1 MB). The Mainsail release is packed by
+`tools/pack_www.py`: each of the 193 files gzipped on its own (9,965,673 bytes raw, 3,094,627 gzipped), an index of
+128-byte entries (path, content type, offset, size, raw size, CRC-32) and the data, 3,119,631 bytes in all, 74% of
+the partition. It was written with `esptool` in 20.0 s (hash verified), with the machine stopped. The board maps the
+partition (`esp_partition_mmap`, a read goes through the cache) and answers a path with the gzipped file, with
+`Content-Encoding: gzip` and no cache header. `tools/load_www.py` loads the 193 files from the PC the way a browser
+does (four persistent connections) and checks the CRC-32 of each answer against the image.
+
+| Item                             | Without the stream              | With three axes at 40,000 steps/s |
+| -------------------------------- | ------------------------------- | --------------------------------- |
+| 193 files, 3,094,627 B, per load | 4.80 to 5.40 s (3 loads)        | 4.49 to 5.58 s (5 loads)          |
+| Rate                             | 559 to 630 KB/s                 | 541 to 673 KB/s                   |
+| Files lost or with a wrong CRC   | 0 of 579                        | 0 of 965                          |
+| Slowest file                     | 0.6 to 1.2 s (the `index` file) | 0.6 to 1.3 s                      |
+
+- **The step stream was not disturbed.** In the run of 900 s, with these loads and a browser connected: PCNT equal to
+  the command on X, Y and Z (36,000,000 each), no descriptor error, no late pulse, lookahead floor 63 of 64
+  (32.3 ms), the gap between fill interrupts 494.6 to 529.4 us, the fill interrupt 44.2 us on average and 47.8 us at most
+  and 8.6% of core 1, the same figures as the run of the API alone.
+- **Mainsail served by the board** (the page at `/index.html` in the browser of the person who runs the bench, a
+  hard reload, the stream running): the interface was up in about 1 s and showed what it showed with the API alone.
+  There is no screenshot. The root `/` showed a page of `x` characters, which is the load page that experiment 3
+  registers at that exact address and which takes precedence over the catch-all of the files; it is a fault of the
+  spike and not of the partition.
+- **RAM:** 170,175 B of internal RAM free after the network joined; about 150 KB free and 136,023 B at the lowest while
+  the four connections of the loader were open; 166,999 B with one websocket; 128,343 B the lowest since boot, while
+  the browser loaded the page.
+- **The HTTP server of the IDF serves one request at a time.** The longest send was 1.13 s; in that time the other
+  requests and the status pushes to the clients wait. The answer time of the API during a page load was not
+  measured.
+- The board counted 1,565 files and 25.9 MB served and 2 requests for files that are not in the image (the optional
+  files Mainsail asks for), answered with a 404.
+- **Not measured:** the SD card as the place of the files, a write of the partition over the network and a cut of
+  power during it (the interface would be broken, not the API), a cache in the browser (every answer was sent with
+  no cache header), a release larger than this one, and the answer time of the API during a load.
 
 ## Toolhead footprint and CAN update path (#24)
 
@@ -2199,9 +2239,10 @@ undecided, and `overview.md` links the new document.
 - Issue #32: the same trigger on Y_MIN and Z_MIN and with a real switch, under the network load and during a flash
   operation, a probe on Z and its repeatability, a probe on the toolhead over CAN, the mechanical effect of the dead stop
   and the cap on the fast speed (a bench with the machine). The decision is not revised by these measurements.
-- Issue #27: where the Mainsail files live (a flash partition of at least 3.1 MB beside the OTA slots, or the SD card),
-  the CPU of the API, the cost of a JSON library, a print, an upload and the emergency stop through the interface. No
-  ADR is written; the adapter's scope is in the section above and the host spike is `spikes/moonraker-subset`.
+- Issue #27: the CPU of the API, the cost of a JSON library, the answer time of the API during a page load, the update of
+  the `www` partition over the network and a cut of power during it, the cache headers, a print, an upload and the
+  emergency stop through the interface. The files are in a 4 MB partition (ADR 0011, proposed); the adapter's scope is
+  in the section above and the host spike is `spikes/moonraker-subset`.
 - Issue #24: criterion 3 (the version checked at the handshake), where the configuration lives, the RAM and the
   option bytes, the stub write cut by a loss of power, a cut at random points of the update, the wedge of the
   bootloader after a host that stops in the middle of a command (a one-line fix of its parser is not tested), and a
