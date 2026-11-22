@@ -5,6 +5,7 @@ Verdict: build system PASS (ADR 0001); step generation PASS, mechanism A adopted
 Hotend control cost (#21): float 0.11% of the core and integers 87 times less, jitter 0.23% over ten minutes beside the extruder's stream, cut-off bound about 10.1 ms; the three criteria met
 CAN link (#19): link, clock and loss within the proposed limits; extruder step delivery: option A adopted (ADR 0006), measured on the bench over CAN with its stop on loss, also by a pulled cable; option B modelled on the host only
 Fail-safe (#26): the e-stop across the link (0.14 ms and 0.08 ms) and the heater cut on silence (300.1 ms) meet their criteria; after a hang of the main board DRIVER_ENABLE is safe only 0.95 s after the reset, and a hardware PWM on the gate survives it; the watchdog timeout is not decided
+Moonraker subset (#27): Mainsail connects to the API on the board with three axes stepping and the step stream stays exact (PCNT equal over 900 s, floor 63 of 64); up to 6 websockets cost 3.2 KB of steady RAM and no leak was seen; the storage of the Mainsail files is not measured
 Toolhead update path (#24): Katapult (3,772 bytes, application at 0x08002000) updates the toolhead from the main board over CAN, 7,572 bytes in about 0.43 s with 0 differences on read back; an interrupted transfer leaves a toolhead that does not run until a double reset, so the criterion of a bootable image is not met as built; no bootloader is chosen
 
 ## Scope
@@ -15,8 +16,8 @@ build-system layout (#2), step generation on the ESP32-S3 (#12), CAN on the main
 the TWAI to EBB42 link (#19, questions 1, 2 and 4), the motion architecture (#20, in part), the
 resource budget (#22), the SD feed under motion (#23), the flash layout and OTA (#25) and the
 hotend control cost on the STM32G0 (#21), fail-safe and e-stop across both boards (#26, in part) and the
-toolhead footprint and CAN update path (#24, in part). The spike with no measurement of the board yet, with
-its issue: the Moonraker-compatible subset (#27).
+toolhead footprint and CAN update path (#24, in part) and the Moonraker-compatible subset (#27). Every spike
+has now been measured at least in part.
 
 ## Built
 
@@ -1203,10 +1204,16 @@ position is exact and no step is closer than the pulse spacing.
 - Not covered: the effect on vibration, shaper delay at the resonances of the real machine, the
   cost in cycles on the ESP32-S3.
 
-## Moonraker subset: host part (#27)
+## Moonraker subset (#27)
+
+Status: the host part (2026-11-21) and the API on the board beside the step stream (2026-11-22) are measured;
+criteria 1, 2 and 3 are met. The storage of the Mainsail files, the CPU of the API and a print through the interface
+are not measured. No ADR; the adapter's scope is the list below.
+
+### Host part
 
 Mainsail v2.19.0 was run in Chrome on 2026-11-21 against a mock of a Moonraker subset
-(`spikes/moonraker-subset`, host only). The board part is not run.
+(`spikes/moonraker-subset`, host only).
 
 - **Pass criterion 1 on the host:** Mainsail connects, shows the temperatures, the position and the
   files, and sends a console command, against a mock that answers 17 methods of connection and
@@ -1221,9 +1228,68 @@ Mainsail v2.19.0 was run in Chrome on 2026-11-21 against a mock of a Moonraker s
   as the result of the call; a heater target is sent as the Klipper command
   `SET_HEATER_TEMPERATURE`, which the adapter translates; and the client sends JSON-RPC batches.
 - **The internal state the objects need** is in the README of the spike.
-- **Not measured:** the RAM of a WebSocket client and of three, the CPU, the effect on the step
-  stream (question 3, criterion 2) and the cost of the server on the board. Printing, pausing, the
-  upload, the download and the emergency stop were not exercised through the interface.
+- **Not measured on the host:** printing, pausing, the upload, the download and the emergency stop through the
+  interface. The cost on the board is in the next section.
+
+### On the board (2026-11-22)
+
+Image `exp3_moonraker` of `spikes/step-generation` (plan 12 of experiment 3), main board, no motors, drivers
+disabled, the board as a WiFi station with power save off, an optimised build
+(`CONFIG_COMPILER_OPTIMIZATION_PERF`) and the task watchdog on the idle tasks of both cores with panic. One
+stream of 900 s at 40,000 steps/s on three axes, fill in the GDMA interrupt on core 1. The API runs in the
+HTTP server of the IDF on core 0 (`moonraker.cpp`): `/websocket` and a catch-all 404 with CORS. Mainsail v2.19.0
+is served by the PC (the board is the only entry of `instances` in its `config.json`), so the board answers the
+API only; the storage of the files (question 2) is not measured here. The answers are those of the mock, generated
+by `tools/gen_board_data.py` (21 fixed answers, the status of the 14 objects at 1,864 bytes, the file list, the
+metadata and the database items), plus `printer.objects.query` and `subscribe`, a console script (its text goes
+back as `notify_gcode_response`), and `notify_status_update` once a second to each subscribed client. The
+requests are read in place with no JSON library (ESP-IDF 6.0.1 no longer ships cJSON), so the RAM and the time of
+a request are a lower bound for a library.
+
+- **Criterion 1: met, as seen in Chrome by the owner of the bench.** With the three axes stepping Mainsail
+  connected, showed the temperatures and the position changing, accepted a console command (`G28`, answered
+  "command accepted") and listed `test.gcode`. The tool that drives the browser could not load the page (an error
+  page on the loopback and on the PC's address), so this is the observation of a person and there is no
+  screenshot. Printing, pausing, the upload, the download and the emergency stop were not exercised.
+- **Criterion 2: met.** The step stream was exact with clients connected, and the RAM per client is far
+  below the limit:
+
+  | Item                                          | Result                                                  |
+  | --------------------------------------------- | ------------------------------------------------------- |
+  | PCNT against the command                      | 36,000,000 on X, Y and Z, equal                         |
+  | Descriptor errors, late pulses                | 0, 0                                                    |
+  | Lookahead floor                               | 63 of 64 (32.3 ms)                                      |
+  | Gap between fill interrupts                   | 502.3 to 521.7 us (nominal 512.0)                       |
+  | Fill interrupt, mean / maximum                | 44.2 / 47.9 us; core 1 8.6% while stepping             |
+  | Internal RAM free after boot, no client       | 170,311 B (largest block 96,256 B)                      |
+  | With 2 websockets                             | 168,315 to 168,543 B                                    |
+  | With 6 websockets (5 subscribed)              | 167,151 B steady, 3,160 B below no client               |
+  | Lowest, while pages load                      | 126,967 B (43,344 B below no client)                    |
+  | Dips while clients poll                       | to 151,067 and 151,491 B for 5 to 10 s, then back       |
+  | All clients closed                            | 169,967 B, largest block 96,256 B                       |
+  | Requests, notifications pushed                | 153 requests, 3,696 status pushes                       |
+  | Unknown methods, send errors, bad JSON        | 0, 0, 0                                                 |
+  | Longest request                               | 8,077 us                                                |
+
+  The criterion was at most 32 KB per client with 3 clients. The steady cost of 6 websockets is about 0.5 KB
+  each, and the worst moment, with up to 6 websockets and pages loading together, took 43 KB in all. The sockets
+  and buffers of the network stack are allocated at boot and are not in this figure, so it is the cost above the
+  stack and it depends on the limit of open sockets (8, with the oldest one purged when it is reached). The RAM
+  came back to the value with no client, so no leak was seen in 15 minutes.
+- **The count of websockets was not understood.** It stayed at 2 with 3 tabs open and rose to 6 with a fourth,
+  one tab having no connection (the page said to add the printers to `config.json`). Whether a tab opens more than
+  one connection or the browser held the others back was not determined, so the count is reported as
+  websockets, not as tabs. The figures are from this run of 900 s; an earlier run of the same image was lost
+  when the serial logger was closed, which resets the board.
+- **Found by running it:** with `instancesDB` set to `json`, Mainsail reads only `instances` and ignores the
+  host and port above it; its `config.json` has to be served with no caching, as the browser kept the old one; the
+  handshake of Mainsail needs a request header limit above the 512 bytes of the default
+  (`CONFIG_HTTPD_MAX_REQ_HDR_LEN`).
+- **Criterion 3:** the endpoints and objects used are listed in the host part and are the ones the board answers.
+- **Not measured:** the CPU of the API (the build has no run-time statistics, so core 0 idle was not read), the
+  cost of a JSON library, subscriptions that name fields, a print through the interface, the assets served by the
+  board (flash partition or SD card), more than 6 websockets (the server purges the oldest at 8 sockets), and a
+  second run.
 
 ## Toolhead footprint and CAN update path (#24)
 
@@ -2035,6 +2101,9 @@ undecided, and `overview.md` links the new document.
 - Issue #21 is closed with this report. What it leaves: the open sensor and the short on the bench and the
   ADC conversion on a pin (#68); the choice between float and fixed point for `thermal`, not made.
 - Issue #20: the motion architecture spike; the measured parts are in the sections above.
+- Issue #27: where the Mainsail files live (a flash partition of at least 3.1 MB beside the OTA slots, or the SD card),
+  the CPU of the API, the cost of a JSON library, a print, an upload and the emergency stop through the interface. No
+  ADR is written; the adapter's scope is in the section above and the host spike is `spikes/moonraker-subset`.
 - Issue #24: criterion 3 (the version checked at the handshake), where the configuration lives, the RAM and the
   option bytes, a bootloader that keeps the old image until the new one is complete or the acceptance of the double
   reset, the ADR on the update path and `update.md`. The host side of Katapult is a spike on the main board.

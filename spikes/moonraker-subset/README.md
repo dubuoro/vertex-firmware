@@ -2,7 +2,8 @@
 
 Throwaway. The question is in the issue: can the ESP32-S3 serve a Moonraker-compatible subset that
 Mainsail runs against, what does it cost, and which internal state must exist to feed it. This
-directory holds the host part. Nothing here is production code, and the board part is not run.
+directory holds the host part; the same answers run on the board in `spikes/step-generation` (plan 12 of
+experiment 3, environment `exp3_moonraker`). Nothing here is production code.
 
 ## Method
 
@@ -68,20 +69,22 @@ client's code only.
 
 ## Internal state that the objects need
 
-| Object the client reads             | Internal source                                                    |
-| ----------------------------------- | ------------------------------------------------------------------ |
-| `webhooks`                          | the top-level state ([state](../../docs/architecture/state.md) §7) |
-| `print_stats`, `pause_resume`       | the job facet, with the file name and the elapsed times            |
-| `toolhead` (position, homed axes)   | the homed mask and the commanded position; limits from the config  |
-| `gcode_move`                        | the job state of the G-code module (speed and extrusion factors)   |
-| `extruder`, `heater_bed`, `heaters` | `thermal` of each board; the list of heaters from the configuration |
-| `motion_report`                     | the physical position and velocity (the commanded one is not it)    |
-| `virtual_sdcard`                    | the SD job: file, progress, position                               |
-| `configfile`                        | the machine configuration, as the settings the client reads        |
-| `fan`, `idle_timeout`, `display_status`, `system_stats` | constants or derived; the fan has no pin yet (#29) |
+| Object the client reads                                 | Internal source                                                     |
+| ------------------------------------------------------- | ------------------------------------------------------------------- |
+| `webhooks`                                              | the top-level state ([state](../../docs/architecture/state.md) §7)  |
+| `print_stats`, `pause_resume`                           | the job facet, with the file name and the elapsed times             |
+| `toolhead` (position, homed axes)                       | the homed mask and the commanded position; limits from the config   |
+| `gcode_move`                                            | the job state of the G-code module (speed and extrusion factors)    |
+| `extruder`, `heater_bed`, `heaters`                     | `thermal` of each board; the list of heaters from the configuration |
+| `motion_report`                                         | the physical position and velocity (the commanded one is not it)    |
+| `virtual_sdcard`                                        | the SD job: file, progress, position                                |
+| `configfile`                                            | the machine configuration, as the settings the client reads         |
+| `fan`, `idle_timeout`, `display_status`, `system_stats` | constants or derived; the fan has no pin yet (#29)                  |
 
 ## Not measured
 
-The RAM of a WebSocket client and of three of them, the CPU and the effect on the step stream
-(question 3 and criterion 2), and the cost of the HTTP and WebSocket server on the ESP32-S3: all
-need the board, with approval to flash. The mock answers with fixed values.
+The mock answers with fixed values. The cost on the board is in `docs/phases/00-spikes.md` ("Moonraker subset
+(#27)"). `tools/gen_board_data.py` turns the mock's answers into `moonraker_data.inc`, which the board image
+includes. To run it: flash `exp3_moonraker`, serve Mainsail from the PC with its `config.json` listing the board in
+`instances` (and `instancesDB` set to `json`), send `/go` to the board and open the page; the board prints its
+RAM and request counters every 5 s.
