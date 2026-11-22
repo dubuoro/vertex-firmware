@@ -14,19 +14,19 @@ written here before work starts. The spikes are chosen from the [risk register](
 its own (host first, then the bench), and nothing that can heat exists before the protection
 for it.
 
-| Phase | Name                    | Goal                                                                                          | Status      |
-| ----- | ----------------------- | --------------------------------------------------------------------------------------------- | ----------- |
-| 0     | Spikes                  | Retire the largest risks with measured experiments                                            | In progress |
-| 1     | Foundations and CI      | `core` types, `Status`, assertions, `hal` seams, host build, green CI, walking skeleton (#30) | Proposed    |
-| 2     | Motion XYZ              | Planner, lookahead, pause and resume, homing, e-stop and watchdog                             | Proposed    |
-| 3     | G-code and commands     | Parser for G-code and Klipper-style extended commands, serial console                         | Proposed    |
-| 4     | Web interface           | HTTP and WebSocket: status, jog, command console, with motion running                         | Proposed    |
-| 5     | CAN and toolhead        | `proto`, TWAI to EBB42 link, toolhead image, its watchdog and e-stop                          | Proposed    |
-| 6     | Extrusion               | Extruder steps over CAN, synchronised with XYZ, pressure advance                              | Proposed    |
-| 7     | Thermal and safety      | Thermal protection and control on both boards, heaters enabled                                | Proposed    |
-| 8     | Storage and jobs        | SD card, config and state persistence, job execution, upload                                  | Proposed    |
-| 9     | Integration and release | First print end to end, soak tests, safety issues closed                                      | Proposed    |
-| 10    | Input shaping           | Per-axis shaper in the step generator, calibration                                            | Deferred    |
+| Phase | Name                    | Goal                                                                                          | Status   |
+| ----- | ----------------------- | --------------------------------------------------------------------------------------------- | -------- |
+| 0     | Spikes                  | Retire the largest risks with measured experiments                                            | Done     |
+| 1     | Foundations and CI      | `core` types, `Status`, assertions, `hal` seams, host build, green CI, walking skeleton (#30) | Proposed |
+| 2     | Motion XYZ              | Planner, lookahead, pause and resume, homing, e-stop and watchdog                             | Proposed |
+| 3     | G-code and commands     | Parser for G-code and Klipper-style extended commands, serial console                         | Proposed |
+| 4     | Web interface           | HTTP and WebSocket: status, jog, command console, with motion running                         | Proposed |
+| 5     | CAN and toolhead        | `proto`, TWAI to EBB42 link, toolhead image, its watchdog and e-stop                          | Proposed |
+| 6     | Extrusion               | Extruder steps over CAN, synchronised with XYZ, pressure advance                              | Proposed |
+| 7     | Thermal and safety      | Thermal protection and control on both boards, heaters enabled                                | Proposed |
+| 8     | Storage and jobs        | SD card, config and state persistence, job execution, upload                                  | Proposed |
+| 9     | Integration and release | First print end to end, soak tests, safety issues closed                                      | Proposed |
+| 10    | Input shaping           | Per-axis shaper in the step generator, calibration                                            | Deferred |
 
 Notes on the order:
 
@@ -45,22 +45,27 @@ Notes on the order:
 Phase 0 is DONE when each risk below has a verdict in `00-spikes.md` and, where it decides the
 architecture, an ADR.
 
-| Spike                 | Question                                                                                  | Issue      |
-| --------------------- | ----------------------------------------------------------------------------------------- | ---------- |
-| Build system          | Does one library per layer build for host, esp32s3 and stm32g0? Done, ADR 0001            | #2, #3, #5 |
-| Step generation       | Clock, ring size and lookahead at 40,000 steps/s; experiment 3 adds WiFi and HTTP traffic | #12        |
-| CAN on the main board | Why TWAI goes bus-off with no toolhead; transmit at saturation                            | #17        |
-| TWAI to EBB42 link    | Frames both ways at 1 Mbit/s; how extruder steps and clock reach the toolhead             | #19        |
-| Motion architecture   | See below                                                                                 | #20        |
-| Hotend control cost   | Float cost and loop timing on the Cortex-M0+ without FPU                                  | #21        |
-| Resource budget       | RAM, CPU, DMA and interrupts with every main-board subsystem running                      | #22        |
-| SD feed under motion  | G-code from the SD card at R with an upload running; read-ahead size                      | #23        |
-| Toolhead footprint    | Image, bootloader and update path in 128 KB of flash                                      | #24        |
-| Partitions and OTA    | Flash layout, rollback, resume after power loss against rule 2                            | #25        |
-| Fail-safe             | Safe state and latencies on both boards, e-stop across the link                           | #26        |
-| Moonraker subset      | Mainsail against a minimal compatible API, its cost and the state it needs                | #27        |
-| Decision: state model | Global states, transitions, owners, mapping to Moonraker's                                | #28        |
-| Hardware gaps         | Signals missing from `hardware.md`, verified and documented                               | #29        |
+| Spike                 | Question                                                                                      | Issue      |
+| --------------------- | --------------------------------------------------------------------------------------------- | ---------- |
+| Build system          | Does one library per layer build for host, esp32s3 and stm32g0? Done, ADR 0001                | #2, #3, #5 |
+| Step generation       | Clock, ring size and lookahead at 40,000 steps/s; experiment 3 adds WiFi and HTTP traffic     | #12        |
+| CAN on the main board | Why TWAI goes bus-off with no toolhead; transmit at saturation                                | #17        |
+| TWAI to EBB42 link    | Frames both ways at 1 Mbit/s; how extruder steps and clock reach the toolhead. Done, ADR 0006 | #19        |
+| Motion architecture   | See below                                                                                     | #20        |
+| Hotend control cost   | Float cost and loop timing on the Cortex-M0+ without FPU                                      | #21        |
+| Resource budget       | RAM, CPU, DMA and interrupts with every main-board subsystem running                          | #22        |
+| SD feed under motion  | G-code from the SD card at R with an upload running; read-ahead size                          | #23        |
+| Toolhead footprint    | Image, bootloader and update path in 128 KB of flash                                          | #24        |
+| Partitions and OTA    | Flash layout, rollback, resume after power loss against rule 2                                | #25        |
+| Fail-safe             | Safe state and latencies on both boards, e-stop across the link                               | #26        |
+| Moonraker subset      | Mainsail against a minimal compatible API, its cost and the state it needs                    | #27        |
+| Decision: state model | Global states, transitions, owners, mapping to Moonraker's                                    | #28        |
+| Hardware gaps         | Signals missing from `hardware.md`, verified and documented                                   | #29        |
+
+Phase 0 was closed on 2026-11-22: every row has a verdict in `00-spikes.md`, and the architecture
+it decides is in ADRs 0001 to 0012. ADR 0007 (motion) and ADR 0008 (main-board resources) are
+proposed and are accepted at the start of phase 2. The work that the spikes left open is in
+"Carried forward" of the report and in the issues of the phases that pick it up.
 
 **Motion architecture spike.** Mostly on the host, then the cost on the ESP32-S3. It fixes the
 shape of `motion` before phase 2 builds it. Questions, each with pass criteria written in the

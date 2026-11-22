@@ -1,0 +1,18 @@
+# Experiment 8 (issue #22): every subsystem together. Added to sdkconfig.defaults by the exp8
+# environment through -DSDKCONFIG_DEFAULTS (see platformio.ini).
+# The task watchdog watches the idle task of both cores and resets the board on a trigger: the
+# flood of experiment 3 turned it off for core 0, this experiment keeps it on.
+CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU0=y
+CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU1=y
+CONFIG_ESP_TASK_WDT_PANIC=y
+# CPU use per core and per task, from the run-time statistics.
+CONFIG_FREERTOS_USE_TRACE_FACILITY=y
+CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS=y
+CONFIG_FREERTOS_VTASKLIST_INCLUDE_COREID=y
+# The WebSocket of the status stream.
+CONFIG_HTTPD_WS_SUPPORT=y
+# Experiments 1 to 7 were built with the default (-Og, debug) optimisation, which inflates the CPU
+# use of the network stack and of the fill. A budget is measured on an optimised build, as the
+# product will be.
+CONFIG_COMPILER_OPTIMIZATION_DEBUG=n
+CONFIG_COMPILER_OPTIMIZATION_PERF=y

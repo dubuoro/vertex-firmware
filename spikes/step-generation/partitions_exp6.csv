@@ -1,0 +1,8 @@
+# Experiment 6 (issue #12): the default single-app layout plus a 256 KB scratch data partition
+# for raw erases and writes. The scratch partition starts on a 64 KB boundary so that a 64 KB
+# erase can use the chip's block-erase command. Raw operations touch only this partition.
+# Name,     Type, SubType, Offset,   Size
+nvs,        data, nvs,     0x9000,   0x6000
+phy_init,   data, phy,     0xf000,   0x1000
+factory,    app,  factory, 0x10000,  0x100000
+scratch,    data, 0x99,    0x120000, 0x40000

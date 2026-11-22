@@ -1,0 +1,13 @@
+# The board's USB port (GPIO 19/20) is the console (hardware.md 1.1).
+CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
+CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
+# Module as read by esptool on the bench board: 16 MB quad flash.
+CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
+CONFIG_PARTITION_TABLE_FILENAME="partitions.csv"
+# A new image is booted as "pending verify" and falls back to the previous one when it resets
+# before the application confirms it.
+CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
+# The cut timer resets the chip from an interrupt while a flash operation is in progress.
+CONFIG_GPTIMER_ISR_CACHE_SAFE=y

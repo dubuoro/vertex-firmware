@@ -6,4 +6,5 @@ idf_component_register(SRCS "esp32s3/main.cpp")
 target_compile_options(${COMPONENT_LIB} PRIVATE
     $<$<COMPILE_LANGUAGE:CXX>:-std=gnu++17>
     -Wall -Wextra -Wshadow -Wdouble-promotion -Wconversion -Wsign-conversion
+    $<$<COMPILE_LANGUAGE:CXX>:-Wnon-virtual-dtor>
     -Werror)

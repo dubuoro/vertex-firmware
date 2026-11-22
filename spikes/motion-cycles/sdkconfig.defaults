@@ -1,0 +1,8 @@
+# The board's USB port (GPIO 19/20) is the console; UART0 pins stay free (hardware.md 1.1).
+CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
+CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
+CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
+# Cycle counts mean nothing at -Og: the same level as exp8.defaults of the step-generation spike.
+CONFIG_COMPILER_OPTIMIZATION_DEBUG=n
+CONFIG_COMPILER_OPTIMIZATION_PERF=y
+CONFIG_FREERTOS_HZ=1000

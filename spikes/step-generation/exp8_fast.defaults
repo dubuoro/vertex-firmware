@@ -1,0 +1,7 @@
+# Experiment 8 variant (issue #22): the network code in RAM and a larger instruction cache, to see
+# what the cache-bound network stack costs on core 0 and what the RAM costs. Added after
+# exp8.defaults by the exp8_fast environment.
+CONFIG_ESP32S3_INSTRUCTION_CACHE_32KB=y
+CONFIG_LWIP_IRAM_OPTIMIZATION=y
+CONFIG_ESP_WIFI_IRAM_OPT=y
+CONFIG_ESP_WIFI_RX_IRAM_OPT=y

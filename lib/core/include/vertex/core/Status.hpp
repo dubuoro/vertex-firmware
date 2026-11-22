@@ -1,0 +1,32 @@
+#pragma once
+
+#include <cstdint>
+
+namespace vertex::core
+{
+
+// One project-wide result (conventions §3). Each out-of-range configuration field has its own
+// value, so a refused configuration names what is wrong (configuration §3).
+enum class Status : uint8_t {
+    Ok,
+    Rejected,    // an event that the state table does not accept (state §3)
+    SkewRange,   // a clock skew beyond what a crystal can have (time §3)
+    BlobMagic,   // a persisted blob that is not ours (configuration §2)
+    BlobVersion, // a persisted blob of another format version
+    BlobSize,    // a persisted blob of this version whose payload size is not this layout's
+    BlobCrc,     // a persisted blob that was damaged or cut short
+    NoValidCopy, // neither copy of a persisted blob is valid
+    StepsPerMmRange,
+    TravelLimitsRange,
+    SpeedRange,
+    AccelRange,
+    CurrentRange,
+    HomingSpeedRange,
+    HomingRetractRange,
+    ThermistorBetaRange,
+    ThermistorR25Range,
+    PidRange,
+    BedMaxTempRange,
+};
+
+} // namespace vertex::core

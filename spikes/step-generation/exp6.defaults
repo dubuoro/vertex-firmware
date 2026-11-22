@@ -1,0 +1,6 @@
+# Experiment 6 (issue #12), added to sdkconfig.defaults by the exp6_* environments through
+# -DSDKCONFIG_DEFAULTS (see platformio.ini and the README). Experiments 1 to 4 do not read it.
+# A custom partition table with a scratch partition for raw flash writes.
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions_exp6.csv"
+CONFIG_PARTITION_TABLE_FILENAME="partitions_exp6.csv"

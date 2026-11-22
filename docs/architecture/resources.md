@@ -1,0 +1,72 @@
+# Resources
+
+How the main board's two cores, internal RAM, DMA channels and interrupts are shared between the
+step stream and everything else. This document is the design as it is now; the reasoning and the
+measurements are in [ADR 0008](../adr/0008-main-board-resources.md) and the
+[phase 0 report](../phases/00-spikes.md) (experiment 8 of #22). Every figure is of one run.
+
+## 1. Cores
+
+- **Core 1 runs the print path**: the fill of the step ring in the GDMA end-of-buffer interrupt, and
+  the tasks of the SD read, the G-code parser, the planner, the block consumer and the TMC poll.
+- **Core 0 runs the network and the rest**: WiFi, lwIP, the HTTP and WebSocket server, the upload,
+  and the CAN node (TWAI).
+- The fill takes 9.5% of core 1 at 40,000 steps/s on three axes, a mean of 48.4 us and a longest of
+  50 us for every 512 us buffer. The tasks on core 1 take about 37%, so the whole core is about 43%,
+  an estimate: the run-time statistics do not separate interrupt time.
+
+## 2. Interrupts
+
+| Core | Interrupt                                                  | Level |
+| ---- | ---------------------------------------------------------- | ----- |
+| 1    | `DMA_OUT_CH0` (the ring), PCNT                             | 1     |
+| 1    | The e-stop interrupt (GPTimer, allocated cache-safe)       | 2     |
+| 0    | TWAI, SPI2 (SD), UART1 (TMC), RMT, AES, system timers, WDT | 1     |
+
+The e-stop interrupt is one level above the fill, so that its delay does not follow the length of
+the fill. At level 1 on core 1 the delay is up to the length of the fill (50 us); at level 2 or 3 the
+alarms between 20 and 50 us fall from 1,359 to 32 or fewer in 22,700 and the mean from 4.1 to
+1.7 us. The longest was 57.9 us at levels 2 and 3 on both cores. Added to the 4.2 us of the abort and
+the 2.6 us to the last STEP edge, the request to the last edge is at most about 65 us, a sum of
+separate measurements. 18 interrupts are free, and 3 of the 5 AHB DMA channels.
+
+## 3. Budgets
+
+| Resource                             | Budget                                 | Measured, soak of 1,800 s       |
+| ------------------------------------ | -------------------------------------- | ------------------------------- |
+| Internal RAM free, lowest since boot | at least 56 KB                         | 63,175 B (82 to 94 KB at rest)  |
+| Core 0 idle                          | at least 30%                           | 42.4 to 43.6%                   |
+| Core 1, the fill                     | at most 30%                            | 9.5%                            |
+| Core 1, the whole core               | at most 60%                            | about 43% (estimate)            |
+| Lookahead floor                      | at least twice the worst interrupt gap | 60 of 64 (30.7 ms) against 2 ms |
+| Upload while the machine moves       | at most 200 KB/s                       | 200 KB/s                        |
+
+The largest free block is 31 KB and is not covered by the RAM budget. The ring and its descriptors
+take about 65 KB of internal RAM. At 300 KB/s of upload core 0 keeps 30% idle by 2 points in a run of
+190 s, and at 500 KB/s it does not.
+
+### 3.1 The build
+
+The image is built with the 32 KB instruction cache and lwIP in flash, `CONFIG_COMPILER_OPTIMIZATION_PERF`
+and the task watchdog on the idle tasks of both cores, with panic. Putting lwIP in IRAM gives about 10
+points of core 0 and costs about 15 KB; the cache costs about 16 KB and is what lets the board carry
+the load.
+
+## 4. Rules
+
+- A call that walks the task list (`uxTaskGetSystemState`, the run-time statistics) is not made while
+  the machine moves: a snapshot delayed the fill interrupt by 1.5 ms and cost a buffer of lookahead.
+- Everything reachable from the step interrupts, the e-stop included, is in IRAM and internal RAM
+  ([conventions](conventions.md) §6).
+
+## 5. Not decided
+
+- Task priorities and stack sizes: this document fixes the core of each piece of work and the
+  budgets, and the priorities wait for the tasks of the product.
+- The source of the 57 us tail of the e-stop delay, and what an abort at a higher level does to a
+  fill it interrupts.
+- 80,000 steps/s and above with the print path on core 1, a soak with the parser as a task of its own
+  and the statistics off, a direct measurement of the whole of core 1, and the real planner and
+  generator in place of the stand-in ([motion](../adr/0007-motion-architecture.md), #20).
+- The SD card that did not mount at 2 of 6 boots, the TMC drivers that stayed silent after a watchdog
+  reset until VM was cycled, and the TMC read errors of about 0.08%: none has a cause.

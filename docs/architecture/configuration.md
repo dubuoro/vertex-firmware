@@ -1,0 +1,72 @@
+# Configuration
+
+The machine configuration is the set of values that describe the machine: what it can do and how
+its parts are wired. This document is the design as it is now; the reasoning is in
+[ADR 0003](../adr/0003-machine-configuration.md).
+
+## 1. What it holds
+
+One `MachineConfig` for the whole machine, main board and toolhead:
+
+- per axis: steps per millimetre, direction polarity, travel limits, maximum speed and
+  acceleration, driver current, and the homing speeds (fast and slow) and retract distance;
+- thermal: thermistor parameters, PID parameters and the temperature limits of the bed;
+- toolhead: thermistor and PID parameters, extruder steps per millimetre and current.
+
+The values are the ceiling of the machine. A job can restrict them (§4) and never exceed them.
+
+## 2. Storage
+
+The main board keeps `MachineConfig` as a binary blob in flash. The blob is little-endian fields one
+after the other, never the struct, whose padding and layout are the compiler's: magic, format
+version, payload size, sequence, the payload, and a CRC-32 over everything before it. The size is a
+`static_assert`, and a changed layout is a new format version.
+
+Two copies are kept. The newer valid one is used, and a write goes to the other copy with the next
+sequence, so a power cut during a write leaves the other copy whole. A blob of another format
+version, size or CRC is refused with a status of its own. A copy of a format that the firmware does
+not know does not hide an older valid copy. A migration between versions is written when a field
+changes, not before. The partition that holds the copies is decided in #25.
+
+The blob is not edited by hand. A text form is the import and export format only. Its parser lives
+at or beside `web`, converts to `MachineConfig`, validates, and writes the blob. Nothing below
+`web` sees text or a Klipper concept ([scope](scope.md) §3).
+
+## 3. Ownership and validation
+
+- The composition root reads the blob, checks magic, version and CRC, and range-checks every
+  field. A failure returns a distinct `Status` from `init()` and the machine does not move.
+- A missing or corrupt blob leaves the machine in that same non-moving state; the defaults compiled
+  into the image are offered for import and are never applied silently.
+- The valid configuration is one `const MachineConfig` that the composition root passes by
+  reference to `motion`, `thermal` and `gcode` at `init()`. No module reads a global.
+
+## 4. Change
+
+- The blob changes only while the machine is stopped, behind the single flash-write gate
+  (non-negotiable 2, #35). A change replaces the whole blob, never a field.
+- A new configuration takes effect at the next `init()`. Modules never see it change.
+- G-code that sets limits for a job (`M201`, `M203`, `M204`) does not touch the blob. Its values are
+  job state, never persisted, set to the configured values at job start and at reset, and held at
+  `min(requested, configured)`. They reach the planner in the ordered command stream with the
+  moves, so the motion path takes no lock and no second channel.
+- A job may set acceleration, speed, jerk and pressure advance. Steps per millimetre, polarity, current
+  and the travel limits are in the blob only. A request above the configured value is limited to it and
+  reported: the setter returns a status that `web` shows, and the job goes on
+  ([ADR 0012](../adr/0012-host-policies.md)).
+
+## 5. Toolhead
+
+The main board sends the toolhead values to the toolhead at the CAN handshake. The toolhead keeps
+safe defaults only; without a handshake it neither heats nor moves the extruder. The toolhead
+range-checks what it receives.
+
+The limits of the thermal protection (maximum temperature, runaway time) are compiled into the
+toolhead and the handshake cannot relax them (non-negotiable 3).
+
+## 6. Not decided
+
+- Where the job state lives: the state task owns the job facet ([state](state.md) §2); the values
+  a job may set are held with the planner (#20).
+- Where the toolhead keeps its safe defaults and the layout of its flash (#24).
+- The message that carries the toolhead values in `proto`.

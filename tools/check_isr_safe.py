@@ -21,8 +21,8 @@ import sys
 
 from _common import CXX_SUFFIXES, iter_files, read_lines, relative, report
 
-# One name in one place: the portable attribute does not exist in the code yet, and the owner
-# may pick another.
+# One name in one place: the portable attribute does not exist in the code yet, and another
+# name may be chosen.
 PLACEMENT_MACRO = "VERTEX_RAM_CODE"
 
 SCANNED_DIRS = ("lib", "targets")

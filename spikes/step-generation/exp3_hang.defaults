@@ -1,0 +1,6 @@
+# Fail-safe of #26 (plan 11): the task watchdog watches the idle task of both cores and resets the board
+# on a trigger, as in experiment 8. The timeout is the default of the IDF (5 s) unless /go sets wdt=. The
+# interrupt watchdog is the default too (300 ms, both cores).
+CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU0=y
+CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU1=y
+CONFIG_ESP_TASK_WDT_PANIC=y

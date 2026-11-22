@@ -42,15 +42,15 @@ Rank and forbidden edges stay with `tools/check_layering.py`.
 - A layer is one directory, so a module's public and private headers are visible together and
   the image's closure is stated once, in `platformio.ini`.
 - An include of a layer outside the image fails the image build, not only the check.
-- `lib_ignore` and the `TARGETS` table in `check_layering.py` state the same fact twice, with
-  nothing making them agree yet (#5).
+- `lib_ignore` and the `TARGETS` table in `check_layering.py` state the same fact twice;
+  `check_layering.py` compares them and fails when they differ (#5).
 - Four settings are needed and documented in `conventions.md` §9: the entry-point
   `CMakeLists.txt`, per-layer warning flags, `-std=c++17` in a layer's flags on the ESP32-S3,
   and the repeated `-std=gnu++17` in the target's CMake.
 - Untested: ESP-IDF linker fragments (`linker.lf`) belong to IDF components, and layers are not
   components. Placement by section attribute works. If the step path needs a fragment, `motion`
   becomes a component, which would be revisited here.
-- The toolhead compiles with GCC 7.2.1 against GCC 15 elsewhere (#3); the layout does not
-  depend on it, but code written before it is resolved may not build for the toolhead.
+- The toolhead compiles with GCC 14.2.1, pinned in `platformio.ini` (#3), against GCC 15
+  elsewhere; the layout does not depend on the version.
 - Revisit if PlatformIO changes how it builds `lib/` with the espidf framework, or if the
   linker-fragment case above arises.

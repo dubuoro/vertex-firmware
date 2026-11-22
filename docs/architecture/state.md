@@ -1,0 +1,108 @@
+# State
+
+The global state of a board is one top-level state plus orthogonal facets. This document is the
+design as it is now; the reasoning is in [ADR 0004](../adr/0004-global-state-model.md).
+
+## 1. Top-level states
+
+| State    | Meaning                                                                  | Moves |
+| -------- | ------------------------------------------------------------------------ | ----- |
+| `INIT`   | Boot: the configuration is read and validated, the toolhead handshake    | no    |
+| `IDLE`   | Ready and stopped                                                        | no    |
+| `ACTIVE` | Running a command or a job                                               | yes   |
+| `ERROR`  | A recoverable fault: motion stopped, safe outputs kept, `clear` accepted | no    |
+| `ESTOP`  | Latched stop: only a reset of the board leaves it                        | no    |
+
+`PRINTING` and `PAUSED` are not top-level states; they are values of the job facet.
+
+## 2. Facets
+
+| Facet                 | Values                                       | Owner                  |
+| --------------------- | -------------------------------------------- | ---------------------- |
+| Activity              | `NONE`, `HOMING`, `PROBING`, `MOVING`, `JOB` | the state task         |
+| Homed axes            | bit mask                                     | the state task         |
+| Job                   | `NONE`, `RUNNING`, `PAUSED`                  | the state task         |
+| Heater (one for each) | `OFF`, `HEATING`, `HOLDING`, `AUTOTUNING`    | `thermal` of the board |
+| Toolhead link         | `DOWN`, `UP`                                 | `proto`                |
+
+Invariants, checked on the host and with `VERTEX_ASSERT`:
+
+- The activity is `NONE` in every top-level state except `ACTIVE`.
+- The homed mask is zero after `ESTOP`, and after an abort that loses the position.
+- A job that is `RUNNING` or `PAUSED` is not combined with `ESTOP`.
+- `AUTOTUNING` starts only from `OFF` and ends in `OFF`. It is refused while the job is `RUNNING` or
+  `PAUSED`, and while the other heater is `AUTOTUNING`. The thermal protection limits stay active
+  during it.
+- Waiting for a temperature (`M109`, `M190`) is a step of the job, not a state.
+
+## 3. Transitions
+
+Events: `init_ok`, `init_fail`, `start`, `done`, `fault`, `clear`, `estop`. An event not listed for a
+state is rejected and changes nothing. A reset of the board is not an event: it restarts at `INIT`.
+
+| State    | `init_ok` | `init_fail` | `start`  | `done`   | `fault`  | `clear`  | `estop` |
+| -------- | --------- | ----------- | -------- | -------- | -------- | -------- | ------- |
+| `INIT`   | `IDLE`    | `ERROR`     | rejected | rejected | rejected | rejected | `ESTOP` |
+| `IDLE`   | rejected  | rejected    | `ACTIVE` | rejected | `ERROR`  | rejected | `ESTOP` |
+| `ACTIVE` | rejected  | rejected    | rejected | `IDLE`   | `ERROR`  | rejected | `ESTOP` |
+| `ERROR`  | rejected  | rejected    | rejected | rejected | rejected | `IDLE`   | `ESTOP` |
+| `ESTOP`  | rejected  | rejected    | rejected | rejected | rejected | rejected | `ESTOP` |
+
+`clear` is accepted only with motion stopped and the cause resolved. An `init_fail` from an invalid
+configuration (see [configuration](configuration.md) §3) leaves `ERROR`.
+
+## 4. Owner and snapshot
+
+- One state task owns the state and is the only writer. Events reach it through a queue.
+- The top-level state, activity, homed mask, job and toolhead link fit in one 32-bit word published
+  as a `std::atomic<uint32_t>`. Any task reads it without a lock. Each heater facet is read from
+  its `thermal` module.
+- `ESTOP` is raised through a latch, not through the queue. The latch is a `std::atomic<bool>` in
+  DRAM, never in `.rodata`, that goes from false to true only. The e-stop input interrupt, the
+  watchdog and the receipt of an `ESTOP` frame from the other board set it directly. The abort of
+  the step generator reads it or is called by the same interrupt, so the stop does not wait for the
+  state task. The state task sees the latch, moves to `ESTOP` and publishes the snapshot.
+
+## 5. One machine for each board
+
+- The main board runs the machine above.
+- The toolhead runs its own, with the same top-level states, no job and no axes. Its facets are the
+  heater (with `AUTOTUNING`), the extruder and the link to the main board. Its transition table is
+  its own, in `toolhead`, not shared with the main board, so that it needs nothing of it; a host test
+  compares the rows that matter for safety (`estop` from every state, and nothing leaving `ESTOP`).
+- Without the configuration handshake the toolhead stays in `INIT`: it neither heats nor moves the
+  extruder.
+- With the heater on and the link `DOWN` for 300 ms (three SYNC periods of 100 ms) the toolhead cuts
+  the heater alone and moves to `ESTOP`; without a run the SYNC is the only periodic frame. Only a reset of the toolhead leaves its `ESTOP`.
+  The reset is a CAN command, sent by the main board from its own `IDLE` after the operator confirms; a reset
+  of the main board does not restart the toolhead, which stays in the safe state it reached, and the toolhead
+  keeps its own protection when it restarts ([ADR 0012](../adr/0012-host-policies.md)).
+- The boards exchange events over CAN (`ESTOP`, the heater state). Neither depends on the other to
+  protect itself.
+
+## 6. Reset
+
+The main board restarts on a command from `web`, with a chip reset (`esp_restart()`), which clears
+the latch and restarts at `INIT`. It is not a `clear`.
+
+## 7. Moonraker mapping
+
+`web` translates; the internal model does not take its shape from Klipper.
+
+| Internal                       | `webhooks.state` | `print_stats.state` |
+| ------------------------------ | ---------------- | ------------------- |
+| `INIT`                         | `startup`        | `standby`           |
+| `IDLE` or `ACTIVE`, job `NONE` | `ready`          | `standby`           |
+| `ACTIVE`, job `RUNNING`        | `ready`          | `printing`          |
+| job `PAUSED`                   | `ready`          | `paused`            |
+| `ERROR`                        | `error`          | `error`             |
+| `ESTOP`                        | `shutdown`       | `error`             |
+
+`complete` and `cancelled` are not internal states; `web` derives them from the result of the last
+job and keeps it. `clear` is offered as `RESTART`, and the reset of the board as `FIRMWARE_RESTART`.
+
+## 8. Not decided
+
+- The e-stop input: it is not in [hardware](hardware.md). If it exists and stays asserted, `INIT`
+  reads it and does not leave `ESTOP` (#26, #29).
+- The 32-bit layout of the snapshot.

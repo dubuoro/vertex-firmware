@@ -1,0 +1,4 @@
+# Experiment 8 variant (issue #22): the 32 KB instruction cache alone, without the lwIP code in RAM
+# of exp8_fast.defaults, to see which of the two buys the CPU of core 0 and which costs the RAM.
+# Added after exp8.defaults by the exp8_cache environment.
+CONFIG_ESP32S3_INSTRUCTION_CACHE_32KB=y

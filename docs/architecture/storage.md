@@ -1,0 +1,62 @@
+# Storage
+
+What the main board keeps in its 16 MB of flash, how an update rolls back, and how a print state
+survives a power cut without a flash write while the machine moves. This document is the design as it
+is now; the reasoning and the measurements are in [ADR 0009](../adr/0009-flash-layout.md) and the
+[phase 0 report](../phases/00-spikes.md) (#25). The cuts of the measurements are resets of the chip,
+not a loss of power.
+
+## 1. Partitions
+
+| Partition  | Size  | Holds                                                      |
+| ---------- | ----- | ---------------------------------------------------------- |
+| `nvs`      | 32 KB | Small settings                                             |
+| `otadata`  | 8 KB  | Which OTA slot boots and its state                         |
+| `phy_init` | 4 KB  | The radio calibration data                                 |
+| `coredump` | 64 KB | The core dump of a crash                                   |
+| `config`   | 8 KB  | The two copies of the machine configuration, a sector each |
+| `resume`   | 64 KB | The log of the print state                                 |
+| `ota_0`    | 3 MB  | An application image                                       |
+| `ota_1`    | 3 MB  | The other application image                                |
+| `www`      | 4 MB  | The files of the web interface, gzipped one by one         |
+
+3.75 MB are unassigned. There is no factory application: the rollback is the second OTA slot. A test
+image of 1.26 MB takes 40% of a slot. The `config` partition is a proposal (§6). The files of `www` are
+read through the cache and written only while the machine is stopped ([ADR 0011](../adr/0011-web-interface-files.md)).
+
+## 2. Update and rollback
+
+A new image is written to the other OTA slot, checked, and made the boot slot. It must confirm itself
+after it boots; if it resets or aborts before it does, the boot returns to the old slot and marks the
+new one `aborted`. Copying the running image takes 2.65 s into a blank slot and 3.2 to 5.3 s into a
+slot that holds an image, the erase being the long part.
+
+## 3. The machine configuration
+
+The blob and its two copies are in [configuration](configuration.md) §2. Each copy is in a sector of
+`config`, so an erase of one never touches the other. A save is an erase of the sector that does not
+hold the newer copy and a write of the blob into it: a sector erase takes 18.7 ms (26.5 ms at the
+99th percentile) and the write of a record of 64 bytes at most 10.2 ms, with the machine stopped. The
+write of a blob of 171 bytes was not measured.
+
+## 4. The print state
+
+A record of 64 bytes with a CRC-32, written into a log of 1,024 slots in `resume`, the newest valid
+record winning. Reading the whole log at boot takes 10.8 ms. The worst save is an erase of the sector
+that opens (1 record in 64) and a write: about 37 ms.
+
+## 5. The rule for writes
+
+Both cores are suspended during an internal flash write or erase, so nothing is written while the
+machine moves ([CLAUDE.md](../../CLAUDE.md) rule 2). The configuration and the print state are saved
+with the machine stopped, at a pause or a change of layer. The single gate through which every write
+passes is not decided (#35).
+
+## 6. Not decided
+
+- Whether secure boot and flash encryption are used. Both burn eFuses and are irreversible, and both
+  grow the bootloader, so the offset of the partition table may have to move. Encryption writes in
+  blocks of 16 bytes aligned to 16, and `nvs` needs its own encryption.
+- The `config` partition and where the toolhead keeps its own configuration (#24).
+- A real power cut, an image different from the running one, and a print state written while the
+  planner is running: none was measured.

@@ -1,0 +1,12 @@
+# The board's USB port (GPIO 19/20) is the console; UART0 pins stay free (hardware.md 1.1).
+CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
+CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
+CONFIG_FREERTOS_HZ=1000
+
+# The TWAI interrupt and its transmit path in IRAM, and the GPTimer control functions (the
+# counter read at the SYNC's transmit-done): fewer cache misses between the end of the frame
+# and the timestamp. This is not cache-safe operation; nothing in this spike writes flash.
+CONFIG_TWAI_ISR_IN_IRAM=y
+CONFIG_TWAI_IO_FUNC_IN_IRAM=y
+CONFIG_GPTIMER_CTRL_FUNC_IN_IRAM=y
+CONFIG_GPTIMER_ISR_HANDLER_IN_IRAM=y

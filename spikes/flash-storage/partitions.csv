@@ -1,0 +1,13 @@
+# Flash layout proposed by the spike of issue #25 for the 16 MB main board.
+# Bootloader at 0x0 (up to 0x8000) and the partition table at 0x8000 sit before this list.
+# Two OTA slots and no factory app: a bad image falls back to the other slot (rollback).
+# Apps start on a 64 KB boundary. Everything from 0x840000 to 0x1000000 (7.75 MB) is unassigned.
+# Name,     Type, SubType,  Offset,    Size
+nvs,        data, nvs,      0x9000,    0x8000
+otadata,    data, ota,      0x11000,   0x2000
+phy_init,   data, phy,      0x13000,   0x1000
+coredump,   data, coredump, 0x14000,   0x10000
+resume,     data, 0x40,     0x24000,   0x10000
+ota_0,      app,  ota_0,    0x40000,   0x300000
+ota_1,      app,  ota_1,    0x340000,  0x300000
+www,        data, spiffs,   0x640000,  0x200000

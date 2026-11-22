@@ -1,0 +1,10 @@
+# Moonraker subset of #27 (plan 12). The WebSocket of the API, the optimised build and the task watchdog on the
+# idle tasks of both cores, as in experiment 8 (the product is measured the way it will be built).
+CONFIG_HTTPD_WS_SUPPORT=y
+# Mainsail's handshake carries long headers (the default of 512 bytes refuses them).
+CONFIG_HTTPD_MAX_REQ_HDR_LEN=1024
+CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU0=y
+CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU1=y
+CONFIG_ESP_TASK_WDT_PANIC=y
+CONFIG_COMPILER_OPTIMIZATION_DEBUG=n
+CONFIG_COMPILER_OPTIMIZATION_PERF=y
