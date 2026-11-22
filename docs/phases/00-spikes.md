@@ -1412,8 +1412,8 @@ No factory app: the rollback is the second OTA slot. A 1.26 MB test image uses 4
 
 Status: sessions A (link, e-stop and silence) and B (hang of the main board) measured on 2026-11-22,
 one capture per configuration. The criteria of the issue are met for the e-stop across the link and
-for the heater cut on silence. They are not met for the outputs after a hang of the main board, and
-three findings need decisions (see "Verdict (#26)"). The brown-out and the power-up of the machine
+for the heater cut on silence. They are not met for the outputs after a hang of the main board; the
+three findings were decided or deferred on 2026-11-22 (see "Verdict (#26)"). The brown-out and the power-up of the machine
 with VM on were not measured.
 
 ### Values fixed before measuring
@@ -1530,7 +1530,15 @@ What each output does after the marker falls (the hang starts), one run each unl
   stream was playing at the reset (hang 2, 3, 6, and the two with `wdt=1000`); it did not come after hang 4
   at 5 s or after `esp_restart()`, nor in the three runs of hang 1 (the stream had stopped 270 ms
   before the reset). In the run of hang 6 it is one edge (26 edges after the marker, 25 of them the
-  stream until the reset). The cause was not investigated.
+  stream until the reset). It was looked at again on 2026-11-22 with STEP Y (GPIO 6) and STEP Z (GPIO 4)
+  also on the analyser: it is **one pulse of 1.000 us on STEP X only**, at 22.809 and 22.810 ms after the
+  reset, in 2 of 2 runs of hang 6 with `gate=1` at 24 MHz; STEP Y and STEP Z had no edge, so it is not the ring
+  playing on through the reset. It did not come in 2 of 2 runs of hang 6 with `gate=0` at 12 MHz (a 1 us
+  pulse is 12 samples at that rate), nor in one run of hang 3 with `gate=0`, nor in one of hang 3 with
+  `gate=1` (where the day before it had). The pulse depends on something else than the hang, and the cause
+  is not isolated. GPIO 15 is, by the pin table of the chip (not checked here), one of the pads of the 32 kHz
+  crystal of the chip, which boot code may touch; a TMC2209 accepts a pulse of 1 us as a step, and DRIVER_ENABLE
+  is low at that moment, so the X motor could take one microstep after a reset.
 - The capture of hang 2 with `gate=1` was cut short at 15 s, 17 ms after the reset, before ENABLE
   rose; its STEP and reset times are used and its ENABLE time is not.
 - Not covered: the brown-out (there is no switchable supply), the power-up with VM on and the real
@@ -1549,18 +1557,22 @@ Not decided: the issue stays open. Measured against the values fixed before meas
 | 3. E-stop reaches the other board within 20 ms         | Met: 0.143 ms and 0.081 to 0.082 ms                                  |
 | 4. Every output safe from power-up to the end of init  | Not met: no pull-down on GPIO 38, no pull-up on GPIO 8; no brown-out |
 
-Findings that need a decision, none taken:
+Decisions of 2026-11-22 and what stays open:
 
-- The watchdog timeout of the main board. A task in a loop leaves the STEP running for the whole
-  timeout (5 s by default), so a task hang is bounded by the timeout and not by the 32.8 ms of the ring.
-- DRIVER_ENABLE low from the hang until the image boots. The built board has no pull-up on the line; a
-  pull-up or a bootloader that sets it high early would bound it. It was decided on 2026-11-22 that no
-  resistor is added for now.
-- The heater gate floats before initialisation and after a reset: the built board has no pull-down, and it
-  was decided on 2026-11-22 that none is added for now. The heaters stay disconnected until phase 7.
-- A hardware PWM on the gate of the bed heater survives a watchdog reset. A software PWM, or the gate
-  forced low at the start of boot, is not measured.
-- The 22.8 ms STEP edge after a reset.
+- **Watchdog timeout of the main board: the number is deferred to phase 2.** A task in a loop leaves the STEP
+  running for the whole timeout (5 s by default) in the spike, because its stream is closed-form and needs no
+  task. With a planner feeding the fill, a hung planner starves the queue and the STEP stops by itself within
+  the 32.8 ms of the ring, and the watchdog bounds only ENABLE and the gate; that was not measured with a
+  real planner. The value is chosen in phase 2 with the load of core 0 measured: 1 s risks resets, as core 0
+  starved its own idle watchdog under the network flood of experiment 3.
+- **DRIVER_ENABLE low after a reset: accepted and documented** as a known limit, to be reviewed before the
+  motors are driven for real. The built board has no pull-up and it was decided that no resistor is added for
+  now. A hung machine keeps its drivers armed for the watchdog timeout plus about 0.95 s.
+- **The heater gate: the design is deferred to phase 7.** The built board has no pull-down, none is added for
+  now, and the heaters stay disconnected until then. The requirement recorded now: the gate is in a defined state
+  at reset, and no PWM survives a reset (a hardware PWM did). Software PWM, the channel reset at the start of boot
+  and a pull-down are the candidates; none is tested.
+- **The STEP pulse after a reset** is open: one pulse on X only, not isolated (see above).
 
 ## Print from SD with an upload running (#23)
 
@@ -2026,6 +2038,7 @@ undecided, and `overview.md` links the new document.
 - Issue #24: criterion 3 (the version checked at the handshake), where the configuration lives, the RAM and the
   option bytes, a bootloader that keeps the old image until the new one is complete or the acceptance of the double
   reset, the ADR on the update path and `update.md`. The host side of Katapult is a spike on the main board.
-- Issue #26: the watchdog timeout of the main board, the pull-up on DRIVER_ENABLE, the gate PWM that
-  survives a reset, the STEP edge 22.8 ms after a reset, the pull-down of GPIO 38 and the pull-up of GPIO 8 (neither is on the board; not added for now), the
-  brown-out and the power-up with VM on. `safety.md` is not written.
+- Issue #26: the watchdog timeout (phase 2, with a real planner), the design of the heater gate (phase 7), the
+  STEP pulse of 1 us on X 22.8 ms after a reset (not isolated), the brown-out and the power-up with VM on.
+  Neither the pull-up on DRIVER_ENABLE nor the pull-down on GPIO 38 is on the board and neither is added for now.
+  `safety.md` is not written.
