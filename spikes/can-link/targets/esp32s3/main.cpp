@@ -14,8 +14,8 @@
 
 namespace {
 
-// Safe state before anything else: the drivers stay disabled for the whole spike. There is an
-// external pull-up on the line (hardware.md 1.1), so the pin is also high before this runs.
+// Safe state before anything else: the drivers stay disabled for the whole spike. The line has no pull-up
+// (hardware.md 1.1, measured 2026-11-22), so it floats until this runs.
 void enterSafeState()
 {
     gpio_set_level(board::DRIVER_ENABLE, 1);

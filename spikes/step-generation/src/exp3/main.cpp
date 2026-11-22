@@ -634,7 +634,7 @@ void printEstop()
 //   loop, 3 core 0 interrupts off, 4 core 0 task in a loop, 5 esp_restart(), 6 abort() (a panic).
 //   gate 0 not driven, 1 GPIO held high by the CPU, 2 LEDC at 20 Hz, 50% (hardware PWM, runs without the CPU).
 //   at: ms after the stream starts; wdt: the task watchdog timeout in ms, 0 keeps the configured one.
-constexpr gpio_num_t BED_GATE = GPIO_NUM_38;  // external MOSFET gate, pull-down mandatory (hardware.md)
+constexpr gpio_num_t BED_GATE = GPIO_NUM_38;  // external MOSFET gate, no pull-down on the built board (hardware.md)
 volatile int g_hang = 0;
 volatile int g_hang_at_ms = 3000;
 volatile int g_gate = 1;

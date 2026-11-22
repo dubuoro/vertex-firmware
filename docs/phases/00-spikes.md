@@ -1508,13 +1508,16 @@ What each output does after the marker falls (the hang starts), one run each unl
   runs whose reset time was read. The image sets it high only when it boots, and between the reset
   and that moment the pin read low in the capture. The time from the hang to ENABLE high is
   therefore the watchdog timeout plus about 0.95 s: 1.25 s for the interrupt watchdog and 5.95 s for
-  the task watchdog at 5 s. The criterion of the issue was the timeout plus 50 ms.
+  the task watchdog at 5 s. The criterion of the issue was the timeout plus 50 ms. GPIO 8 has no pull-up, so
+  the line floated between the reset and that moment and read low; what held it low was not isolated (the enable
+  inputs of the drivers, with VM off, are the candidate).
 - **The gate held high by the CPU (`gate=1`) never fell**, in any run, through the hang, the reset and
   the remaining seconds of the capture. After the reset nothing drives the pin, and it read 1 until the
   end of the capture. The same level was read at the start of every capture, with the pin not driven.
-  A pull-down of the heater gate was measured on the board with the power off, but its value was
-  not recorded. A pull-down that exists while the pin reads high with nothing driving it points at the
-  analyser input or at a pull-down that is weak against it. This is not resolved.
+  It was measured on the board with the power off that GPIO 38 has no pull-down and that GPIO 8 has no
+  pull-up; `hardware.md` said the opposite for both and was corrected. The gate therefore floats after a
+  reset and read high on the analyser; what pulls it high (the analyser input or the board) was not
+  isolated.
 - **The gate on the hardware PWM (`gate=2`, LEDC at 20 Hz) kept toggling through the reset.** In the
   run kept for inspection (hang 1) the intervals between edges were 25.002 ms throughout, with no
   restart of the phase at the reset (about 10.28 s), and the gate was still toggling at the end of
@@ -1538,20 +1541,23 @@ What each output does after the marker falls (the hang starts), one run each unl
 
 Not decided: the issue stays open. Measured against the values fixed before measuring:
 
-| Criterion                                              | Result                                                          |
-| ------------------------------------------------------ | --------------------------------------------------------------- |
-| 1. Last STEP edge within 100 us of an e-stop           | As in #12, from an IRAM-safe interrupt; not repeated here       |
-| 1. Outputs safe within the watchdog timeout plus 50 ms | Not met: ENABLE high 0.95 s after the reset (1.25 s and 5.95 s) |
-| 2. Heater cut within 300 ms plus the local bound       | Met: 300.1 ms after the last SYNC                               |
-| 3. E-stop reaches the other board within 20 ms         | Met: 0.143 ms and 0.081 to 0.082 ms                             |
-| 4. Every output safe from power-up to the end of init  | Not measured: pull-down value not recorded, no brown-out        |
+| Criterion                                              | Result                                                               |
+| ------------------------------------------------------ | -------------------------------------------------------------------- |
+| 1. Last STEP edge within 100 us of an e-stop           | As in #12, from an IRAM-safe interrupt; not repeated here            |
+| 1. Outputs safe within the watchdog timeout plus 50 ms | Not met: ENABLE high 0.95 s after the reset (1.25 s and 5.95 s)      |
+| 2. Heater cut within 300 ms plus the local bound       | Met: 300.1 ms after the last SYNC                                    |
+| 3. E-stop reaches the other board within 20 ms         | Met: 0.143 ms and 0.081 to 0.082 ms                                  |
+| 4. Every output safe from power-up to the end of init  | Not met: no pull-down on GPIO 38, no pull-up on GPIO 8; no brown-out |
 
 Findings that need a decision, none taken:
 
 - The watchdog timeout of the main board. A task in a loop leaves the STEP running for the whole
   timeout (5 s by default), so a task hang is bounded by the timeout and not by the 32.8 ms of the ring.
-- DRIVER_ENABLE low from the hang until the image boots. A pull-up on the line or a bootloader that sets
-  it high early would bound it; whether the driver pin has a pull-up is not recorded in `hardware.md`.
+- DRIVER_ENABLE low from the hang until the image boots. The built board has no pull-up on the line; a
+  pull-up or a bootloader that sets it high early would bound it. It was decided on 2026-11-22 that no
+  resistor is added for now.
+- The heater gate floats before initialisation and after a reset: the built board has no pull-down, and it
+  was decided on 2026-11-22 that none is added for now. The heaters stay disconnected until phase 7.
 - A hardware PWM on the gate of the bed heater survives a watchdog reset. A software PWM, or the gate
   forced low at the start of boot, is not measured.
 - The 22.8 ms STEP edge after a reset.
@@ -2021,5 +2027,5 @@ undecided, and `overview.md` links the new document.
   option bytes, a bootloader that keeps the old image until the new one is complete or the acceptance of the double
   reset, the ADR on the update path and `update.md`. The host side of Katapult is a spike on the main board.
 - Issue #26: the watchdog timeout of the main board, the pull-up on DRIVER_ENABLE, the gate PWM that
-  survives a reset, the STEP edge 22.8 ms after a reset, the value of the pull-down of GPIO 38, the
+  survives a reset, the STEP edge 22.8 ms after a reset, the pull-down of GPIO 38 and the pull-up of GPIO 8 (neither is on the board; not added for now), the
   brown-out and the power-up with VM on. `safety.md` is not written.

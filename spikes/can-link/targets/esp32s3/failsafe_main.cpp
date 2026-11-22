@@ -46,7 +46,7 @@ namespace {
 
 namespace wire = can_link::wire;
 
-constexpr gpio_num_t BED_GATE = GPIO_NUM_38;  // external MOSFET gate, pull-down mandatory (hardware.md)
+constexpr gpio_num_t BED_GATE = GPIO_NUM_38;  // external MOSFET gate, no pull-down on the built board (hardware.md)
 
 volatile bool g_in_estop = false;
 volatile int64_t g_estop_us = 0;

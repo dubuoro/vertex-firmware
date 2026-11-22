@@ -30,7 +30,7 @@ none is recorded.
 | STEP_X / DIR_X            | 15 / 16           | Grouped per driver                                            |
 | STEP_Y / DIR_Y            | 6 / 7             |                                                               |
 | STEP_Z / DIR_Z            | 4 / 5             |                                                               |
-| DRIVER_ENABLE             | 8                 | One line for all three drivers, active low, external pull-up  |
+| DRIVER_ENABLE             | 8                 | One line for all three drivers, active low, no pull-up        |
 | TMC_UART_TX               | 18                | To `PDN_UART` through 1 kOhm                                  |
 | TMC_UART_RX               | 17                | To `PDN_UART` directly                                        |
 | TOOLHEAD_CONSOLE_RX       | 9                 | Receives the toolhead's debug console line                    |
@@ -38,7 +38,7 @@ none is recorded.
 | X_MIN / Y_MIN             | 11 / 12           | Normally closed to ground; DIAG is not used for homing        |
 | Z_MIN                     | 13                | Normally closed to ground, or a probe                         |
 | CAN_TX / CAN_RX           | 14 / 21           | To the SN65HVD230 transceiver module                          |
-| BED_HEATER                | 38                | External MOSFET gate, pull-down mandatory                     |
+| BED_HEATER                | 38                | External MOSFET gate, no pull-down                            |
 | BED_THERM                 | 1                 | ADC1                                                          |
 | NEOPIXEL                  | 48                | Status indicator                                              |
 | SD SCK / MISO / MOSI / CS | 39 / 40 / 41 / 42 | SPI                                                           |
@@ -54,7 +54,10 @@ and are free for another purpose if one is needed.
 - No strapping pin (0, 3, 45, 46) carries a signal, so boot never depends on wiring.
 - GPIO 39 to 42 are the external JTAG pins; the SD card uses them, so debugging goes through
   the built-in USB Serial/JTAG.
-- The heater gate needs an external pull-down: GPIOs float before initialisation.
+- Neither the heater gate nor DRIVER_ENABLE has a pull resistor on the built board (measured on 2026-11-22 with the
+  power off): both float before initialisation and after a reset. With nothing driving it the gate read high on the
+  logic analyser and DRIVER_ENABLE read low. It was decided that neither resistor is added for now; both can be
+  added later.
 - The driver UART has a 1 kOhm series resistor on TX and RX on the node directly. A single
   open-drain wire does not work: the ESP32's pull-up loses to three `PDN_UART` pull-downs.
 - Direction polarity is per axis because reversed coils reverse the axis: X is inverted, Y and Z
