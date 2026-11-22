@@ -15,3 +15,4 @@ decision supersedes it and says so in its `Status`.
 | [0007](0007-motion-architecture.md)    | Motion: an incremental planner, a generator fed by a window of parts, and a mid-block pause | Proposed |
 | [0008](0008-main-board-resources.md)   | Main-board resources: the whole print path on core 1, and budgets measured by a soak        | Proposed |
 | [0009](0009-flash-layout.md)           | Flash layout: two OTA slots without a factory image, a log for the print state              | Proposed |
+| [0010](0010-toolhead-update.md)        | Toolhead update: Katapult behind a launch stub that is written last                         | Proposed |

@@ -6,7 +6,7 @@ Hotend control cost (#21): float 0.11% of the core and integers 87 times less, j
 CAN link (#19): link, clock and loss within the proposed limits; extruder step delivery: option A adopted (ADR 0006), measured on the bench over CAN with its stop on loss, also by a pulled cable; option B modelled on the host only
 Fail-safe (#26): the e-stop across the link (0.14 ms and 0.08 ms) and the heater cut on silence (300.1 ms) meet their criteria; after a hang of the main board DRIVER_ENABLE is safe only 0.95 s after the reset, and a hardware PWM on the gate survives it; the watchdog timeout is not decided
 Moonraker subset (#27): Mainsail connects to the API on the board with three axes stepping and the step stream stays exact (PCNT equal over 900 s, floor 63 of 64); up to 6 websockets cost 3.2 KB of steady RAM and no leak was seen; the storage of the Mainsail files is not measured
-Toolhead update path (#24): Katapult (3,772 bytes, application at 0x08002000) updates the toolhead from the main board over CAN, 7,572 bytes in about 0.43 s with 0 differences on read back; an interrupted transfer leaves a toolhead that does not run until a double reset, so the criterion of a bootable image is not met as built; no bootloader is chosen
+Toolhead update path (#24): Katapult (3,772 bytes, application at 0x08002000) updates the toolhead from the main board over CAN, 7,572 bytes in about 0.43 s with 0 differences on read back; an interrupted transfer leaves a toolhead that does not run until a double reset as built, but not when the host writes a launch stub last (2 of 2 power cuts stayed in the bootloader); Katapult with that order is adopted (ADR 0010, proposed), and a host that stops in the middle of a command wedges it until its power is cut
 
 ## Scope
 
@@ -1341,8 +1341,9 @@ a request are a lower bound for a library.
 Status: the size of an existing image was measured on 2026-11-21 and Katapult as the bootloader on
 2026-11-22, on the bench toolhead (an EBB42 with its heater disconnected), with the update sent from the main
 board over CAN. Questions 1 (size of a skeleton) and 4 (where the configuration lives) are not answered. The
-criterion that an interrupted transfer leaves a bootable image is not met by Katapult as built. Nothing is
-decided.
+criterion that an interrupted transfer leaves a bootable image is not met by Katapult as built, and is met in the
+tested cases when the host writes a launch stub last (the last section). It was decided on 2026-11-22 to adopt Katapult
+with that order ([ADR 0010](../adr/0010-toolhead-update.md), proposed).
 
 ### The size of an existing image
 
@@ -1443,6 +1444,55 @@ identical to the one in flash, so the incomplete image of the second test has a 
   a toolhead that does not run until a double reset by hand (or DFU). The old image is gone, as the pages are erased
   as they are written. Ways out that were not tried: a bootloader that keeps the old image until the new one is
   complete (two banks), a change to Katapult, or accepting the double reset as the recovery.
+
+### The launch stub, written last (2026-11-22)
+
+Katapult jumps through the first two words at `LAUNCH_APP_ADDRESS` (0x08002000) and takes the application as valid when
+the first of them is neither 0 nor 0xFFFFFFFF, and it only refuses a block below that address; it does not ask for any
+order (`flashcmd.c`, `armcm_canboot.c`). So the page at 0x08002000 is made a **launch stub**: the first two words of the
+real vector table (the initial stack pointer and the reset handler), and the image is linked 2 KB after it, at
+0x08002800 (`app_2800.ld`, environment `toolhead_failsafe_app28`). The host erases the stub first, sends the image,
+reads it back, writes the stub last and then sends `COMPLETE`. Katapult itself is the binary of the day before,
+unchanged. The host side is the same spike (`katapult_main.cpp`, mode 9), with the order above.
+
+| Step (one update of 7,572 bytes)                    | Measured                                        |
+| --------------------------------------------------- | ----------------------------------------------- |
+| Stub erased (a block of 0xFF at the launch address) | acknowledged; the bootloader has no application |
+| 119 blocks of 64 bytes from 0x08002800              | 422.8 to 444.8 ms (3 runs), 0 retries           |
+| Read back and comparison of the 119 blocks          | 237.9 ms in every run, 0 differences            |
+| Stub written and read back                          | 4.8 to 4.9 ms (SP 0x20023FF8, reset 0x08004459) |
+| `COMPLETE`, then the application's status frames    | the frames came back 1.1 s later                |
+
+**Interrupted transfers, with the power of the toolhead cut by hand** (one run of each):
+
+| Where the update stopped                      | What the toolhead did after the power cut            |
+| --------------------------------------------- | ---------------------------------------------------- |
+| After 60 blocks, stub erased                  | stayed in the bootloader, answered the query at once |
+| Image complete and verified, stub not written | stayed in the bootloader, no status frame, answered  |
+| Update completed (stub written)               | the application started by itself, counter back to 1 |
+
+The criterion 2 of the issue (an interrupted transfer leaves a bootable image) is met at these points as "the toolhead
+stays in the bootloader and the update can be run again"; the old image is gone as soon as the stub is erased, as
+pages are erased while they are written. It was not run at 20 random points (the bench has no switchable supply and the
+interruptions are from the host), nor with the power cut inside the write of the stub (about 85 us of one double word).
+
+Three behaviours of Katapult that the host has to respect, all measured:
+
+- **`COMPLETE` with no valid stub hangs the toolhead.** It marks a request to start the application and the next reset
+  jumps without checking validity (`reset_handler_stage_two`); with the stub erased the jump goes to 0xFFFFFFFF and the
+  toolhead sent nothing until its power was cut. The host sends `COMPLETE` only after the stub is written and read back.
+- **A host that stops in the middle of a command leaves the bootloader deaf to commands** on its node id until its
+  power is cut, in one accidental and one controlled run (5 of the 10 frames of a block, then nothing). The query and the
+  node id still work, the next `CONNECT` gets no answer, and 80 bytes of zeros sent to flush the parser did not help
+  (they got a NACK from a fresh bootloader and nothing from this one). The likely cause, read in `command.c` and not
+  tested, is that the parser looks for the next header byte from the start of the buffer and finds the one of the
+  broken command. A reset of the main board during an update lands inside a command about 40% of the time (the 10
+  frames of a block take about 1.4 ms of the 3.55 ms that each block takes).
+- **A committed image that crashes at start has no way back** except a double reset or DFU: there is no second slot.
+
+A second observation: a reboot request from the application into the bootloader was not repeated with the application
+behind the stub (it worked for the one at 0x08002000), because the toolhead was in the bootloader in every run of this
+section after the first power cut.
 
 ### Not covered by the measurements of #24
 
@@ -2153,8 +2203,10 @@ undecided, and `overview.md` links the new document.
   the CPU of the API, the cost of a JSON library, a print, an upload and the emergency stop through the interface. No
   ADR is written; the adapter's scope is in the section above and the host spike is `spikes/moonraker-subset`.
 - Issue #24: criterion 3 (the version checked at the handshake), where the configuration lives, the RAM and the
-  option bytes, a bootloader that keeps the old image until the new one is complete or the acceptance of the double
-  reset, the ADR on the update path and `update.md`. The host side of Katapult is a spike on the main board.
+  option bytes, the stub write cut by a loss of power, a cut at random points of the update, the wedge of the
+  bootloader after a host that stops in the middle of a command (a one-line fix of its parser is not tested), and a
+  committed image that crashes at start (no second slot). The host side of Katapult is a spike on the main board;
+  ADR 0010 is proposed and `update.md` describes the layout and the order.
 - Issue #26: the watchdog timeout (phase 2, with a real planner), the design of the heater gate (phase 7), the
   STEP pulse of 1 us on X 22.8 ms after a reset (not isolated), the brown-out and the power-up with VM on.
   Neither the pull-up on DRIVER_ENABLE nor the pull-down on GPIO 38 is on the board and neither is added for now.
