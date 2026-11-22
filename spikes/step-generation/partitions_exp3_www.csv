@@ -1,0 +1,7 @@
+# Moonraker subset of #27 (plan 12): the default single-app layout plus the `www` partition of 4 MB for the packed files
+# of Mainsail (3.1 MB gzipped, spikes/moonraker-subset/tools/pack_www.py). It starts on a 64 KB boundary so that it can be mapped.
+# Name,     Type, SubType, Offset,   Size
+nvs,        data, nvs,     0x9000,   0x6000
+phy_init,   data, phy,     0xf000,   0x1000
+factory,    app,  factory, 0x10000,  0x100000
+www,        data, 0x99,    0x120000, 0x400000

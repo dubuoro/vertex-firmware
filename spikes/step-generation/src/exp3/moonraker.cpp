@@ -21,6 +21,7 @@
 #include <vector>
 
 #include <esp_heap_caps.h>
+#include <esp_partition.h>
 #include <esp_timer.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
@@ -32,6 +33,26 @@ namespace {
 
 httpd_handle_t g_server = nullptr;
 SemaphoreHandle_t g_lock = nullptr;
+
+// The files of Mainsail, in the `www` partition as packed by tools/pack_www.py: gzipped one by one, an index of 128-byte
+// entries, mapped into the address space (a read goes through the cache and does not stop the cores, unlike a flash
+// operation).
+struct WwwEntry {
+    char path[84];
+    char ctype[28];
+    uint32_t offset;
+    uint32_t size;
+    uint32_t raw_size;
+    uint32_t crc32;
+};
+static_assert(sizeof(WwwEntry) == 128, "the packed entry is 128 bytes");
+const uint8_t* g_www = nullptr;
+const WwwEntry* g_www_index = nullptr;
+uint32_t g_www_count = 0;
+volatile uint32_t g_static_files = 0;
+volatile uint32_t g_static_bytes = 0;
+volatile uint32_t g_static_max_us = 0;
+volatile uint32_t g_static_404 = 0;
 
 constexpr int MAX_SUB = 6;
 int g_sub[MAX_SUB] = {-1, -1, -1, -1, -1, -1};
@@ -317,9 +338,41 @@ esp_err_t wsHandler(httpd_req_t* req)
     return err;
 }
 
-esp_err_t notFound(httpd_req_t* req)
+// The files of the interface; anything else is a 404 with CORS (Mainsail asks for files that need not exist).
+esp_err_t wwwHandler(httpd_req_t* req)
 {
     httpd_resp_set_hdr(req, "Access-Control-Allow-Origin", "*");
+    char path[96];
+    size_t n = 0;
+    while (req->uri[n] != 0 && req->uri[n] != '?' && n < sizeof path - 1) {
+        path[n] = req->uri[n];
+        ++n;
+    }
+    path[n] = 0;
+    if (n == 1 && path[0] == '/') {
+        std::strcpy(path, "/index.html");
+    }
+    for (uint32_t i = 0; i < g_www_count; ++i) {
+        const WwwEntry& e = g_www_index[i];
+        if (std::strcmp(e.path, path) != 0) {
+            continue;
+        }
+        const int64_t t0 = esp_timer_get_time();
+        httpd_resp_set_type(req, e.ctype);
+        httpd_resp_set_hdr(req, "Content-Encoding", "gzip");
+        httpd_resp_set_hdr(req, "Cache-Control", "no-store");  // every load is a full one while it is measured
+        const esp_err_t err = httpd_resp_send(req, reinterpret_cast<const char*>(g_www + e.offset), e.size);
+        const uint32_t us = static_cast<uint32_t>(esp_timer_get_time() - t0);
+        if (us > g_static_max_us) {
+            g_static_max_us = us;
+        }
+        if (err == ESP_OK) {
+            g_static_files = g_static_files + 1U;
+            g_static_bytes = g_static_bytes + e.size;
+        }
+        return err;
+    }
+    g_static_404 = g_static_404 + 1U;
     return httpd_resp_send_err(req, HTTPD_404_NOT_FOUND, "not found");
 }
 
@@ -383,12 +436,14 @@ void statsTask(void*)
         int ws = 0;
         const int open = countClients(&ws);
         std::printf("MR %6.1f s | sockets %d, websockets %d | internal free %u B, largest %u B, lowest %u B | rpc %u, unknown %u (%s), "
-                    "frames out %u, status pushes %u, send errors %u, bad json %u, longest request %u us\n",
+                    "frames out %u, status pushes %u, send errors %u, bad json %u, longest request %u us | www files %u, %u B, longest send %u us, 404 %u\n",
                     eventTime(), open, ws, static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)),
                     static_cast<unsigned>(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL)),
                     static_cast<unsigned>(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL)), static_cast<unsigned>(g_rpc),
                     static_cast<unsigned>(g_unknown), g_last_unknown, static_cast<unsigned>(g_frames_out), static_cast<unsigned>(g_status_sent),
-                    static_cast<unsigned>(g_send_errors), static_cast<unsigned>(g_bad_json), static_cast<unsigned>(g_max_rpc_us));
+                    static_cast<unsigned>(g_send_errors), static_cast<unsigned>(g_bad_json), static_cast<unsigned>(g_max_rpc_us),
+                    static_cast<unsigned>(g_static_files), static_cast<unsigned>(g_static_bytes), static_cast<unsigned>(g_static_max_us),
+                    static_cast<unsigned>(g_static_404));
         std::fflush(stdout);
     }
 }
@@ -399,16 +454,41 @@ void moonrakerRegister(httpd_handle_t server)
 {
     g_server = server;
     g_lock = xSemaphoreCreateMutex();
+    const esp_partition_t* part = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, static_cast<esp_partition_subtype_t>(0x99), "www");
+    if (part == nullptr) {
+        std::printf("MR: no www partition, only the API is served\n");
+    } else {
+        const void* mapped = nullptr;
+        esp_partition_mmap_handle_t handle = 0;
+        if (esp_partition_mmap(part, 0, part->size, ESP_PARTITION_MMAP_DATA, &mapped, &handle) == ESP_OK) {
+            const uint8_t* base = static_cast<const uint8_t*>(mapped);
+            uint32_t header[4];
+            std::memcpy(header, base, sizeof header);
+            if (std::memcmp(base, "VWWW", 4) == 0 && header[1] == 1 && header[2] > 0 && header[2] < 1024) {
+                g_www = base;
+                g_www_count = header[2];
+                g_www_index = reinterpret_cast<const WwwEntry*>(base + 16);
+                std::printf("MR: www partition %u KB mapped, %u files\n", static_cast<unsigned>(part->size / 1024U), static_cast<unsigned>(g_www_count));
+            } else {
+                std::printf("MR: the www partition holds no packed image (first bytes %02X%02X%02X%02X)\n", base[0], base[1], base[2], base[3]);
+            }
+        } else {
+            std::printf("MR: the www partition could not be mapped\n");
+        }
+    }
     httpd_uri_t ws{};
     ws.uri = "/websocket";
     ws.method = HTTP_GET;
     ws.handler = wsHandler;
     ws.is_websocket = true;
     httpd_register_uri_handler(server, &ws);
+    // Experiment 3 registers its load page at the exact address "/", which wins over the catch-all below: the interface
+    // would not be served at the root. Not run on the board yet (the run reported was served at /index.html).
+    httpd_unregister_uri_handler(server, "/", HTTP_GET);
     httpd_uri_t any{};
     any.uri = "/*";
     any.method = HTTP_GET;
-    any.handler = notFound;
+    any.handler = wwwHandler;
     httpd_register_uri_handler(server, &any);
     xTaskCreatePinnedToCore(statusTask, "mr_status", 4096, nullptr, 4, nullptr, 0);
     xTaskCreatePinnedToCore(statsTask, "mr_stats", 4096, nullptr, 3, nullptr, 0);

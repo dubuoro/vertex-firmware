@@ -12,7 +12,7 @@ elseif(EXP STREQUAL "3")
     if(PLAN STREQUAL "12")
         list(APPEND EXP_SRC "exp3/moonraker.cpp")
     endif()
-    set(EXTRA_REQUIRES esp_wifi esp_netif esp_event esp_http_server nvs_flash esp_driver_twai
+    set(EXTRA_REQUIRES esp_partition esp_wifi esp_netif esp_event esp_http_server nvs_flash esp_driver_twai
                        lwip esp_psram esp_cpu esp_driver_uart fatfs sdmmc esp_driver_sdspi esp_driver_spi
                        esp_driver_rmt vfs esp_driver_gptimer esp_driver_ledc)
 elseif(EXP STREQUAL "2")
