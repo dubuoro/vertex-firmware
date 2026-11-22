@@ -4,6 +4,7 @@ Status: IN PROGRESS
 Verdict: build system PASS (ADR 0001); step generation PASS, mechanism A adopted (ADR 0002)
 Hotend control cost (#21): float 0.11% of the core and integers 87 times less, jitter 0.23% over ten minutes beside the extruder's stream, cut-off bound about 10.1 ms; the three criteria met
 CAN link (#19): link, clock and loss within the proposed limits; extruder step delivery: option A adopted (ADR 0006), measured on the bench over CAN with its stop on loss, also by a pulled cable; option B modelled on the host only
+Fail-safe (#26): the e-stop across the link (0.14 ms and 0.08 ms) and the heater cut on silence (300.1 ms) meet their criteria; after a hang of the main board DRIVER_ENABLE is safe only 0.95 s after the reset, and a hardware PWM on the gate survives it; the watchdog timeout is not decided
 
 ## Scope
 
@@ -12,9 +13,9 @@ criteria fixed in an issue before measuring. Measured so far, in the sections be
 build-system layout (#2), step generation on the ESP32-S3 (#12), CAN on the main board (#17),
 the TWAI to EBB42 link (#19, questions 1, 2 and 4), the motion architecture (#20, in part), the
 resource budget (#22), the SD feed under motion (#23), the flash layout and OTA (#25) and the
-hotend control cost on the STM32G0 (#21). Spikes with no measurement yet,
-with their issues: the toolhead footprint and CAN update path (#24), fail-safe and e-stop across
-both boards (#26) and the Moonraker-compatible subset (#27).
+hotend control cost on the STM32G0 (#21) and fail-safe and e-stop across both boards (#26, in part).
+Spikes with no measurement yet, with their issues: the toolhead footprint and CAN update path (#24)
+and the Moonraker-compatible subset (#27).
 
 ## Built
 
@@ -1304,10 +1305,18 @@ No factory app: the rollback is the second OTA slot. A 1.26 MB test image uses 4
   running one, a resume record while the planner is running, and the
   `storage.md` and ADR of the issue, which wait for a decision.
 
-## Fail-safe (#26): the values fixed before measuring
+## Fail-safe (#26)
 
-Nothing is measured yet. On 2026-11-21 the proposed values of the issue were checked against the
-repository and these were fixed:
+Status: sessions A (link, e-stop and silence) and B (hang of the main board) measured on 2026-11-22,
+one capture per configuration. The criteria of the issue are met for the e-stop across the link and
+for the heater cut on silence. They are not met for the outputs after a hang of the main board, and
+three findings need decisions (see "Verdict (#26)"). The brown-out and the power-up of the machine
+with VM on were not measured.
+
+### Values fixed before measuring
+
+Nothing was measured when these were fixed. On 2026-11-21 the proposed values of the issue were
+checked against the repository and these were fixed:
 
 1. **The toolhead cuts its heater when the link has been down for 300 ms**, three SYNC periods of
    100 ms (`HEATER_LINK_TIMEOUT` in `toolhead`). The 20 ms of the extruder stream applies only while a
@@ -1323,6 +1332,126 @@ itself in about 32 ms when the ring runs dry (31.20 ms measured), but DRIVER_ENA
 the bed heater gate may keep it if its PWM is in hardware, which was not checked. It is decided after
 the bench measurement of what each output does during a hang. The pull-downs of the heater gate of
 the toolhead (PB13) and of STEP and DIR of the main board are not recorded in `hardware.md`.
+
+### Session A: e-stop across the link and silence (2026-11-22)
+
+Images `main_failsafe` and `toolhead_failsafe` of `spikes/can-link` (mode 8). The toolhead on the CAN
+bus, powered from USB, its heater disconnected, no motor, VM of the drivers off. DRIVER_ENABLE
+(GPIO 8) is read as the level of the pin, which does not depend on VM. Analyser at 24 MHz, one
+capture of 70 s covering two cycles of 30 s (1,680,000,022 bytes for 1,680,000,000 requested; wall
+clock 72.5 s including the start-up of `sigrok-cli`). D0 main GPIO 2 (marker), D1 GPIO 8, D2 GPIO 38,
+D3 toolhead PB3 (mirror of PB13, the heater), D4 toolhead PB9 (marker of the cut decision). The
+analysis is `spikes/can-link/tools/analyze_failsafe.py`; the capture is not kept.
+
+| Criterion                                                               | Measured                        | Limit                     |
+| ----------------------------------------------------------------------- | ------------------------------- | ------------------------- |
+| 3. E-stop of the main board to the heater cut of the toolhead           | 0.143 ms (2 of 2)               | 20 ms                     |
+| 3. E-stop of the toolhead to ENABLE high and gate low of the main board | 0.081 and 0.082 ms (3 of 3)     | 20 ms                     |
+| 2. Last SYNC to the heater cut on silence                               | 300.098 and 300.100 ms (2 of 2) | 300 ms plus about 10.1 ms |
+
+- The 0.143 ms from the main board is one frame time (143 us, L1). The marker of the decision on
+  the toolhead (D4) rose 0.142 ms after the e-stop mark of the main board. In the other direction
+  the heater cut and D4 are the same edge and the outputs of the main board follow 0.081 ms later.
+- ENABLE and the gate of the main board change on the same sample as its marker (resolution
+  0.042 us). Only the level of the pins is measured, not that a driver switches its outputs off.
+- The console of the main board agreed over the whole run: both nodes ACTIVE, `tec` 0, `rec` 0, no
+  bus-off, no failed frame. At 277 s the toolhead counted 4 e-stop frames received, 4 cuts by e-stop,
+  4 cuts by timeout and 4 e-stops raised.
+- The toolhead started in the middle of a cycle, so its first cycle counted no e-stop received (the
+  frame at 5 s of that cycle had gone before it ran).
+- The file has 22 bytes beyond the requested size. They are read as edges at the end of the capture
+  and are cut off by the analysis.
+- Not covered: latency under a saturated bus (the e-stop frame has the identifier 0x000, above all
+  others, and was measured on a bus with the SYNC only), an e-stop raised by a physical input
+  (none is in `hardware.md`), more than two or three repetitions of each, and the cable pulled.
+
+### Session B: the hang of the main board (2026-11-22)
+
+Image `exp3_hang` of `spikes/step-generation`, the build at the default optimisation, the task
+watchdog watching the idle task of both cores with panic (5 s unless `wdt` is given) and the interrupt
+watchdog at its default of 300 ms on both cores. The board as a WiFi station, no network load, no motor,
+VM off. One stream of 60 s at 40,000 steps/s on three axes; the hang starts 3 s after the stream
+(`at`). D0 marker (high from the start of the stream, falls at the hang), D1 DRIVER_ENABLE, D2 GPIO 38
+(the gate), D5 STEP X (GPIO 15). 24 MHz, 22 s per run (68 s for the baseline). The analysis is
+`spikes/step-generation/tools/analyze_hang.py`. The captures are not kept, except that they were
+checked against their size: `sigrok-cli` stopped after 1.3 s in 5 of about 17 attempts ("Device only
+sent ..."), and every such capture was repeated.
+
+**Baseline (`hang=0`).** The stream lasted 60.105 s from the rise of the marker to its fall. STEP X
+had 2,400,000 rising edges, the first 20.04 ms after the rise of the marker and the last 80.05 ms
+before its fall; PCNT equalled the command on the three axes (2,400,000), with no descriptor error and
+no late pulse. ENABLE rose and the gate fell 0.008 ms after the fall of the marker. A low pulse of
+34 us on the gate before ENABLE falls is the arming code (it sets the level low, then high).
+
+What each output does after the marker falls (the hang starts), one run each unless stated:
+
+| Hang                              | Reset after | Last STEP X edge after the marker | ENABLE high after the marker |
+| --------------------------------- | ----------- | --------------------------------- | ---------------------------- |
+| 1, core 1 interrupts off (3 runs) | 304.5 ms    | 32.5 ms, before the reset         | 1,250.8 to 1,251.1 ms        |
+| 3, core 0 interrupts off          | 304.2 ms    | 327.0 ms, after the reset         | 1,249.6 ms                   |
+| 2, core 1 task in a loop          | 5,003.2 ms  | 5,026.0 ms, after the reset       | 5,949.8 ms                   |
+| 4, core 0 task in a loop          | 5,001.7 ms  | 5,000.5 ms, before the reset      | 5,947.4 ms                   |
+| 2 with `wdt=1000`                 | 1,003.1 ms  | 1,025.9 ms, after the reset       | 1,949.6 ms                   |
+| 4 with `wdt=1000`                 | 1,001.3 ms  | 1,024.1 ms, after the reset       | 1,947.3 ms                   |
+| 5, `esp_restart()`                | 47.7 ms     | 46.5 ms, before the reset         | 993.6 ms                     |
+| 6, `abort()`                      | 1.9 ms      | 24.7 ms, after the reset          | 947.4 ms                     |
+
+- **The STEP stops by itself only when the fill stops.** With the fill interrupt dead (hang 1) the
+  ring ran dry in 32.5 ms (32.549, 32.493 and 32.482 ms in three runs), as the 31.20 ms of experiment 4
+  and the 32.8 ms of the ring predict. A task in a loop on either core (hang 2 and 4) leaves the fill
+  interrupt on core 1 running, so the STEP went on for the whole watchdog timeout: 5 s, or 1 s with
+  `wdt=1000`. A hang of core 0 with interrupts off (hang 3) did the same until the reset at 304 ms.
+- **ENABLE stayed low (armed) from the hang until 945.4 to 946.6 ms after the reset**, in the nine
+  runs whose reset time was read. The image sets it high only when it boots, and between the reset
+  and that moment the pin read low in the capture. The time from the hang to ENABLE high is
+  therefore the watchdog timeout plus about 0.95 s: 1.25 s for the interrupt watchdog and 5.95 s for
+  the task watchdog at 5 s. The criterion of the issue was the timeout plus 50 ms.
+- **The gate held high by the CPU (`gate=1`) never fell**, in any run, through the hang, the reset and
+  the remaining seconds of the capture. After the reset nothing drives the pin, and it read 1 until the
+  end of the capture. The same level was read at the start of every capture, with the pin not driven.
+  A pull-down of the heater gate was measured on the board with the power off, but its value was
+  not recorded. A pull-down that exists while the pin reads high with nothing driving it points at the
+  analyser input or at a pull-down that is weak against it. This is not resolved.
+- **The gate on the hardware PWM (`gate=2`, LEDC at 20 Hz) kept toggling through the reset.** In the
+  run kept for inspection (hang 1) the intervals between edges were 25.002 ms throughout, with no
+  restart of the phase at the reset (about 10.28 s), and the gate was still toggling at the end of
+  the capture 12 s later, with the board idle and ENABLE high. The other two `gate=2` runs (hang 1
+  and hang 2) had their last gate edge at the end of the capture too. The image does not drive the
+  pin between its boot and the next `/go`, so the peripheral was not reset by the interrupt watchdog
+  or the task watchdog. This was measured with those two watchdogs only; `esp_restart()` and
+  `abort()` were not run with `gate=2`.
+- **One STEP edge came 22.8 ms after the reset** (22.807 to 22.810 ms) in 5 of the 7 runs in which the
+  stream was playing at the reset (hang 2, 3, 6, and the two with `wdt=1000`); it did not come after hang 4
+  at 5 s or after `esp_restart()`, nor in the three runs of hang 1 (the stream had stopped 270 ms
+  before the reset). In the run of hang 6 it is one edge (26 edges after the marker, 25 of them the
+  stream until the reset). The cause was not investigated.
+- The capture of hang 2 with `gate=1` was cut short at 15 s, 17 ms after the reset, before ENABLE
+  rose; its STEP and reset times are used and its ENABLE time is not.
+- Not covered: the brown-out (there is no switchable supply), the power-up with VM on and the real
+  drivers, `gate=2` with hang 2 to 6, a hang during a flash operation, and the STEP and DIR of a planner
+  that stops feeding the fill.
+
+### Verdict (#26)
+
+Not decided: the issue stays open. Measured against the values fixed before measuring:
+
+| Criterion                                              | Result                                                          |
+| ------------------------------------------------------ | --------------------------------------------------------------- |
+| 1. Last STEP edge within 100 us of an e-stop           | As in #12, from an IRAM-safe interrupt; not repeated here       |
+| 1. Outputs safe within the watchdog timeout plus 50 ms | Not met: ENABLE high 0.95 s after the reset (1.25 s and 5.95 s) |
+| 2. Heater cut within 300 ms plus the local bound       | Met: 300.1 ms after the last SYNC                               |
+| 3. E-stop reaches the other board within 20 ms         | Met: 0.143 ms and 0.081 to 0.082 ms                             |
+| 4. Every output safe from power-up to the end of init  | Not measured: pull-down value not recorded, no brown-out        |
+
+Findings that need a decision, none taken:
+
+- The watchdog timeout of the main board. A task in a loop leaves the STEP running for the whole
+  timeout (5 s by default), so a task hang is bounded by the timeout and not by the 32.8 ms of the ring.
+- DRIVER_ENABLE low from the hang until the image boots. A pull-up on the line or a bootloader that sets
+  it high early would bound it; whether the driver pin has a pull-up is not recorded in `hardware.md`.
+- A hardware PWM on the gate of the bed heater survives a watchdog reset. A software PWM, or the gate
+  forced low at the start of boot, is not measured.
+- The 22.8 ms STEP edge after a reset.
 
 ## Print from SD with an upload running (#23)
 
@@ -1785,3 +1914,6 @@ undecided, and `overview.md` links the new document.
 - Issue #21 is closed with this report. What it leaves: the open sensor and the short on the bench and the
   ADC conversion on a pin (#68); the choice between float and fixed point for `thermal`, not made.
 - Issue #20: the motion architecture spike; the measured parts are in the sections above.
+- Issue #26: the watchdog timeout of the main board, the pull-up on DRIVER_ENABLE, the gate PWM that
+  survives a reset, the STEP edge 22.8 ms after a reset, the value of the pull-down of GPIO 38, the
+  brown-out and the power-up with VM on. `safety.md` is not written.
