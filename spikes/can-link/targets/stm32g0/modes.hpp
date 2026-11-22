@@ -11,5 +11,6 @@ namespace modes {
 [[noreturn]] void runStepsCan();  // L3a, l3a_tool.cpp
 [[noreturn]] void runHotend();  // #21 step 2, hotend_tool.cpp
 [[noreturn]] void runFailsafe();  // #26 over CAN, failsafe_tool.cpp
+[[noreturn]] void runTickBench();  // #33, tickbench_tool.cpp
 
 }  // namespace modes

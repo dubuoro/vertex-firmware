@@ -36,6 +36,7 @@ void modeTask(void*)
     case can_link::MODE_STEPS_CAN: modes::runStepsCan(); break;
     case can_link::MODE_FAILSAFE: modes::runFailsafe(); break;
     case can_link::MODE_KATAPULT: modes::runKatapult(); break;
+    case can_link::MODE_TICKBENCH: modes::runTickBench(); break;
     default: break;
     }
     vTaskDelete(nullptr);
@@ -52,6 +53,7 @@ extern "C" void app_main(void)
                 : can_link::MODE == can_link::MODE_STEPS_CAN   ? "L3a steps"
                 : can_link::MODE == can_link::MODE_FAILSAFE    ? "#26 fail-safe"
                 : can_link::MODE == can_link::MODE_KATAPULT    ? "#24 katapult host"
+                : can_link::MODE == can_link::MODE_TICKBENCH   ? "#33 tick cost"
                                                                : "L4 loss",
                 __DATE__, __TIME__);
     std::printf("pins: CAN_TX GPIO %d, CAN_RX GPIO %d, marker GPIO %d, DRIVER_ENABLE GPIO %d (held high)\n",

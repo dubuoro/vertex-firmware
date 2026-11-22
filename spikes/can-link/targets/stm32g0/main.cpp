@@ -31,6 +31,7 @@ int main()
     case can_link::MODE_STEPS_CAN: modes::runStepsCan();
     case can_link::MODE_HOTEND: modes::runHotend();
     case can_link::MODE_FAILSAFE: modes::runFailsafe();
+    case can_link::MODE_TICKBENCH: modes::runTickBench();
     default: modes::runLoss();
     }
 }
