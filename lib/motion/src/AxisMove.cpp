@@ -6,6 +6,8 @@
 namespace vertex::motion
 {
 
+constexpr unsigned PROBE = sizeof(double);
+
 core::Status AxisMove::plan(uint8_t axis, float distance_mm, bool dir_high, float steps_per_mm,
                             float speed_mm_s, float accel_mm_s2)
 {
@@ -21,6 +23,7 @@ core::Status AxisMove::plan(uint8_t axis, float distance_mm, bool dir_high, floa
     if (steps_f > 4'000'000'000.0F) {
         return core::Status::Rejected;
     }
+    (void)PROBE;
     step_bit_ = stepLane(axis);
     dir_bits_ = dir_high ? dirLane(axis) : 0;
     total_steps_ = static_cast<uint32_t>(steps_f);
