@@ -50,6 +50,10 @@ at or beside `web`, converts to `MachineConfig`, validates, and writes the blob.
   job state, never persisted, set to the configured values at job start and at reset, and held at
   `min(requested, configured)`. They reach the planner in the ordered command stream with the
   moves, so the motion path takes no lock and no second channel.
+- A job may set acceleration, speed, jerk and pressure advance. Steps per millimetre, polarity, current
+  and the travel limits are in the blob only. A request above the configured value is limited to it and
+  reported: the setter returns a status that `web` shows, and the job goes on
+  ([ADR 0012](../adr/0012-host-policies.md)).
 
 ## 5. Toolhead
 
@@ -62,9 +66,6 @@ toolhead and the handshake cannot relax them (non-negotiable 3).
 
 ## 6. Not decided
 
-- Which job values the G-code may set: acceleration, speed, jerk and pressure advance are
-  proposed; steps per millimetre, polarity, current and travel limits are blob-only.
-- Whether a request above the ceiling is limited silently or limited and reported.
 - Where the job state lives: the state task owns the job facet ([state](state.md) §2); the values
   a job may set are held with the planner (#20).
 - Where the toolhead keeps its safe defaults and the layout of its flash (#24).

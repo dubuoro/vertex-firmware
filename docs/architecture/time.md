@@ -23,8 +23,9 @@ is now; the reasoning is in [ADR 0005](../adr/0005-time-base.md).
 - A value relative to the start of a block may be 32-bit or float, provided a block is short in
   time (a cap of 5 mm restored 0.44 tick).
 
-The width is provisional until the cost of 32 and 64-bit addition and comparison is measured on
-both boards (§5).
+The width is measured: on the Cortex-M0+ a 64-bit schedule costs 26 cycles more than a 32-bit one (0.53% of
+the core at 13,000 steps/s) and on the ESP32-S3 5 cycles more ([phase 0 report](../phases/00-spikes.md),
+"Cost of the tick types"). It stays 64-bit absolute with 32-bit durations ([ADR 0012](../adr/0012-host-policies.md)).
 
 ## 3. The two clocks
 
@@ -56,9 +57,6 @@ In order, the cheapest first:
 
 ## 5. Not decided
 
-- The width: 64-bit absolute with 32-bit durations is provisional. The alternative is a 32-bit
-  tick with a wrap-safe comparison and a type without `operator<`, whose risk is a bug that shows
-  only after 36 minutes. The cost on the STM32G0 and the cycles on the ESP32-S3 are not measured.
 - A synchronisation period other than 100 ms, and the 0.5 us tick of §1 on the bench: the spike
   counted 1 us ticks on the toolhead, because its estimate is in us.
 - The bound for re-locking after a persistent step of the offset: the estimator in the spike

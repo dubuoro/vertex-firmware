@@ -1530,9 +1530,8 @@ Three behaviours of Katapult that the host has to respect, all measured:
   frames of a block take about 1.4 ms of the 3.55 ms that each block takes).
 - **A committed image that crashes at start has no way back** except a double reset or DFU: there is no second slot.
 
-A second observation: a reboot request from the application into the bootloader was not repeated with the application
-behind the stub (it worked for the one at 0x08002000), because the toolhead was in the bootloader in every run of this
-section after the first power cut.
+A reboot request from the application into the bootloader also works with the application behind the stub: a later run
+found the application running, the host asked it to reboot, and the bootloader answered 110 ms later and took the update.
 
 ### Not covered by the measurements of #24
 
@@ -2186,6 +2185,32 @@ dropped, `tec` and `rec` 0, no bus-off.
    bus down and under the load; a bound of about 10.1 ms, with the conversion of the ADC left out (#68); met.
 4. Float or fixed point: float costs 0.11% of the core and the integer path 87 times less, with a table of
    0.18 C. Nothing measured calls for leaving float; the decision for `thermal` is not made here.
+
+## Cost of the tick types (#33)
+
+Measured on 2026-11-22 with `spikes/can-link/shared/tick_bench.hpp`, the same code on both boards (`CAN_LINK_MODE` 10): the real
+`Tick` (64-bit absolute) and `Ticks` (32-bit duration) of `lib/core`, against the 32-bit alternative with a wrap-safe
+comparison. 100,000 iterations of each of seven kernels, three runs, the operands volatile so that nothing is folded.
+The toolhead counts with TIM2 at the system clock (64 MHz, one count per cycle of the Cortex-M0+) and sends the results
+over CAN; the image was delivered to the toolhead by the update path of #24 (7,452 bytes behind the launch stub). The main
+board reads the cycle counter of the CPU (240 MHz) and prints them. The figures are cycles per iteration net of the loop
+alone; the builds are the default of each environment (`-Og` on the main board), not the `-Os` of `conventions.md` §2, so
+the ratios matter more than the absolute values.
+
+| Operation                                   | Toolhead 32-bit | Toolhead 64-bit | Main 32-bit | Main 64-bit |
+| ------------------------------------------- | --------------- | --------------- | ----------- | ----------- |
+| Schedule the next step and compare with now | 6.0             | **32.0**        | 12.1        | 17.1        |
+| Duration between two times                  | 3.0             | 8.0             | 5.0         | 6.0         |
+| Convert to microseconds                     | 1.0             | 13.0            | 1.0         | 4.0         |
+
+- The three runs agree to within 0.02 cycles per iteration on the toolhead and 0.05 on the main board.
+- On the Cortex-M0+ the 64-bit schedule costs 26 cycles more than the 32-bit one, 0.41 us. At 13,000 steps/s that is
+  338,000 cycles a second, 0.53% of the core, and 1.06% at the stress rate of 26,000. On the ESP32-S3 it costs 5 cycles
+  more, 21 ns.
+- The kernels read their operands from memory, so the figures include the loads (two for a 64-bit value). A step
+  interrupt that keeps its absolute time in registers would cost less.
+- Not measured: the product's flags, the real step interrupt of the toolhead with the 64-bit type in it, and the
+  alternative of a 32-bit tick with a wrap-safe comparison in a whole module (only its operations).
 
 ## Spikes and the `double` rule (#52)
 
