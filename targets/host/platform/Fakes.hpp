@@ -13,6 +13,7 @@
 #include "vertex/hal/IBlobStore.hpp"
 #include "vertex/hal/IBoardReset.hpp"
 #include "vertex/hal/ICanBus.hpp"
+#include "vertex/hal/IConsole.hpp"
 #include "vertex/hal/IDriverEnable.hpp"
 #include "vertex/hal/IStepOutput.hpp"
 #include "vertex/hal/ITickSource.hpp"
@@ -161,7 +162,9 @@ class FakeBoardReset final : public hal::IBoardReset
     uint32_t count_ = 0;
 };
 
-// advance() stands for the DMA finishing buffers. The last buffer filled is kept for the test.
+// advance() stands for the DMA finishing buffers. The last buffer filled is kept for the test, and
+// the rising edges of the bits in `watch` are counted over every buffer filled, across buffer
+// boundaries: the steps of an axis.
 class FakeStepOutput final : public hal::IStepOutput
 {
   public:
@@ -171,8 +174,9 @@ class FakeStepOutput final : public hal::IStepOutput
             return core::Status::Rejected;
         }
         filler_ = &filler;
+        previous_ = 0;
         for (size_t i = 0; i < hal::STEP_BUFFER_COUNT; ++i) {
-            filler.fill(last_buffer_.data());
+            fillOne();
         }
         return core::Status::Ok;
     }
@@ -183,14 +187,83 @@ class FakeStepOutput final : public hal::IStepOutput
     void advance(size_t count)
     {
         for (size_t i = 0; i < count && filler_ != nullptr; ++i) {
-            filler_->fill(last_buffer_.data());
+            fillOne();
         }
     }
+    void watch(uint8_t bits) { watch_ = bits; }
+    uint32_t edges() const { return edges_; }
     const std::array<uint8_t, hal::STEP_BUFFER_BYTES>& lastBuffer() const { return last_buffer_; }
 
   private:
+    void fillOne()
+    {
+        filler_->fill(last_buffer_.data());
+        for (const uint8_t byte : last_buffer_) {
+            const uint8_t now = static_cast<uint8_t>(byte & watch_);
+            edges_ +=
+                static_cast<uint32_t>(__builtin_popcount(static_cast<unsigned>(now & ~previous_)));
+            previous_ = now;
+        }
+    }
+
     hal::IStepFiller* filler_ = nullptr;
     std::array<uint8_t, hal::STEP_BUFFER_BYTES> last_buffer_{};
+    uint8_t watch_ = 0;
+    uint8_t previous_ = 0;
+    uint32_t edges_ = 0;
+};
+
+// Lines in, lines out, in fixed storage: the oldest output is overwritten when the sink is full,
+// like a console that drops text rather than block (IConsole contract).
+class FakeConsole final : public hal::IConsole
+{
+  public:
+    static constexpr size_t LINE = 96;
+    static constexpr size_t LINES = 8;
+
+    bool readLine(char* out, size_t capacity) override
+    {
+        if (in_count_ == 0) {
+            return false;
+        }
+        const char* text = in_[in_head_].data();
+        in_head_ = (in_head_ + 1) % LINES;
+        --in_count_;
+        const size_t length = std::strlen(text);
+        if (length + 1 > capacity) {
+            return readLine(out, capacity); // too long: dropped whole, the next one is read
+        }
+        std::memcpy(out, text, length + 1);
+        return true;
+    }
+    void writeLine(const char* text) override
+    {
+        std::strncpy(out_[(out_head_ + out_count_) % LINES].data(), text, LINE - 1);
+        out_[(out_head_ + out_count_) % LINES][LINE - 1] = '\0';
+        if (out_count_ < LINES) {
+            ++out_count_;
+        } else {
+            out_head_ = (out_head_ + 1) % LINES;
+        }
+    }
+
+    void type(const char* text)
+    {
+        VERTEX_ASSERT(in_count_ < LINES && std::strlen(text) < LINE);
+        std::strcpy(in_[(in_head_ + in_count_) % LINES].data(), text);
+        ++in_count_;
+    }
+    size_t outputCount() const { return out_count_; }
+    // The newest line written, or "" if none.
+    const char* lastOutput() const
+    {
+        return out_count_ == 0 ? "" : out_[(out_head_ + out_count_ - 1) % LINES].data();
+    }
+
+  private:
+    std::array<std::array<char, LINE>, LINES> in_{};
+    std::array<std::array<char, LINE>, LINES> out_{};
+    size_t in_head_ = 0, in_count_ = 0, out_head_ = 0, out_count_ = 0;
 };
 
 class FakeBlobStore final : public hal::IBlobStore

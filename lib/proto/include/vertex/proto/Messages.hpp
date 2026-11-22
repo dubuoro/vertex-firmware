@@ -1,0 +1,102 @@
+#pragma once
+
+#include <cstdint>
+
+#include "vertex/core/EstopLatch.hpp"
+#include "vertex/core/Tick.hpp"
+#include "vertex/hal/ICanBus.hpp"
+
+namespace vertex::proto
+{
+
+// The frames the two boards exchange outside the extruder stream (link §1). One identifier for
+// each message and each direction, in order of arbitration priority: a lower value wins the bus.
+enum class MessageId : uint16_t {
+    Estop = 0x001,
+    Reset = 0x002,
+    Sync = 0x003,
+    HelloMain = 0x010,
+    HelloToolhead = 0x011,
+};
+
+enum class MessageType : uint8_t {
+    Unknown,
+    Estop,
+    Reset,
+    Sync,
+    HelloMain,
+    HelloToolhead,
+};
+
+// The SYNC period: also the heartbeat of the link (state §5).
+inline constexpr core::Ticks SYNC_PERIOD(200'000); // 100 ms
+
+constexpr hal::CanFrame makeEstop(core::EstopReason reason)
+{
+    hal::CanFrame f;
+    f.id = static_cast<uint32_t>(MessageId::Estop);
+    f.dlc = 1;
+    f.data[0] = static_cast<uint8_t>(reason);
+    return f;
+}
+
+constexpr hal::CanFrame makeReset()
+{
+    hal::CanFrame f;
+    f.id = static_cast<uint32_t>(MessageId::Reset);
+    return f;
+}
+
+// The low 32 bits of the main board's time, little-endian, for the time map (time §3).
+constexpr hal::CanFrame makeSync(core::Tick main_time)
+{
+    hal::CanFrame f;
+    f.id = static_cast<uint32_t>(MessageId::Sync);
+    f.dlc = 4;
+    const uint32_t low = static_cast<uint32_t>(main_time.count() & 0xFFFF'FFFFU);
+    for (uint8_t i = 0; i < 4; ++i) {
+        f.data[i] = static_cast<uint8_t>((low >> (8U * i)) & 0xFFU);
+    }
+    return f;
+}
+
+// The version handshake (link §2): each board sends the identifier of its firmware build, and
+// only equal identifiers go on.
+constexpr hal::CanFrame makeHello(MessageId id, uint32_t firmware_version)
+{
+    hal::CanFrame f;
+    f.id = static_cast<uint32_t>(id);
+    f.dlc = 4;
+    for (uint8_t i = 0; i < 4; ++i) {
+        f.data[i] = static_cast<uint8_t>((firmware_version >> (8U * i)) & 0xFFU);
+    }
+    return f;
+}
+
+// The type of a frame, by identifier and length: a frame of the right identifier and the wrong
+// length is Unknown, not a shorter message.
+constexpr MessageType classify(const hal::CanFrame& f)
+{
+    switch (f.id) {
+    case static_cast<uint32_t>(MessageId::Estop):
+        return f.dlc == 1 ? MessageType::Estop : MessageType::Unknown;
+    case static_cast<uint32_t>(MessageId::Reset):
+        return f.dlc == 0 ? MessageType::Reset : MessageType::Unknown;
+    case static_cast<uint32_t>(MessageId::Sync):
+        return f.dlc == 4 ? MessageType::Sync : MessageType::Unknown;
+    case static_cast<uint32_t>(MessageId::HelloMain):
+        return f.dlc == 4 ? MessageType::HelloMain : MessageType::Unknown;
+    case static_cast<uint32_t>(MessageId::HelloToolhead):
+        return f.dlc == 4 ? MessageType::HelloToolhead : MessageType::Unknown;
+    default:
+        return MessageType::Unknown;
+    }
+}
+
+constexpr uint32_t helloVersion(const hal::CanFrame& f)
+{
+    return static_cast<uint32_t>(f.data[0]) | (static_cast<uint32_t>(f.data[1]) << 8U) |
+           (static_cast<uint32_t>(f.data[2]) << 16U) | (static_cast<uint32_t>(f.data[3]) << 24U);
+}
+
+} // namespace vertex::proto

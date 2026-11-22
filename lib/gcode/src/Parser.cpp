@@ -1,0 +1,120 @@
+#include "vertex/gcode/Parser.hpp"
+
+namespace vertex::gcode
+{
+
+namespace
+{
+
+bool isDigit(char c)
+{
+    return c >= '0' && c <= '9';
+}
+
+char upper(char c)
+{
+    return (c >= 'a' && c <= 'z') ? static_cast<char>(c - 'a' + 'A') : c;
+}
+
+bool isSpace(char c)
+{
+    return c == ' ' || c == '\t' || c == '\r';
+}
+
+// Reads [+-]digits[.digits] at `p` into `out`. At most 9 digits in all, so the arithmetic below
+// stays close to exact in a float for the sizes that matter (mm to 0.001).
+bool parseNumber(const char*& p, float& out)
+{
+    bool negative = false;
+    if (*p == '-' || *p == '+') {
+        negative = *p == '-';
+        ++p;
+    }
+    uint32_t digits = 0;
+    float value = 0.0F;
+    bool any = false;
+    while (isDigit(*p)) {
+        value = value * 10.0F + static_cast<float>(*p - '0');
+        ++p;
+        ++digits;
+        any = true;
+    }
+    if (*p == '.') {
+        ++p;
+        float scale = 0.1F;
+        while (isDigit(*p)) {
+            value += static_cast<float>(*p - '0') * scale;
+            scale *= 0.1F;
+            ++p;
+            ++digits;
+            any = true;
+        }
+    }
+    if (!any || digits > 9) {
+        return false;
+    }
+    out = negative ? -value : value;
+    return true;
+}
+
+} // namespace
+
+core::Status parseLine(const char* line, Command& out)
+{
+    out = Command{};
+    const char* p = line;
+    bool seen_word = false;
+    bool is_move = false;
+    bool is_estop = false;
+    while (*p != '\0' && *p != ';') {
+        if (isSpace(*p)) {
+            ++p;
+            continue;
+        }
+        const char letter = upper(*p++);
+        if (letter < 'A' || letter > 'Z') {
+            return core::Status::ParseError;
+        }
+        float number = 0.0F;
+        if (!parseNumber(p, number)) {
+            return core::Status::ParseError;
+        }
+        if (!seen_word) {
+            seen_word = true;
+            if (letter == 'G' && (number == 0.0F || number == 1.0F)) {
+                is_move = true;
+            } else if (letter == 'M' && number == 112.0F) {
+                is_estop = true;
+            } else if (letter == 'G' || letter == 'M') {
+                return core::Status::Unsupported;
+            } else {
+                return core::Status::ParseError;
+            }
+            continue;
+        }
+        if (!is_move) {
+            return core::Status::Unsupported;
+        }
+        if (letter == 'X' || letter == 'Y' || letter == 'Z') {
+            const uint8_t axis = static_cast<uint8_t>(letter - 'X');
+            if ((out.axis_mask & (1U << axis)) != 0) {
+                return core::Status::ParseError; // the same axis twice
+            }
+            out.axis_mask = static_cast<uint8_t>(out.axis_mask | (1U << axis));
+            out.value_mm[axis] = number;
+        } else if (letter == 'F') {
+            out.has_feed = true;
+            out.feed_mm_min = number;
+        } else {
+            return core::Status::Unsupported;
+        }
+    }
+    if (is_move) {
+        out.type = CommandType::Move;
+    } else if (is_estop) {
+        out.type = CommandType::EmergencyStop;
+    }
+    return core::Status::Ok;
+}
+
+} // namespace vertex::gcode

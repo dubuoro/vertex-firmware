@@ -1,0 +1,93 @@
+#pragma once
+
+#include <cstdint>
+
+#include "vertex/core/EstopLatch.hpp"
+#include "vertex/core/MachineConfig.hpp"
+#include "vertex/core/State.hpp"
+#include "vertex/core/Status.hpp"
+#include "vertex/core/Tick.hpp"
+#include "vertex/gcode/Parser.hpp"
+#include "vertex/hal/IBlobStore.hpp"
+#include "vertex/hal/IBoardReset.hpp"
+#include "vertex/hal/ICanBus.hpp"
+#include "vertex/hal/IConsole.hpp"
+#include "vertex/hal/IDriverEnable.hpp"
+#include "vertex/hal/IStepOutput.hpp"
+#include "vertex/hal/ITickSource.hpp"
+#include "vertex/hal/IWatchdog.hpp"
+#include "vertex/motion/AxisMove.hpp"
+
+namespace vertex::app
+{
+
+struct MainBoardPorts
+{
+    const hal::ITickSource& clock;
+    hal::ICanBus& can;
+    hal::IDriverEnable& drivers;
+    hal::IWatchdog& watchdog;
+    hal::IBoardReset& reset;
+    hal::IStepOutput& steps;
+    hal::IBlobStore& store;
+    hal::IConsole& console;
+    core::EstopLatch& latch;
+};
+
+struct MainBoardSettings
+{
+    uint32_t firmware_version; // the identifier of this build, compared at the handshake
+    // TODO(#26): the watchdog timeout is not decided; the root passes a value.
+    core::Ticks watchdog_timeout;
+};
+
+// The composition root of the main board for the walking skeleton (#30): boot into INIT, read and
+// validate the configuration, the handshake with the toolhead, IDLE, one move of one axis from a
+// console line, and the e-stop path. It wires the modules by reference and owns the state; the
+// state task of state §4 is poll().
+class MainBoard
+{
+  public:
+    MainBoard(const MainBoardPorts& ports, const MainBoardSettings& settings);
+
+    // Starts the watchdog and reads the configuration. A bad configuration leaves ERROR (state §3).
+    [[nodiscard]] core::Status init();
+    // One pass of the state task.
+    void poll();
+    // The e-stop: latch, stop the step stream, cut the drivers, tell the toolhead. Does not wait
+    // for the state task; callable from the e-stop interrupt on hardware.
+    void estop(core::EstopReason reason);
+
+    core::TopState state() const { return state_; }
+    const core::Facets& facets() const { return facets_; }
+    core::LinkState link() const { return link_; }
+    const core::MachineConfig& config() const { return config_; }
+    float position(uint8_t axis) const { return position_mm_[axis]; }
+    const motion::AxisMove& move() const { return move_; }
+
+  private:
+    void apply(core::Event event);
+    void handleFrame(const hal::CanFrame& frame);
+    void trySendEstop();
+    void runLine(const char* line);
+    [[nodiscard]] core::Status startMove(const gcode::Command& command);
+    void finishMoveIfDone();
+    void sendPeriodic();
+
+    MainBoardPorts ports_;
+    MainBoardSettings settings_;
+    core::TopState state_ = core::TopState::Init;
+    core::Facets facets_{};
+    core::LinkState link_ = core::LinkState::Down;
+    core::MachineConfig config_{};
+    bool config_ok_ = false;
+    motion::AxisMove move_;
+    float position_mm_[core::AXIS_COUNT] = {0.0F, 0.0F, 0.0F};
+    float move_target_mm_ = 0.0F;
+    uint8_t move_axis_ = 0;
+    core::Tick next_send_{};
+    bool estop_notify_pending_ = false;
+    bool estop_sent_ = false;
+};
+
+} // namespace vertex::app

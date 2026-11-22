@@ -1,0 +1,105 @@
+#include "vertex/toolhead/Toolhead.hpp"
+
+#include "vertex/proto/Messages.hpp"
+#include "vertex/toolhead/state_table.hpp"
+
+namespace vertex::toolhead
+{
+
+Toolhead::Toolhead(const ToolheadPorts& ports, const ToolheadSettings& settings)
+    : ports_(ports), settings_(settings)
+{
+}
+
+core::Status Toolhead::init()
+{
+    // Disabled from the first instant, before anything else can fail.
+    ports_.extruder.disable();
+    return ports_.watchdog.start(settings_.watchdog_timeout);
+}
+
+void Toolhead::apply(core::Event event)
+{
+    core::TopState next = state_;
+    if (transition(state_, event, next) == core::Status::Ok) {
+        state_ = next;
+    }
+}
+
+void Toolhead::estop(core::EstopReason reason)
+{
+    ports_.latch.trip(reason);
+    ports_.extruder.disable();
+    if (reason != core::EstopReason::Remote) {
+        estop_notify_pending_ = true;
+        trySendEstop();
+    }
+}
+
+void Toolhead::trySendEstop()
+{
+    if (ports_.can.send(proto::makeEstop(ports_.latch.reason())) == core::Status::Ok) {
+        estop_notify_pending_ = false;
+        estop_sent_ = true;
+    }
+}
+
+void Toolhead::handleFrame(const hal::CanFrame& frame)
+{
+    switch (proto::classify(frame)) {
+    case proto::MessageType::Estop:
+        ports_.latch.trip(core::EstopReason::Remote);
+        ports_.extruder.disable();
+        break;
+    case proto::MessageType::Reset:
+        // Only a latched ESTOP leaves by a reset, and the reset is this command (ADR 0012).
+        if (state_ == core::TopState::Estop) {
+            ports_.reset.reset();
+        }
+        break;
+    case proto::MessageType::Sync:
+        last_sync_ = ports_.clock.now();
+        link_ = core::LinkState::Up;
+        break;
+    case proto::MessageType::HelloMain: {
+        // The answer carries this build's identifier whether or not it matches, so the main board
+        // can tell a mismatch from silence.
+        (void)ports_.can.send(
+            proto::makeHello(proto::MessageId::HelloToolhead, settings_.firmware_version));
+        if (state_ == core::TopState::Init) {
+            const bool same = proto::helloVersion(frame) == settings_.firmware_version;
+            apply(same ? core::Event::InitOk : core::Event::InitFail);
+        }
+        break;
+    }
+    default:
+        break;
+    }
+}
+
+void Toolhead::poll()
+{
+    ports_.watchdog.feed();
+    if (ports_.can.state() == hal::CanBusState::BusOff) {
+        (void)ports_.can.recover();
+    }
+    hal::CanFrame frame;
+    while (ports_.can.receive(frame)) {
+        handleFrame(frame);
+    }
+    if (link_ == core::LinkState::Up && !(ports_.clock.now() - last_sync_ < HEATER_LINK_TIMEOUT)) {
+        link_ = core::LinkState::Down;
+    }
+    if (ports_.latch.tripped() && state_ != core::TopState::Estop) {
+        ports_.extruder.disable();
+        apply(core::Event::Estop);
+        if (ports_.latch.reason() != core::EstopReason::Remote && !estop_sent_) {
+            estop_notify_pending_ = true;
+        }
+    }
+    if (estop_notify_pending_) {
+        trySendEstop();
+    }
+}
+
+} // namespace vertex::toolhead
