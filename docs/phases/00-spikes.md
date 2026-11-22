@@ -1,12 +1,13 @@
 # Phase 0: Spikes
 
-Status: IN PROGRESS
+Status: DONE (2026-11-22)
 Verdict: build system PASS (ADR 0001); step generation PASS, mechanism A adopted (ADR 0002)
 Hotend control cost (#21): float 0.11% of the core and integers 87 times less, jitter 0.23% over ten minutes beside the extruder's stream, cut-off bound about 10.1 ms; the three criteria met
 CAN link (#19): link, clock and loss within the proposed limits; extruder step delivery: option A adopted (ADR 0006), measured on the bench over CAN with its stop on loss, also by a pulled cable; option B modelled on the host only
 Fail-safe (#26): the e-stop across the link (0.14 ms and 0.08 ms) and the heater cut on silence (300.1 ms) meet their criteria; after a hang of the main board DRIVER_ENABLE is safe only 0.95 s after the reset, and a hardware PWM on the gate survives it; the watchdog timeout is not decided
 Moonraker subset (#27): Mainsail connects to the API on the board with three axes stepping and the step stream stays exact (PCNT equal over 900 s, floor 63 of 64); up to 6 websockets cost 3.2 KB of steady RAM and no leak was seen; the files of Mainsail are served from a 4 MB flash partition (3.1 MB packed) at 4.5 to 5.6 s for the 193 files, also with the stream, which stays exact (ADR 0011, accepted)
 Toolhead update path (#24): Katapult (3,772 bytes, application at 0x08002000) updates the toolhead from the main board over CAN, 7,572 bytes in about 0.43 s with 0 differences on read back; an interrupted transfer leaves a toolhead that does not run until a double reset as built, but not when the host writes a launch stub last (2 of 2 power cuts stayed in the bootloader); Katapult with that order is adopted (ADR 0010, accepted), and a host that stops in the middle of a command wedges it until its power is cut
+Closed on 2026-11-22: every spike of the exit criteria has a verdict above, and the decisions they led to are ADRs 0001 to 0012 (0007 and 0008 are proposed and are accepted at the start of phase 2, when the real planner, generator and print path can be measured). What was left open is in "Carried forward" and in the issues of the phases that pick it up.
 
 ## Scope
 
