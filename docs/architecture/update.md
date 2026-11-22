@@ -58,6 +58,5 @@ a double reset enters the bootloader, and DFU is the last way.
 
 ## 6. Not decided
 
-The check of the version of the other board at the handshake, the page of the toolhead's configuration
-and when it may be written, the layer and the production form of the host side, and the option bytes
+The page of the toolhead's configuration and when it may be written, the layer and the production form of the host side, and the option bytes
 (dual bank).

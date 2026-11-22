@@ -27,6 +27,13 @@ enum class Status : uint8_t {
     ThermistorR25Range,
     PidRange,
     BedMaxTempRange,
+    TxFull,          // a CAN frame that the transmit queue cannot take now (hal ICanBus)
+    BusOff,          // a CAN operation refused because the controller is bus-off
+    AlreadyStarted,  // a watchdog that is already running (hal IWatchdog)
+    ParseError,      // a G-code line that is malformed (gcode)
+    Unsupported,     // a G-code line that is well formed and not in the supported subset
+    VersionMismatch, // the other board runs another firmware build (link §2)
+    IoError,         // a hardware access that failed (hal IBlobStore)
 };
 
 } // namespace vertex::core

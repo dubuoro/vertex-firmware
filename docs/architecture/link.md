@@ -1,0 +1,64 @@
+# Link
+
+The messages the two boards exchange apart from the extruder stream ([extrusion](extrusion.md)),
+and how a board treats them. This document is the design as it is now; the reasoning is in
+[ADR 0013](../adr/0013-link-messages.md). The types are in `lib/proto/include/vertex/proto/Messages.hpp`.
+
+## 1. Messages
+
+Classic CAN 2.0B frames with 11-bit identifiers ([hardware](hardware.md) §1.3). One identifier for
+each message and each direction, in order of arbitration priority: a lower value wins the bus. A
+frame whose identifier is known but whose length is not the message's is ignored.
+
+| Identifier | Message          | From     | Length | Payload                                   |
+| ---------- | ---------------- | -------- | ------ | ----------------------------------------- |
+| `0x001`    | `ESTOP`          | either   | 1      | The reason, one byte of `EstopReason`     |
+| `0x002`    | `RESET`          | main     | 0      | None                                      |
+| `0x003`    | `SYNC`           | main     | 4      | Low 32 bits of the main board time, ticks |
+| `0x010`    | `HELLO_MAIN`     | main     | 4      | The identifier of the firmware build      |
+| `0x011`    | `HELLO_TOOLHEAD` | toolhead | 4      | The identifier of the firmware build      |
+
+Integers are little-endian. The extruder stream has identifiers of its own, below `SYNC`
+([extrusion](extrusion.md) §2).
+
+## 2. Handshake
+
+Each board is built with an identifier of its firmware, and the boards version together (a mismatch
+is a boot failure, [conventions](conventions.md) §9).
+
+- The main board, in `INIT` with a valid configuration, sends `HELLO_MAIN` every `SYNC` period
+  (100 ms) until the toolhead answers.
+- The toolhead answers every `HELLO_MAIN` with `HELLO_TOOLHEAD` carrying its own identifier, equal
+  or not, so that the main board can tell a mismatch from silence. In `INIT` it compares: equal
+  identifiers are `init_ok`, different ones `init_fail`.
+- The main board compares the identifier in the answer in the same way. Equal: `init_ok` and the
+  link is `UP`. Different: `init_fail`, and the board leaves for `ERROR`.
+- A mismatch leaves both boards in `ERROR`: neither moves nor heats. The other states ignore a
+  `HELLO` apart from the toolhead's answer.
+- The values of the toolhead configuration ([configuration](configuration.md) §5) travel in the same
+  handshake; they are not in the messages above yet.
+
+## 3. SYNC
+
+The main board sends `SYNC` every 100 ms in `IDLE` and `ACTIVE`. The toolhead keeps the time of the
+last one and the link facet: `UP` on receipt, `DOWN` when 300 ms (three periods) pass without one
+([state](state.md) §5). The map of [time](time.md) §3 is estimated from the pairs of timestamps.
+
+## 4. ESTOP and RESET
+
+- A board that stops for any reason other than the other board's `ESTOP` sends one `ESTOP` with the
+  reason. It is sent again at each pass of the state task until the controller accepts it, and a
+  bus-off controller is recovered at each pass first, so a stop is not lost on a faulty bus.
+- A board that receives `ESTOP` sets its own latch, stops its outputs and sends nothing back.
+- The local effects of a stop (the step stream aborted, the drivers disabled) happen before the
+  frame is sent and do not wait for the bus.
+- `RESET` is acted on only by a toolhead in `ESTOP`, which restarts; in any other state it is
+  ignored ([ADR 0012](../adr/0012-host-policies.md)).
+
+## 5. Not decided
+
+- The identifiers of the extruder stream and of the configuration page of the toolhead.
+- How the identifier of the firmware build is produced (#73).
+- Whether a main board whose toolhead never answers gives up: it stays in `INIT` and asks again.
+- The periodic frame of the toolhead towards the main board, which the main board's link facet
+  would need to go `DOWN`.

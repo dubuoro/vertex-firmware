@@ -1,0 +1,352 @@
+// Host test of the walking skeleton (#30): both boards in one process on the virtual CAN bus, a
+// fake clock, the fake step output and a fake console. Boot to IDLE, the version handshake, one
+// move from a console line counted in step edges, and the e-stop in every direction it can come.
+#include <unity.h>
+
+#include "../../targets/host/platform/AssertFailed.hpp"
+#include "../../targets/host/platform/Fakes.hpp"
+#include "../heap_trap.hpp"
+#include "vertex/app/MainBoard.hpp"
+#include "vertex/proto/Messages.hpp"
+#include "vertex/storage/MachineConfigBlob.hpp"
+#include "vertex/toolhead/Toolhead.hpp"
+
+using namespace vertex;
+using core::EstopReason;
+using core::Status;
+using core::TopState;
+
+void setUp() {}
+void tearDown() {}
+
+namespace
+{
+
+constexpr uint32_t VERSION = 0xCAFE'0001U;
+constexpr uint32_t STEP = 20'000; // 10 ms of ticks for each pass of the loop
+
+core::MachineConfig validConfig()
+{
+    const core::AxisConfig axis = {80.0F,   false, 0.0F,  220.0F, 300.0F,
+                                   3000.0F, 800,   25.0F, 5.0F,   4.0F};
+    const core::HeaterConfig heater = {3950.0F, 100'000.0F, 20.0F, 1.0F, 100.0F};
+    core::MachineConfig c = {};
+    for (core::AxisConfig& a : c.axes) {
+        a = axis;
+    }
+    c.bed = heater;
+    c.bed_max_temp_c = 110.0F;
+    c.hotend = heater;
+    c.extruder_steps_per_mm = 400.0F;
+    c.extruder_current_ma = 600;
+    return c;
+}
+
+// Both boards and everything they stand on. The main board is node a of the bus, the toolhead b.
+struct Rig
+{
+    explicit Rig(uint32_t tool_version = VERSION, bool with_config = true)
+        : main_dog(clock), tool_dog(clock), main({clock, bus.a(), main_drivers, main_dog,
+                                                  main_reset, steps, store, console, main_latch},
+                                                 {VERSION, core::Ticks(2'000'000)}),
+          tool({clock, bus.b(), extruder, tool_dog, tool_reset, tool_latch},
+               {tool_version, core::Ticks(2'000'000)})
+    {
+        if (with_config) {
+            const storage::BlobBytes blob = storage::writeBlob(validConfig(), 1);
+            store.load(0, blob.data(), blob.size());
+        }
+        steps.watch(motion::stepLane(0));
+    }
+
+    // One pass of both state tasks, with the ring draining as real time passes.
+    void pass(bool poll_main = true)
+    {
+        clock.advance(core::Ticks(STEP));
+        drained_ += STEP;
+        while (drained_ >= hal::STEP_BUFFER_BYTES) {
+            steps.advance(1);
+            drained_ -= hal::STEP_BUFFER_BYTES;
+        }
+        if (poll_main) {
+            main.poll();
+        }
+        tool.poll();
+    }
+    void run(uint32_t passes, bool poll_main = true)
+    {
+        for (uint32_t i = 0; i < passes; ++i) {
+            pass(poll_main);
+        }
+    }
+    void boot()
+    {
+        TEST_ASSERT_EQUAL(Status::Ok, main.init());
+        TEST_ASSERT_EQUAL(Status::Ok, tool.init());
+        run(25);
+    }
+
+    host::FakeTickSource clock;
+    host::VirtualCanBus bus;
+    host::FakeDriverEnable main_drivers;
+    host::FakeWatchdog main_dog;
+    host::FakeBoardReset main_reset;
+    host::FakeStepOutput steps;
+    host::FakeBlobStore store;
+    host::FakeConsole console;
+    core::EstopLatch main_latch;
+    host::FakeDriverEnable extruder;
+    host::FakeWatchdog tool_dog;
+    host::FakeBoardReset tool_reset;
+    core::EstopLatch tool_latch;
+    app::MainBoard main;
+    toolhead::Toolhead tool;
+    size_t drained_ = 0;
+};
+
+} // namespace
+
+void test_both_boards_boot_to_idle_through_the_handshake()
+{
+    Rig rig;
+    TEST_ASSERT_EQUAL(TopState::Init, rig.main.state());
+    TEST_ASSERT_EQUAL(Status::Ok, rig.main.init());
+    TEST_ASSERT_EQUAL(Status::Ok, rig.tool.init());
+    TEST_ASSERT_EQUAL(TopState::Init, rig.main.state()); // INIT until the toolhead answers
+    rig.run(25);
+    TEST_ASSERT_EQUAL(TopState::Idle, rig.main.state());
+    TEST_ASSERT_EQUAL(TopState::Idle, rig.tool.state());
+    TEST_ASSERT_EQUAL(core::LinkState::Up, rig.main.link());
+    TEST_ASSERT_EQUAL(core::LinkState::Up, rig.tool.link());
+    TEST_ASSERT_FALSE(rig.main_drivers.enabled());
+    TEST_ASSERT_FALSE(rig.extruder.enabled());
+}
+
+void test_without_a_toolhead_the_main_board_stays_in_init()
+{
+    Rig rig;
+    TEST_ASSERT_EQUAL(Status::Ok, rig.main.init());
+    for (uint32_t i = 0; i < 100; ++i) { // the toolhead never polls: 1 s of silence
+        rig.clock.advance(core::Ticks(STEP));
+        rig.main.poll();
+    }
+    TEST_ASSERT_EQUAL(TopState::Init, rig.main.state());
+}
+
+void test_a_version_mismatch_leaves_both_boards_in_error()
+{
+    Rig rig(VERSION + 1);
+    rig.boot();
+    TEST_ASSERT_EQUAL(TopState::Error, rig.main.state());
+    TEST_ASSERT_EQUAL(TopState::Error, rig.tool.state());
+    rig.console.type("G1 X10 F600");
+    rig.run(1);
+    TEST_ASSERT_EQUAL_STRING("!! rejected", rig.console.lastOutput());
+    TEST_ASSERT_FALSE(rig.steps.running());
+}
+
+void test_an_invalid_configuration_leaves_the_main_board_in_error()
+{
+    Rig rig(VERSION, false);
+    TEST_ASSERT_EQUAL(Status::NoValidCopy, rig.main.init());
+    TEST_ASSERT_EQUAL(TopState::Error, rig.main.state());
+}
+
+void test_a_console_line_moves_one_axis_and_every_step_comes_out()
+{
+    Rig rig;
+    rig.boot();
+    rig.console.type("G1 X10 F600"); // 10 mm at 10 mm/s
+    rig.run(1);
+    TEST_ASSERT_EQUAL_STRING("ok", rig.console.lastOutput());
+    TEST_ASSERT_EQUAL(TopState::Active, rig.main.state());
+    TEST_ASSERT_EQUAL(core::Activity::Moving, rig.main.facets().activity);
+    TEST_ASSERT_TRUE(rig.main_drivers.enabled());
+    rig.run(150); // 1.5 s: the move takes about 1 s, then the ring drains
+    TEST_ASSERT_EQUAL(TopState::Idle, rig.main.state());
+    TEST_ASSERT_EQUAL(core::Activity::None, rig.main.facets().activity);
+    TEST_ASSERT_EQUAL_UINT32(800, rig.steps.edges()); // 10 mm at 80 steps/mm
+    TEST_ASSERT_EQUAL_FLOAT(10.0F, rig.main.position(0));
+    TEST_ASSERT_FALSE(rig.steps.running());
+    // A second line goes back by 4 mm.
+    rig.console.type("G1 X6 F600");
+    rig.run(100);
+    TEST_ASSERT_EQUAL_UINT32(800 + 320, rig.steps.edges());
+    TEST_ASSERT_EQUAL_FLOAT(6.0F, rig.main.position(0));
+}
+
+void test_lines_the_skeleton_cannot_run_are_answered_and_change_nothing()
+{
+    Rig rig;
+    rig.boot();
+    const char* cases[][2] = {
+        {"G1 X1 Y1 F600", "!! unsupported"}, {"G1 X1", "!! parse"},
+        {"G1 X500 F600", "!! travel"},       {"G1 X1 F90000", "!! speed"},
+        {"G28", "!! unsupported"},           {"G1 X", "!! parse"},
+    };
+    for (const auto& c : cases) {
+        rig.console.type(c[0]);
+        rig.run(1);
+        TEST_ASSERT_EQUAL_STRING(c[1], rig.console.lastOutput());
+        TEST_ASSERT_EQUAL(TopState::Idle, rig.main.state());
+        TEST_ASSERT_FALSE(rig.steps.running());
+    }
+}
+
+void test_a_second_move_while_moving_is_rejected()
+{
+    Rig rig;
+    rig.boot();
+    rig.console.type("G1 X10 F600");
+    rig.run(10);
+    rig.console.type("G1 X20 F600");
+    rig.run(1);
+    TEST_ASSERT_EQUAL_STRING("!! rejected", rig.console.lastOutput());
+    TEST_ASSERT_EQUAL(TopState::Active, rig.main.state());
+}
+
+void test_the_console_estop_stops_both_boards_during_a_move()
+{
+    Rig rig;
+    rig.boot();
+    rig.extruder.enable(); // something for the toolhead to cut
+    rig.console.type("G1 X10 F600");
+    rig.run(50); // half a second into the move
+    const uint32_t before = rig.steps.edges();
+    TEST_ASSERT_TRUE(before > 0 && before < 800);
+
+    rig.console.type("M112");
+    rig.main.poll(); // the effects are in the same pass, before the state task writes ESTOP
+    TEST_ASSERT_TRUE(rig.main_latch.tripped());
+    TEST_ASSERT_FALSE(rig.steps.running());
+    TEST_ASSERT_FALSE(rig.main_drivers.enabled());
+
+    rig.run(10);
+    TEST_ASSERT_EQUAL(TopState::Estop, rig.main.state());
+    TEST_ASSERT_EQUAL(core::Activity::None, rig.main.facets().activity);
+    TEST_ASSERT_EQUAL(TopState::Estop, rig.tool.state());
+    TEST_ASSERT_FALSE(rig.extruder.enabled());
+    TEST_ASSERT_EQUAL(EstopReason::Remote, rig.tool_latch.reason());
+    TEST_ASSERT_EQUAL_UINT32(before, rig.steps.edges()); // no step after the stop
+}
+
+void test_a_toolhead_estop_stops_the_main_board_without_an_echo()
+{
+    Rig rig;
+    rig.boot();
+    rig.console.type("G1 X10 F600");
+    rig.run(20);
+    rig.tool.estop(EstopReason::Watchdog);
+    rig.run(5);
+    TEST_ASSERT_EQUAL(TopState::Estop, rig.main.state());
+    TEST_ASSERT_FALSE(rig.steps.running());
+    TEST_ASSERT_FALSE(rig.main_drivers.enabled());
+    TEST_ASSERT_EQUAL(EstopReason::Remote, rig.main_latch.reason());
+    hal::CanFrame frame;
+    TEST_ASSERT_FALSE(rig.bus.b().receive(frame)); // the main board did not send it back
+}
+
+void test_nothing_starts_in_estop()
+{
+    Rig rig;
+    rig.boot();
+    rig.main.estop(EstopReason::Console);
+    rig.run(5);
+    rig.console.type("G1 X10 F600");
+    rig.run(1);
+    TEST_ASSERT_EQUAL_STRING("!! rejected", rig.console.lastOutput());
+    TEST_ASSERT_FALSE(rig.steps.running());
+    TEST_ASSERT_FALSE(rig.main_drivers.enabled());
+}
+
+void test_the_estop_frame_is_delivered_after_a_bus_off()
+{
+    Rig rig;
+    rig.boot();
+    rig.extruder.enable();
+    rig.bus.a().forceState(hal::CanBusState::BusOff);
+    rig.main.estop(EstopReason::Console);
+    TEST_ASSERT_FALSE(rig.main_drivers.enabled()); // the local stop does not wait for the bus
+    TEST_ASSERT_EQUAL(TopState::Idle, rig.tool.state());
+    rig.run(3); // poll recovers the controller and the pending frame goes out
+    TEST_ASSERT_EQUAL(TopState::Estop, rig.tool.state());
+    TEST_ASSERT_FALSE(rig.extruder.enabled());
+}
+
+void test_the_toolhead_link_drops_after_300_ms_of_silence_and_returns_with_sync()
+{
+    Rig rig;
+    rig.boot();
+    rig.run(25, false); // the main board stops talking: 250 ms
+    TEST_ASSERT_EQUAL(core::LinkState::Up, rig.tool.link());
+    rig.run(10, false); // 350 ms in all
+    TEST_ASSERT_EQUAL(core::LinkState::Down, rig.tool.link());
+    TEST_ASSERT_EQUAL(TopState::Idle, rig.tool.state()); // no heater to cut, nothing else follows
+    rig.run(15);
+    TEST_ASSERT_EQUAL(core::LinkState::Up, rig.tool.link());
+}
+
+void test_only_a_latched_estop_leaves_by_the_reset_command()
+{
+    Rig rig;
+    rig.boot();
+    TEST_ASSERT_EQUAL(Status::Ok, rig.bus.a().send(proto::makeReset()));
+    rig.run(2);
+    TEST_ASSERT_EQUAL_UINT32(0, rig.tool_reset.count()); // IDLE ignores it
+    rig.main.estop(EstopReason::Console);
+    rig.run(3);
+    TEST_ASSERT_EQUAL(TopState::Estop, rig.tool.state());
+    TEST_ASSERT_EQUAL(Status::Ok, rig.bus.a().send(proto::makeReset()));
+    rig.run(2);
+    TEST_ASSERT_EQUAL_UINT32(1, rig.tool_reset.count());
+}
+
+void test_the_watchdogs_expire_without_polling_and_not_with_it()
+{
+    Rig rig;
+    rig.boot();
+    rig.run(300);
+    TEST_ASSERT_FALSE(rig.main_dog.expired());
+    TEST_ASSERT_FALSE(rig.tool_dog.expired());
+    rig.clock.advance(core::Ticks(2'000'000));
+    TEST_ASSERT_TRUE(rig.main_dog.expired());
+    TEST_ASSERT_TRUE(rig.tool_dog.expired());
+}
+
+void test_nothing_allocates_after_initialisation()
+{
+    Rig rig;
+    rig.boot();
+    heap_trap::reset();
+    heap_trap::arm();
+    rig.console.type("G1 X5 F600");
+    rig.run(100);
+    rig.console.type("G1 X1 F600");
+    rig.run(10);
+    rig.console.type("M112");
+    rig.run(10);
+    heap_trap::disarm();
+    TEST_ASSERT_EQUAL(TopState::Estop, rig.main.state());
+    TEST_ASSERT_EQUAL_UINT32(0, heap_trap::violations());
+}
+
+int main()
+{
+    UNITY_BEGIN();
+    RUN_TEST(test_both_boards_boot_to_idle_through_the_handshake);
+    RUN_TEST(test_without_a_toolhead_the_main_board_stays_in_init);
+    RUN_TEST(test_a_version_mismatch_leaves_both_boards_in_error);
+    RUN_TEST(test_an_invalid_configuration_leaves_the_main_board_in_error);
+    RUN_TEST(test_a_console_line_moves_one_axis_and_every_step_comes_out);
+    RUN_TEST(test_lines_the_skeleton_cannot_run_are_answered_and_change_nothing);
+    RUN_TEST(test_a_second_move_while_moving_is_rejected);
+    RUN_TEST(test_the_console_estop_stops_both_boards_during_a_move);
+    RUN_TEST(test_a_toolhead_estop_stops_the_main_board_without_an_echo);
+    RUN_TEST(test_nothing_starts_in_estop);
+    RUN_TEST(test_the_estop_frame_is_delivered_after_a_bus_off);
+    RUN_TEST(test_the_toolhead_link_drops_after_300_ms_of_silence_and_returns_with_sync);
+    RUN_TEST(test_only_a_latched_estop_leaves_by_the_reset_command);
+    RUN_TEST(test_the_watchdogs_expire_without_polling_and_not_with_it);
+    RUN_TEST(test_nothing_allocates_after_initialisation);
+    return UNITY_END();
+}

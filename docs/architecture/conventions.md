@@ -155,7 +155,13 @@ libraries share one include path. Rank and the forbidden edges are enforced by
 Warnings are errors in project code: `-Werror` sits beside the warnings in each of those
 places, on C++ only in `pio_warnings.py` so that the C file PlatformIO generates for Unity
 stays a warning. `tools/check_no_double.py` reads the linked toolhead image and fails on any
-double-precision routine, which a warning cannot see.
+double-precision routine, which a warning cannot see. Heap use is checked at three levels:
+`tools/check_heap_token.py` reads `lib/` and `targets/` for `new`, `delete` and the `malloc`
+family (placement new passes; a line that may allocate at startup carries `// heap-init: <why>`),
+`tools/check_no_heap.py` reads the linked toolhead image, and a host test includes
+`test/heap_trap.hpp`, arms it once the composition root has finished and asserts that no
+allocation went through the global `operator new` (a direct `malloc` and over-aligned new are
+not seen).
 On the ESP32-S3 ESP-IDF appends its own `-std` after the project's, so a layer's flags carry
 `-std=c++17` (a spelling the build does not drop as a duplicate of `-std=gnu++17`) and
 `targets/CMakeLists.txt` repeats `-std=gnu++17` last for the entry point.

@@ -103,6 +103,8 @@ job and keeps it. `clear` is offered as `RESTART`, and the reset of the board as
 
 ## 8. Not decided
 
+- A main board whose toolhead never answers the handshake stays in `INIT` and asks again; whether it gives
+  up is not decided ([link messages](link.md) §2).
 - The e-stop input: it is not in [hardware](hardware.md). If it exists and stays asserted, `INIT`
   reads it and does not leave `ESTOP` (#26, #29).
 - The 32-bit layout of the snapshot.
