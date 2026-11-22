@@ -1182,7 +1182,52 @@ It was decided on 2026-11-21 that:
 Not decided in #32: the constant D that turns the descriptor into a position (fitted, not fixed),
 the trigger latency of a GPIO interrupt on X_MIN, Y_MIN and Z_MIN, the probe repeatability on Z
 (point 5), the latency of a probe on the toolhead over CAN (point 6), the cap on the fast speed,
-and the mechanical effect of the dead stop.
+and the mechanical effect of the dead stop. The constant D and the latency of the GPIO interrupt of X_MIN are
+measured in the next section.
+
+### Homing trigger on the bench (2026-11-22)
+
+Image `exp4_homing` of `spikes/step-generation` (part D of experiment 4), main board, no motors, drivers disabled.
+The abort of #12 (stop order force-first) is requested by the **GPIO interrupt of X_MIN (GPIO 11)**, as a homing
+trigger would: the GPIO interrupt service is allocated IRAM-safe (`CONFIG_GPIO_ISR_IRAM_SAFE`) and its handler, in
+IRAM, calls `abortNow`. The marker pad (GPIO 2) is wired to GPIO 11 with a jumper; a GPTimer alarm at a random time 30
+to 150 ms into the move raises the pad, so the trigger edge is an output edge of the board and not a switch. 25
+repetitions at 800, 2,000 and 4,000 steps/s (10, 25 and 50 mm/s at 80 steps/mm, the speeds of the decision) and at
+40,000 steps/s, the stream on three axes. The latencies are from the CPU cycle counter, from the write of the edge to
+the entry of the abort (`trigger to abort start`) and to the STEP pads forced low (`trigger to stopped`).
+
+| Steps/s | Trigger edge to abort start, min / mean / max | Trigger edge to STEP forced low, min / mean / max |
+| ------- | --------------------------------------------- | ------------------------------------------------- |
+| 800     | 2.00 / 2.00 / 2.00 us                         | 5.51 / 5.57 / 5.61 us                             |
+| 2,000   | 2.00 / 2.00 / 2.00 us                         | 5.51 / 5.58 / 5.61 us                             |
+| 4,000   | 2.00 / 2.24 / 7.42 us                         | 5.51 / 5.83 / 11.02 us                            |
+| 40,000  | 2.00 / 2.05 / 2.35 us                         | 5.51 / 5.67 / 6.18 us                             |
+
+- **The analyser agreed.** In a second run of the 100 stops, with 78 of them inside a 28 s capture at 12 MHz (D0 the
+  trigger edge, D5 to D7 STEP X, Y and Z), the last STEP edge after the trigger was at most 3.67 us after it (one
+  trigger; none after the others within 500 us), and one pulse began after the trigger edge. Pulses cut short by the
+  forced low: 4 of the 100 in the first run (1 at 4,000 steps/s, 3 at 40,000), the known effect of #54.
+- **The overshoot of the stop itself is below one step at every speed measured.** The worst trigger to stopped is
+  11.0 us, which is 0.04 step at 4,000 steps/s and 0.44 step at 40,000; the decision assumed 100 us of latency on the host.
+  The one slow case (7.42 us to start, 11.02 us to stop, at 4,000 steps/s) was not explained.
+- **Position recovered from the descriptor, against PCNT** (the first 12 repetitions of each speed fit the constant,
+  the other 13 are held out; the model that reads the descriptor and subtracts D):
+
+  | Steps/s | Held out, exact on all three axes | Within one step | D that fits the first 12 |
+  | ------- | --------------------------------- | --------------- | ------------------------ |
+  | 800     | 13 of 13                          | 13 of 13        | 192 to 288 B             |
+  | 2,000   | 11 of 13                          | 13 of 13        | 192 to 448 B             |
+  | 4,000   | 12 of 13                          | 13 of 13        | 200 to 304 B             |
+  | 40,000  | 7 of 13                           | 13 of 13        | 234 to 270 B             |
+
+  **One constant fits all four speeds**: the ranges meet at 234 to 270 B (117 to 135 us), so D of about 250 B (125 us)
+  turns the descriptor into a position to within one step. The model that also subtracts the FIFO count of the GDMA
+  gives the same totals with D from 193 to 223 B. In the first run all 100 restarts after a stop counted the commanded
+  steps (PCNT equal) with no descriptor error and no late pulse.
+- **Not covered:** Y_MIN and Z_MIN (the same service on other pins, not run), a real switch (bounce, the conditioning of
+  the line, 3.3 V logic), the trigger with the network or a flash operation running, a probe on Z and its repeatability,
+  a probe on the toolhead over CAN, the mechanical effect of the stop without deceleration (no motors) and the cap
+  on the fast speed. The run is one of 100 stops.
 
 ### Shapers of two and three impulses
 
@@ -2101,6 +2146,9 @@ undecided, and `overview.md` links the new document.
 - Issue #21 is closed with this report. What it leaves: the open sensor and the short on the bench and the
   ADC conversion on a pin (#68); the choice between float and fixed point for `thermal`, not made.
 - Issue #20: the motion architecture spike; the measured parts are in the sections above.
+- Issue #32: the same trigger on Y_MIN and Z_MIN and with a real switch, under the network load and during a flash
+  operation, a probe on Z and its repeatability, a probe on the toolhead over CAN, the mechanical effect of the dead stop
+  and the cap on the fast speed (a bench with the machine). The decision is not revised by these measurements.
 - Issue #27: where the Mainsail files live (a flash partition of at least 3.1 MB beside the OTA slots, or the SD card),
   the CPU of the API, the cost of a JSON library, a print, an upload and the emergency stop through the interface. No
   ADR is written; the adapter's scope is in the section above and the host spike is `spikes/moonraker-subset`.
