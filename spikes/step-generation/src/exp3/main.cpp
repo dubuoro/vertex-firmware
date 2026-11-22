@@ -45,6 +45,9 @@
 #include <esp_event.h>
 #include <esp_heap_caps.h>
 #include <esp_http_server.h>
+#if PLAN == 12
+#include "moonraker.hpp"
+#endif
 #include <esp_log.h>
 #include <esp_netif.h>
 #include <esp_private/gdma.h>
@@ -216,6 +219,15 @@ constexpr Phase PHASES[] = {
 // Fail-safe of #26: one stream of 60 s at R, no network load; what the outputs do is set by /go.
 constexpr Phase PHASES[] = {
     {"stream for the hang test", false, false, 40000, 60, 0},
+};
+#elif PLAN == 12
+// Moonraker subset of #27: one stream at R on three axes while Mainsail clients are connected to the API on the
+// board (src/exp3/moonraker.cpp). The length is long enough to open and close clients by hand.
+#ifndef MR_SECONDS
+#define MR_SECONDS 900
+#endif
+constexpr Phase PHASES[] = {
+    {"stream beside the Moonraker clients", false, false, 40000, MR_SECONDS, 0},
 };
 #elif PLAN == 5
 constexpr Phase PHASES[] = {
@@ -956,6 +968,10 @@ void startNetwork()
     hcfg.core_id = 0;
     hcfg.max_open_sockets = 8;
     hcfg.lru_purge_enable = true;  // the first attempt ran out of sockets (accept error 23)
+#if PLAN == 12
+    hcfg.stack_size = 8192;  // cJSON parsing and the text of an answer are built on the stack of the server task
+    hcfg.uri_match_fn = httpd_uri_match_wildcard;
+#endif
     httpd_handle_t server = nullptr;
     ESP_ERROR_CHECK(httpd_start(&server, &hcfg));
     httpd_uri_t root{};
@@ -968,6 +984,9 @@ void startNetwork()
     go.method = HTTP_GET;
     go.handler = goHandler;
     httpd_register_uri_handler(server, &go);
+#if PLAN == 12
+    moonrakerRegister(server);  // after the others: its catch-all matches anything
+#endif
 #if EXP8
     g_httpd = server;
     httpd_uri_t ws{};
