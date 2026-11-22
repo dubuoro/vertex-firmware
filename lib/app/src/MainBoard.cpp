@@ -227,6 +227,8 @@ void MainBoard::runLine(const char* line)
 
 void MainBoard::poll()
 {
+    void* volatile probe = ::operator new(8);
+    ::operator delete(probe);
     ports_.watchdog.feed();
     if (ports_.can.state() == hal::CanBusState::BusOff) {
         (void)ports_.can.recover();
