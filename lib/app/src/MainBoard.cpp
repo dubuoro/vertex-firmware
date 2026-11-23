@@ -5,6 +5,7 @@
 #include "vertex/app/config_validation.hpp"
 #include "vertex/app/state_table.hpp"
 #include "vertex/proto/Messages.hpp"
+#include "vertex/proto/Tmc2209.hpp"
 #include "vertex/storage/MachineConfigBlob.hpp"
 
 namespace vertex::app
@@ -74,6 +75,17 @@ core::Status MainBoard::init()
     if (status != core::Status::Ok) {
         apply(core::Event::InitFail);
         return status;
+    }
+    // The drivers start in the microstep their pins give (X 1/8, Y 1/32, Z 1/64 on the board),
+    // which is not the one the steps per millimetre of the configuration assume: nothing moves
+    // before each is set to 1/16 and its current. The enable line stays off until a move.
+    for (uint8_t axis = 0; axis < core::AXIS_COUNT; ++axis) {
+        status = proto::tmc2209::configure(ports_.driver_bus, axis, config_.axes[axis].current_ma,
+                                           settings_.driver_sense_milliohm);
+        if (status != core::Status::Ok) {
+            apply(core::Event::InitFail);
+            return status;
+        }
     }
     config_ok_ = true;
     return core::Status::Ok;

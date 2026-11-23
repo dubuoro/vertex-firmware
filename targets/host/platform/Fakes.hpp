@@ -14,10 +14,12 @@
 #include "vertex/hal/IBoardReset.hpp"
 #include "vertex/hal/ICanBus.hpp"
 #include "vertex/hal/IConsole.hpp"
+#include "vertex/hal/IDriverBus.hpp"
 #include "vertex/hal/IDriverEnable.hpp"
 #include "vertex/hal/IStepOutput.hpp"
 #include "vertex/hal/ITickSource.hpp"
 #include "vertex/hal/IWatchdog.hpp"
+#include "vertex/proto/Tmc2209.hpp"
 
 namespace vertex::host
 {
@@ -298,6 +300,103 @@ class FakeBlobStore final : public hal::IBlobStore
   private:
     std::array<std::array<uint8_t, COPY_BYTES>, hal::BLOB_COPY_COUNT> copies_{};
     bool fail_reads_ = false;
+};
+
+// Three TMC2209 on one wire, addresses 0 to 2, starting in the microstep that the pins gave on the
+// board (X 1/8, Y 1/32, Z 1/64: phase 0 report, experiment 7A). It answers a read and applies a
+// write only if the CRC is right, counts the accepted writes in IFCNT, and does not answer an
+// address it does not have, like the driver.
+class FakeTmc2209Bus final : public hal::IDriverBus
+{
+  public:
+    static constexpr size_t DRIVERS = 3;
+
+    FakeTmc2209Bus()
+    {
+        const uint32_t mres[DRIVERS] = {5, 3, 2};
+        for (size_t i = 0; i < DRIVERS; ++i) {
+            gconf_[i] = 0x141;
+            chopconf_[i] = (0x1000'0053U & ~proto::tmc2209::CHOPCONF_MRES_MASK) |
+                           (mres[i] << proto::tmc2209::CHOPCONF_MRES_SHIFT);
+        }
+    }
+
+    core::Status transfer(const uint8_t* request, size_t request_length, uint8_t* reply,
+                          size_t reply_length) override
+    {
+        namespace t = proto::tmc2209;
+        if (request_length == 4 && reply_length == 8 && request[3] == t::crc8(request, 3) &&
+            request[0] == t::SYNC && request[1] < DRIVERS) {
+            const uint8_t address = request[1];
+            if (silent_ == address) {
+                return core::Status::IoError;
+            }
+            uint32_t value = 0;
+            switch (request[2]) {
+            case t::REG_GCONF:
+                value = gconf_[address];
+                break;
+            case t::REG_CHOPCONF:
+                value = chopconf_[address];
+                break;
+            case t::REG_IFCNT:
+                value = ifcnt_[address];
+                break;
+            default:
+                break; // IHOLD_IRUN is write-only
+            }
+            reply[0] = t::SYNC;
+            reply[1] = t::MASTER_ADDRESS;
+            reply[2] = request[2];
+            reply[3] = static_cast<uint8_t>(value >> 24U);
+            reply[4] = static_cast<uint8_t>(value >> 16U);
+            reply[5] = static_cast<uint8_t>(value >> 8U);
+            reply[6] = static_cast<uint8_t>(value);
+            reply[7] = t::crc8(reply, 7);
+            return core::Status::Ok;
+        }
+        if (request_length == 8 && reply_length == 0) {
+            if (request[7] == t::crc8(request, 7) && request[0] == t::SYNC &&
+                request[1] < DRIVERS && !ignore_writes_ && silent_ != request[1]) {
+                apply(request[1], static_cast<uint8_t>(request[2] & 0x7FU),
+                      (static_cast<uint32_t>(request[3]) << 24U) |
+                          (static_cast<uint32_t>(request[4]) << 16U) |
+                          (static_cast<uint32_t>(request[5]) << 8U) | request[6]);
+            }
+            return core::Status::Ok; // a write has no reply: a refused one is only seen in IFCNT
+        }
+        return core::Status::IoError;
+    }
+
+    uint32_t gconf(size_t address) const { return gconf_[address]; }
+    uint32_t chopconf(size_t address) const { return chopconf_[address]; }
+    uint32_t ihold_irun(size_t address) const { return ihold_irun_[address]; }
+    uint32_t ifcnt(size_t address) const { return ifcnt_[address]; }
+    uint32_t mres(size_t address) const
+    {
+        return (chopconf_[address] & proto::tmc2209::CHOPCONF_MRES_MASK) >>
+               proto::tmc2209::CHOPCONF_MRES_SHIFT;
+    }
+    void ignoreWrites(bool ignore) { ignore_writes_ = ignore; }
+    void silence(size_t address) { silent_ = address; }
+
+  private:
+    void apply(size_t address, uint8_t reg, uint32_t value)
+    {
+        namespace t = proto::tmc2209;
+        if (reg == t::REG_GCONF) {
+            gconf_[address] = value;
+        } else if (reg == t::REG_CHOPCONF) {
+            chopconf_[address] = value;
+        } else if (reg == t::REG_IHOLD_IRUN) {
+            ihold_irun_[address] = value;
+        }
+        ifcnt_[address] = (ifcnt_[address] + 1U) & 0xFFU;
+    }
+
+    std::array<uint32_t, DRIVERS> gconf_{}, chopconf_{}, ihold_irun_{}, ifcnt_{};
+    bool ignore_writes_ = false;
+    size_t silent_ = DRIVERS; // none
 };
 
 } // namespace vertex::host

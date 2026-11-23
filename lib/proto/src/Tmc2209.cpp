@@ -1,0 +1,87 @@
+#include "vertex/proto/Tmc2209.hpp"
+
+namespace vertex::proto::tmc2209
+{
+
+core::Status readRegister(hal::IDriverBus& bus, uint8_t address, uint8_t reg, uint32_t& value)
+{
+    const ReadRequest request = makeRead(address, reg);
+    ReadReply reply{};
+    const core::Status status =
+        bus.transfer(request.data(), request.size(), reply.data(), reply.size());
+    if (status != core::Status::Ok) {
+        return status;
+    }
+    return parseReply(reply, reg, value);
+}
+
+core::Status writeRegister(hal::IDriverBus& bus, uint8_t address, uint8_t reg, uint32_t value)
+{
+    uint32_t before = 0;
+    core::Status status = readRegister(bus, address, REG_IFCNT, before);
+    if (status != core::Status::Ok) {
+        return status;
+    }
+    const WriteDatagram datagram = makeWrite(address, reg, value);
+    status = bus.transfer(datagram.data(), datagram.size(), nullptr, 0);
+    if (status != core::Status::Ok) {
+        return status;
+    }
+    uint32_t after = 0;
+    status = readRegister(bus, address, REG_IFCNT, after);
+    if (status != core::Status::Ok) {
+        return status;
+    }
+    return ((after - before) & 0xFFU) == 1U ? core::Status::Ok : core::Status::DriverMismatch;
+}
+
+namespace
+{
+
+// Writes `value` and reads the register back: for the registers that can be read.
+core::Status writeVerified(hal::IDriverBus& bus, uint8_t address, uint8_t reg, uint32_t value)
+{
+    core::Status status = writeRegister(bus, address, reg, value);
+    if (status != core::Status::Ok) {
+        return status;
+    }
+    uint32_t read_back = 0;
+    status = readRegister(bus, address, reg, read_back);
+    if (status != core::Status::Ok) {
+        return status;
+    }
+    return read_back == value ? core::Status::Ok : core::Status::DriverMismatch;
+}
+
+} // namespace
+
+core::Status configure(hal::IDriverBus& bus, uint8_t address, uint16_t current_ma,
+                       uint16_t sense_milliohm)
+{
+    uint32_t gconf = 0;
+    core::Status status = readRegister(bus, address, REG_GCONF, gconf);
+    if (status != core::Status::Ok) {
+        return status;
+    }
+    status =
+        writeVerified(bus, address, REG_GCONF, gconf | GCONF_PDN_DISABLE | GCONF_MSTEP_REG_SELECT);
+    if (status != core::Status::Ok) {
+        return status;
+    }
+    uint32_t chopconf = 0;
+    status = readRegister(bus, address, REG_CHOPCONF, chopconf);
+    if (status != core::Status::Ok) {
+        return status;
+    }
+    status = writeVerified(bus, address, REG_CHOPCONF,
+                           (chopconf & ~CHOPCONF_MRES_MASK) | (MRES_16 << CHOPCONF_MRES_SHIFT));
+    if (status != core::Status::Ok) {
+        return status;
+    }
+    // IHOLD_IRUN cannot be read; IFCNT, checked by writeRegister, is the proof. IHOLDDELAY 6 is the
+    // value the datasheet gives for a smooth fall to the hold current.
+    const uint32_t irun = irunFor(current_ma, sense_milliohm);
+    return writeRegister(bus, address, REG_IHOLD_IRUN, (6U << 16U) | (irun << 8U) | (irun / 2U));
+}
+
+} // namespace vertex::proto::tmc2209

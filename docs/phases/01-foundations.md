@@ -36,6 +36,11 @@ The exit criteria are in `README.md`.
 - The build identifier (#73): `tools/build_id.py` hashes the firmware sources, `tools/pio_build_id.py`
   writes it under `.pio/generated/` for every environment, and `core/BuildId.hpp` exposes it. A
   change of a lib file recompiles the ESP32-S3 image in 4.4 s.
+- The stepper drivers over the UART (#74): the `hal::IDriverBus` seam is bytes only, and the protocol
+  and the setup of a TMC2209 are `proto::Tmc2209`, integer only and the same on both boards, tested
+  against a fake of three drivers that start in the microstep of the board. `MainBoard::init` sets 1/16
+  and the current on X, Y and Z and refuses to leave `INIT` if one does not take it. The lanes of the
+  step bytes follow the routing that the step spike measured (STEP on bits 0 to 2, DIR on 3 to 5).
 - The platform code of both images and the bench run of the skeleton are open (#74, #75).
 
 ## Measurements

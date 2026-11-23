@@ -60,6 +60,12 @@ and are free for another purpose if one is needed.
   added later.
 - The driver UART has a 1 kOhm series resistor on TX and RX on the node directly. A single
   open-drain wire does not work: the ESP32's pull-up loses to three `PDN_UART` pull-downs.
+- The three drivers start in the microstep their MS1 and MS2 pins give, which is X 1/8, Y 1/32 and Z
+  1/64 on the built board (phase 0 report, experiment 7A). The firmware sets 1/16 on every driver
+  over the UART at `INIT`, before the enable line is ever driven low, and the steps per millimetre of
+  the configuration are those of 1/16 ([configuration](configuration.md) §1). A driver that does not
+  answer or does not take the setup leaves the board in `ERROR`. The sense resistors of the drivers of both boards are 0.11 ohm (the usual value, as stated
+  for the built boards and not measured), which is what the conversion of the current into `IRUN` assumes.
 - Direction polarity is per axis because reversed coils reverse the axis: X is inverted, Y and Z
   are not (Previous codebase).
 - End stops are normally closed with the internal pull-up on, so a cut wire reads as pressed.

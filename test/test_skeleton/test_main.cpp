@@ -9,6 +9,7 @@
 #include "vertex/app/MainBoard.hpp"
 #include "vertex/core/BuildId.hpp"
 #include "vertex/proto/Messages.hpp"
+#include "vertex/proto/Tmc2209.hpp"
 #include "vertex/storage/MachineConfigBlob.hpp"
 #include "vertex/toolhead/Toolhead.hpp"
 
@@ -29,7 +30,7 @@ constexpr uint32_t STEP = 20'000;            // 10 ms of ticks for each pass of 
 core::MachineConfig validConfig()
 {
     const core::AxisConfig axis = {80.0F,   false, 0.0F,  220.0F, 300.0F,
-                                   3000.0F, 800,   25.0F, 5.0F,   4.0F};
+                                   3000.0F, 880,   25.0F, 5.0F,   4.0F};
     const core::HeaterConfig heater = {3950.0F, 100'000.0F, 20.0F, 1.0F, 100.0F};
     core::MachineConfig c = {};
     for (core::AxisConfig& a : c.axes) {
@@ -47,9 +48,9 @@ core::MachineConfig validConfig()
 struct Rig
 {
     explicit Rig(uint32_t tool_version = VERSION, bool with_config = true)
-        : main_dog(clock), tool_dog(clock), main({clock, bus.a(), main_drivers, main_dog,
+        : main_dog(clock), tool_dog(clock), main({clock, bus.a(), main_drivers, tmc, main_dog,
                                                   main_reset, steps, store, console, main_latch},
-                                                 {VERSION, core::Ticks(2'000'000)}),
+                                                 {VERSION, core::Ticks(2'000'000), 110}),
           tool({clock, bus.b(), extruder, tool_dog, tool_reset, tool_latch},
                {tool_version, core::Ticks(2'000'000)})
     {
@@ -90,6 +91,7 @@ struct Rig
     host::FakeTickSource clock;
     host::VirtualCanBus bus;
     host::FakeDriverEnable main_drivers;
+    host::FakeTmc2209Bus tmc;
     host::FakeWatchdog main_dog;
     host::FakeBoardReset main_reset;
     host::FakeStepOutput steps;
@@ -150,6 +152,35 @@ void test_an_invalid_configuration_leaves_the_main_board_in_error()
 {
     Rig rig(VERSION, false);
     TEST_ASSERT_EQUAL(Status::NoValidCopy, rig.main.init());
+    TEST_ASSERT_EQUAL(TopState::Error, rig.main.state());
+}
+
+void test_init_puts_the_three_drivers_in_1_16_before_anything_moves()
+{
+    Rig rig;
+    TEST_ASSERT_EQUAL(Status::Ok, rig.main.init());
+    for (size_t axis = 0; axis < 3; ++axis) {
+        TEST_ASSERT_EQUAL_UINT32(proto::tmc2209::MRES_16, rig.tmc.mres(axis));
+        TEST_ASSERT_EQUAL_UINT32((6U << 16U) | (15U << 8U) | 7U,
+                                 rig.tmc.ihold_irun(axis)); // 880 mA
+    }
+    TEST_ASSERT_FALSE(rig.main_drivers.enabled());
+}
+
+void test_a_driver_that_does_not_answer_leaves_the_main_board_in_error()
+{
+    Rig rig;
+    rig.tmc.silence(1);
+    TEST_ASSERT_EQUAL(Status::IoError, rig.main.init());
+    TEST_ASSERT_EQUAL(TopState::Error, rig.main.state());
+    TEST_ASSERT_FALSE(rig.main_drivers.enabled());
+}
+
+void test_a_driver_that_does_not_take_its_setup_leaves_the_main_board_in_error()
+{
+    Rig rig;
+    rig.tmc.ignoreWrites(true);
+    TEST_ASSERT_EQUAL(Status::DriverMismatch, rig.main.init());
     TEST_ASSERT_EQUAL(TopState::Error, rig.main.state());
 }
 
@@ -338,6 +369,9 @@ int main()
     RUN_TEST(test_without_a_toolhead_the_main_board_stays_in_init);
     RUN_TEST(test_a_version_mismatch_leaves_both_boards_in_error);
     RUN_TEST(test_an_invalid_configuration_leaves_the_main_board_in_error);
+    RUN_TEST(test_init_puts_the_three_drivers_in_1_16_before_anything_moves);
+    RUN_TEST(test_a_driver_that_does_not_answer_leaves_the_main_board_in_error);
+    RUN_TEST(test_a_driver_that_does_not_take_its_setup_leaves_the_main_board_in_error);
     RUN_TEST(test_a_console_line_moves_one_axis_and_every_step_comes_out);
     RUN_TEST(test_lines_the_skeleton_cannot_run_are_answered_and_change_nothing);
     RUN_TEST(test_a_second_move_while_moving_is_rejected);
