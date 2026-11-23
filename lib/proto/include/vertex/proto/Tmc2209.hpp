@@ -35,19 +35,21 @@ using ReadReply = std::array<uint8_t, 8>;
 // CRC-8 of the datagrams: polynomial 0x07, the bits of a byte taken least significant first.
 constexpr uint8_t crc8(const uint8_t* data, size_t length)
 {
-    uint8_t crc = 0;
+    // unsigned throughout: a uint8_t promotes to int, and mixing it with an unsigned constant trips
+    // -Wsign-conversion on some compilers.
+    unsigned crc = 0;
     for (size_t i = 0; i < length; ++i) {
-        uint8_t byte = data[i];
-        for (uint8_t bit = 0; bit < 8; ++bit) {
-            if (((crc >> 7U) ^ (byte & 1U)) != 0) {
-                crc = static_cast<uint8_t>((crc << 1U) ^ 0x07U);
-            } else {
-                crc = static_cast<uint8_t>(crc << 1U);
+        unsigned byte = data[i];
+        for (unsigned bit = 0; bit < 8; ++bit) {
+            const bool feedback = (((crc >> 7U) ^ byte) & 1U) != 0;
+            crc = (crc << 1U) & 0xFFU;
+            if (feedback) {
+                crc ^= 0x07U;
             }
-            byte = static_cast<uint8_t>(byte >> 1U);
+            byte >>= 1U;
         }
     }
-    return crc;
+    return static_cast<uint8_t>(crc);
 }
 
 inline WriteDatagram makeWrite(uint8_t address, uint8_t reg, uint32_t value)
