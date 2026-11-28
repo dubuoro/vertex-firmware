@@ -60,11 +60,17 @@ last one and the link facet: `UP` on receipt, `DOWN` when 300 ms (three periods)
 - The local effects of a stop (the step stream aborted, the drivers disabled) happen before the
   frame is sent and do not wait for the bus.
 - `RESET` is acted on only by a toolhead in `ESTOP`, which restarts; in any other state it is
-  ignored ([ADR 0012](../adr/0012-host-policies.md)).
+  ignored ([ADR 0012](../adr/0012-host-policies.md)). The main board sends it once for the console
+  command `M999`, from `IDLE` with its latch not set, and answers an error if the controller does not
+  take it.
+- The restarted toolhead is in `INIT`, and the main board sends no `HELLO_MAIN` outside its own
+  `INIT`: the handshake is passed again when the main board restarts (§5).
 
 ## 5. Not decided
 
 - The identifiers of the extruder stream and of the configuration page of the toolhead.
 - Whether a main board whose toolhead never answers gives up: it stays in `INIT` and asks again.
+- How the handshake is repeated for a toolhead that restarted under a main board in `IDLE`, and what
+  the main board is told of the state of the toolhead (#98).
 - The periodic frame of the toolhead towards the main board, which the main board's link facet
   would need to go `DOWN`.

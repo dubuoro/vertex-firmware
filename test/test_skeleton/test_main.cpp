@@ -316,6 +316,58 @@ void test_the_toolhead_reads_its_clock_at_every_pass_with_no_main_board()
     TEST_ASSERT_TRUE(clock.reads() > before);
 }
 
+// The flow of the bench: the toolhead latched, the main board ready again.
+void test_m999_from_idle_restarts_a_latched_toolhead()
+{
+    Rig rig;
+    rig.boot();
+    rig.tool_latch.trip(EstopReason::Remote); // latched with the main board none the wiser
+    rig.run(3);
+    TEST_ASSERT_EQUAL(TopState::Estop, rig.tool.state());
+    TEST_ASSERT_EQUAL(TopState::Idle, rig.main.state());
+    rig.console.type("M999");
+    rig.run(2);
+    TEST_ASSERT_EQUAL_STRING("ok", rig.console.lastOutput());
+    TEST_ASSERT_TRUE(rig.tool_reset.count() > 0);
+    TEST_ASSERT_EQUAL_UINT32(0, rig.main_reset.count()); // the main board does not restart
+    TEST_ASSERT_EQUAL(TopState::Idle, rig.main.state());
+}
+
+// Only from its own IDLE (state §5).
+void test_m999_is_rejected_out_of_idle_and_sends_nothing()
+{
+    Rig moving;
+    moving.boot();
+    moving.console.type("G1 X10 F600");
+    moving.run(5);
+    moving.console.type("M999");
+    moving.run(1);
+    TEST_ASSERT_EQUAL_STRING("!! rejected", moving.console.lastOutput());
+    TEST_ASSERT_EQUAL_UINT32(0, moving.tool_reset.count());
+
+    Rig stopped;
+    stopped.boot();
+    stopped.console.type("M112");
+    stopped.console.type("M999"); // the same pass: the latch is set, the state not written yet
+    stopped.run(1);
+    TEST_ASSERT_EQUAL_STRING("!! rejected", stopped.console.lastOutput());
+    stopped.console.type("M999");
+    stopped.run(2);
+    TEST_ASSERT_EQUAL_STRING("!! rejected", stopped.console.lastOutput());
+    TEST_ASSERT_EQUAL_UINT32(0, stopped.tool_reset.count());
+}
+
+void test_m999_that_cannot_be_sent_is_answered_with_an_error()
+{
+    Rig rig;
+    rig.boot();
+    rig.bus.a().setSlowRecovery(true);
+    rig.bus.a().forceState(hal::CanBusState::BusOff);
+    rig.console.type("M999");
+    rig.run(1);
+    TEST_ASSERT_EQUAL_STRING("!! error", rig.console.lastOutput());
+}
+
 void test_a_second_move_while_moving_is_rejected()
 {
     Rig rig;
@@ -507,6 +559,9 @@ int main()
     RUN_TEST(test_a_step_stream_that_stops_by_itself_is_an_estop);
     RUN_TEST(test_a_move_queued_behind_an_estop_is_rejected);
     RUN_TEST(test_the_toolhead_reads_its_clock_at_every_pass_with_no_main_board);
+    RUN_TEST(test_m999_from_idle_restarts_a_latched_toolhead);
+    RUN_TEST(test_m999_is_rejected_out_of_idle_and_sends_nothing);
+    RUN_TEST(test_m999_that_cannot_be_sent_is_answered_with_an_error);
     RUN_TEST(test_a_second_move_while_moving_is_rejected);
     RUN_TEST(test_the_console_estop_stops_both_boards_during_a_move);
     RUN_TEST(test_a_toolhead_estop_stops_the_main_board_without_an_echo);

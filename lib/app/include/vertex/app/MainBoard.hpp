@@ -76,6 +76,7 @@ class MainBoard
     void trySendEstop();
     void runLine(const char* line);
     [[nodiscard]] core::Status startMove(const gcode::Command& command);
+    [[nodiscard]] core::Status resetToolhead();
     void finishMoveIfDone();
     void sendPeriodic();
 

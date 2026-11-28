@@ -11,6 +11,7 @@ enum class CommandType : uint8_t {
     None,          // a blank line or a comment
     Move,          // G0 or G1: a straight move of the axes named by axis_mask
     EmergencyStop, // M112
+    ToolheadReset, // M999: restart a toolhead that is latched in ESTOP
 };
 
 constexpr uint8_t AXES = 3;
@@ -24,7 +25,8 @@ struct Command
     float feed_mm_min = 0.0F;
 };
 
-// The subset of phase 1: `G0`/`G1` with X, Y, Z and F, and `M112`. Letters may be either case and
+// The subset of phase 1: `G0`/`G1` with X, Y, Z and F, `M112` and `M999`. Letters may be either
+// case and
 // `;` starts a comment. A number is a sign, digits and an optional fraction: no exponent. Returns
 // ParseError for a malformed line and Unsupported for a well formed word outside the subset.
 // The full parser is the work of phase 3.
