@@ -242,6 +242,24 @@ void test_a_state_task_as_fast_as_the_ring_does_not_cut_the_end_of_a_move()
     TEST_ASSERT_EQUAL_UINT32(800, rig.steps.edges());
 }
 
+// A ring that runs dry after the last pulse has left the pins lost nothing.
+void test_a_stream_that_stops_after_the_move_has_drained_completes_it()
+{
+    Rig rig;
+    rig.boot();
+    rig.console.type("G1 X10 F600");
+    rig.main.poll();
+    for (uint32_t i = 0; i < 4'000 && rig.main.move().idleBuffers() < hal::STEP_DRAIN_FILLS; ++i) {
+        rig.steps.advance(1); // the state task does not look meanwhile
+    }
+    rig.steps.abort();
+    rig.main.poll();
+    TEST_ASSERT_EQUAL(TopState::Idle, rig.main.state());
+    TEST_ASSERT_FALSE(rig.main_latch.tripped());
+    TEST_ASSERT_EQUAL_FLOAT(10.0F, rig.main.position(0));
+    TEST_ASSERT_EQUAL_UINT32(800, rig.steps.edges());
+}
+
 void test_a_step_stream_that_stops_by_itself_is_an_estop()
 {
     Rig rig;
@@ -459,6 +477,7 @@ int main()
     RUN_TEST(test_a_console_line_moves_one_axis_and_every_step_comes_out);
     RUN_TEST(test_lines_the_skeleton_cannot_run_are_answered_and_change_nothing);
     RUN_TEST(test_a_state_task_as_fast_as_the_ring_does_not_cut_the_end_of_a_move);
+    RUN_TEST(test_a_stream_that_stops_after_the_move_has_drained_completes_it);
     RUN_TEST(test_a_step_stream_that_stops_by_itself_is_an_estop);
     RUN_TEST(test_a_move_queued_behind_an_estop_is_rejected);
     RUN_TEST(test_a_second_move_while_moving_is_rejected);

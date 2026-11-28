@@ -93,20 +93,29 @@ inline ReadRequest makeRead(uint8_t address, uint8_t reg)
 [[nodiscard]] core::Status writeRegister(hal::IDriverBus& bus, uint8_t address, uint8_t reg,
                                          uint32_t value);
 
-// The IRUN that gives about `current_ma` RMS with vsense 0: I = (IRUN + 1) / 32 * 0.325 V /
-// (R_sense + 0.02) / sqrt(2). Whole numbers only; the result is 0 to 31.
+// The steps of 32 that give about `current_ma` RMS with vsense 0:
+// I = steps / 32 * 0.325 V / (R_sense + 0.02) / sqrt(2). Whole numbers only.
+constexpr uint64_t currentSteps(uint16_t current_ma, uint16_t sense_milliohm)
+{
+    return (static_cast<uint64_t>(current_ma) * 32U * (sense_milliohm + 20U) * 1414U +
+            325U * 1000U * 1000U / 2U) /
+           (325U * 1000U * 1000U);
+}
+
+constexpr uint64_t MAX_CURRENT_STEPS = 32; // the full scale of IRUN and IHOLD
+
+// The IRUN or IHOLD for that current, 0 to 31: the steps less one, held within the register.
 constexpr uint8_t irunFor(uint16_t current_ma, uint16_t sense_milliohm)
 {
-    const uint64_t steps =
-        (static_cast<uint64_t>(current_ma) * 32U * (sense_milliohm + 20U) * 1414U +
-         325U * 1000U * 1000U / 2U) /
-        (325U * 1000U * 1000U);
-    const uint64_t clamped = steps < 1 ? 1 : (steps > 32 ? 32 : steps);
+    const uint64_t steps = currentSteps(current_ma, sense_milliohm);
+    const uint64_t clamped =
+        steps < 1 ? 1 : (steps > MAX_CURRENT_STEPS ? MAX_CURRENT_STEPS : steps);
     return static_cast<uint8_t>(clamped - 1U);
 }
 
 // Puts one driver in 1/16 microstep from its registers (the pins MS1 and MS2 are what it starts
-// with), sets the run and the hold current, and reads back what it can.
+// with), sets the run and the hold current, and reads back what it can. A current above the full
+// scale of the sense resistor is Status::CurrentRange, with nothing written.
 // Any failure leaves the driver's outputs to the caller's enable line, which stays off.
 [[nodiscard]] core::Status configure(hal::IDriverBus& bus, uint8_t address, uint16_t run_current_ma,
                                      uint16_t hold_current_ma, uint16_t sense_milliohm);

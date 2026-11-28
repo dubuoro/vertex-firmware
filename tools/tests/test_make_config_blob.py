@@ -1,8 +1,13 @@
 """Tests for the configuration blob script."""
 
+import contextlib
+import io
 import json
+import sys
+import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import make_config_blob as maker
 
@@ -52,6 +57,18 @@ class EncodeTest(unittest.TestCase):
         config["hotend"]["max_temp_c"] = 300.0
         with self.assertRaisesRegex(ValueError, "hotend.*max_temp_c"):
             maker.encode(config, 1)
+
+    def test_a_number_too_large_for_a_float_is_an_error_message(self):
+        config = sample()
+        config["x"]["max_mm"] = 1e39
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "config.json"
+            source.write_text(json.dumps(config), encoding="utf-8")
+            argv = ["make_config_blob.py", str(source), str(Path(directory) / "config.bin")]
+            output = io.StringIO()
+            with mock.patch.object(sys, "argv", argv), contextlib.redirect_stdout(output):
+                self.assertEqual(maker.main(), 1)
+        self.assertIn("make_config_blob:", output.getvalue())
 
     def test_the_bench_file_has_exactly_the_fields(self):
         self.assertEqual(len(maker.encode(json.loads(BENCH.read_text(encoding="utf-8")), 1)), 179)

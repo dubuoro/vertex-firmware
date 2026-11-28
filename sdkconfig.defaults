@@ -10,6 +10,10 @@ CONFIG_TWAI_ISR_CACHE_SAFE=y
 CONFIG_TWAI_IO_FUNC_IN_IRAM=y
 CONFIG_FREERTOS_IN_IRAM=y
 
+# The task watchdog resets the board from the first instant, before the state task starts its own
+# (resources 3.1): a failed assertion at boot must not leave the board halted.
+CONFIG_ESP_TASK_WDT_PANIC=y
+
 # The state task is the main task, on core 0 beside the CAN interrupt, with room for the
 # configuration and a console line on its stack.
 CONFIG_ESP_MAIN_TASK_AFFINITY_CPU0=y

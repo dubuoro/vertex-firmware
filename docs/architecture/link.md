@@ -53,6 +53,9 @@ last one and the link facet: `UP` on receipt, `DOWN` when 300 ms (three periods)
   bus-off controller is recovered at each pass first. The frame on the wire at a bus-off may be lost
   without a report, so a board that sees its controller bus-off sends the `ESTOP` again, and a stop
   is not lost on a faulty bus. The receiver may get it more than once.
+- A failed assertion is the exception: the frame goes out only if the state task still runs, so an
+  assertion in that task sends none, and the other board is left to its own protection
+  ([CLAUDE.md](../../CLAUDE.md) rule 3).
 - A board that receives `ESTOP` sets its own latch, stops its outputs and sends nothing back.
 - The local effects of a stop (the step stream aborted, the drivers disabled) happen before the
   frame is sent and do not wait for the bus.

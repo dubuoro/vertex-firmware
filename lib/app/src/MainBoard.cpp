@@ -213,17 +213,16 @@ void MainBoard::finishMoveIfDone()
         ports_.latch.tripped()) {
         return;
     }
-    // The output stopped without being told to: steps were lost, and so was the position.
-    if (!ports_.steps.running()) {
-        estop(core::EstopReason::StepStream);
-        return;
-    }
-    // The move is done when its last pulse has left the ring, not when it was last written.
+    // The move is done when its last pulse has left the ring, not when it was last written. One
+    // that has drained is done even if the output stopped since: nothing was lost.
     if (move_.idleBuffers() >= hal::STEP_DRAIN_FILLS) {
         ports_.steps.abort();
         position_mm_[move_axis_] = move_target_mm_;
         facets_.activity = core::Activity::None;
         apply(core::Event::Done);
+    } else if (!ports_.steps.running()) {
+        // The output stopped without being told to: steps were lost, and so was the position.
+        estop(core::EstopReason::StepStream);
     }
 }
 

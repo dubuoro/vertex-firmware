@@ -117,6 +117,18 @@ void test_the_hold_current_has_a_setting_of_its_own()
     TEST_ASSERT_EQUAL_UINT32((6U << 16U) | (15U << 8U) | 3U, bus.ihold_irun(0));
 }
 
+// At 110 mOhm the full scale of IRUN is about 1.77 A: more is refused, not cut to it.
+void test_a_current_the_driver_cannot_reach_is_refused_before_any_write()
+{
+    host::FakeTmc2209Bus bus;
+    TEST_ASSERT_EQUAL(Status::CurrentRange, t::configure(bus, 0, 2500, 1800, 110));
+    TEST_ASSERT_EQUAL(Status::CurrentRange, t::configure(bus, 0, 880, 1850, 110));
+    TEST_ASSERT_EQUAL_UINT32(0, bus.ifcnt(0));
+    TEST_ASSERT_EQUAL_UINT32(5, bus.mres(0));
+    TEST_ASSERT_EQUAL(Status::Ok, t::configure(bus, 0, 1760, 880, 110));
+    TEST_ASSERT_EQUAL_UINT32((6U << 16U) | (31U << 8U) | 15U, bus.ihold_irun(0));
+}
+
 void test_a_driver_that_does_not_answer_is_an_io_error()
 {
     host::FakeTmc2209Bus bus;
@@ -143,6 +155,7 @@ int main()
     RUN_TEST(test_the_three_drivers_start_in_the_microstep_their_pins_give);
     RUN_TEST(test_configure_sets_1_16_and_the_current_and_keeps_the_other_bits);
     RUN_TEST(test_the_hold_current_has_a_setting_of_its_own);
+    RUN_TEST(test_a_current_the_driver_cannot_reach_is_refused_before_any_write);
     RUN_TEST(test_a_driver_that_does_not_answer_is_an_io_error);
     RUN_TEST(test_a_driver_that_does_not_take_the_write_is_a_mismatch_and_changes_nothing);
     return UNITY_END();

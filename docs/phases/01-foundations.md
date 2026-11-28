@@ -105,6 +105,15 @@ The exit criteria are in `README.md`.
   by either board: the fake bus lost no frame, so no test saw it. A board that sees its controller
   bus-off now sends it again, tested on the host in both directions.
 
+- A review of the composition root found that `check_iram` read a name only up to its first `>`, so
+  it passed over a template in flash, and used the generic Xtensa `objdump`; the one of the ESP32-S3
+  also reads across the padding after a jump, with 9 branch targets not decoded in the 22 functions
+  walked, and the check now decodes again from each (#38); that a current
+  above the full scale of the drivers, about 1.77 A with 0.11 ohm, was cut to it in silence, now
+  refused; that an assertion before the state task started its watchdog left the board halted, with
+  no panic in the build (#93); that a drained move whose stream then ran dry was an e-stop (#90);
+  and that a number too large for the blob ended the script in a traceback (#74).
+
 ## Architecture changes
 
 ## Carried forward

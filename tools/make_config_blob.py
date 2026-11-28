@@ -69,7 +69,7 @@ def main() -> int:
     args = parser.parse_args()
     try:
         blob = encode(json.loads(args.config.read_text(encoding="utf-8")), args.sequence)
-    except (OSError, ValueError, TypeError, struct.error) as error:
+    except (OSError, OverflowError, ValueError, TypeError, struct.error) as error:
         print(f"make_config_blob: {error}")
         return 1
     args.output.parent.mkdir(parents=True, exist_ok=True)

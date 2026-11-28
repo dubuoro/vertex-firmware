@@ -58,6 +58,10 @@ core::Status writeVerified(hal::IDriverBus& bus, uint8_t address, uint8_t reg, u
 core::Status configure(hal::IDriverBus& bus, uint8_t address, uint16_t run_current_ma,
                        uint16_t hold_current_ma, uint16_t sense_milliohm)
 {
+    if (currentSteps(run_current_ma, sense_milliohm) > MAX_CURRENT_STEPS ||
+        currentSteps(hold_current_ma, sense_milliohm) > MAX_CURRENT_STEPS) {
+        return core::Status::CurrentRange;
+    }
     uint32_t gconf = 0;
     core::Status status = readRegister(bus, address, REG_GCONF, gconf);
     if (status != core::Status::Ok) {
