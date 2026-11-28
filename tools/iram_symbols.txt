@@ -5,5 +5,6 @@
 # filler calls, including libm functions it uses (`sqrtf`, `floorf`, ...). Init-time code
 # stays out; it belongs in flash.
 #
-# Empty until the motion path exists. check_iram.py refuses an empty list rather than
+# Empty until an image links the motion path. check_iram.py refuses an empty list rather than
 # passing on it.
+# TODO(#74): list the step path when the composition root of the main board links it.

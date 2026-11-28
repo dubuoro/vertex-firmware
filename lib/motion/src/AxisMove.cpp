@@ -6,6 +6,37 @@
 namespace vertex::motion
 {
 
+namespace
+{
+
+constexpr float Q32 = 4'294'967'296.0F;
+constexpr uint64_t HALF_Q32 = 1ULL << 31U;
+
+// The square root of x rounded to the nearest integer, by shifts and subtractions: no FPU, and no
+// 64-bit division, which would be a library call.
+__attribute__((always_inline)) inline uint32_t roundedSqrt(uint64_t x)
+{
+    uint64_t remainder = x;
+    uint64_t root = 0;
+    uint64_t bit = 1ULL << 62U;
+    while (bit > remainder) {
+        bit >>= 2U;
+    }
+    while (bit != 0) {
+        if (remainder >= root + bit) {
+            remainder -= root + bit;
+            root = (root >> 1U) + bit;
+        } else {
+            root >>= 1U;
+        }
+        bit >>= 2U;
+    }
+    // x is above (root + 0.5)^2 exactly when the remainder exceeds the root.
+    return static_cast<uint32_t>(remainder > root ? root + 1U : root);
+}
+
+} // namespace
+
 core::Status AxisMove::plan(uint8_t axis, float distance_mm, bool dir_high, float steps_per_mm,
                             float speed_mm_s, float accel_mm_s2)
 {
@@ -21,42 +52,71 @@ core::Status AxisMove::plan(uint8_t axis, float distance_mm, bool dir_high, floa
     if (steps_f > 4'000'000'000.0F) {
         return core::Status::Rejected;
     }
+    const uint32_t steps = static_cast<uint32_t>(steps_f);
+    const float total =
+        steps_f / steps_per_mm; // a whole number of steps, so the last one lands on D
+    float ramp = speed_mm_s * speed_mm_s / (2.0F * accel_mm_s2);
+    const bool triangular = 2.0F * ramp >= total; // never reaches the speed asked for
+    if (triangular) {
+        ramp = total / 2.0F;
+    }
+    const float cruise = total - 2.0F * ramp;
+    const float peak = triangular ? std::sqrt(accel_mm_s2 * total) : speed_mm_s;
+    const float seconds = steps == 0 ? 0.0F : 2.0F * (peak / accel_mm_s2) + cruise / peak;
+    if (!(seconds < MAX_MOVE_SECONDS)) {
+        return core::Status::Rejected;
+    }
+
     step_bit_ = stepLane(axis);
     dir_bits_ = dir_high ? dirLane(axis) : 0;
-    total_steps_ = static_cast<uint32_t>(steps_f);
+    total_steps_ = steps;
     steps_emitted_ = 0;
     idle_buffers_ = 0;
     pulse_carry_ = 0;
     move_start_ = base_;
-    steps_per_mm_ = steps_per_mm;
-    accel_ = accel_mm_s2;
-    total_dist_ = steps_f / steps_per_mm; // a whole number of steps, so the last one lands on D
-    accel_dist_ = speed_mm_s * speed_mm_s / (2.0F * accel_mm_s2);
-    if (2.0F * accel_dist_ >= total_dist_) { // triangular: never reaches the speed asked for
-        accel_dist_ = total_dist_ / 2.0F;
-        peak_speed_ = std::sqrt(accel_mm_s2 * total_dist_);
-        cruise_dist_ = 0.0F;
-    } else {
-        peak_speed_ = speed_mm_s;
-        cruise_dist_ = total_dist_ - 2.0F * accel_dist_;
+    accel_steps_ = 0;
+    cruise_end_step_ = 0;
+    total_ticks_ = 0;
+    ramp_ticks2_ = 0;
+    cruise_start_q32_ = 0;
+    cruise_period_q32_ = 0;
+    if (steps == 0) {
+        return core::Status::Ok;
     }
-    total_time_ = 2.0F * (peak_speed_ / accel_mm_s2) + cruise_dist_ / peak_speed_;
+    accel_steps_ = static_cast<uint32_t>(ramp * steps_per_mm);
+    // The deceleration takes as many whole steps as the acceleration. In integers: a float of the
+    // distance left can end the cruise a step early and put the last two steps on one tick.
+    cruise_end_step_ = triangular ? accel_steps_ : steps - accel_steps_ - 1U;
+    // Each constant is bounded by the duration just checked only where its phase has a step.
+    if (triangular || accel_steps_ > 0) {
+        ramp_ticks2_ = static_cast<uint64_t>(2.0F * TICKS_PER_SECOND * TICKS_PER_SECOND /
+                                             (steps_per_mm * accel_mm_s2));
+    }
+    if (triangular) {
+        total_ticks_ = roundedSqrt(2ULL * steps * ramp_ticks2_);
+    } else {
+        cruise_period_q32_ =
+            static_cast<uint64_t>(TICKS_PER_SECOND / (steps_per_mm * speed_mm_s) * Q32);
+        cruise_start_q32_ =
+            static_cast<uint64_t>(TICKS_PER_SECOND * speed_mm_s / (2.0F * accel_mm_s2) * Q32);
+        // The deceleration mirrors the acceleration about the same cruise line, so they join.
+        total_ticks_ = static_cast<uint32_t>(
+            (steps * cruise_period_q32_ + 2U * cruise_start_q32_ + HALF_Q32) >> 32U);
+    }
     return core::Status::Ok;
 }
 
 uint32_t AxisMove::stepTick(uint32_t index) const
 {
-    const float s = static_cast<float>(index + 1U) / steps_per_mm_;
-    float t = 0.0F;
-    if (s <= accel_dist_) {
-        t = std::sqrt(2.0F * s / accel_);
-    } else if (s <= accel_dist_ + cruise_dist_) {
-        t = peak_speed_ / accel_ + (s - accel_dist_) / peak_speed_;
-    } else {
-        const float remaining = total_dist_ > s ? total_dist_ - s : 0.0F;
-        t = total_time_ - std::sqrt(2.0F * remaining / accel_);
+    const uint32_t step = index + 1U;
+    if (step <= accel_steps_) {
+        return roundedSqrt(step * ramp_ticks2_);
     }
-    return static_cast<uint32_t>(t * TICKS_PER_SECOND + 0.5F);
+    if (step <= cruise_end_step_) {
+        return static_cast<uint32_t>((cruise_start_q32_ + step * cruise_period_q32_ + HALF_Q32) >>
+                                     32U);
+    }
+    return total_ticks_ - roundedSqrt((total_steps_ - step) * ramp_ticks2_);
 }
 
 void AxisMove::fill(uint8_t* buffer)

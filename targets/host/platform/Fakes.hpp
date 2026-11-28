@@ -188,30 +188,36 @@ class FakeStepOutput final : public hal::IStepOutput
         }
         filler_ = &filler;
         previous_ = 0;
-        for (size_t i = 0; i < hal::STEP_BUFFER_COUNT; ++i) {
-            fillOne();
+        oldest_ = 0;
+        fifo_ = {};
+        for (auto& buffer : ring_) {
+            filler.fill(buffer.data());
         }
         return core::Status::Ok;
     }
     void abort() override { filler_ = nullptr; }
     bool running() const override { return filler_ != nullptr; }
 
-    // `count` buffers leave the output and each is refilled.
+    // The DMA finishes `count` buffers and each is refilled. The pins run a buffer behind it, as
+    // behind the FIFO of the hardware, and what they have not sent when the output stops is lost.
     void advance(size_t count)
     {
         for (size_t i = 0; i < count && filler_ != nullptr; ++i) {
-            fillOne();
+            send(fifo_);
+            fifo_ = ring_[oldest_];
+            filler_->fill(ring_[oldest_].data());
+            oldest_ = (oldest_ + 1) % hal::STEP_BUFFER_COUNT;
         }
     }
     void watch(uint8_t bits) { watch_ = bits; }
     uint32_t edges() const { return edges_; }
-    const std::array<uint8_t, hal::STEP_BUFFER_BYTES>& lastBuffer() const { return last_buffer_; }
 
   private:
-    void fillOne()
+    using Buffer = std::array<uint8_t, hal::STEP_BUFFER_BYTES>;
+
+    void send(const Buffer& buffer)
     {
-        filler_->fill(last_buffer_.data());
-        for (const uint8_t byte : last_buffer_) {
+        for (const uint8_t byte : buffer) {
             const uint8_t now = static_cast<uint8_t>(byte & watch_);
             edges_ +=
                 static_cast<uint32_t>(__builtin_popcount(static_cast<unsigned>(now & ~previous_)));
@@ -220,7 +226,9 @@ class FakeStepOutput final : public hal::IStepOutput
     }
 
     hal::IStepFiller* filler_ = nullptr;
-    std::array<uint8_t, hal::STEP_BUFFER_BYTES> last_buffer_{};
+    std::array<Buffer, hal::STEP_BUFFER_COUNT> ring_{};
+    Buffer fifo_{};
+    size_t oldest_ = 0;
     uint8_t watch_ = 0;
     uint8_t previous_ = 0;
     uint32_t edges_ = 0;

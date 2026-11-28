@@ -1,5 +1,6 @@
 // Host test of the skeleton's single-axis generator (motion/AxisMove.hpp, #30).
 #include <array>
+#include <cmath>
 #include <unity.h>
 
 #include "vertex/motion/AxisMove.hpp"
@@ -60,7 +61,97 @@ Capture run(AxisMove& move, uint8_t axis)
     return c;
 }
 
+// The step time of the trapezoid in float, as a reference: it holds a tick for moves of a few
+// seconds.
+uint32_t referenceTick(uint32_t index, float distance, float spm, float speed, float accel)
+{
+    const float total = std::floor(distance * spm + 0.5F) / spm;
+    float ramp = speed * speed / (2.0F * accel);
+    float peak = speed;
+    if (2.0F * ramp >= total) {
+        ramp = total / 2.0F;
+        peak = std::sqrt(accel * total);
+    }
+    const float cruise = total - 2.0F * ramp;
+    const float duration = 2.0F * (peak / accel) + cruise / peak;
+    const float s = static_cast<float>(index + 1U) / spm;
+    float t = 0.0F;
+    if (s <= ramp) {
+        t = std::sqrt(2.0F * s / accel);
+    } else if (s <= ramp + cruise) {
+        t = peak / accel + (s - ramp) / peak;
+    } else {
+        t = duration - std::sqrt(2.0F * std::fmax(total - s, 0.0F) / accel);
+    }
+    return static_cast<uint32_t>(t * motion::TICKS_PER_SECOND + 0.5F);
+}
+
+// Every rising edge of the move against the reference.
+void checkStepTimes(float distance, float spm, float speed, float accel)
+{
+    AxisMove move;
+    TEST_ASSERT_EQUAL(Status::Ok, move.plan(0, distance, true, spm, speed, accel));
+    std::array<uint8_t, hal::STEP_BUFFER_BYTES> buffer{};
+    uint32_t tick = 0;
+    uint32_t edges = 0;
+    bool high = false;
+    while (move.idleBuffers() < hal::STEP_BUFFER_COUNT) {
+        move.fill(buffer.data());
+        for (const uint8_t byte : buffer) {
+            const bool now = (byte & motion::stepLane(0)) != 0;
+            if (now && !high) {
+                TEST_ASSERT_UINT32_WITHIN(3, referenceTick(edges, distance, spm, speed, accel),
+                                          tick);
+                ++edges;
+            }
+            high = now;
+            ++tick;
+        }
+    }
+    TEST_ASSERT_EQUAL_UINT32(move.totalSteps(), edges);
+}
+
 } // namespace
+
+void test_the_step_times_follow_the_trapezoid()
+{
+    checkStepTimes(100.0F, 80.0F, 50.0F, 3000.0F);   // long cruise
+    checkStepTimes(0.5F, 80.0F, 200.0F, 3000.0F);    // triangular
+    checkStepTimes(60.0F, 133.0F, 300.0F, 20000.0F); // at the rate limit
+    checkStepTimes(5.0F, 400.0F, 40.0F, 100.0F);     // slow ramp
+    checkStepTimes(0.0125F, 80.0F, 10.0F, 100.0F);   // one step
+    checkStepTimes(0.0375F, 80.0F, 10.0F, 100.0F);   // three steps
+    checkStepTimes(2.0F, 80.0F, 20.0F, 1000000.0F);  // a ramp shorter than a step
+}
+
+void test_a_long_cruise_joins_the_ramps_without_losing_or_crowding_steps()
+{
+    AxisMove move;
+    // 150 s at 8,000 steps/s: far past what a float of ticks holds.
+    TEST_ASSERT_EQUAL(Status::Ok, move.plan(0, 15000.0F, true, 80.0F, 100.0F, 1000.0F));
+    const Capture c = run(move, 0);
+    TEST_ASSERT_EQUAL_UINT32(1'200'000, c.edges);
+    TEST_ASSERT_UINT32_WITHIN(3, 250 - motion::STEP_PULSE_TICKS, c.shortest_gap);
+}
+
+void test_a_ramp_just_under_a_step_does_not_merge_the_last_two_steps()
+{
+    AxisMove move;
+    // The speed puts the ramp a hair under one step, where float rounding moved the end of the
+    // cruise.
+    TEST_ASSERT_EQUAL(Status::Ok, move.plan(0, 256.277F, true, 80.0F, 1.58046687F, 100.0F));
+    TEST_ASSERT_EQUAL_UINT32(20502, move.totalSteps());
+    TEST_ASSERT_EQUAL_UINT32(20502, run(move, 0).edges);
+}
+
+void test_a_move_too_long_for_its_tick_count_is_refused_and_changes_nothing()
+{
+    AxisMove move;
+    TEST_ASSERT_EQUAL(Status::Ok, move.plan(0, 1.0F, true, 80.0F, 10.0F, 100.0F));
+    // 3,000 s.
+    TEST_ASSERT_EQUAL(Status::Rejected, move.plan(0, 3000.0F, true, 80.0F, 1.0F, 100.0F));
+    TEST_ASSERT_EQUAL_UINT32(80, move.totalSteps());
+}
 
 void test_every_step_is_emitted_for_a_long_move()
 {
@@ -147,5 +238,9 @@ int main()
     RUN_TEST(test_a_speed_above_the_step_rate_limit_is_refused);
     RUN_TEST(test_bad_arguments_are_rejected_and_a_zero_move_is_finished);
     RUN_TEST(test_a_second_move_starts_where_the_stream_is);
+    RUN_TEST(test_the_step_times_follow_the_trapezoid);
+    RUN_TEST(test_a_long_cruise_joins_the_ramps_without_losing_or_crowding_steps);
+    RUN_TEST(test_a_move_too_long_for_its_tick_count_is_refused_and_changes_nothing);
+    RUN_TEST(test_a_ramp_just_under_a_step_does_not_merge_the_last_two_steps);
     return UNITY_END();
 }

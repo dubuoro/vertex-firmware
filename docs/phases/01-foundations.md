@@ -55,13 +55,35 @@ The exit criteria are in `README.md`.
   (the case of #51, tested on the host and not reproduced on the bench). `hal::ICanBus` states that a
   recovery takes time. A received `ESTOP` is read by the state task; the interrupt does not set the
   latch yet (state §4, #87), and a frame into a full ring is dropped without a count (#88).
-- The step output and the composition root of the main board, the platform code of the toolhead and
-  the bench run of the skeleton are open (#74, #75).
+- The step output of the main board (#74), built and not run on the board: the ring of ADR 0002 on
+  the LCD_CAM and GDMA, one descriptor for each buffer, the fill in the interrupt on core 1, an abort
+  that forces the STEP pads low first, and a stream that runs dry stopped and counted (#90). The ring
+  and its descriptors are 65 KB of internal RAM. `check_iram`, run by hand on an image linked only
+  for the check, reports `abort`, the two callbacks and `AxisMove::fill` in IRAM with no flash read;
+  `tools/iram_symbols.txt` stays empty until the composition root links them (#74). It does not
+  follow the call of the filler, whose virtual table is in flash (#91). The cost of the fill with the
+  integer square root is not measured. The steps are not counted by the PCNT, and the position after an
+  abort is not recovered (#32).
+- The composition root of the main board, the platform code of the toolhead and the bench run of the
+  skeleton are open (#74, #75).
 
 ## Measurements
 
 ## Bugs found
 
+- `AxisMove::fill` computed the step times in `float`, in what is the step interrupt on hardware,
+  where the ESP32-S3 cannot use the FPU (ADR 0002). It was found by reading the code, before the
+  step output existed. `plan` now leaves integer constants and `fill` uses those alone, checked on
+  the host against the former formula within 3 ticks (#89).
+- The `float` step times also crowded the steps of a long move: in one of 150 s at 8,000 steps/s
+  two steps came 188 ticks apart where the period is 250. The deceleration now mirrors the
+  acceleration about the line of the cruise, and a move of 2,000 s or more is rejected (#89).
+- A review of the step output found three more. A move was ended 64 fills after its last pulse,
+  with that pulse still in the ring, which the fake did not model; it now waits for
+  `STEP_DRAIN_FILLS` and the fake runs a buffer behind (#30). The end of the cruise, in `float`,
+  put the last two steps of some moves on one tick and lost one; it is counted in integers (#89).
+  A move read in the same pass as an e-stop started the stream and enabled the drivers until the
+  end of the pass; it is refused while the latch is set (#30).
 - The sources of the ESP32-S3 image compiled as gnu++26 and not as C++17: ESP-IDF adds its own `-std`
   and PlatformIO dropped the second copy of the project's, which left ESP-IDF's last. It showed when
   `esp_twai.h` failed on `hal/assert.h`. `core/Status.hpp` now asserts the standard (#85).
