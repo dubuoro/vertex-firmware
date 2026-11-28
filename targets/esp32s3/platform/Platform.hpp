@@ -13,6 +13,7 @@
 #include "vertex/hal/IBlobStore.hpp"
 #include "vertex/hal/IBoardReset.hpp"
 #include "vertex/hal/IConsole.hpp"
+#include "vertex/hal/IDriverBus.hpp"
 #include "vertex/hal/IDriverEnable.hpp"
 #include "vertex/hal/ITickSource.hpp"
 #include "vertex/hal/IWatchdog.hpp"
@@ -38,6 +39,16 @@ class DriverEnable final : public hal::IDriverEnable
 
   private:
     std::atomic<bool> enabled_{false};
+};
+
+// The one UART line of the three drivers: TX reaches it through 1 kOhm and RX sits on it, so
+// every byte sent comes back (hardware §1.2).
+class DriverBus final : public hal::IDriverBus
+{
+  public:
+    [[nodiscard]] core::Status init();
+    [[nodiscard]] core::Status transfer(const uint8_t* request, size_t request_length,
+                                        uint8_t* reply, size_t reply_length) override;
 };
 
 class TickSource final : public hal::ITickSource

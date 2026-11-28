@@ -47,8 +47,10 @@ The exit criteria are in `README.md`.
   `sdkconfig.defaults` and `VERTEX_RAM_CODE`. `check_iram` reports the disable path and the assert
   handler in IRAM with no flash read; a call through `hal::IDriverEnable` reads its table in flash,
   which `check_iram` does not follow (#38).
-- The driver UART, CAN, the step output and the composition root of the main board, the platform code
-  of the toolhead and the bench run of the skeleton are open (#74, #75).
+- The driver UART of the main board (#74), built and not run on the board: UART1 at 115,200 baud on
+  GPIO 18 and 17, with the echo of the single wire compared and discarded.
+- CAN, the step output and the composition root of the main board, the platform code of the toolhead
+  and the bench run of the skeleton are open (#74, #75).
 
 ## Measurements
 

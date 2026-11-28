@@ -5,6 +5,7 @@
 #include "freertos/FreeRTOS.h"
 
 #include "driver/gpio.h"
+#include "driver/uart.h"
 #include "driver/usb_serial_jtag.h"
 #include "soc/gpio_reg.h"
 #include "vertex/core/assertion.hpp"
@@ -19,6 +20,15 @@ namespace
 constexpr gpio_num_t DRIVER_ENABLE_PIN = GPIO_NUM_8;
 static_assert(DRIVER_ENABLE_PIN < 32, "the first of the two output registers");
 constexpr uint32_t DRIVER_ENABLE_BIT = 1U << DRIVER_ENABLE_PIN;
+
+// TMC_UART_TX and TMC_UART_RX (hardware §1.1).
+constexpr gpio_num_t DRIVER_TX_PIN = GPIO_NUM_18;
+constexpr gpio_num_t DRIVER_RX_PIN = GPIO_NUM_17;
+constexpr uart_port_t DRIVER_UART = UART_NUM_1;
+// 12,000 transactions without a fault on this board (phase 0 report, experiment 7A).
+constexpr int DRIVER_BAUD = 115200;
+// A datagram and its reply take about 2 ms at that rate.
+constexpr TickType_t DRIVER_TIMEOUT = pdMS_TO_TICKS(20);
 
 constexpr uint32_t TICK_HZ = 2000000; // time §1
 constexpr uint32_t TICKS_PER_MS = TICK_HZ / 1000;
@@ -53,6 +63,47 @@ void DriverEnable::disable()
 {
     disableDriversNow();
     enabled_.store(false, std::memory_order_relaxed);
+}
+
+core::Status DriverBus::init()
+{
+    uart_config_t config{};
+    config.baud_rate = DRIVER_BAUD;
+    config.data_bits = UART_DATA_8_BITS;
+    config.parity = UART_PARITY_DISABLE;
+    config.stop_bits = UART_STOP_BITS_1;
+    config.flow_ctrl = UART_HW_FLOWCTRL_DISABLE;
+    config.source_clk = UART_SCLK_DEFAULT;
+    // No transmit buffer: the datagrams fit the hardware FIFO.
+    const bool ok = uart_driver_install(DRIVER_UART, 256, 0, 0, nullptr, 0) == ESP_OK &&
+                    uart_param_config(DRIVER_UART, &config) == ESP_OK &&
+                    uart_set_pin(DRIVER_UART, DRIVER_TX_PIN, DRIVER_RX_PIN, UART_PIN_NO_CHANGE,
+                                 UART_PIN_NO_CHANGE) == ESP_OK;
+    return ok ? core::Status::Ok : core::Status::IoError;
+}
+
+core::Status DriverBus::transfer(const uint8_t* request, size_t request_length, uint8_t* reply,
+                                 size_t reply_length)
+{
+    // What a failed transfer left behind would be taken for the echo of this one.
+    if (uart_flush_input(DRIVER_UART) != ESP_OK ||
+        uart_write_bytes(DRIVER_UART, request, request_length) !=
+            static_cast<int>(request_length)) {
+        return core::Status::IoError;
+    }
+    // An echo that differs means the line did not carry what was sent.
+    for (size_t i = 0; i < request_length; ++i) {
+        uint8_t echo = 0;
+        if (uart_read_bytes(DRIVER_UART, &echo, 1, DRIVER_TIMEOUT) != 1 || echo != request[i]) {
+            return core::Status::IoError;
+        }
+    }
+    if (reply_length == 0) {
+        return core::Status::Ok;
+    }
+    const int read =
+        uart_read_bytes(DRIVER_UART, reply, static_cast<uint32_t>(reply_length), DRIVER_TIMEOUT);
+    return read == static_cast<int>(reply_length) ? core::Status::Ok : core::Status::IoError;
 }
 
 core::Status TickSource::init()
