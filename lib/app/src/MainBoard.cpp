@@ -209,7 +209,13 @@ core::Status MainBoard::startMove(const gcode::Command& command)
 
 void MainBoard::finishMoveIfDone()
 {
-    if (state_ != core::TopState::Active || facets_.activity != core::Activity::Moving) {
+    if (state_ != core::TopState::Active || facets_.activity != core::Activity::Moving ||
+        ports_.latch.tripped()) {
+        return;
+    }
+    // The output stopped without being told to: steps were lost, and so was the position.
+    if (!ports_.steps.running()) {
+        estop(core::EstopReason::StepStream);
         return;
     }
     // The move is done when its last pulse has left the ring, not when it was last written.

@@ -242,6 +242,23 @@ void test_a_state_task_as_fast_as_the_ring_does_not_cut_the_end_of_a_move()
     TEST_ASSERT_EQUAL_UINT32(800, rig.steps.edges());
 }
 
+void test_a_step_stream_that_stops_by_itself_is_an_estop()
+{
+    Rig rig;
+    rig.boot();
+    rig.extruder.enable();
+    rig.console.type("G1 X10 F600");
+    rig.run(50);
+    rig.steps.abort(); // the ring ran dry: nothing asked for the stop
+    rig.run(3);
+    TEST_ASSERT_EQUAL(TopState::Estop, rig.main.state());
+    TEST_ASSERT_EQUAL(EstopReason::StepStream, rig.main_latch.reason());
+    TEST_ASSERT_FALSE(rig.main_drivers.enabled());
+    TEST_ASSERT_EQUAL(TopState::Estop, rig.tool.state());
+    TEST_ASSERT_FALSE(rig.extruder.enabled());
+    TEST_ASSERT_EQUAL_FLOAT(0.0F, rig.main.position(0)); // the move did not arrive
+}
+
 void test_a_move_queued_behind_an_estop_is_rejected()
 {
     Rig rig;
@@ -442,6 +459,7 @@ int main()
     RUN_TEST(test_a_console_line_moves_one_axis_and_every_step_comes_out);
     RUN_TEST(test_lines_the_skeleton_cannot_run_are_answered_and_change_nothing);
     RUN_TEST(test_a_state_task_as_fast_as_the_ring_does_not_cut_the_end_of_a_move);
+    RUN_TEST(test_a_step_stream_that_stops_by_itself_is_an_estop);
     RUN_TEST(test_a_move_queued_behind_an_estop_is_rejected);
     RUN_TEST(test_a_second_move_while_moving_is_rejected);
     RUN_TEST(test_the_console_estop_stops_both_boards_during_a_move);

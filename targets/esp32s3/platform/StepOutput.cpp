@@ -253,7 +253,7 @@ bool StepOutput::onBufferSent(gdma_channel_handle_t, gdma_event_data_t*, void* c
     return false;
 }
 
-// TODO(#90): the state task is not told that the stream stopped by itself.
+// The state task sees an output that stopped during a move and raises the e-stop (state §4).
 bool StepOutput::onRingDry(gdma_channel_handle_t, gdma_event_data_t*, void* context)
 {
     StepOutput& output = *static_cast<StepOutput*>(context);
