@@ -20,7 +20,7 @@ not a loss of power.
 | `ota_1`    | 3 MB  | The other application image                                |
 | `www`      | 4 MB  | The files of the web interface, gzipped one by one         |
 
-3.75 MB are unassigned. There is no factory application: the rollback is the second OTA slot. A test
+The offsets are in `partitions.csv`; 5.75 MB are unassigned. There is no factory application: the rollback is the second OTA slot. A test
 image of 1.26 MB takes 40% of a slot. The `config` partition is a proposal (§6). The files of `www` are
 read through the cache and written only while the machine is stopped ([ADR 0011](../adr/0011-web-interface-files.md)).
 

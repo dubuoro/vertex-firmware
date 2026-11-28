@@ -41,7 +41,14 @@ The exit criteria are in `README.md`.
   against a fake of three drivers that start in the microstep of the board. `MainBoard::init` sets 1/16
   and the current on X, Y and Z and refuses to leave `INIT` if one does not take it. The lanes of the
   step bytes follow the routing that the step spike measured (STEP on bits 0 to 2, DIR on 3 to 5).
-- The platform code of both images and the bench run of the skeleton are open (#74, #75).
+- First part of the ESP32-S3 platform code (#74), built and not run on the board: `DRIVER_ENABLE`,
+  the tick source, the USB serial console over `core::LineBuffer`, the task watchdog, the reset, the
+  read of the two configuration copies and `vertex_assert_failed`, with `partitions.csv`,
+  `sdkconfig.defaults` and `VERTEX_RAM_CODE`. `check_iram` reports the disable path and the assert
+  handler in IRAM with no flash read; a call through `hal::IDriverEnable` reads its table in flash,
+  which `check_iram` does not follow (#38).
+- The driver UART, CAN, the step output and the composition root of the main board, the platform code
+  of the toolhead and the bench run of the skeleton are open (#74, #75).
 
 ## Measurements
 

@@ -1,0 +1,163 @@
+#include "Platform.hpp"
+
+#include "esp_system.h"
+#include "esp_task_wdt.h"
+#include "freertos/FreeRTOS.h"
+
+#include "driver/gpio.h"
+#include "driver/usb_serial_jtag.h"
+#include "soc/gpio_reg.h"
+#include "vertex/core/assertion.hpp"
+
+namespace vertex::platform
+{
+
+namespace
+{
+
+// DRIVER_ENABLE, active low (hardware §1.1).
+constexpr gpio_num_t DRIVER_ENABLE_PIN = GPIO_NUM_8;
+static_assert(DRIVER_ENABLE_PIN < 32, "the first of the two output registers");
+constexpr uint32_t DRIVER_ENABLE_BIT = 1U << DRIVER_ENABLE_PIN;
+
+constexpr uint32_t TICK_HZ = 2000000; // time §1
+constexpr uint32_t TICKS_PER_MS = TICK_HZ / 1000;
+constexpr size_t SECTOR_SIZE = 4096;
+constexpr size_t OUTPUT_LINE = 128;
+
+} // namespace
+
+// A register write, so nothing here is read through the flash cache. High is disabled.
+void disableDriversNow()
+{
+    REG_WRITE(GPIO_OUT_W1TS_REG, DRIVER_ENABLE_BIT);
+}
+
+core::Status DriverEnable::init()
+{
+    // The level before the direction, so the pin is never driven to the enabled level.
+    disableDriversNow();
+    gpio_config_t config{};
+    config.pin_bit_mask = 1ULL << DRIVER_ENABLE_PIN;
+    config.mode = GPIO_MODE_OUTPUT;
+    return gpio_config(&config) == ESP_OK ? core::Status::Ok : core::Status::IoError;
+}
+
+void DriverEnable::enable()
+{
+    REG_WRITE(GPIO_OUT_W1TC_REG, DRIVER_ENABLE_BIT);
+    enabled_.store(true, std::memory_order_relaxed);
+}
+
+void DriverEnable::disable()
+{
+    disableDriversNow();
+    enabled_.store(false, std::memory_order_relaxed);
+}
+
+core::Status TickSource::init()
+{
+    gptimer_config_t config{};
+    config.clk_src = GPTIMER_CLK_SRC_DEFAULT;
+    config.direction = GPTIMER_COUNT_UP;
+    config.resolution_hz = TICK_HZ;
+    const bool ok = gptimer_new_timer(&config, &timer_) == ESP_OK &&
+                    gptimer_enable(timer_) == ESP_OK && gptimer_start(timer_) == ESP_OK;
+    return ok ? core::Status::Ok : core::Status::IoError;
+}
+
+core::Tick TickSource::now() const
+{
+    uint64_t count = 0;
+    // Fails only without a timer, which init() reports.
+    (void)gptimer_get_raw_count(timer_, &count);
+    return core::Tick(count);
+}
+
+core::Status Console::init()
+{
+    usb_serial_jtag_driver_config_t config{};
+    config.tx_buffer_size = 1024;
+    config.rx_buffer_size = 256;
+    return usb_serial_jtag_driver_install(&config) == ESP_OK ? core::Status::Ok
+                                                             : core::Status::IoError;
+}
+
+bool Console::readLine(char* out, size_t capacity)
+{
+    char c = 0;
+    while (usb_serial_jtag_read_bytes(&c, 1, 0) == 1) {
+        if (line_.push(c, out, capacity)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void Console::writeLine(const char* text)
+{
+    char buffer[OUTPUT_LINE];
+    size_t length = 0;
+    while (text[length] != '\0' && length < OUTPUT_LINE - 1) {
+        buffer[length] = text[length];
+        ++length;
+    }
+    buffer[length++] = '\n';
+    // No wait: with no host reading, the text is dropped (hal IConsole).
+    (void)usb_serial_jtag_write_bytes(buffer, length, 0);
+}
+
+core::Status Watchdog::start(core::Ticks timeout)
+{
+    VERTEX_ALWAYS_ASSERT(timeout.count() > 0);
+    if (started_) {
+        return core::Status::AlreadyStarted;
+    }
+    esp_task_wdt_config_t config{};
+    // Rounded up: a timeout shorter than asked would reset a healthy board.
+    config.timeout_ms =
+        timeout.count() / TICKS_PER_MS + (timeout.count() % TICKS_PER_MS != 0 ? 1U : 0U);
+    config.idle_core_mask = (1U << portNUM_PROCESSORS) - 1U;
+    config.trigger_panic = true;
+    // ESP-IDF has started it already (CONFIG_ESP_TASK_WDT_INIT).
+    if (esp_task_wdt_reconfigure(&config) != ESP_OK || esp_task_wdt_add(nullptr) != ESP_OK) {
+        return core::Status::IoError;
+    }
+    started_ = true;
+    return core::Status::Ok;
+}
+
+void Watchdog::feed()
+{
+    // Fails only from a task that is not watched, and then the timeout is the answer.
+    (void)esp_task_wdt_reset();
+}
+
+void BoardReset::reset()
+{
+    esp_restart();
+}
+
+core::Status BlobStore::init()
+{
+    partition_ =
+        esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_ANY, "config");
+    if (partition_ == nullptr || partition_->size < hal::BLOB_COPY_COUNT * SECTOR_SIZE) {
+        partition_ = nullptr;
+        return core::Status::IoError;
+    }
+    return core::Status::Ok;
+}
+
+core::Status BlobStore::read(uint8_t copy, uint8_t* out, size_t size)
+{
+    VERTEX_ALWAYS_ASSERT(copy < hal::BLOB_COPY_COUNT);
+    if (partition_ == nullptr || size > SECTOR_SIZE) {
+        return core::Status::IoError;
+    }
+    return esp_partition_read(partition_, copy * SECTOR_SIZE, out, size) == ESP_OK
+               ? core::Status::Ok
+               : core::Status::IoError;
+}
+
+} // namespace vertex::platform
