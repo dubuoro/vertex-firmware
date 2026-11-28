@@ -79,7 +79,15 @@ The exit criteria are in `README.md`.
   one current with the hold at half of it: format version 2, 179 bytes, with no migration since no
   board holds a blob.
 - The image of the composition root is 304 KB of flash and 84 KB of static RAM.
-- The platform code of the toolhead and the bench run of the skeleton are open (#74, #75).
+- The platform code and the composition root of the toolhead (#75), built and not run on the board:
+  64 MHz from the crystal, the tick on TIM2 extended to 64 bits (`core::TickExtender`), the extruder
+  enable on PD2, FDCAN2 at 1 Mbit/s read by the state task with no interrupt (#87), the independent
+  watchdog at the 1 s of the spikes (#26), the reset and `vertex_assert_failed` (#93). The image is
+  linked behind the bootloader and its upload by PlatformIO is refused. It does not read the request
+  for the bootloader (#95), and the heater pin is not configured.
+- The toolhead image is 8,004 bytes of flash and 264 bytes of static RAM, with no double-precision
+  routine and no allocator linked.
+- The bench run of the skeleton is open (#30, #74, #75).
 
 ## Measurements
 
@@ -114,6 +122,16 @@ The exit criteria are in `README.md`.
   no panic in the build (#93); that a drained move whose stream then ran dry was an e-stop (#90);
   and that a number too large for the blob ended the script in a traceback (#74).
 
+- A review of the toolhead's platform code found that the record of a failed assertion was in the RAM
+  that Katapult clears on a reset, now in a region of its own at 0x20000400 (#75), and that the
+  toolhead read its clock only with the link up, which would lose a wrap of the counter each 35.8
+  minutes, now read at every pass and tested on the host (#75). The handler now masks the interrupts.
+- The heater gate of the toolhead, PB13, floats while the application runs. It was decided to leave
+  it so until phase 7, with the heater disconnected (#97).
+
 ## Architecture changes
+
+- `time` and `hardware` gave 8 MHz as the system clock of the toolhead, which is its crystal. The
+  firmware runs it at 64 MHz, the clock of every measurement of the phase 0 spikes on the toolhead.
 
 ## Carried forward

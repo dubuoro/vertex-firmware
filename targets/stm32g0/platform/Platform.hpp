@@ -1,0 +1,86 @@
+#pragma once
+
+// The hal seams of the toolhead on the STM32G0B1 (#75).
+#include <atomic>
+#include <cstdint>
+
+#include "vertex/core/TickExtender.hpp"
+#include "vertex/hal/IBoardReset.hpp"
+#include "vertex/hal/IDriverEnable.hpp"
+#include "vertex/hal/ITickSource.hpp"
+#include "vertex/hal/IWatchdog.hpp"
+
+namespace vertex::platform
+{
+
+constexpr uint32_t SYSTEM_CLOCK_HZ = 64000000; // from the 8 MHz crystal through the PLL
+
+// The vector table of this image, which does not start at the start of the flash (update §2).
+// First in main(), before any interrupt is enabled.
+void takeVectorTable();
+
+// 64 MHz from the crystal, the 1 ms tick of the HAL and the clock of the FDCAN. IoError if the
+// crystal or the PLL does not start.
+[[nodiscard]] core::Status initClocks();
+
+// Drives the extruder's enable line to its disabled level, with no object: a failed assertion uses
+// it. The pin has to be an output already (ExtruderEnable::init).
+void disableExtruderNow();
+
+// PD2, the ENN of the extruder driver, active low (hardware §2).
+class ExtruderEnable final : public hal::IDriverEnable
+{
+  public:
+    // Makes the pin an output at the disabled level. Registers only, so it runs before the clocks.
+    [[nodiscard]] core::Status init();
+    void enable() override;
+    void disable() override;
+    bool enabled() const override { return enabled_.load(std::memory_order_relaxed); }
+
+  private:
+    std::atomic<bool> enabled_{false};
+};
+
+// TIM2 at 2 MHz. now() has to be called at least once each 35.8 minutes (core::TickExtender),
+// which the state task does at every pass.
+class TickSource final : public hal::ITickSource
+{
+  public:
+    [[nodiscard]] core::Status init(); // after initClocks()
+    core::Tick now() const override;
+
+  private:
+    mutable core::TickExtender extender_;
+};
+
+// The independent watchdog, on the LSI.
+class Watchdog final : public hal::IWatchdog
+{
+  public:
+    [[nodiscard]] core::Status start(core::Ticks timeout) override;
+    void feed() override;
+
+  private:
+    bool started_ = false;
+};
+
+class BoardReset final : public hal::IBoardReset
+{
+  public:
+    void reset() override;
+};
+
+// What the last failed assertion left in the RAM that the startup does not clear: it survives a
+// reset and not a power cycle.
+struct AssertRecord
+{
+    uint32_t magic; // ASSERT_MAGIC when the other two fields mean something
+    uint32_t id;
+    uint32_t line;
+};
+
+constexpr uint32_t ASSERT_MAGIC = 0x56545841;
+
+extern AssertRecord assert_record;
+
+} // namespace vertex::platform

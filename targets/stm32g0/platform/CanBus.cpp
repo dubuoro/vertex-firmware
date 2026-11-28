@@ -1,0 +1,164 @@
+#include "CanBus.hpp"
+
+// The vendor headers trip the conversion warnings; off for them only.
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wconversion"
+#pragma GCC diagnostic ignored "-Wsign-conversion"
+#include "stm32g0xx_hal.h"
+#pragma GCC diagnostic pop
+
+#include "Platform.hpp"
+#include "vertex/core/assertion.hpp"
+
+namespace vertex::platform
+{
+
+namespace
+{
+
+// 1 Mbit/s from the 64 MHz kernel clock: 32 quanta of 31.25 ns, the sample point at 27 of 32
+// (84%). The setting of the link spike, against the 85% of the main board (#19).
+constexpr uint32_t PRESCALER = 2;
+constexpr uint32_t SEGMENT_1 = 26;
+constexpr uint32_t SEGMENT_2 = 5;
+constexpr uint32_t JUMP_WIDTH = 4;
+static_assert(SYSTEM_CLOCK_HZ / PRESCALER / (1U + SEGMENT_1 + SEGMENT_2) == 1000000U,
+              "a bit of 1 us");
+
+// The largest payload a frame of the controller's RAM can name, in the HAL's table of lengths.
+constexpr size_t LONGEST_PAYLOAD = 64;
+
+FDCAN_HandleTypeDef controller;
+
+} // namespace
+
+core::Status CanBus::init()
+{
+    // FDCAN2 on PB0 (RX) and PB1 (TX), alternate function 3 (hardware §2). Not FDCAN1.
+    __HAL_RCC_FDCAN_CLK_ENABLE();
+    __HAL_RCC_GPIOB_CLK_ENABLE();
+    GPIO_InitTypeDef pins{};
+    pins.Pin = GPIO_PIN_0 | GPIO_PIN_1;
+    pins.Mode = GPIO_MODE_AF_PP;
+    pins.Pull = GPIO_NOPULL;
+    pins.Speed = GPIO_SPEED_FREQ_HIGH;
+    pins.Alternate = GPIO_AF3_FDCAN2;
+    HAL_GPIO_Init(GPIOB, &pins);
+
+    controller.Instance = FDCAN2;
+    controller.Init.ClockDivider = FDCAN_CLOCK_DIV1;
+    controller.Init.FrameFormat = FDCAN_FRAME_CLASSIC;
+    controller.Init.Mode = FDCAN_MODE_NORMAL;
+    // A frame that failed is sent again until it succeeds: none is dropped in silence.
+    controller.Init.AutoRetransmission = ENABLE;
+    controller.Init.TransmitPause = DISABLE;
+    controller.Init.ProtocolException = DISABLE;
+    controller.Init.NominalPrescaler = PRESCALER;
+    controller.Init.NominalSyncJumpWidth = JUMP_WIDTH;
+    controller.Init.NominalTimeSeg1 = SEGMENT_1;
+    controller.Init.NominalTimeSeg2 = SEGMENT_2;
+    // The structure asks for the data phase, which classic mode does not use.
+    controller.Init.DataPrescaler = 1;
+    controller.Init.DataSyncJumpWidth = 1;
+    controller.Init.DataTimeSeg1 = 1;
+    controller.Init.DataTimeSeg2 = 1;
+    controller.Init.StdFiltersNbr = 1;
+    controller.Init.ExtFiltersNbr = 0;
+    // In the order they were handed over.
+    controller.Init.TxFifoQueueMode = FDCAN_TX_FIFO_OPERATION;
+    if (HAL_FDCAN_Init(&controller) != HAL_OK) {
+        return core::Status::IoError;
+    }
+    // The identifiers of the link (link §1); everything else, remote and extended frames with it,
+    // is rejected.
+    FDCAN_FilterTypeDef filter{};
+    filter.IdType = FDCAN_STANDARD_ID;
+    filter.FilterIndex = 0;
+    filter.FilterType = FDCAN_FILTER_RANGE;
+    filter.FilterConfig = FDCAN_FILTER_TO_RXFIFO0;
+    filter.FilterID1 = 0x001;
+    filter.FilterID2 = 0x3FF;
+    if (HAL_FDCAN_ConfigFilter(&controller, &filter) != HAL_OK ||
+        HAL_FDCAN_ConfigGlobalFilter(&controller, FDCAN_REJECT, FDCAN_REJECT, FDCAN_REJECT_REMOTE,
+                                     FDCAN_REJECT_REMOTE) != HAL_OK ||
+        HAL_FDCAN_Start(&controller) != HAL_OK) {
+        return core::Status::IoError;
+    }
+    ready_ = true;
+    return core::Status::Ok;
+}
+
+core::Status CanBus::send(const hal::CanFrame& frame)
+{
+    VERTEX_ASSERT(frame.dlc <= 8);
+    if (state() == hal::CanBusState::BusOff) {
+        return core::Status::BusOff;
+    }
+    if (__get_IPSR() != 0 || HAL_FDCAN_GetTxFifoFreeLevel(&controller) == 0) {
+        return core::Status::TxFull;
+    }
+    FDCAN_TxHeaderTypeDef header{};
+    header.Identifier = frame.id;
+    header.IdType = FDCAN_STANDARD_ID;
+    header.TxFrameType = FDCAN_DATA_FRAME;
+    header.DataLength = frame.dlc; // this HAL names the lengths of a classic frame by their number
+    header.ErrorStateIndicator = FDCAN_ESI_ACTIVE;
+    header.BitRateSwitch = FDCAN_BRS_OFF;
+    header.FDFormat = FDCAN_CLASSIC_CAN;
+    header.TxEventFifoControl = FDCAN_NO_TX_EVENTS;
+    header.MessageMarker = 0;
+    std::array<uint8_t, 8> data = frame.data; // the HAL takes it as not constant
+    return HAL_FDCAN_AddMessageToTxFifoQ(&controller, &header, data.data()) == HAL_OK
+               ? core::Status::Ok
+               : core::Status::TxFull;
+}
+
+bool CanBus::receive(hal::CanFrame& out)
+{
+    while (ready_ && HAL_FDCAN_GetRxFifoFillLevel(&controller, FDCAN_RX_FIFO0) != 0) {
+        FDCAN_RxHeaderTypeDef header{};
+        // Room for the longest length a frame can name: a dlc of 9 to 15 from another node makes
+        // the HAL copy more than 8 bytes.
+        uint8_t data[LONGEST_PAYLOAD] = {};
+        if (HAL_FDCAN_GetRxMessage(&controller, FDCAN_RX_FIFO0, &header, data) != HAL_OK) {
+            return false;
+        }
+        if (header.DataLength > 8) {
+            continue; // not in the contract of the seam
+        }
+        out.id = header.Identifier;
+        out.dlc = static_cast<uint8_t>(header.DataLength);
+        for (size_t i = 0; i < out.data.size(); ++i) {
+            out.data[i] = data[i];
+        }
+        return true;
+    }
+    return false;
+}
+
+hal::CanBusState CanBus::state() const
+{
+    if (!ready_) {
+        return hal::CanBusState::BusOff; // no controller, no bus
+    }
+    const uint32_t status = FDCAN2->PSR;
+    if ((status & FDCAN_PSR_BO) != 0U) {
+        return hal::CanBusState::BusOff;
+    }
+    return (status & FDCAN_PSR_EP) != 0U ? hal::CanBusState::Passive : hal::CanBusState::Active;
+}
+
+core::Status CanBus::recover()
+{
+    if (!ready_) {
+        return core::Status::IoError;
+    }
+    // A bus-off sets CCCR.INIT; clearing it starts the recovery, 128 times 11 recessive bits. With
+    // INIT already clear a recovery is running.
+    if ((FDCAN2->PSR & FDCAN_PSR_BO) != 0U && (FDCAN2->CCCR & FDCAN_CCCR_INIT) != 0U) {
+        CLEAR_BIT(FDCAN2->CCCR, FDCAN_CCCR_INIT);
+    }
+    return core::Status::Ok;
+}
+
+} // namespace vertex::platform

@@ -93,7 +93,7 @@ pins that exist follow the package.
 | ---------------- | ------------------------------------------------------ | ----------------- |
 | CAN              | FDCAN2, PB0 RX / PB1 TX                                | Verified          |
 | Status LED       | PA13, also SWDIO                                       | Verified          |
-| System clock     | 8 MHz HSE                                              | Verified          |
+| System clock     | 64 MHz through the PLL, from the 8 MHz HSE             | Verified          |
 | CAN transceiver  | No enable or standby line                              | Verified          |
 | Extruder driver  | PD0 STEP / PD1 DIR / PD2 EN                            | Verified          |
 | Driver UART      | PA15, single wire                                      | Verified          |
