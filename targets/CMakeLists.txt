@@ -2,6 +2,7 @@
 # entry point that belongs to this image (conventions section 9).
 idf_component_register(SRCS "esp32s3/main.cpp"
                             "esp32s3/platform/AssertFailed.cpp"
+                            "esp32s3/platform/CanBus.cpp"
                             "esp32s3/platform/Platform.cpp")
 
 # ESP-IDF adds its own -std; the project's, here, has to come last, and this is its only place in

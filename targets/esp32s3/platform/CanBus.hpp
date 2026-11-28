@@ -1,0 +1,70 @@
+#pragma once
+
+// The CAN bus of the main board, the TWAI controller on ESP-IDF (#74).
+#include <array>
+#include <cstdint>
+
+// IDF's twai_types.h trips -Wconversion in two inline functions; off for these includes only.
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wconversion"
+#include "esp_twai.h"
+#include "esp_twai_onchip.h"
+#pragma GCC diagnostic pop
+#include "freertos/FreeRTOS.h"
+
+#include "vertex/core/RamCode.hpp"
+#include "vertex/core/SpscRing.hpp"
+#include "vertex/core/TxWindow.hpp"
+#include "vertex/hal/ICanBus.hpp"
+
+namespace vertex::platform
+{
+
+// The controller's interrupt runs on the core that calls init(), core 0 (resources §2), and every
+// other call is made from a task on that core. send() from an interrupt or from the other core
+// returns TxFull: queueing a frame beside the transmit-done interrupt trips an assertion in the
+// driver of IDF 6.0.1 (phase 0 report, #17), and only masking that interrupt prevents it.
+class CanBus final : public hal::ICanBus
+{
+  public:
+    [[nodiscard]] core::Status init();
+    [[nodiscard]] core::Status send(const hal::CanFrame& frame) override;
+    [[nodiscard]] bool receive(hal::CanFrame& out) override { return received_.pop(out); }
+    hal::CanBusState state() const override;
+    [[nodiscard]] core::Status recover() override;
+
+  private:
+    static constexpr uint32_t QUEUE_DEPTH = 8;
+
+    // The driver keeps a pointer to a frame until it has sent it.
+    struct Slot
+    {
+        twai_frame_t frame;
+        std::array<uint8_t, 8> data;
+    };
+
+    // ISR-SAFE
+    VERTEX_RAM_CODE static bool onReceive(twai_node_handle_t node,
+                                          const twai_rx_done_event_data_t* event, void* context);
+    // ISR-SAFE
+    VERTEX_RAM_CODE static bool onSent(twai_node_handle_t node,
+                                       const twai_tx_done_event_data_t* event, void* context);
+    // ISR-SAFE
+    VERTEX_RAM_CODE static bool onStateChange(twai_node_handle_t node,
+                                              const twai_state_change_event_data_t* event,
+                                              void* context);
+
+    bool onOwnCore() const;
+
+    twai_node_handle_t node_ = nullptr;
+    portMUX_TYPE lock_ = portMUX_INITIALIZER_UNLOCKED;
+    std::array<Slot, QUEUE_DEPTH> slots_{};
+    core::TxWindow<QUEUE_DEPTH> window_;
+    // shortcut: a frame beyond 32 not yet read is dropped; the toolhead sends a hello and an
+    // e-stop, so grow or count the drops when it gets a periodic frame (link §5).
+    core::SpscRing<hal::CanFrame, 32> received_;
+    BaseType_t core_ = 0;
+    volatile bool recovering_ = false;
+};
+
+} // namespace vertex::platform

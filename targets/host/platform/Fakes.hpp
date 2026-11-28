@@ -87,19 +87,22 @@ class VirtualCanBus
         hal::CanBusState state() const override { return state_; }
         core::Status recover() override
         {
-            if (state_ == hal::CanBusState::BusOff) {
+            if (state_ == hal::CanBusState::BusOff && !slow_recovery_) {
                 state_ = hal::CanBusState::Active;
             }
             return core::Status::Ok;
         }
 
         void forceState(hal::CanBusState state) { state_ = state; }
+        // A controller that stays bus-off after recover() until the test says it is back.
+        void setSlowRecovery(bool slow) { slow_recovery_ = slow; }
 
       private:
         friend class VirtualCanBus;
         Node* peer_ = nullptr;
         CanQueue rx_;
         hal::CanBusState state_ = hal::CanBusState::Active;
+        bool slow_recovery_ = false;
     };
 
     VirtualCanBus()

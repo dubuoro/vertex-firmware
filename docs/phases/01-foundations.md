@@ -49,8 +49,14 @@ The exit criteria are in `README.md`.
   which `check_iram` does not follow (#38).
 - The driver UART of the main board (#74), built and not run on the board: UART1 at 115,200 baud on
   GPIO 18 and 17, with the echo of the single wire compared and discarded.
-- CAN, the step output and the composition root of the main board, the platform code of the toolhead
-  and the bench run of the skeleton are open (#74, #75).
+- CAN of the main board (#74), built and not run on the board: the TWAI node at 1 Mbit/s on GPIO 14
+  and 21 with its interrupt safe with the cache off, `core::SpscRing` for the frames received and
+  `core::TxWindow` for the transmit buffers, which frees the frame a bus-off loses without a report
+  (the case of #51, tested on the host and not reproduced on the bench). `hal::ICanBus` states that a
+  recovery takes time. A received `ESTOP` is read by the state task; the interrupt does not set the
+  latch yet (state §4).
+- The step output and the composition root of the main board, the platform code of the toolhead and
+  the bench run of the skeleton are open (#74, #75).
 
 ## Measurements
 

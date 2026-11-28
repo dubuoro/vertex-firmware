@@ -25,8 +25,9 @@ enum class CanBusState : uint8_t {
 
 // Contract: neither call blocks. send() queues the frame and returns Status::TxFull when the
 // queue has no room and Status::BusOff while bus-off; it never drops a frame it accepted.
-// receive() takes the oldest frame, or returns false when there is none. recover() leaves
-// bus-off and returns the controller to Active; from any other state it does nothing.
+// receive() takes the oldest frame, or returns false when there is none. recover() starts to leave
+// bus-off: state() reads BusOff until the controller is back, and a frame that was on the wire at
+// the bus-off may be lost. From any other state, or while a recovery runs, it does nothing.
 // A dlc above 8 is a programmer error and asserts.
 class ICanBus
 {

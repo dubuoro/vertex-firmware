@@ -305,6 +305,20 @@ void test_the_estop_frame_is_delivered_after_a_bus_off()
     TEST_ASSERT_FALSE(rig.extruder.enabled());
 }
 
+void test_the_estop_frame_waits_for_a_recovery_that_takes_time()
+{
+    Rig rig;
+    rig.boot();
+    rig.bus.a().forceState(hal::CanBusState::BusOff);
+    rig.bus.a().setSlowRecovery(true);
+    rig.main.estop(EstopReason::Console);
+    rig.run(3);
+    TEST_ASSERT_EQUAL(TopState::Idle, rig.tool.state()); // the controller is still bus-off
+    rig.bus.a().forceState(hal::CanBusState::Active);
+    rig.run(3);
+    TEST_ASSERT_EQUAL(TopState::Estop, rig.tool.state());
+}
+
 void test_the_toolhead_link_drops_after_300_ms_of_silence_and_returns_with_sync()
 {
     Rig rig;
@@ -379,6 +393,7 @@ int main()
     RUN_TEST(test_a_toolhead_estop_stops_the_main_board_without_an_echo);
     RUN_TEST(test_nothing_starts_in_estop);
     RUN_TEST(test_the_estop_frame_is_delivered_after_a_bus_off);
+    RUN_TEST(test_the_estop_frame_waits_for_a_recovery_that_takes_time);
     RUN_TEST(test_the_toolhead_link_drops_after_300_ms_of_silence_and_returns_with_sync);
     RUN_TEST(test_only_a_latched_estop_leaves_by_the_reset_command);
     RUN_TEST(test_the_watchdogs_expire_without_polling_and_not_with_it);
