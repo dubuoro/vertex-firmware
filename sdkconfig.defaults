@@ -5,6 +5,11 @@ CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
 CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
 CONFIG_FREERTOS_HZ=1000
 
+# The CAN interrupt runs through a flash operation, when the cache is off (phase 0 report, #17).
+CONFIG_TWAI_ISR_CACHE_SAFE=y
+CONFIG_TWAI_IO_FUNC_IN_IRAM=y
+CONFIG_FREERTOS_IN_IRAM=y
+
 # 16 MB flash (hardware.md 1) and the layout of storage 1.
 CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
 CONFIG_PARTITION_TABLE_CUSTOM=y

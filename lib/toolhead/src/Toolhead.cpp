@@ -81,6 +81,9 @@ void Toolhead::poll()
 {
     ports_.watchdog.feed();
     if (ports_.can.state() == hal::CanBusState::BusOff) {
+        // The frame on the wire at a bus-off is lost without a report: a stop already handed to
+        // the controller is owed again.
+        estop_notify_pending_ = estop_notify_pending_ || estop_sent_;
         (void)ports_.can.recover();
     }
     hal::CanFrame frame;
