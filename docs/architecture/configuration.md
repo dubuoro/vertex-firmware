@@ -13,6 +13,9 @@ One `MachineConfig` for the whole machine, main board and toolhead:
 - thermal: thermistor parameters, PID parameters and the temperature limits of the bed;
 - toolhead: thermistor and PID parameters, extruder steps per millimetre and current.
 
+The steps per millimetre are those of the 1/16 microstep on every axis: `INIT` sets it on each driver
+over its UART ([hardware](hardware.md) §1.2) and the current is converted from `driver current`.
+
 The values are the ceiling of the machine. A job can restrict them (§4) and never exceed them.
 
 ## 2. Storage

@@ -33,6 +33,8 @@ enum class Status : uint8_t {
     ParseError,      // a G-code line that is malformed (gcode)
     Unsupported,     // a G-code line that is well formed and not in the supported subset
     VersionMismatch, // the other board runs another firmware build (link §2)
+    DriverReply,     // a stepper driver reply that is malformed or has a bad CRC (proto Tmc2209)
+    DriverMismatch,  // a driver that did not take a write, or reads back another value
     IoError,         // a hardware access that failed (hal IBlobStore)
 };
 

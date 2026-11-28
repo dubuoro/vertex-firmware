@@ -12,6 +12,7 @@
 #include "vertex/hal/IBoardReset.hpp"
 #include "vertex/hal/ICanBus.hpp"
 #include "vertex/hal/IConsole.hpp"
+#include "vertex/hal/IDriverBus.hpp"
 #include "vertex/hal/IDriverEnable.hpp"
 #include "vertex/hal/IStepOutput.hpp"
 #include "vertex/hal/ITickSource.hpp"
@@ -26,6 +27,7 @@ struct MainBoardPorts
     const hal::ITickSource& clock;
     hal::ICanBus& can;
     hal::IDriverEnable& drivers;
+    hal::IDriverBus& driver_bus;
     hal::IWatchdog& watchdog;
     hal::IBoardReset& reset;
     hal::IStepOutput& steps;
@@ -39,6 +41,9 @@ struct MainBoardSettings
     uint32_t firmware_version; // the identifier of this build, compared at the handshake
     // TODO(#26): the watchdog timeout is not decided; the root passes a value.
     core::Ticks watchdog_timeout;
+    // The sense resistor of the TMC2209 drivers, which converts the configured current into IRUN:
+    // 110 on both boards (hardware §1.2).
+    uint16_t driver_sense_milliohm;
 };
 
 // The composition root of the main board for the walking skeleton (#30): boot into INIT, read and
