@@ -89,6 +89,50 @@ class FlashDataReads(unittest.TestCase):
         self.assertEqual(check_iram.call_targets(text), {"helper", "__divdi3"})
 
 
+    def test_a_template_name_is_read_whole(self):
+        call = "call8\t42001234 <vertex::core::SpscRing<vertex::hal::CanFrame, 32u>::push(int)>\n"
+        self.assertEqual(check_iram.call_targets(call),
+                         {"vertex::core::SpscRing<vertex::hal::CanFrame, 32u>::push(int)"})
+
+    def test_an_offset_after_a_template_name_is_dropped_and_an_operator_is_kept(self):
+        calls = "call8\t40370100 <A<B<int> >::f(int)+0x1c>\ncall8\t40370200 <A::operator+(A)>\n"
+        self.assertEqual(check_iram.call_targets(calls), {"A<B<int> >::f(int)", "A::operator+(A)"})
+
+    def test_a_read_of_template_data_is_reported(self):
+        text = "l32r\ta8, 40370a00 <f<int>(int)+0x10> (3c001000 <Table<int>::values>)\n"
+        self.assertEqual(check_iram.flash_data_reads(text), ["0x3c001000 Table<int>::values"])
+
+
+class LostCode(unittest.TestCase):
+    # A padding byte after a jump: the linear decode reads one instruction across the next one,
+    # which a branch reaches. Decoding again from that target shows it.
+    FIRST = (
+        "40370100:\tbeqz\ta2, 4037010c <f+0xc>\n"
+        "40370103:\tj\t40370112 <f+0x12>\n"
+        "4037010b:\tmovltz.s\tf14, f10, a0\n"
+        "40370112:\tretw.n\n"
+    )
+    FROM_TARGET = "4037010c:\tl32r\ta8, 40370000 <x> (3c0288fc <STEP_PINS>)\n"
+
+    def test_a_branch_target_that_was_not_decoded_is_found(self):
+        self.assertEqual(check_iram.lost_targets(self.FIRST, 0x40370100, 0x40370120), {0x4037010C})
+
+    def test_a_target_outside_the_function_is_not_one(self):
+        text = "40370100:\tj\t40370400 <g>\n40370103:\tbreak\t1, 15\n"
+        self.assertEqual(check_iram.lost_targets(text, 0x40370100, 0x40370120), set())
+
+    def test_the_code_at_a_lost_target_is_decoded_again(self):
+        dumps = {0x40370100: self.FIRST, 0x4037010C: self.FROM_TARGET}
+        text = check_iram.whole_disassembly(lambda low, high: dumps[low], 0x40370100, 0x40370120)
+        self.assertEqual(check_iram.flash_data_reads(text), ["0x3c0288fc STEP_PINS"])
+
+
+class FindTool(unittest.TestCase):
+    # The generic Xtensa objdump loses instructions after padding bytes.
+    def test_the_tool_of_the_esp32s3_is_used(self):
+        self.assertIn("xtensa-esp32s3-elf-objdump", Path(check_iram.find_tool("objdump")).name)
+
+
 class ReachableProblems(unittest.TestCase):
     IRAM = check_iram.IRAM_LOW + 0x100
     LITERAL = "l32r\ta8, 40370a00 <f+0x10> (3c0288fc <STEP_PINS>)\n"

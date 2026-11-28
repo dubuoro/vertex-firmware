@@ -109,7 +109,8 @@ def flash_data_reads(disassembly: str) -> list[str]:
     """Literals loaded by `l32r` that point into the cached data window: `0x3c0288fc STEP_PINS`."""
     reads = set()
     for line in disassembly.splitlines():
-        match = re.search(r"l32r\s+\w+,\s+[0-9a-f]+ <[^>]*> \(([0-9a-f]{8}) <([^>]*)>\)", line)
+        # A template name holds `>` of its own: the annotation ends at the last one.
+        match = re.search(r"l32r\s+\w+,\s+[0-9a-f]+ <.*> \(([0-9a-f]{8}) <(.*)>\)", line)
         if match and DROM_LOW <= int(match.group(1), 16) < DROM_HIGH and match.group(1) != "3dffffff":
             reads.add(f"0x{match.group(1)} {match.group(2)}")
     return sorted(reads)
@@ -118,10 +119,30 @@ def flash_data_reads(disassembly: str) -> list[str]:
 def call_targets(disassembly: str) -> set[str]:
     targets = set()
     for line in disassembly.splitlines():
-        match = re.search(r"call(?:0|4|8|12)\s+[0-9a-f]+ <([^>+]+)", line)
+        match = re.search(r"call(?:0|4|8|12)\s+[0-9a-f]+ <(.*)>", line)
         if match:
-            targets.add(match.group(1))
+            targets.add(re.sub(r"\+0x[0-9a-f]+$", "", match.group(1)))
     return targets
+
+
+def lost_targets(disassembly: str, low: int, high: int) -> set[int]:
+    """Branch targets inside `[low, high)` that were not decoded as an instruction. A linear
+    decode reads across the padding after a jump and swallows what follows."""
+    decoded = {int(a, 16) for a in re.findall(r"^([0-9a-f]{8}):", disassembly, re.M)}
+    branch = r"^[0-9a-f]{8}:\s+(?:b\w*|j|loop\w*)(?:\.n)?\s.*?\b([0-9a-f]{8}) <"
+    targets = {int(a, 16) for a in re.findall(branch, disassembly, re.M)}
+    return {t for t in targets - decoded if low <= t < high}
+
+
+def whole_disassembly(dump, low: int, high: int) -> str:
+    """`dump(low, high)` and, appended, the decode from every branch target it missed."""
+    text = dump(low, high)
+    tried: set[int] = set()
+    while missing := lost_targets(text, low, high) - tried:
+        target = min(missing)
+        tried.add(target)
+        text += dump(target, high)
+    return text
 
 
 def in_iram(address: int) -> bool:
@@ -160,7 +181,8 @@ def reachable_problems(roots: list[str], functions: dict[str, int], disassemble)
 
 def find_tool(suffix: str) -> str:
     name = f"xtensa-esp32s3-elf-{suffix}" + (".exe" if sys.platform == "win32" else "")
-    packaged = Path.home() / ".platformio/packages/toolchain-xtensa-esp-elf/bin" / name.replace("esp32s3-elf", "esp-elf")
+    # The tool of this chip: the generic Xtensa one loses instructions after padding bytes.
+    packaged = Path.home() / ".platformio/packages/toolchain-xtensa-esp-elf/bin" / name
     return str(packaged) if packaged.exists() else (shutil.which(name) or name)
 
 
@@ -168,12 +190,15 @@ def disassembler(elf: Path, functions: dict[str, int]):
     addresses = sorted(set(functions.values()))
     objdump = find_tool("objdump")
 
+    def dump(low: int, high: int) -> str:
+        out = subprocess.run([objdump, "-d", "-C", "--no-show-raw-insn", f"--start-address={low}", f"--stop-address={high}", str(elf)], capture_output=True, text=True, check=True)
+        return out.stdout
+
     def run(name: str) -> str:
         low = functions[name]
         index = addresses.index(low)
         high = addresses[index + 1] if index + 1 < len(addresses) else low + 0x400
-        out = subprocess.run([objdump, "-d", "-C", "--no-show-raw-insn", f"--start-address={low}", f"--stop-address={high}", str(elf)], capture_output=True, text=True, check=True)
-        return out.stdout
+        return whole_disassembly(dump, low, high)
 
     return run
 
