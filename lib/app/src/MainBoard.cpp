@@ -207,6 +207,18 @@ core::Status MainBoard::startMove(const gcode::Command& command)
     return core::Status::Ok;
 }
 
+// Only from IDLE, with the typed command as the confirmation (state §5). A toolhead that is not
+// latched ignores it. A frame the controller refuses is not kept: the command is typed again. One
+// it took is sent until a node acknowledges it, so it may arrive well after the command (link §4).
+core::Status MainBoard::resetToolhead()
+{
+    if (ports_.latch.tripped() || state_ != core::TopState::Idle) {
+        return core::Status::Rejected;
+    }
+    // TODO(#98): the restarted toolhead waits in INIT until the main board restarts too.
+    return ports_.can.send(proto::makeReset());
+}
+
 void MainBoard::finishMoveIfDone()
 {
     if (state_ != core::TopState::Active || facets_.activity != core::Activity::Moving ||
@@ -239,6 +251,9 @@ void MainBoard::runLine(const char* line)
             break;
         case gcode::CommandType::Move:
             status = startMove(command);
+            break;
+        case gcode::CommandType::ToolheadReset:
+            status = resetToolhead();
             break;
         }
     }

@@ -47,6 +47,15 @@ void test_m112_is_the_emergency_stop()
     TEST_ASSERT_EQUAL(CommandType::EmergencyStop, c.type);
 }
 
+void test_m999_asks_for_the_reset_of_the_toolhead()
+{
+    Command c;
+    TEST_ASSERT_EQUAL(Status::Ok, gcode::parseLine("m999 ; restart it", c));
+    TEST_ASSERT_EQUAL(CommandType::ToolheadReset, c.type);
+    TEST_ASSERT_EQUAL(Status::Unsupported, gcode::parseLine("M999 X1", c));
+    TEST_ASSERT_EQUAL(CommandType::None, c.type);
+}
+
 void test_blank_and_comment_lines_are_nothing()
 {
     Command c;
@@ -93,6 +102,7 @@ int main()
     RUN_TEST(test_case_spaces_g0_and_a_comment_are_accepted);
     RUN_TEST(test_two_axes_are_parsed_and_left_to_the_caller);
     RUN_TEST(test_m112_is_the_emergency_stop);
+    RUN_TEST(test_m999_asks_for_the_reset_of_the_toolhead);
     RUN_TEST(test_blank_and_comment_lines_are_nothing);
     RUN_TEST(test_unsupported_words_are_named_as_such);
     RUN_TEST(test_malformed_lines_are_parse_errors);

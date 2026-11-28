@@ -87,6 +87,15 @@ The exit criteria are in `README.md`.
   for the bootloader (#95), and the heater pin is not configured.
 - The toolhead image is 8,004 bytes of flash and 264 bytes of static RAM, with no double-precision
   routine and no allocator linked.
+- The console command `M999` sends the `RESET` of the toolhead from the `IDLE` of the main board
+  (#75), tested on the host. The handshake after that restart is not repeated (#98).
+- The toolhead shows its state on its status LED (`toolhead::statusLedLit`, tested on the host), the
+  bench having no SWD probe, so that its stop and its restart can be seen (#75).
+- The runbook of the bench run is [01-bench-runbook](01-bench-runbook.md).
+- A review of these found that the runbook wrote the toolhead's image with the old launch stub still
+  valid and read little of it back, and that a second run would have written over the backup of the
+  first; both are changed. A toolhead halted by an assertion now lights its LED, and the test that
+  `M999` sends nothing during a move now has a latched toolhead to restart (#75).
 - The bench run of the skeleton is open (#30, #74, #75).
 
 ## Measurements
