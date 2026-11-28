@@ -24,8 +24,8 @@ followed and are not reported; neither are reads through a pointer the function 
 
 The list of symbols is data, not code: edit `iram_symbols.txt`, one demangled name per
 line, `#` for comments. Everything reachable per step buffer belongs on it; init-time code
-does not, since it runs before the stream starts and costs nothing in flash. The list is
-empty until the motion path exists, and an empty list is reported, not passed silently.
+does not, since it runs before the stream starts and costs nothing in flash. An empty list is
+reported, not passed silently.
 """
 
 from __future__ import annotations
