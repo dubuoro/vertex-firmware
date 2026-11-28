@@ -48,8 +48,8 @@ class AxisMove final : public hal::IStepFiller
     bool finished() const { return steps_emitted_ >= total_steps_; }
     uint32_t stepsEmitted() const { return steps_emitted_; }
     uint32_t totalSteps() const { return total_steps_; }
-    // Buffers filled since the last pulse went out: the move has left the ring when this reaches
-    // STEP_BUFFER_COUNT.
+    // Buffers filled since the last pulse was written, counting its own: the move has left the
+    // pins when this reaches hal::STEP_DRAIN_FILLS.
     uint32_t idleBuffers() const { return finished() ? idle_buffers_ : 0; }
 
   private:

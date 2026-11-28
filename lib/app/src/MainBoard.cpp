@@ -159,7 +159,9 @@ core::Status MainBoard::startMove(const gcode::Command& command)
 {
     // The machine is stopped and ready, or nothing starts (state §3: `start` only from IDLE).
     core::TopState next = state_;
-    if (transition(state_, core::Event::Start, next) != core::Status::Ok) {
+    // The latch too: a stop of this same pass has not reached the state yet.
+    if (ports_.latch.tripped() ||
+        transition(state_, core::Event::Start, next) != core::Status::Ok) {
         return core::Status::Rejected;
     }
     if (command.axis_mask != 1 && command.axis_mask != 2 && command.axis_mask != 4) {
@@ -210,7 +212,7 @@ void MainBoard::finishMoveIfDone()
         return;
     }
     // The move is done when its last pulse has left the ring, not when it was last written.
-    if (move_.idleBuffers() >= hal::STEP_BUFFER_COUNT) {
+    if (move_.idleBuffers() >= hal::STEP_DRAIN_FILLS) {
         ports_.steps.abort();
         position_mm_[move_axis_] = move_target_mm_;
         facets_.activity = core::Activity::None;

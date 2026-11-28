@@ -225,6 +225,35 @@ void test_lines_the_skeleton_cannot_run_are_answered_and_change_nothing()
     }
 }
 
+// The state task may look between any two buffers: the stream is stopped only once the pins are
+// past the last pulse.
+void test_a_state_task_as_fast_as_the_ring_does_not_cut_the_end_of_a_move()
+{
+    Rig rig;
+    rig.boot();
+    rig.console.type("G1 X10 F600");
+    rig.main.poll();
+    for (uint32_t i = 0; i < 4'000 && rig.main.state() == TopState::Active; ++i) {
+        rig.steps.advance(1);
+        rig.main.poll();
+    }
+    TEST_ASSERT_EQUAL(TopState::Idle, rig.main.state());
+    TEST_ASSERT_EQUAL_UINT32(800, rig.steps.edges());
+}
+
+void test_a_move_queued_behind_an_estop_is_rejected()
+{
+    Rig rig;
+    rig.boot();
+    rig.console.type("M112");
+    rig.console.type("G1 X10 F600"); // read in the same pass, before the state is ESTOP
+    rig.run(1);
+    TEST_ASSERT_EQUAL_STRING("!! rejected", rig.console.lastOutput());
+    TEST_ASSERT_EQUAL(TopState::Estop, rig.main.state());
+    TEST_ASSERT_FALSE(rig.steps.running());
+    TEST_ASSERT_FALSE(rig.main_drivers.enabled());
+}
+
 void test_a_second_move_while_moving_is_rejected()
 {
     Rig rig;
@@ -411,6 +440,8 @@ int main()
     RUN_TEST(test_a_driver_that_does_not_take_its_setup_leaves_the_main_board_in_error);
     RUN_TEST(test_a_console_line_moves_one_axis_and_every_step_comes_out);
     RUN_TEST(test_lines_the_skeleton_cannot_run_are_answered_and_change_nothing);
+    RUN_TEST(test_a_state_task_as_fast_as_the_ring_does_not_cut_the_end_of_a_move);
+    RUN_TEST(test_a_move_queued_behind_an_estop_is_rejected);
     RUN_TEST(test_a_second_move_while_moving_is_rejected);
     RUN_TEST(test_the_console_estop_stops_both_boards_during_a_move);
     RUN_TEST(test_a_toolhead_estop_stops_the_main_board_without_an_echo);
