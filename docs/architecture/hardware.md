@@ -111,7 +111,9 @@ pins that exist follow the package.
 
 - The board has two CAN peripherals and uses the second. FDCAN1 is what most documents show; the
   wrong peripheral looks like a dead bus with every voltage correct.
-- The LED shares PA13 with SWDIO: free over DFU, a conflict with a probe attached.
+- The LED shares PA13 with SWDIO: free over DFU, a conflict with a probe attached. It lights with the
+  pin high. The firmware drives it with the state of the toolhead ([state](state.md) §5), so a probe
+  attaches only under reset while the image runs.
 - The analyser reaches the pins of the probe, I2C and RGB headers: PB8, PB9, PB3, PB4 and PD3. The
   phase 0 spikes drove PB3, PB4 and PB9 as outputs and read them on the analyser (Verified as
   outputs; the pinout of the board gives them no other function). PA13, the LED, and PD0, the real

@@ -4,6 +4,7 @@
 #include "platform/Platform.hpp"
 #include "vertex/core/BuildId.hpp"
 #include "vertex/core/assertion.hpp"
+#include "vertex/toolhead/StatusLed.hpp"
 #include "vertex/toolhead/Toolhead.hpp"
 
 namespace
@@ -28,6 +29,8 @@ int main()
     // phase 7, and the heater stays disconnected until then.
     static platform::ExtruderEnable extruder;
     VERTEX_ALWAYS_ASSERT(extruder.init() == Status::Ok);
+    static platform::StatusLed led;
+    VERTEX_ALWAYS_ASSERT(led.init() == Status::Ok);
     VERTEX_ALWAYS_ASSERT(platform::initClocks() == Status::Ok);
 
     static platform::TickSource clock;
@@ -43,5 +46,6 @@ int main()
     VERTEX_ALWAYS_ASSERT(tool.init() == Status::Ok);
     for (;;) {
         tool.poll();
+        led.set(vertex::toolhead::statusLedLit(tool.state(), clock.now()));
     }
 }

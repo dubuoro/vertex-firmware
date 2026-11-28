@@ -21,6 +21,7 @@ namespace
 constexpr uint32_t TICK_HZ = 2000000; // time §1
 constexpr uint32_t TICKS_PER_MS = TICK_HZ / 1000;
 constexpr uint32_t ENABLE_PIN = 2; // PD2 (hardware §2)
+constexpr uint32_t LED_PIN = 13;   // PA13 (hardware §2)
 
 constexpr uint32_t IWDG_START = 0xCCCC;
 constexpr uint32_t IWDG_UNLOCK = 0x5555;
@@ -94,6 +95,22 @@ void ExtruderEnable::disable()
 {
     disableExtruderNow();
     enabled_.store(false, std::memory_order_relaxed);
+}
+
+core::Status StatusLed::init()
+{
+    RCC->IOPENR |= RCC_IOPENR_GPIOAEN;
+    (void)RCC->IOPENR;
+    set(false);
+    // The reset leaves the pin on SWDIO with its pull-up.
+    GPIOA->PUPDR &= ~(3U << (2U * LED_PIN));
+    GPIOA->MODER = (GPIOA->MODER & ~(3U << (2U * LED_PIN))) | (1U << (2U * LED_PIN));
+    return core::Status::Ok;
+}
+
+void StatusLed::set(bool lit)
+{
+    GPIOA->BSRR = lit ? 1U << LED_PIN : 1U << (16U + LED_PIN);
 }
 
 core::Status TickSource::init()

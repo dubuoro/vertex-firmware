@@ -41,6 +41,16 @@ class ExtruderEnable final : public hal::IDriverEnable
     std::atomic<bool> enabled_{false};
 };
 
+// The status LED on PA13, lit when high (phase 0 report, L3a). The pin is also SWDIO: once it is an
+// output, a probe attaches only under reset (hardware §2).
+class StatusLed
+{
+  public:
+    // Leaves it dark. Registers only, so it runs before the clocks.
+    [[nodiscard]] core::Status init();
+    void set(bool lit);
+};
+
 // TIM2 at 2 MHz. now() has to be called at least once each 35.8 minutes (core::TickExtender),
 // which the state task does at every pass.
 class TickSource final : public hal::ITickSource
