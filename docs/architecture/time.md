@@ -8,8 +8,9 @@ is now; the reasoning is in [ADR 0005](../adr/0005-time-base.md).
 - One tick is 0.5 us (2 MHz), on both boards, independent of the step clock of the step generator.
   Changing the step clock does not change the type that every layer includes; the generator
   converts to its own clock in one place.
-- The toolhead system clock is 8 MHz ([hardware](hardware.md)), so its tick is 4 clock cycles. The
-  main board derives the tick from its own timer.
+- The toolhead runs at 64 MHz from its 8 MHz crystal ([hardware](hardware.md) §2), so its tick is 32
+  clock cycles, counted by a 32-bit timer that is read at least once in each of its periods to give
+  the 64-bit time. The main board derives the tick from its own timer.
 - The tick is a strong type in `core` ([conventions](conventions.md) §5).
 
 ## 2. Types and width
