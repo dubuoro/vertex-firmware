@@ -1,0 +1,106 @@
+#pragma once
+
+// The hal seams of the main board on ESP-IDF (#74).
+#include <atomic>
+#include <cstddef>
+#include <cstdint>
+
+#include "esp_partition.h"
+
+#include "driver/gptimer.h"
+#include "vertex/core/LineBuffer.hpp"
+#include "vertex/core/RamCode.hpp"
+#include "vertex/hal/IBlobStore.hpp"
+#include "vertex/hal/IBoardReset.hpp"
+#include "vertex/hal/IConsole.hpp"
+#include "vertex/hal/IDriverEnable.hpp"
+#include "vertex/hal/ITickSource.hpp"
+#include "vertex/hal/IWatchdog.hpp"
+
+namespace vertex::platform
+{
+
+// Drives DRIVER_ENABLE to its disabled level, with no object and no flash: the e-stop and a
+// failed assertion use it. The pin has to be an output already (DriverEnable::init).
+// ISR-SAFE
+VERTEX_RAM_CODE void disableDriversNow();
+
+class DriverEnable final : public hal::IDriverEnable
+{
+  public:
+    // Makes the pin an output at the disabled level. First thing at boot: the line floats until
+    // then (hardware §1.2).
+    [[nodiscard]] core::Status init();
+    void enable() override;
+    // ISR-SAFE
+    VERTEX_RAM_CODE void disable() override;
+    bool enabled() const override { return enabled_.load(std::memory_order_relaxed); }
+
+  private:
+    std::atomic<bool> enabled_{false};
+};
+
+class TickSource final : public hal::ITickSource
+{
+  public:
+    [[nodiscard]] core::Status init();
+    core::Tick now() const override;
+
+  private:
+    gptimer_handle_t timer_ = nullptr;
+};
+
+// The USB Serial/JTAG port (hardware §1.1), shared with the log output of ESP-IDF.
+class Console final : public hal::IConsole
+{
+  public:
+    [[nodiscard]] core::Status init();
+    [[nodiscard]] bool readLine(char* out, size_t capacity) override;
+    void writeLine(const char* text) override;
+
+  private:
+    core::LineBuffer<128> line_;
+};
+
+// The task watchdog, on the task that calls start() and on the idle tasks, with a panic.
+class Watchdog final : public hal::IWatchdog
+{
+  public:
+    [[nodiscard]] core::Status start(core::Ticks timeout) override;
+    void feed() override;
+
+  private:
+    bool started_ = false;
+};
+
+class BoardReset final : public hal::IBoardReset
+{
+  public:
+    void reset() override;
+};
+
+// The two configuration copies, a sector each in the `config` partition (storage §3).
+class BlobStore final : public hal::IBlobStore
+{
+  public:
+    [[nodiscard]] core::Status init();
+    [[nodiscard]] core::Status read(uint8_t copy, uint8_t* out, size_t size) override;
+
+  private:
+    const esp_partition_t* partition_ = nullptr;
+};
+
+// What the last failed assertion left in RTC memory, which a reset keeps and a power cycle does
+// not. No flash write: the board may be moving (rule 2).
+struct AssertRecord
+{
+    uint32_t magic; // ASSERT_MAGIC when the other two fields mean something
+    uint32_t id;
+    uint32_t line;
+};
+
+constexpr uint32_t ASSERT_MAGIC = 0x56545841;
+
+extern AssertRecord assert_record;
+
+} // namespace vertex::platform

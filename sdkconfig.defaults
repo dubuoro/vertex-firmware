@@ -1,0 +1,11 @@
+# The main board. ESP-IDF reads this once into sdkconfig.<env>: delete that file after a change.
+
+# The USB port (GPIO 19/20) is the console; the UART0 pins stay free (hardware.md 1.1).
+CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
+CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
+CONFIG_FREERTOS_HZ=1000
+
+# 16 MB flash (hardware.md 1) and the layout of storage 1.
+CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
