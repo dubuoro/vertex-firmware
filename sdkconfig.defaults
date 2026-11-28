@@ -10,6 +10,10 @@ CONFIG_TWAI_ISR_CACHE_SAFE=y
 CONFIG_TWAI_IO_FUNC_IN_IRAM=y
 CONFIG_FREERTOS_IN_IRAM=y
 
+# The step fill and the abort run through a flash operation (ADR 0002).
+CONFIG_GDMA_ISR_HANDLER_IN_IRAM=y
+CONFIG_GDMA_CTRL_FUNC_IN_IRAM=y
+
 # 16 MB flash (hardware.md 1) and the layout of storage 1.
 CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
 CONFIG_PARTITION_TABLE_CUSTOM=y

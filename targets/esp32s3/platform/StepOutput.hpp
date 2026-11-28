@@ -1,0 +1,62 @@
+#pragma once
+
+// The step output of the main board: the LCD_CAM peripheral fed by GDMA from a ring of bytes
+// (ADR 0002), as the experiments 3 and 4 of the step spike ran it (#74).
+#include <atomic>
+#include <cstdint>
+
+// IDF's DMA descriptor trips -Wconversion in its bit fields; off for these includes only.
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wconversion"
+#include "esp_private/gdma.h"
+#include "hal/dma_types.h"
+#pragma GCC diagnostic pop
+#include "freertos/FreeRTOS.h"
+
+#include "vertex/core/RamCode.hpp"
+#include "vertex/hal/IStepOutput.hpp"
+
+namespace vertex::platform
+{
+
+// The ring and its descriptors are members, 65 KB: the object lives in internal RAM, a static one,
+// never on a stack or in PSRAM. The fill runs in the interrupt of the DMA on core 1.
+class StepOutput final : public hal::IStepOutput
+{
+  public:
+    // Sets the peripheral up from a task on core 1, so that its interrupt is there, and leaves the
+    // STEP lines low. Called once, from a task.
+    [[nodiscard]] core::Status init();
+    [[nodiscard]] core::Status start(hal::IStepFiller& filler) override;
+    // abort() and the callbacks inline all they can (flatten): a register function emitted out of
+    // line would land in flash.
+    // ISR-SAFE
+    VERTEX_RAM_CODE __attribute__((flatten)) void abort() override;
+    bool running() const override { return running_.load(std::memory_order_acquire); }
+    // Streams that ran dry and were stopped: steps were lost.
+    uint32_t underruns() const { return underruns_.load(std::memory_order_relaxed); }
+
+  private:
+    core::Status setUp();
+    // ISR-SAFE
+    VERTEX_RAM_CODE __attribute__((flatten)) static bool
+    onBufferSent(gdma_channel_handle_t channel, gdma_event_data_t* event, void* context);
+    // ISR-SAFE
+    VERTEX_RAM_CODE __attribute__((flatten)) static bool
+    onRingDry(gdma_channel_handle_t channel, gdma_event_data_t* event, void* context);
+    // ISR-SAFE
+    VERTEX_RAM_CODE void refill();
+
+    alignas(4) uint8_t ring_[hal::STEP_BUFFER_COUNT][hal::STEP_BUFFER_BYTES] = {};
+    alignas(4) dma_descriptor_t descriptors_[hal::STEP_BUFFER_COUNT] = {};
+    gdma_channel_handle_t dma_ = nullptr;
+    hal::IStepFiller* filler_ = nullptr;
+    portMUX_TYPE lock_ = portMUX_INITIALIZER_UNLOCKED;
+    uint32_t next_ = 0; // the buffer to fill next, counted from the start of the stream
+    std::atomic<bool> running_{false};
+    std::atomic<bool> filling_{false};
+    std::atomic<uint32_t> aborts_{0};
+    std::atomic<uint32_t> underruns_{0};
+};
+
+} // namespace vertex::platform
