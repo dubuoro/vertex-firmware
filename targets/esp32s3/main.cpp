@@ -1,10 +1,98 @@
+// The composition root of the main board (#74): it makes the platform of each seam, wires
+// app::MainBoard by reference and runs its state task on core 0.
+#include <cstdio>
+
+#include "platform/CanBus.hpp"
 #include "platform/Platform.hpp"
+#include "platform/StepOutput.hpp"
+#include "vertex/app/MainBoard.hpp"
 #include "vertex/core/BuildId.hpp"
 #include "vertex/core/assertion.hpp"
 
-// TODO(#74): the composition root, once the driver UART, CAN and the step output exist.
+namespace
+{
+
+using vertex::core::Status;
+
+// TODO(#26): the timeout is not chosen; this is ESP-IDF's default of 5 s, in ticks, until phase 2
+// measures it with the planner.
+constexpr vertex::core::Ticks WATCHDOG_TIMEOUT(10'000'000);
+constexpr uint16_t DRIVER_SENSE_MILLIOHM = 110; // hardware §1.2
+
+const char* stateName(vertex::core::TopState state)
+{
+    switch (state) {
+    case vertex::core::TopState::Init:
+        return "INIT";
+    case vertex::core::TopState::Idle:
+        return "IDLE";
+    case vertex::core::TopState::Active:
+        return "ACTIVE";
+    case vertex::core::TopState::Error:
+        return "ERROR";
+    case vertex::core::TopState::Estop:
+        return "ESTOP";
+    }
+    return "?";
+}
+
+} // namespace
+
+// Runs in the main task, on core 0, where the CAN node has its interrupt (resources §2).
 extern "C" void app_main()
 {
-    static vertex::platform::DriverEnable drivers;
-    VERTEX_ALWAYS_ASSERT(drivers.init() == vertex::core::Status::Ok);
+    namespace platform = vertex::platform;
+
+    // First: the enable line floats until it is driven (hardware §1.2).
+    static platform::DriverEnable drivers;
+    VERTEX_ALWAYS_ASSERT(drivers.init() == Status::Ok);
+
+    // Static: they live as long as the board, and the step ring is 65 KB of internal RAM.
+    static vertex::core::EstopLatch latch;
+    static platform::StepOutput steps;
+    platform::setAssertTargets(latch, steps);
+    static platform::TickSource clock;
+    static platform::Console console;
+    static platform::DriverBus driver_bus;
+    static platform::CanBus can;
+    static platform::Watchdog watchdog;
+    static platform::BoardReset reset;
+    static platform::BlobStore store;
+
+    VERTEX_ALWAYS_ASSERT(clock.init() == Status::Ok);
+    VERTEX_ALWAYS_ASSERT(console.init() == Status::Ok);
+    VERTEX_ALWAYS_ASSERT(driver_bus.init() == Status::Ok);
+    VERTEX_ALWAYS_ASSERT(can.init() == Status::Ok);
+    VERTEX_ALWAYS_ASSERT(steps.init() == Status::Ok);
+    // Not asserted: without its partition the read fails and the board says so in ERROR.
+    (void)store.init();
+
+    static vertex::app::MainBoard board(
+        {clock, can, drivers, driver_bus, watchdog, reset, steps, store, console, latch},
+        {vertex::core::BUILD_ID, WATCHDOG_TIMEOUT, DRIVER_SENSE_MILLIOHM});
+
+    char line[96];
+    std::snprintf(line, sizeof line, "vertex %08x", static_cast<unsigned>(vertex::core::BUILD_ID));
+    console.writeLine(line);
+    if (platform::assert_record.magic == platform::ASSERT_MAGIC) {
+        std::snprintf(line, sizeof line, "last assert %08x line %u",
+                      static_cast<unsigned>(platform::assert_record.id),
+                      static_cast<unsigned>(platform::assert_record.line));
+        console.writeLine(line);
+        platform::assert_record.magic = 0;
+    }
+    const Status status = board.init();
+    std::snprintf(line, sizeof line, "init status %u", static_cast<unsigned>(status));
+    console.writeLine(line);
+
+    vertex::core::TopState shown = board.state();
+    console.writeLine(stateName(shown));
+    for (;;) {
+        board.poll();
+        if (board.state() != shown) {
+            shown = board.state();
+            console.writeLine(stateName(shown));
+        }
+        platform::sleepOneTick();
+    }
 }

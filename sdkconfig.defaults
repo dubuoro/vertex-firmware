@@ -10,6 +10,11 @@ CONFIG_TWAI_ISR_CACHE_SAFE=y
 CONFIG_TWAI_IO_FUNC_IN_IRAM=y
 CONFIG_FREERTOS_IN_IRAM=y
 
+# The state task is the main task, on core 0 beside the CAN interrupt, with room for the
+# configuration and a console line on its stack.
+CONFIG_ESP_MAIN_TASK_AFFINITY_CPU0=y
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=8192
+
 # The step fill and the abort run through a flash operation (ADR 0002).
 CONFIG_GDMA_ISR_HANDLER_IN_IRAM=y
 CONFIG_GDMA_CTRL_FUNC_IN_IRAM=y

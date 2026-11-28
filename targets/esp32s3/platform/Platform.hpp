@@ -8,6 +8,7 @@
 #include "esp_partition.h"
 
 #include "driver/gptimer.h"
+#include "vertex/core/EstopLatch.hpp"
 #include "vertex/core/LineBuffer.hpp"
 #include "vertex/core/RamCode.hpp"
 #include "vertex/hal/IBlobStore.hpp"
@@ -20,6 +21,16 @@
 
 namespace vertex::platform
 {
+
+class StepOutput;
+
+// What a failed assertion stops besides the drivers. The root calls it once, before anything
+// moves; the handler is reached from anywhere, so this is one of the globals (conventions §5).
+void setAssertTargets(core::EstopLatch& latch, StepOutput& steps);
+
+// Blocks the calling task for one tick of the scheduler, 1 ms, so that the idle task of its core,
+// which the watchdog also watches, gets to run.
+void sleepOneTick();
 
 // Drives DRIVER_ENABLE to its disabled level, with no object and no flash: the e-stop and a
 // failed assertion use it. The pin has to be an output already (DriverEnable::init).
