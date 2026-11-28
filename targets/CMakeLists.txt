@@ -4,7 +4,8 @@ idf_component_register(SRCS "esp32s3/main.cpp"
                             "esp32s3/platform/AssertFailed.cpp"
                             "esp32s3/platform/Platform.cpp")
 
-# ESP-IDF appends its own -std after the project's; the project's version has to come last.
+# ESP-IDF adds its own -std; the project's, here, has to come last, and this is its only place in
+# the ESP32-S3 image: PlatformIO drops a second copy of a flag and keeps the earlier one (#85).
 # The build identifier (ADR 0013) is a header that tools/pio_build_id.py writes there.
 target_include_directories(${COMPONENT_LIB} PRIVATE "${CMAKE_CURRENT_LIST_DIR}/../.pio/generated")
 

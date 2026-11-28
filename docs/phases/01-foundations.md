@@ -56,6 +56,10 @@ The exit criteria are in `README.md`.
 
 ## Bugs found
 
+- The sources of the ESP32-S3 image compiled as gnu++26 and not as C++17: ESP-IDF adds its own `-std`
+  and PlatformIO dropped the second copy of the project's, which left ESP-IDF's last. It showed when
+  `esp_twai.h` failed on `hal/assert.h`. `core/Status.hpp` now asserts the standard (#85).
+
 ## Architecture changes
 
 ## Carried forward

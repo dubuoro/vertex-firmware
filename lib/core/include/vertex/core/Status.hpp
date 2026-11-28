@@ -2,6 +2,9 @@
 
 #include <cstdint>
 
+// A build system that appends its own -std wins over the project's without a word, as ESP-IDF did.
+static_assert(__cplusplus == 201703L, "the project is C++17 (conventions §2)");
+
 namespace vertex::core
 {
 
