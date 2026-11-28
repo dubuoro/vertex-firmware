@@ -80,6 +80,9 @@ void Toolhead::handleFrame(const hal::CanFrame& frame)
 void Toolhead::poll()
 {
     ports_.watchdog.feed();
+    // Read at every pass, whatever the state: a clock that extends a narrow counter loses a wrap
+    // that nobody read.
+    const core::Tick now = ports_.clock.now();
     if (ports_.can.state() == hal::CanBusState::BusOff) {
         // The frame on the wire at a bus-off is lost without a report: a stop already handed to
         // the controller is owed again.
@@ -90,7 +93,9 @@ void Toolhead::poll()
     while (ports_.can.receive(frame)) {
         handleFrame(frame);
     }
-    if (link_ == core::LinkState::Up && !(ports_.clock.now() - last_sync_ < HEATER_LINK_TIMEOUT)) {
+    // A SYNC handled in this pass is later than `now`, which must not be subtracted from it.
+    if (link_ == core::LinkState::Up && last_sync_ < now &&
+        !(now - last_sync_ < HEATER_LINK_TIMEOUT)) {
         link_ = core::LinkState::Down;
     }
     if (ports_.latch.tripped() && state_ != core::TopState::Estop) {

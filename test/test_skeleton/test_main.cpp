@@ -290,6 +290,32 @@ void test_a_move_queued_behind_an_estop_is_rejected()
     TEST_ASSERT_FALSE(rig.main_drivers.enabled());
 }
 
+// A clock that extends a narrow counter loses a wrap that nobody read (core::TickExtender).
+void test_the_toolhead_reads_its_clock_at_every_pass_with_no_main_board()
+{
+    // A clock of its own: the fake watchdog reads the one it is given.
+    host::FakeTickSource clock;
+    host::FakeTickSource watchdog_clock;
+    host::VirtualCanBus bus;
+    host::FakeDriverEnable extruder;
+    host::FakeWatchdog watchdog(watchdog_clock);
+    host::FakeBoardReset reset;
+    core::EstopLatch latch;
+    toolhead::Toolhead tool({clock, bus.b(), extruder, watchdog, reset, latch},
+                            {VERSION, core::Ticks(2'000'000)});
+    TEST_ASSERT_EQUAL(Status::Ok, tool.init());
+    for (uint32_t pass = 0; pass < 3; ++pass) {
+        const uint32_t before = clock.reads();
+        tool.poll(); // INIT, the link down: no SYNC has come
+        TEST_ASSERT_TRUE(clock.reads() > before);
+    }
+    tool.estop(EstopReason::Watchdog);
+    tool.poll();
+    const uint32_t before = clock.reads();
+    tool.poll(); // ESTOP
+    TEST_ASSERT_TRUE(clock.reads() > before);
+}
+
 void test_a_second_move_while_moving_is_rejected()
 {
     Rig rig;
@@ -480,6 +506,7 @@ int main()
     RUN_TEST(test_a_stream_that_stops_after_the_move_has_drained_completes_it);
     RUN_TEST(test_a_step_stream_that_stops_by_itself_is_an_estop);
     RUN_TEST(test_a_move_queued_behind_an_estop_is_rejected);
+    RUN_TEST(test_the_toolhead_reads_its_clock_at_every_pass_with_no_main_board);
     RUN_TEST(test_a_second_move_while_moving_is_rejected);
     RUN_TEST(test_the_console_estop_stops_both_boards_during_a_move);
     RUN_TEST(test_a_toolhead_estop_stops_the_main_board_without_an_echo);

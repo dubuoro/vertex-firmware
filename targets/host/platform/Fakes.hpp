@@ -27,11 +27,17 @@ namespace vertex::host
 class FakeTickSource final : public hal::ITickSource
 {
   public:
-    core::Tick now() const override { return now_; }
+    core::Tick now() const override
+    {
+        ++reads_;
+        return now_;
+    }
+    uint32_t reads() const { return reads_; }
     void advance(core::Ticks by) { now_ = now_ + by; }
 
   private:
     core::Tick now_{};
+    mutable uint32_t reads_ = 0;
 };
 
 // A frame queue of fixed depth, one per receiving node.

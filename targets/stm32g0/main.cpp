@@ -23,14 +23,15 @@ int main()
     namespace platform = vertex::platform;
 
     platform::takeVectorTable();
-    // First: the extruder driver off. The heater pin is left as the reset and the bootloader leave
-    // it: nothing configures it before phase 7.
+    // First: the extruder driver off.
+    // TODO(#97): the heater gate, PB13, floats while this image runs. Nothing configures it before
+    // phase 7, and the heater stays disconnected until then.
     static platform::ExtruderEnable extruder;
-    extruder.init();
+    VERTEX_ALWAYS_ASSERT(extruder.init() == Status::Ok);
     VERTEX_ALWAYS_ASSERT(platform::initClocks() == Status::Ok);
 
     static platform::TickSource clock;
-    clock.init();
+    VERTEX_ALWAYS_ASSERT(clock.init() == Status::Ok);
     static platform::CanBus can;
     VERTEX_ALWAYS_ASSERT(can.init() == Status::Ok);
     static platform::Watchdog watchdog;

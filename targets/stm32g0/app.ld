@@ -37,8 +37,10 @@
    the launch stub (the page at 0x08002000, written last, with the first two words of this image's
    vector table). It is the framework's STM32G0B1CBUX_FLASH.ld with three changes: FLASH starts at
    0x08002800; RAM stops 8 bytes short, so the stack ends below the slot at 0x20023FF8 where
-   Katapult looks for the request to stay in the bootloader; and .noinit, which the startup does
-   not clear, holds the record of a failed assertion. */
+   Katapult looks for the request to stay in the bootloader; and NOINIT, which the startup does not
+   clear, holds the record of a failed assertion. On a reset Katapult clears its own .bss before it
+   starts the application, 0x20000000 to 0x200001C8 in the build that was read, so NOINIT is above
+   it with a margin, and the RAM of the application starts after NOINIT. */
 
 /* Entry Point */
 ENTRY(Reset_Handler)
@@ -52,7 +54,8 @@ _Min_Stack_Size = 0x400; /* required amount of stack */
 /* Memories definition */
 MEMORY
 {
-  RAM    (xrw)    : ORIGIN = 0x20000000,   LENGTH = 0x23FF8
+  NOINIT (rw)     : ORIGIN = 0x20000400,   LENGTH = 16
+  RAM    (xrw)    : ORIGIN = 0x20000410,   LENGTH = 0x23BE8
   FLASH    (rx)    : ORIGIN = 0x8002800,   LENGTH = 118K
 }
 
@@ -177,7 +180,7 @@ SECTIONS
     *(.noinit)
     *(.noinit*)
     . = ALIGN(4);
-  } >RAM
+  } >NOINIT
 
   /* User_heap_stack section, used to check that there is enough "RAM" Ram  type memory left */
   ._user_heap_stack :

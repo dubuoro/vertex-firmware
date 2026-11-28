@@ -122,6 +122,13 @@ The exit criteria are in `README.md`.
   no panic in the build (#93); that a drained move whose stream then ran dry was an e-stop (#90);
   and that a number too large for the blob ended the script in a traceback (#74).
 
+- A review of the toolhead's platform code found that the record of a failed assertion was in the RAM
+  that Katapult clears on a reset, now in a region of its own at 0x20000400 (#75), and that the
+  toolhead read its clock only with the link up, which would lose a wrap of the counter each 35.8
+  minutes, now read at every pass and tested on the host (#75). The handler now masks the interrupts.
+- The heater gate of the toolhead, PB13, floats while the application runs. It was decided to leave
+  it so until phase 7, with the heater disconnected (#97).
+
 ## Architecture changes
 
 - `time` and `hardware` gave 8 MHz as the system clock of the toolhead, which is its crystal. The

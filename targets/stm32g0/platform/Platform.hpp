@@ -32,7 +32,7 @@ class ExtruderEnable final : public hal::IDriverEnable
 {
   public:
     // Makes the pin an output at the disabled level. Registers only, so it runs before the clocks.
-    void init();
+    [[nodiscard]] core::Status init();
     void enable() override;
     void disable() override;
     bool enabled() const override { return enabled_.load(std::memory_order_relaxed); }
@@ -46,7 +46,7 @@ class ExtruderEnable final : public hal::IDriverEnable
 class TickSource final : public hal::ITickSource
 {
   public:
-    void init(); // after initClocks()
+    [[nodiscard]] core::Status init(); // after initClocks()
     core::Tick now() const override;
 
   private:

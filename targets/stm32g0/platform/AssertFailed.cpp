@@ -13,6 +13,8 @@ __attribute__((section(".noinit"))) AssertRecord assert_record;
 
 extern "C" [[noreturn]] void vertex_assert_failed(uint32_t id, const char*, uint32_t line)
 {
+    // No interrupt runs in a halted board. The watchdog is hardware and still resets it.
+    __asm__ volatile("cpsid i" ::: "memory");
     // The extruder driver only: the heater is not configured before phase 7.
     vertex::platform::disableExtruderNow();
     vertex::platform::assert_record = {vertex::platform::ASSERT_MAGIC, id, line};

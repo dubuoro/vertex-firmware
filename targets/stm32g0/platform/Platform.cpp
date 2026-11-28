@@ -74,13 +74,14 @@ void disableExtruderNow()
     GPIOD->BSRR = 1U << ENABLE_PIN; // high is disabled
 }
 
-void ExtruderEnable::init()
+core::Status ExtruderEnable::init()
 {
     RCC->IOPENR |= RCC_IOPENR_GPIODEN;
     (void)RCC->IOPENR; // the clock takes a cycle before the port can be written
     // The level before the mode, so the pin is never driven to the enabled level.
     disableExtruderNow();
     GPIOD->MODER = (GPIOD->MODER & ~(3U << (2U * ENABLE_PIN))) | (1U << (2U * ENABLE_PIN));
+    return core::Status::Ok;
 }
 
 void ExtruderEnable::enable()
@@ -95,7 +96,7 @@ void ExtruderEnable::disable()
     enabled_.store(false, std::memory_order_relaxed);
 }
 
-void TickSource::init()
+core::Status TickSource::init()
 {
     static_assert(SYSTEM_CLOCK_HZ % TICK_HZ == 0, "the tick divides the timer clock");
     RCC->APBENR1 |= RCC_APBENR1_TIM2EN;
@@ -106,6 +107,7 @@ void TickSource::init()
     TIM2->DIER = 0;
     TIM2->EGR = TIM_EGR_UG; // load the prescaler now
     TIM2->CR1 = TIM_CR1_CEN;
+    return core::Status::Ok;
 }
 
 core::Tick TickSource::now() const
