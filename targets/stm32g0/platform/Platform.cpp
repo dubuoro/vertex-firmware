@@ -110,6 +110,11 @@ core::Status StatusLed::init()
 
 void StatusLed::set(bool lit)
 {
+    setStatusLedNow(lit);
+}
+
+void setStatusLedNow(bool lit)
+{
     GPIOA->BSRR = lit ? 1U << LED_PIN : 1U << (16U + LED_PIN);
 }
 

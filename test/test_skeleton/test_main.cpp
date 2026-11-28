@@ -340,8 +340,12 @@ void test_m999_is_rejected_out_of_idle_and_sends_nothing()
     moving.boot();
     moving.console.type("G1 X10 F600");
     moving.run(5);
+    moving.tool_latch.trip(EstopReason::Remote); // latched, so a RESET that came would restart it
+    moving.run(2);
+    TEST_ASSERT_EQUAL(TopState::Estop, moving.tool.state());
+    TEST_ASSERT_EQUAL(TopState::Active, moving.main.state());
     moving.console.type("M999");
-    moving.run(1);
+    moving.run(2);
     TEST_ASSERT_EQUAL_STRING("!! rejected", moving.console.lastOutput());
     TEST_ASSERT_EQUAL_UINT32(0, moving.tool_reset.count());
 

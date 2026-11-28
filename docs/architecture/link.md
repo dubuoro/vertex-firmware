@@ -62,7 +62,9 @@ last one and the link facet: `UP` on receipt, `DOWN` when 300 ms (three periods)
 - `RESET` is acted on only by a toolhead in `ESTOP`, which restarts; in any other state it is
   ignored ([ADR 0012](../adr/0012-host-policies.md)). The main board sends it once for the console
   command `M999`, from `IDLE` with its latch not set, and answers an error if the controller does not
-  take it.
+  take it. A frame the controller took is retransmitted until a node acknowledges it, so with the bus
+  broken the `RESET` may arrive when the cable is back, whatever the state of the main board by then.
+  It still acts only on a toolhead in `ESTOP`, which restarts in `INIT`.
 - The restarted toolhead is in `INIT`, and the main board sends no `HELLO_MAIN` outside its own
   `INIT`: the handshake is passed again when the main board restarts (§5).
 

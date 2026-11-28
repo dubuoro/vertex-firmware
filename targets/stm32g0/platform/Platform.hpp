@@ -41,6 +41,10 @@ class ExtruderEnable final : public hal::IDriverEnable
     std::atomic<bool> enabled_{false};
 };
 
+// Lights the status LED or darkens it, with no object: a failed assertion lights it. It shows only
+// once the pin is an output (StatusLed::init).
+void setStatusLedNow(bool lit);
+
 // The status LED on PA13, lit when high (phase 0 report, L3a). The pin is also SWDIO: once it is an
 // output, a probe attaches only under reset (hardware §2).
 class StatusLed

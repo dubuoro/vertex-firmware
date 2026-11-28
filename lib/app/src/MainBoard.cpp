@@ -208,7 +208,8 @@ core::Status MainBoard::startMove(const gcode::Command& command)
 }
 
 // Only from IDLE, with the typed command as the confirmation (state §5). A toolhead that is not
-// latched ignores it. A frame that cannot go now is not kept: the command is typed again.
+// latched ignores it. A frame the controller refuses is not kept: the command is typed again. One
+// it took is sent until a node acknowledges it, so it may arrive well after the command (link §4).
 core::Status MainBoard::resetToolhead()
 {
     if (ports_.latch.tripped() || state_ != core::TopState::Idle) {

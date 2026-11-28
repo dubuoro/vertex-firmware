@@ -3,16 +3,16 @@
 The run of #30, #74 and #75 on the bench: flash both boards, boot to `IDLE`, one long move on X from
 the serial console, then `M112` during another. It also observes the fix of #89.
 
-Written for the firmware of `a7a7aaf`, which has the console command `M999` and the status LED of the
-toolhead. Nothing here was tried yet, the flashing steps included. Each
-step that flashes, powers or moves the machine needs approval for that run.
+Written for the firmware with the console command `M999` and the status LED of the toolhead. Note
+the commit that is flashed. Nothing here was tried yet, the flashing steps included. Each step that
+flashes, powers or moves the machine needs approval for that run.
 
 ## 1. What this run cannot show
 
 - **The driver of the extruder.** PD2 is disabled from the start, since the skeleton never enables the
   extruder, and it reaches no header: the stop of the toolhead is seen in its state, not at the pin.
 - The state of the toolhead is read by eye on its status LED, with no timing: a blink of about 1 Hz in
-  `INIT`, a fast one in `ERROR`, lit in `ESTOP`, dark in `IDLE`. The `ok` of `M999` says only that the
+  `INIT`, a fast one in `ERROR`, lit in `ESTOP` and after a failed assertion, dark in `IDLE`. The `ok` of `M999` says only that the
   controller of the main board took the frame; the LED says whether the toolhead restarted.
 - **A main board that restarts goes to `IDLE`** with a toolhead still in `ESTOP`, and a toolhead that
   restarts stays in `INIT` under a main board in `IDLE` (#98).
@@ -67,44 +67,75 @@ Get-Content .pio\generated\vertex_build_id.h
 
 ## 5. Backups (reads the flash, writes nothing)
 
+Each run has a folder of its own, so that a second attempt does not write over the backup of the
+first: **the oldest folder holds what the boards had before this firmware.** The sections below use
+`$run`, `$py`, `$esp` and `$dfu`, so they are typed in one PowerShell window.
+
 ```powershell
-New-Item -ItemType Directory -Force D:\vertex-backups | Out-Null
+$run = "D:\vertex-backups\" + (Get-Date -Format "yyyyMMdd-HHmmss")
+New-Item -ItemType Directory $run | Out-Null
 $py = "$HOME\.platformio\penv\Scripts\python.exe"
 $esp = "$HOME\.platformio\packages\tool-esptoolpy\esptool.py"
 $dfu = "$HOME\.platformio\packages\tool-dfuutil\bin\dfu-util.exe"
-& $py $esp --chip esp32s3 --port COM5 --baud 921600 read_flash 0 0x1000000 D:\vertex-backups\main.bin
+& $py $esp --chip esp32s3 --port COM5 --baud 921600 read_flash 0 0x1000000 $run\main.bin
 ```
 
 Toolhead in DFU: hold BOOT, press and release RESET, release BOOT.
 
 ```powershell
 & $dfu -l
-& $dfu -a 0 -d 0483:df11 -s 0x08000000:131072 -U D:\vertex-backups\toolhead.bin
+& $dfu -a 0 -d 0483:df11 -s 0x08000000:131072 -U $run\toolhead.bin
 ```
 
 Check that Katapult is there, the first 3,772 bytes being the build that was installed:
 
 ```powershell
-C:\Python313\python.exe -c "a=open(r'D:\vertex-backups\toolhead.bin','rb').read(3772); b=open(r'D:\katapult\out\katapult.bin','rb').read(); print(a==b)"
+C:\Python313\python.exe -c "import sys; a=open(sys.argv[1],'rb').read(3772); b=open(r'D:\katapult\out\katapult.bin','rb').read(); print(a==b)" $run\toolhead.bin
 ```
 
 **Stop if it prints `False`.** Without Katapult the image does not start.
 
 ## 6. Flash the toolhead
 
-The image first and the launch stub last ([update](../architecture/update.md) §3). Without `:leave`,
-which ends in an error on this board.
+In the order of [update](../architecture/update.md) §3: the launch stub erased first, the image
+written and read back, the stub written last. With no valid stub the toolhead stays in the
+bootloader, so a run that stops half way is repeated from the start of this section. Without
+`:leave`, which ends in an error on this board. **Each read back is compared before the next step.**
+
+Erase the stub, with 8 bytes of `0xFF` at its address:
 
 ```powershell
-& $dfu -a 0 -d 0483:df11 -s 0x08002800 -D .pio\build\stm32g0\firmware.bin
-& $dfu -a 0 -d 0483:df11 -s 0x08002000 -D build\stub.bin
-& $dfu -a 0 -d 0483:df11 -s 0x08000000:8192 -U D:\vertex-backups\toolhead-after.bin
+C:\Python313\python.exe -c "open('build/blank.bin','wb').write(bytes([255])*8)"
+& $dfu -a 0 -d 0483:df11 -s 0x08002000 -D build\blank.bin
+& $dfu -a 0 -d 0483:df11 -s 0x08002000:8 -U $run\stub-erased.bin
+C:\Python313\python.exe -c "import sys; print(open(sys.argv[1],'rb').read()==bytes([255])*8)" $run\stub-erased.bin
 ```
 
-- The first 3,772 bytes of `toolhead-after.bin` still equal `katapult.bin`.
+The image, and its read back:
+
+```powershell
+$size = (Get-Item .pio\build\stm32g0\firmware.bin).Length
+& $dfu -a 0 -d 0483:df11 -s 0x08002800 -D .pio\build\stm32g0\firmware.bin
+& $dfu -a 0 -d 0483:df11 -s "0x08002800:$size" -U $run\image-read.bin
+C:\Python313\python.exe -c "import sys; print(open(sys.argv[1],'rb').read()==open(sys.argv[2],'rb').read())" .pio\build\stm32g0\firmware.bin $run\image-read.bin
+```
+
+The stub, its read back, and Katapult once more:
+
+```powershell
+& $dfu -a 0 -d 0483:df11 -s 0x08002000 -D build\stub.bin
+& $dfu -a 0 -d 0483:df11 -s 0x08002000:8 -U $run\stub-read.bin
+C:\Python313\python.exe -c "import sys; print(open(sys.argv[1],'rb').read()==open(sys.argv[2],'rb').read())" build\stub.bin $run\stub-read.bin
+& $dfu -a 0 -d 0483:df11 -s 0x08000000:8192 -U $run\bootloader-after.bin
+C:\Python313\python.exe -c "import sys; a=open(sys.argv[1],'rb').read(3772); b=open(r'D:\katapult\out\katapult.bin','rb').read(); print(a==b)" $run\bootloader-after.bin
+```
+
+- **All four comparisons print `True`.** Otherwise do not press RESET: repeat this section, or restore
+  (section 12).
 - Press RESET once. Twice in a row enters the bootloader.
 - `& $dfu -l` lists no device afterwards, and the LED blinks about once a second (`INIT`). The pin of
-  the LED reads high from the reset until the image takes it.
+  the LED reads high from the reset until the image takes it. A LED lit and not blinking is a failed
+  assertion.
 
 ## 7. Flash the main board and its configuration
 
@@ -211,5 +242,5 @@ Both boards are powered off before any other attempt.
   each table gave, the edge counts, the capture rate and what was not run. Add the two measurements of
   section 2 to #97.
 - Add the measurements to [01-foundations](01-foundations.md).
-- To restore a board: `write_flash 0 D:\vertex-backups\main.bin`, and for the toolhead
-  `dfu-util -a 0 -s 0x08000000 -D D:\vertex-backups\toolhead.bin`.
+- To restore a board, from the oldest folder of section 5: `write_flash 0 <folder>\main.bin`, and for
+  the toolhead `dfu-util -a 0 -s 0x08000000 -D <folder>\toolhead.bin`.
