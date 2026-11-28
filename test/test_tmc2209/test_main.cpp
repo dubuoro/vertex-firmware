@@ -98,7 +98,7 @@ void test_configure_sets_1_16_and_the_current_and_keeps_the_other_bits()
     host::FakeTmc2209Bus bus;
     const uint32_t gconf_before = bus.gconf(1);
     const uint32_t chop_before = bus.chopconf(1);
-    TEST_ASSERT_EQUAL(Status::Ok, t::configure(bus, 1, 880, 110));
+    TEST_ASSERT_EQUAL(Status::Ok, t::configure(bus, 1, 880, 440, 110));
     TEST_ASSERT_EQUAL_UINT32(t::MRES_16, bus.mres(1));
     TEST_ASSERT_EQUAL_UINT32(gconf_before | t::GCONF_PDN_DISABLE | t::GCONF_MSTEP_REG_SELECT,
                              bus.gconf(1));
@@ -110,19 +110,26 @@ void test_configure_sets_1_16_and_the_current_and_keeps_the_other_bits()
     TEST_ASSERT_EQUAL_UINT32(5, bus.mres(0)); // another address is left alone
 }
 
+void test_the_hold_current_has_a_setting_of_its_own()
+{
+    host::FakeTmc2209Bus bus;
+    TEST_ASSERT_EQUAL(Status::Ok, t::configure(bus, 0, 880, 200, 110));
+    TEST_ASSERT_EQUAL_UINT32((6U << 16U) | (15U << 8U) | 3U, bus.ihold_irun(0));
+}
+
 void test_a_driver_that_does_not_answer_is_an_io_error()
 {
     host::FakeTmc2209Bus bus;
     bus.silence(2);
-    TEST_ASSERT_EQUAL(Status::IoError, t::configure(bus, 2, 880, 110));
-    TEST_ASSERT_EQUAL(Status::IoError, t::configure(bus, 3, 880, 110)); // no such address
+    TEST_ASSERT_EQUAL(Status::IoError, t::configure(bus, 2, 880, 440, 110));
+    TEST_ASSERT_EQUAL(Status::IoError, t::configure(bus, 3, 880, 440, 110)); // no such address
 }
 
 void test_a_driver_that_does_not_take_the_write_is_a_mismatch_and_changes_nothing()
 {
     host::FakeTmc2209Bus bus;
     bus.ignoreWrites(true);
-    TEST_ASSERT_EQUAL(Status::DriverMismatch, t::configure(bus, 0, 880, 110));
+    TEST_ASSERT_EQUAL(Status::DriverMismatch, t::configure(bus, 0, 880, 440, 110));
     TEST_ASSERT_EQUAL_UINT32(5, bus.mres(0));
 }
 
@@ -135,6 +142,7 @@ int main()
     RUN_TEST(test_irun_follows_the_current_with_a_110_milliohm_sense_resistor);
     RUN_TEST(test_the_three_drivers_start_in_the_microstep_their_pins_give);
     RUN_TEST(test_configure_sets_1_16_and_the_current_and_keeps_the_other_bits);
+    RUN_TEST(test_the_hold_current_has_a_setting_of_its_own);
     RUN_TEST(test_a_driver_that_does_not_answer_is_an_io_error);
     RUN_TEST(test_a_driver_that_does_not_take_the_write_is_a_mismatch_and_changes_nothing);
     return UNITY_END();

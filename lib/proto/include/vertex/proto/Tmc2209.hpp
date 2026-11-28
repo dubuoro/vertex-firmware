@@ -106,9 +106,9 @@ constexpr uint8_t irunFor(uint16_t current_ma, uint16_t sense_milliohm)
 }
 
 // Puts one driver in 1/16 microstep from its registers (the pins MS1 and MS2 are what it starts
-// with), sets the run current and the hold current at half of it, and reads back what it can.
+// with), sets the run and the hold current, and reads back what it can.
 // Any failure leaves the driver's outputs to the caller's enable line, which stays off.
-[[nodiscard]] core::Status configure(hal::IDriverBus& bus, uint8_t address, uint16_t current_ma,
-                                     uint16_t sense_milliohm);
+[[nodiscard]] core::Status configure(hal::IDriverBus& bus, uint8_t address, uint16_t run_current_ma,
+                                     uint16_t hold_current_ma, uint16_t sense_milliohm);
 
 } // namespace vertex::proto::tmc2209

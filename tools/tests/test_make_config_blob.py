@@ -1,0 +1,61 @@
+"""Tests for the configuration blob script."""
+
+import json
+import unittest
+from pathlib import Path
+
+import make_config_blob as maker
+
+# The bytes of test/test_blob for the same values: the two sides of one layout.
+EXPECTED = (
+    "565458430200a300010000000000a042000000000000005c430000964300803b"
+    "457003b8010000c8410000a040000080400000a042000000000000005c430000"
+    "964300803b457003b8010000c8410000a040000080400000a042000000000000"
+    "005c430000964300803b457003b8010000c8410000a0400000804000e0764500"
+    "50c3470000a0410000803f0000c8420000dc4200e076450050c3470000a04100"
+    "00803f0000c8420000c84358022c01428abe51"
+)
+
+BENCH = Path(__file__).resolve().parents[1] / "config_bench.json"
+
+
+def sample():
+    axis = dict(zip(maker.AXIS_FIELDS,
+                    (80.0, False, 0.0, 220.0, 300.0, 3000.0, 880, 440, 25.0, 5.0, 4.0)))
+    heater = dict(zip(maker.HEATER_FIELDS, (3950.0, 100000.0, 20.0, 1.0, 100.0)))
+    return {
+        "x": axis, "y": dict(axis), "z": dict(axis), "bed": dict(heater, max_temp_c=110.0),
+        "hotend": dict(heater), "extruder": {
+            "steps_per_mm": 400.0, "run_current_ma": 600, "hold_current_ma": 300,
+        },
+    }
+
+
+class EncodeTest(unittest.TestCase):
+    def test_writes_the_bytes_the_firmware_writes(self):
+        self.assertEqual(maker.encode(sample(), 1).hex(), EXPECTED)
+
+    def test_refuses_a_missing_field(self):
+        config = sample()
+        del config["x"]["max_mm"]
+        with self.assertRaisesRegex(ValueError, "max_mm"):
+            maker.encode(config, 1)
+
+    def test_refuses_an_unknown_field(self):
+        config = sample()
+        config["bed"]["pid_k"] = 1.0
+        with self.assertRaisesRegex(ValueError, "pid_k"):
+            maker.encode(config, 1)
+
+    def test_refuses_the_bed_limit_on_the_hotend(self):
+        config = sample()
+        config["hotend"]["max_temp_c"] = 300.0
+        with self.assertRaisesRegex(ValueError, "hotend.*max_temp_c"):
+            maker.encode(config, 1)
+
+    def test_the_bench_file_has_exactly_the_fields(self):
+        self.assertEqual(len(maker.encode(json.loads(BENCH.read_text(encoding="utf-8")), 1)), 179)
+
+
+if __name__ == "__main__":
+    unittest.main()

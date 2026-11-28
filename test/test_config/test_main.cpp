@@ -17,8 +17,8 @@ namespace
 
 MachineConfig valid()
 {
-    const core::AxisConfig axis = {80.0F,   false, 0.0F,  220.0F, 300.0F,
-                                   3000.0F, 800,   25.0F, 5.0F,   4.0F};
+    const core::AxisConfig axis = {80.0F, false, 0.0F,  220.0F, 300.0F, 3000.0F,
+                                   800,   400,   25.0F, 5.0F,   4.0F};
     const core::HeaterConfig heater = {3950.0F, 100'000.0F, 20.0F, 1.0F, 100.0F};
     MachineConfig c = {};
     for (core::AxisConfig& a : c.axes) {
@@ -28,7 +28,8 @@ MachineConfig valid()
     c.bed_max_temp_c = 110.0F;
     c.hotend = heater;
     c.extruder_steps_per_mm = 400.0F;
-    c.extruder_current_ma = 600;
+    c.extruder_run_current_ma = 600;
+    c.extruder_hold_current_ma = 300;
     return c;
 }
 
@@ -63,7 +64,24 @@ void test_each_out_of_range_value_has_its_own_status()
     expect(Status::AccelRange, c);
 
     c = valid();
-    c.axes[1].current_ma = 0;
+    c.axes[1].run_current_ma = 0;
+    expect(Status::CurrentRange, c);
+
+    c = valid();
+    c.axes[1].hold_current_ma = 0;
+    expect(Status::CurrentRange, c);
+
+    // A motor that holds with more than it runs with is a mistake.
+    c = valid();
+    c.axes[2].hold_current_ma = static_cast<uint16_t>(c.axes[2].run_current_ma + 1);
+    expect(Status::CurrentRange, c);
+
+    c = valid();
+    c.extruder_hold_current_ma = 0;
+    expect(Status::CurrentRange, c);
+
+    c = valid();
+    c.extruder_hold_current_ma = static_cast<uint16_t>(c.extruder_run_current_ma + 1);
     expect(Status::CurrentRange, c);
 
     c = valid();
@@ -87,7 +105,7 @@ void test_each_out_of_range_value_has_its_own_status()
     expect(Status::StepsPerMmRange, c);
 
     c = valid();
-    c.extruder_current_ma = app::limits::CURRENT_MA_MAX + 1;
+    c.extruder_run_current_ma = app::limits::CURRENT_MA_MAX + 1;
     expect(Status::CurrentRange, c);
 
     c = valid();
@@ -111,7 +129,8 @@ void test_range_limits_are_inclusive_and_nan_is_refused()
 {
     MachineConfig c = valid();
     c.axes[0].steps_per_mm = app::limits::STEPS_PER_MM_MAX;
-    c.axes[0].current_ma = app::limits::CURRENT_MA_MAX;
+    c.axes[0].run_current_ma = app::limits::CURRENT_MA_MAX;
+    c.axes[0].hold_current_ma = app::limits::CURRENT_MA_MAX; // as much as it runs with
     expect(Status::Ok, c);
 
     c.axes[0].steps_per_mm = NAN;

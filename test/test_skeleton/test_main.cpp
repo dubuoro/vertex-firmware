@@ -29,8 +29,8 @@ constexpr uint32_t STEP = 20'000;            // 10 ms of ticks for each pass of 
 
 core::MachineConfig validConfig()
 {
-    const core::AxisConfig axis = {80.0F,   false, 0.0F,  220.0F, 300.0F,
-                                   3000.0F, 880,   25.0F, 5.0F,   4.0F};
+    const core::AxisConfig axis = {80.0F, false, 0.0F,  220.0F, 300.0F, 3000.0F,
+                                   880,   440,   25.0F, 5.0F,   4.0F};
     const core::HeaterConfig heater = {3950.0F, 100'000.0F, 20.0F, 1.0F, 100.0F};
     core::MachineConfig c = {};
     for (core::AxisConfig& a : c.axes) {
@@ -40,7 +40,8 @@ core::MachineConfig validConfig()
     c.bed_max_temp_c = 110.0F;
     c.hotend = heater;
     c.extruder_steps_per_mm = 400.0F;
-    c.extruder_current_ma = 600;
+    c.extruder_run_current_ma = 600;
+    c.extruder_hold_current_ma = 300;
     return c;
 }
 

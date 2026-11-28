@@ -9,12 +9,14 @@ its parts are wired. This document is the design as it is now; the reasoning is 
 One `MachineConfig` for the whole machine, main board and toolhead:
 
 - per axis: steps per millimetre, direction polarity, travel limits, maximum speed and
-  acceleration, driver current, and the homing speeds (fast and slow) and retract distance;
+  acceleration, driver run and hold current (RMS, the hold at most the run), and the homing speeds
+  (fast and slow) and retract distance;
 - thermal: thermistor parameters, PID parameters and the temperature limits of the bed;
-- toolhead: thermistor and PID parameters, extruder steps per millimetre and current.
+- toolhead: thermistor and PID parameters, extruder steps per millimetre, run and hold current.
 
 The steps per millimetre are those of the 1/16 microstep on every axis: `INIT` sets it on each driver
-over its UART ([hardware](hardware.md) §1.2) and the current is converted from `driver current`.
+over its UART ([hardware](hardware.md) §1.2), and `IRUN` and `IHOLD` are converted from the two
+currents.
 
 The values are the ceiling of the machine. A job can restrict them (§4) and never exceed them.
 
@@ -30,6 +32,9 @@ sequence, so a power cut during a write leaves the other copy whole. A blob of a
 version, size or CRC is refused with a status of its own. A copy of a format that the firmware does
 not know does not hide an older valid copy. A migration between versions is written when a field
 changes, not before. The partition that holds the copies is decided in #25.
+
+Until `web` writes it, `tools/make_config_blob.py` makes a blob from a JSON file for the bench,
+and the flash tool writes it into a sector of `config`.
 
 The blob is not edited by hand. A text form is the import and export format only. Its parser lives
 at or beside `web`, converts to `MachineConfig`, validates, and writes the blob. Nothing below

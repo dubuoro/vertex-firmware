@@ -80,8 +80,9 @@ core::Status MainBoard::init()
     // which is not the one the steps per millimetre of the configuration assume: nothing moves
     // before each is set to 1/16 and its current. The enable line stays off until a move.
     for (uint8_t axis = 0; axis < core::AXIS_COUNT; ++axis) {
-        status = proto::tmc2209::configure(ports_.driver_bus, axis, config_.axes[axis].current_ma,
-                                           settings_.driver_sense_milliohm);
+        status = proto::tmc2209::configure(
+            ports_.driver_bus, axis, config_.axes[axis].run_current_ma,
+            config_.axes[axis].hold_current_ma, settings_.driver_sense_milliohm);
         if (status != core::Status::Ok) {
             apply(core::Event::InitFail);
             return status;

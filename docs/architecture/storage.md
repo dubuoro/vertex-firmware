@@ -37,7 +37,7 @@ The blob and its two copies are in [configuration](configuration.md) §2. Each c
 `config`, so an erase of one never touches the other. A save is an erase of the sector that does not
 hold the newer copy and a write of the blob into it: a sector erase takes 18.7 ms (26.5 ms at the
 99th percentile) and the write of a record of 64 bytes at most 10.2 ms, with the machine stopped. The
-write of a blob of 171 bytes was not measured.
+write of a blob of 179 bytes was not measured.
 
 ## 4. The print state
 

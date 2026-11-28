@@ -15,9 +15,10 @@ struct AxisConfig
     float max_mm;
     float max_speed_mm_s;
     float max_accel_mm_s2;
-    uint16_t current_ma;
-    float homing_fast_mm_s; // capped by max_speed_mm_s: the stop on a trigger has no deceleration
-    float homing_slow_mm_s; // the pass that sets the reference
+    uint16_t run_current_ma;  // RMS while it moves
+    uint16_t hold_current_ma; // RMS at a standstill, at most the run current
+    float homing_fast_mm_s;   // capped by max_speed_mm_s: the stop on a trigger has no deceleration
+    float homing_slow_mm_s;   // the pass that sets the reference
     float homing_retract_mm;
 };
 
@@ -38,7 +39,8 @@ struct MachineConfig
     float bed_max_temp_c;
     HeaterConfig hotend;
     float extruder_steps_per_mm;
-    uint16_t extruder_current_ma;
+    uint16_t extruder_run_current_ma;
+    uint16_t extruder_hold_current_ma;
 };
 
 } // namespace vertex::core

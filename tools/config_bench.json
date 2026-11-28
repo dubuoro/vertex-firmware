@@ -1,0 +1,62 @@
+{
+  "x": {
+    "steps_per_mm": 80.0,
+    "invert_direction": true,
+    "min_mm": 0.0,
+    "max_mm": 200.0,
+    "max_speed_mm_s": 50.0,
+    "max_accel_mm_s2": 500.0,
+    "run_current_ma": 880,
+    "hold_current_ma": 440,
+    "homing_fast_mm_s": 20.0,
+    "homing_slow_mm_s": 5.0,
+    "homing_retract_mm": 4.0
+  },
+  "y": {
+    "steps_per_mm": 80.0,
+    "invert_direction": false,
+    "min_mm": 0.0,
+    "max_mm": 200.0,
+    "max_speed_mm_s": 50.0,
+    "max_accel_mm_s2": 500.0,
+    "run_current_ma": 880,
+    "hold_current_ma": 440,
+    "homing_fast_mm_s": 20.0,
+    "homing_slow_mm_s": 5.0,
+    "homing_retract_mm": 4.0
+  },
+  "z": {
+    "steps_per_mm": 400.0,
+    "invert_direction": false,
+    "min_mm": 0.0,
+    "max_mm": 200.0,
+    "max_speed_mm_s": 10.0,
+    "max_accel_mm_s2": 100.0,
+    "run_current_ma": 880,
+    "hold_current_ma": 440,
+    "homing_fast_mm_s": 5.0,
+    "homing_slow_mm_s": 2.0,
+    "homing_retract_mm": 4.0
+  },
+  "extruder": {
+    "steps_per_mm": 418.5,
+    "run_current_ma": 600,
+    "hold_current_ma": 300
+  },
+  "bed": {
+    "thermistor_beta": 3950.0,
+    "thermistor_r25_ohm": 100000.0,
+    "pid_kp": 20.0,
+    "pid_ki": 1.0,
+    "pid_kd": 100.0,
+    "max_temp_c": 110.0
+  },
+  "hotend": {
+    "thermistor_beta": 3950.0,
+    "thermistor_r25_ohm": 100000.0,
+    "pid_kp": 20.0,
+    "pid_ki": 1.0,
+    "pid_kd": 100.0
+  }
+}
+

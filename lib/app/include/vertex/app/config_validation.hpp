@@ -28,6 +28,11 @@ constexpr float BED_TEMP_C_MAX = 150.0F;
 namespace detail
 {
 
+constexpr bool validCurrents(uint16_t run_ma, uint16_t hold_ma)
+{
+    return run_ma <= limits::CURRENT_MA_MAX && hold_ma > 0 && hold_ma <= run_ma;
+}
+
 constexpr bool inRange(float v, float lo, float hi)
 {
     return v >= lo && v <= hi;
@@ -73,7 +78,7 @@ constexpr core::Status validateHeater(const core::HeaterConfig& h)
         if (!detail::positiveUpTo(a.max_accel_mm_s2, limits::ACCEL_MM_S2_MAX)) {
             return core::Status::AccelRange;
         }
-        if (a.current_ma == 0 || a.current_ma > limits::CURRENT_MA_MAX) {
+        if (!detail::validCurrents(a.run_current_ma, a.hold_current_ma)) {
             return core::Status::CurrentRange;
         }
         if (!detail::positiveUpTo(a.homing_fast_mm_s, a.max_speed_mm_s) ||
@@ -88,7 +93,7 @@ constexpr core::Status validateHeater(const core::HeaterConfig& h)
     if (!detail::positiveUpTo(c.extruder_steps_per_mm, limits::STEPS_PER_MM_MAX)) {
         return core::Status::StepsPerMmRange;
     }
-    if (c.extruder_current_ma == 0 || c.extruder_current_ma > limits::CURRENT_MA_MAX) {
+    if (!detail::validCurrents(c.extruder_run_current_ma, c.extruder_hold_current_ma)) {
         return core::Status::CurrentRange;
     }
     if (!detail::positiveUpTo(c.bed_max_temp_c, limits::BED_TEMP_C_MAX)) {
