@@ -3,6 +3,7 @@
 #include "esp_system.h"
 #include "esp_task_wdt.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 
 #include "driver/gpio.h"
 #include "driver/uart.h"
@@ -36,6 +37,11 @@ constexpr size_t SECTOR_SIZE = 4096;
 constexpr size_t OUTPUT_LINE = 128;
 
 } // namespace
+
+void sleepOneTick()
+{
+    vTaskDelay(1);
+}
 
 // A register write, so nothing here is read through the flash cache. High is disabled.
 void disableDriversNow()

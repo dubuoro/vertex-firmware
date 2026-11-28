@@ -64,8 +64,22 @@ The exit criteria are in `README.md`.
   follow the call of the filler, whose virtual table is in flash (#91). The cost of the fill with the
   integer square root is not measured. The steps are not counted by the PCNT, and the position after an
   abort is not recovered (#32).
-- The composition root of the main board, the platform code of the toolhead and the bench run of the
-  skeleton are open (#74, #75).
+- The composition root of the main board (#74), built and not run on the board: `app_main` makes
+  the platform of each seam and runs `MainBoard` on core 0 once each millisecond, with the boot lines,
+  the last assertion record and each change of state on the console. The watchdog timeout is the 5 s
+  default of ESP-IDF until it is measured (#26). A step output that stops by itself during a move
+  raises the e-stop (#90), and a failed assertion aborts the stream and sets the latch; whether it
+  then stays halted is open (#93).
+- `tools/check_iram.py` runs in CI on the ESP32-S3 image with nine functions of the step path, the
+  stop and the CAN interrupt (#38). The CAN receive callback is not listed.
+- `tools/make_config_blob.py` makes the configuration blob of the bench from
+  `tools/config_bench.json`, whose values are not verified on the machine; a test on each side holds
+  the same bytes.
+- The configuration holds a run and a hold current for each axis and for the extruder, in place of
+  one current with the hold at half of it: format version 2, 179 bytes, with no migration since no
+  board holds a blob.
+- The image of the composition root is 304 KB of flash and 84 KB of static RAM.
+- The platform code of the toolhead and the bench run of the skeleton are open (#74, #75).
 
 ## Measurements
 
@@ -90,6 +104,15 @@ The exit criteria are in `README.md`.
 - A review found that an `ESTOP` accepted by the controller and lost in a bus-off was not sent again,
   by either board: the fake bus lost no frame, so no test saw it. A board that sees its controller
   bus-off now sends it again, tested on the host in both directions.
+
+- A review of the composition root found that `check_iram` read a name only up to its first `>`, so
+  it passed over a template in flash, and used the generic Xtensa `objdump`; the one of the ESP32-S3
+  also reads across the padding after a jump, with 9 branch targets not decoded in the 22 functions
+  walked, and the check now decodes again from each (#38); that a current
+  above the full scale of the drivers, about 1.77 A with 0.11 ohm, was cut to it in silence, now
+  refused; that an assertion before the state task started its watchdog left the board halted, with
+  no panic in the build (#93); that a drained move whose stream then ran dry was an e-stop (#90);
+  and that a number too large for the blob ended the script in a traceback (#74).
 
 ## Architecture changes
 

@@ -1,5 +1,6 @@
 // Host test of the persisted configuration (#34 round trip, #25 criterion 2, ADR 0003): the blob,
 // its refusals and the choice between two copies, including a power cut at every byte of a write.
+#include <cstdio>
 #include <cstring>
 #include <unity.h>
 
@@ -33,7 +34,8 @@ MachineConfig sample(float base)
         a.max_mm = v += 1.0F;
         a.max_speed_mm_s = v += 1.0F;
         a.max_accel_mm_s2 = v += 1.0F;
-        a.current_ma = static_cast<uint16_t>(500 + static_cast<int>(v));
+        a.run_current_ma = static_cast<uint16_t>(500 + static_cast<int>(v));
+        a.hold_current_ma = static_cast<uint16_t>(200 + static_cast<int>(v));
         a.homing_fast_mm_s = v += 1.0F;
         a.homing_slow_mm_s = v += 1.0F;
         a.homing_retract_mm = v += 1.0F;
@@ -47,7 +49,8 @@ MachineConfig sample(float base)
     }
     c.bed_max_temp_c = v += 1.0F;
     c.extruder_steps_per_mm = v += 1.0F;
-    c.extruder_current_ma = static_cast<uint16_t>(300 + static_cast<int>(v));
+    c.extruder_run_current_ma = static_cast<uint16_t>(300 + static_cast<int>(v));
+    c.extruder_hold_current_ma = static_cast<uint16_t>(100 + static_cast<int>(v));
     return c;
 }
 
@@ -100,7 +103,10 @@ void test_a_configuration_round_trips_through_its_stored_form()
     // The decoded values are those that were put in, one by one.
     TEST_ASSERT_EQUAL_FLOAT(in.axes[2].homing_retract_mm, out.axes[2].homing_retract_mm);
     TEST_ASSERT_EQUAL_FLOAT(in.hotend.pid_kd, out.hotend.pid_kd);
-    TEST_ASSERT_EQUAL_UINT16(in.extruder_current_ma, out.extruder_current_ma);
+    TEST_ASSERT_EQUAL_UINT16(in.axes[0].run_current_ma, out.axes[0].run_current_ma);
+    TEST_ASSERT_EQUAL_UINT16(in.axes[0].hold_current_ma, out.axes[0].hold_current_ma);
+    TEST_ASSERT_EQUAL_UINT16(in.extruder_run_current_ma, out.extruder_run_current_ma);
+    TEST_ASSERT_EQUAL_UINT16(in.extruder_hold_current_ma, out.extruder_hold_current_ma);
     TEST_ASSERT_EQUAL(in.axes[1].invert_direction, out.axes[1].invert_direction);
 }
 
@@ -125,6 +131,27 @@ void test_each_kind_of_damage_has_its_own_status()
     bad_size[6] = static_cast<uint8_t>(bad_size[6] + 1U); // low byte of payload_size
     reseal(bad_size);
     TEST_ASSERT_EQUAL_UINT8(st(Status::BlobSize), st(readBlob(bad_size, out, sequence)));
+}
+
+// The bytes that tools/make_config_blob.py writes for the same values; its test holds them too.
+void test_the_blob_is_the_one_the_script_writes()
+{
+    const core::AxisConfig axis = {80.0F, false, 0.0F,  220.0F, 300.0F, 3000.0F,
+                                   880,   440,   25.0F, 5.0F,   4.0F};
+    const core::HeaterConfig heater = {3950.0F, 100'000.0F, 20.0F, 1.0F, 100.0F};
+    const MachineConfig config = {{axis, axis, axis}, heater, 110.0F, heater, 400.0F, 600, 300};
+    const char* expected = "565458430200a300010000000000a042000000000000005c430000964300803b"
+                           "457003b8010000c8410000a040000080400000a042000000000000005c430000"
+                           "964300803b457003b8010000c8410000a040000080400000a042000000000000"
+                           "005c430000964300803b457003b8010000c8410000a0400000804000e0764500"
+                           "50c3470000a0410000803f0000c8420000dc4200e076450050c3470000a04100"
+                           "00803f0000c8420000c84358022c01428abe51";
+    const BlobBytes blob = writeBlob(config, 1);
+    char hex[2 * BLOB_SIZE + 1] = {};
+    for (size_t i = 0; i < BLOB_SIZE; ++i) {
+        std::snprintf(hex + 2 * i, 3, "%02x", static_cast<unsigned>(blob[i]));
+    }
+    TEST_ASSERT_EQUAL_STRING(expected, hex);
 }
 
 void test_a_flipped_bit_in_any_byte_is_a_crc_failure()
@@ -247,6 +274,7 @@ int main()
     RUN_TEST(test_the_encoder_writes_exactly_the_payload_size);
     RUN_TEST(test_a_configuration_round_trips_through_its_stored_form);
     RUN_TEST(test_each_kind_of_damage_has_its_own_status);
+    RUN_TEST(test_the_blob_is_the_one_the_script_writes);
     RUN_TEST(test_a_flipped_bit_in_any_byte_is_a_crc_failure);
     RUN_TEST(test_the_newer_valid_copy_is_chosen_even_across_a_sequence_wrap);
     RUN_TEST(test_a_damaged_copy_leaves_the_other_and_two_damaged_is_a_status);

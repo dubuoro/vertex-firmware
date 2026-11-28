@@ -5,6 +5,20 @@
 # filler calls, including libm functions it uses (`sqrtf`, `floorf`, ...). Init-time code
 # stays out; it belongs in flash.
 #
-# Empty until an image links the motion path. check_iram.py refuses an empty list rather than
-# passing on it.
-# TODO(#74): list the step path when the composition root of the main board links it.
+# CanBus::onReceive is not listed: the driver function it calls reads strings in flash on its error
+# paths, which the walk cannot tell from the others (#38).
+
+# The step path.
+vertex::motion::AxisMove::fill
+vertex::platform::StepOutput::onBufferSent
+vertex::platform::StepOutput::onRingDry
+
+# The stop.
+vertex::platform::StepOutput::abort
+vertex::platform::DriverEnable::disable
+vertex::platform::disableDriversNow
+vertex_assert_failed
+
+# The CAN interrupt.
+vertex::platform::CanBus::onSent
+vertex::platform::CanBus::onStateChange

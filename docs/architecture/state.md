@@ -62,6 +62,8 @@ configuration (see [configuration](configuration.md) §3) leaves `ERROR`.
   watchdog and the receipt of an `ESTOP` frame from the other board set it directly. The abort of
   the step generator reads it or is called by the same interrupt, so the stop does not wait for the
   state task. The state task sees the latch, moves to `ESTOP` and publishes the snapshot.
+- A failed assertion sets the latch too. So does the state task when the step output stops by itself
+  during a move: steps were lost and the position is no longer true.
 
 ## 5. One machine for each board
 

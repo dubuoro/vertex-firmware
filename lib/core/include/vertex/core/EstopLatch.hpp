@@ -12,6 +12,8 @@ enum class EstopReason : uint8_t {
     Remote,   // the other board sent ESTOP
     Watchdog,
     LinkLost,
+    StepStream, // the step output stopped by itself: steps were lost
+    Assert,     // a failed assertion
 };
 
 // The e-stop latch of a board (state §4): it goes from not tripped to tripped and never back; only

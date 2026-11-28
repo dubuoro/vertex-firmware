@@ -83,7 +83,7 @@ the constrained target). A value comes back through an output parameter:
   RAM, never PSRAM and never flash: a `constexpr` or `const` table, a string and a `switch` jump
   table are `.rodata` in flash, and PSRAM is as unreachable as flash while the cache is off. A
   table the path reads is `DRAM_ATTR` (`VERTEX_RAM_DATA` once the portable macro exists).
-  `tools/check_iram.py`, run by hand on a built ESP32-S3 ELF, walks the call tree from the
+  `tools/check_iram.py`, run in CI on the ESP32-S3 image, walks the call tree from the
   functions in `tools/iram_symbols.txt` and reports a read of cached data and a call into flash;
   it does not follow indirect calls or a read through a pointer it was given.
 

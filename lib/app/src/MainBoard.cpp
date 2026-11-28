@@ -80,8 +80,9 @@ core::Status MainBoard::init()
     // which is not the one the steps per millimetre of the configuration assume: nothing moves
     // before each is set to 1/16 and its current. The enable line stays off until a move.
     for (uint8_t axis = 0; axis < core::AXIS_COUNT; ++axis) {
-        status = proto::tmc2209::configure(ports_.driver_bus, axis, config_.axes[axis].current_ma,
-                                           settings_.driver_sense_milliohm);
+        status = proto::tmc2209::configure(
+            ports_.driver_bus, axis, config_.axes[axis].run_current_ma,
+            config_.axes[axis].hold_current_ma, settings_.driver_sense_milliohm);
         if (status != core::Status::Ok) {
             apply(core::Event::InitFail);
             return status;
@@ -208,15 +209,20 @@ core::Status MainBoard::startMove(const gcode::Command& command)
 
 void MainBoard::finishMoveIfDone()
 {
-    if (state_ != core::TopState::Active || facets_.activity != core::Activity::Moving) {
+    if (state_ != core::TopState::Active || facets_.activity != core::Activity::Moving ||
+        ports_.latch.tripped()) {
         return;
     }
-    // The move is done when its last pulse has left the ring, not when it was last written.
+    // The move is done when its last pulse has left the ring, not when it was last written. One
+    // that has drained is done even if the output stopped since: nothing was lost.
     if (move_.idleBuffers() >= hal::STEP_DRAIN_FILLS) {
         ports_.steps.abort();
         position_mm_[move_axis_] = move_target_mm_;
         facets_.activity = core::Activity::None;
         apply(core::Event::Done);
+    } else if (!ports_.steps.running()) {
+        // The output stopped without being told to: steps were lost, and so was the position.
+        estop(core::EstopReason::StepStream);
     }
 }
 

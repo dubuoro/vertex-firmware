@@ -29,8 +29,8 @@ constexpr uint32_t STEP = 20'000;            // 10 ms of ticks for each pass of 
 
 core::MachineConfig validConfig()
 {
-    const core::AxisConfig axis = {80.0F,   false, 0.0F,  220.0F, 300.0F,
-                                   3000.0F, 880,   25.0F, 5.0F,   4.0F};
+    const core::AxisConfig axis = {80.0F, false, 0.0F,  220.0F, 300.0F, 3000.0F,
+                                   880,   440,   25.0F, 5.0F,   4.0F};
     const core::HeaterConfig heater = {3950.0F, 100'000.0F, 20.0F, 1.0F, 100.0F};
     core::MachineConfig c = {};
     for (core::AxisConfig& a : c.axes) {
@@ -40,7 +40,8 @@ core::MachineConfig validConfig()
     c.bed_max_temp_c = 110.0F;
     c.hotend = heater;
     c.extruder_steps_per_mm = 400.0F;
-    c.extruder_current_ma = 600;
+    c.extruder_run_current_ma = 600;
+    c.extruder_hold_current_ma = 300;
     return c;
 }
 
@@ -239,6 +240,41 @@ void test_a_state_task_as_fast_as_the_ring_does_not_cut_the_end_of_a_move()
     }
     TEST_ASSERT_EQUAL(TopState::Idle, rig.main.state());
     TEST_ASSERT_EQUAL_UINT32(800, rig.steps.edges());
+}
+
+// A ring that runs dry after the last pulse has left the pins lost nothing.
+void test_a_stream_that_stops_after_the_move_has_drained_completes_it()
+{
+    Rig rig;
+    rig.boot();
+    rig.console.type("G1 X10 F600");
+    rig.main.poll();
+    for (uint32_t i = 0; i < 4'000 && rig.main.move().idleBuffers() < hal::STEP_DRAIN_FILLS; ++i) {
+        rig.steps.advance(1); // the state task does not look meanwhile
+    }
+    rig.steps.abort();
+    rig.main.poll();
+    TEST_ASSERT_EQUAL(TopState::Idle, rig.main.state());
+    TEST_ASSERT_FALSE(rig.main_latch.tripped());
+    TEST_ASSERT_EQUAL_FLOAT(10.0F, rig.main.position(0));
+    TEST_ASSERT_EQUAL_UINT32(800, rig.steps.edges());
+}
+
+void test_a_step_stream_that_stops_by_itself_is_an_estop()
+{
+    Rig rig;
+    rig.boot();
+    rig.extruder.enable();
+    rig.console.type("G1 X10 F600");
+    rig.run(50);
+    rig.steps.abort(); // the ring ran dry: nothing asked for the stop
+    rig.run(3);
+    TEST_ASSERT_EQUAL(TopState::Estop, rig.main.state());
+    TEST_ASSERT_EQUAL(EstopReason::StepStream, rig.main_latch.reason());
+    TEST_ASSERT_FALSE(rig.main_drivers.enabled());
+    TEST_ASSERT_EQUAL(TopState::Estop, rig.tool.state());
+    TEST_ASSERT_FALSE(rig.extruder.enabled());
+    TEST_ASSERT_EQUAL_FLOAT(0.0F, rig.main.position(0)); // the move did not arrive
 }
 
 void test_a_move_queued_behind_an_estop_is_rejected()
@@ -441,6 +477,8 @@ int main()
     RUN_TEST(test_a_console_line_moves_one_axis_and_every_step_comes_out);
     RUN_TEST(test_lines_the_skeleton_cannot_run_are_answered_and_change_nothing);
     RUN_TEST(test_a_state_task_as_fast_as_the_ring_does_not_cut_the_end_of_a_move);
+    RUN_TEST(test_a_stream_that_stops_after_the_move_has_drained_completes_it);
+    RUN_TEST(test_a_step_stream_that_stops_by_itself_is_an_estop);
     RUN_TEST(test_a_move_queued_behind_an_estop_is_rejected);
     RUN_TEST(test_a_second_move_while_moving_is_rejected);
     RUN_TEST(test_the_console_estop_stops_both_boards_during_a_move);

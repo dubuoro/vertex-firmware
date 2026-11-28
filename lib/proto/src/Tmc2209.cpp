@@ -55,9 +55,13 @@ core::Status writeVerified(hal::IDriverBus& bus, uint8_t address, uint8_t reg, u
 
 } // namespace
 
-core::Status configure(hal::IDriverBus& bus, uint8_t address, uint16_t current_ma,
-                       uint16_t sense_milliohm)
+core::Status configure(hal::IDriverBus& bus, uint8_t address, uint16_t run_current_ma,
+                       uint16_t hold_current_ma, uint16_t sense_milliohm)
 {
+    if (currentSteps(run_current_ma, sense_milliohm) > MAX_CURRENT_STEPS ||
+        currentSteps(hold_current_ma, sense_milliohm) > MAX_CURRENT_STEPS) {
+        return core::Status::CurrentRange;
+    }
     uint32_t gconf = 0;
     core::Status status = readRegister(bus, address, REG_GCONF, gconf);
     if (status != core::Status::Ok) {
@@ -80,8 +84,10 @@ core::Status configure(hal::IDriverBus& bus, uint8_t address, uint16_t current_m
     }
     // IHOLD_IRUN cannot be read; IFCNT, checked by writeRegister, is the proof. IHOLDDELAY 6 is the
     // value the datasheet gives for a smooth fall to the hold current.
-    const uint32_t irun = irunFor(current_ma, sense_milliohm);
-    return writeRegister(bus, address, REG_IHOLD_IRUN, (6U << 16U) | (irun << 8U) | (irun / 2U));
+    // IHOLD has the scale of IRUN.
+    const uint32_t irun = irunFor(run_current_ma, sense_milliohm);
+    const uint32_t ihold = irunFor(hold_current_ma, sense_milliohm);
+    return writeRegister(bus, address, REG_IHOLD_IRUN, (6U << 16U) | (irun << 8U) | ihold);
 }
 
 } // namespace vertex::proto::tmc2209
