@@ -54,7 +54,7 @@ The exit criteria are in `README.md`.
   `core::TxWindow` for the transmit buffers, which frees the frame a bus-off loses without a report
   (the case of #51, tested on the host and not reproduced on the bench). `hal::ICanBus` states that a
   recovery takes time. A received `ESTOP` is read by the state task; the interrupt does not set the
-  latch yet (state §4).
+  latch yet (state §4, #87), and a frame into a full ring is dropped without a count (#88).
 - The step output and the composition root of the main board, the platform code of the toolhead and
   the bench run of the skeleton are open (#74, #75).
 
@@ -65,6 +65,9 @@ The exit criteria are in `README.md`.
 - The sources of the ESP32-S3 image compiled as gnu++26 and not as C++17: ESP-IDF adds its own `-std`
   and PlatformIO dropped the second copy of the project's, which left ESP-IDF's last. It showed when
   `esp_twai.h` failed on `hal/assert.h`. `core/Status.hpp` now asserts the standard (#85).
+- A review found that an `ESTOP` accepted by the controller and lost in a bus-off was not sent again,
+  by either board: the fake bus lost no frame, so no test saw it. A board that sees its controller
+  bus-off now sends it again, tested on the host in both directions.
 
 ## Architecture changes
 

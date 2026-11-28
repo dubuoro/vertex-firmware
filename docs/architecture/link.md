@@ -50,7 +50,9 @@ last one and the link facet: `UP` on receipt, `DOWN` when 300 ms (three periods)
 
 - A board that stops for any reason other than the other board's `ESTOP` sends one `ESTOP` with the
   reason. It is sent again at each pass of the state task until the controller accepts it, and a
-  bus-off controller is recovered at each pass first, so a stop is not lost on a faulty bus.
+  bus-off controller is recovered at each pass first. The frame on the wire at a bus-off may be lost
+  without a report, so a board that sees its controller bus-off sends the `ESTOP` again, and a stop
+  is not lost on a faulty bus. The receiver may get it more than once.
 - A board that receives `ESTOP` sets its own latch, stops its outputs and sends nothing back.
 - The local effects of a stop (the step stream aborted, the drivers disabled) happen before the
   frame is sent and do not wait for the bus.

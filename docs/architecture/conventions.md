@@ -165,9 +165,11 @@ not seen).
 The identifier of the build that the boards compare at the handshake is a header that
 `tools/pio_build_id.py` writes under `.pio/generated/` from `tools/build_id.py`; `core/BuildId.hpp`
 includes it ([link messages](link.md)).
-On the ESP32-S3 ESP-IDF appends its own `-std` after the project's, so a layer's flags carry
-`-std=c++17` (a spelling the build does not drop as a duplicate of `-std=gnu++17`) and
-`targets/CMakeLists.txt` repeats `-std=gnu++17` last for the entry point.
+On the ESP32-S3 ESP-IDF adds its own `-std`, and PlatformIO drops a second copy of a flag and
+keeps the earlier one. So `tools/pio_language_subset.py` adds no `-std` to that image:
+`targets/CMakeLists.txt` states `-std=gnu++17`, which lands after ESP-IDF's, and a layer's flags
+carry `-std=c++17`, a spelling that is not dropped as a duplicate of it. `core/Status.hpp` fails a
+build whose standard is not C++17.
 
 ## 10. Documentation and tracking
 

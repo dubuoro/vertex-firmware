@@ -14,7 +14,7 @@ class TxWindow
     static_assert(N > 0 && (N & (N - 1U)) == 0, "the counters wrap onto the slots");
 
   public:
-    uint32_t pending() const { return submitted_ - done_; }
+    __attribute__((always_inline)) inline uint32_t pending() const { return submitted_ - done_; }
     bool full() const { return pending() >= N; }
     // The slot of the next frame; free while the window is not full.
     uint32_t next() const { return submitted_ % N; }

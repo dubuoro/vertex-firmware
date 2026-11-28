@@ -319,6 +319,29 @@ void test_the_estop_frame_waits_for_a_recovery_that_takes_time()
     TEST_ASSERT_EQUAL(TopState::Estop, rig.tool.state());
 }
 
+void test_a_main_estop_frame_lost_in_a_bus_off_is_sent_again()
+{
+    Rig rig;
+    rig.boot();
+    rig.extruder.enable();
+    rig.bus.a().loseNextFrame();
+    rig.main.estop(EstopReason::Console);
+    rig.run(3);
+    TEST_ASSERT_EQUAL(TopState::Estop, rig.tool.state());
+    TEST_ASSERT_FALSE(rig.extruder.enabled());
+}
+
+void test_a_toolhead_estop_frame_lost_in_a_bus_off_is_sent_again()
+{
+    Rig rig;
+    rig.boot();
+    rig.bus.b().loseNextFrame();
+    rig.tool.estop(EstopReason::Watchdog);
+    rig.run(3);
+    TEST_ASSERT_EQUAL(TopState::Estop, rig.main.state());
+    TEST_ASSERT_FALSE(rig.main_drivers.enabled());
+}
+
 void test_the_toolhead_link_drops_after_300_ms_of_silence_and_returns_with_sync()
 {
     Rig rig;
@@ -394,6 +417,8 @@ int main()
     RUN_TEST(test_nothing_starts_in_estop);
     RUN_TEST(test_the_estop_frame_is_delivered_after_a_bus_off);
     RUN_TEST(test_the_estop_frame_waits_for_a_recovery_that_takes_time);
+    RUN_TEST(test_a_main_estop_frame_lost_in_a_bus_off_is_sent_again);
+    RUN_TEST(test_a_toolhead_estop_frame_lost_in_a_bus_off_is_sent_again);
     RUN_TEST(test_the_toolhead_link_drops_after_300_ms_of_silence_and_returns_with_sync);
     RUN_TEST(test_only_a_latched_estop_leaves_by_the_reset_command);
     RUN_TEST(test_the_watchdogs_expire_without_polling_and_not_with_it);

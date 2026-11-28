@@ -43,25 +43,25 @@ class CanBus final : public hal::ICanBus
         std::array<uint8_t, 8> data;
     };
 
+    // The callbacks inline all they can (flatten): what is emitted out of line lands in flash,
+    // where an interrupt with the cache off cannot run it.
     // ISR-SAFE
-    VERTEX_RAM_CODE static bool onReceive(twai_node_handle_t node,
-                                          const twai_rx_done_event_data_t* event, void* context);
+    VERTEX_RAM_CODE __attribute__((flatten)) static bool
+    onReceive(twai_node_handle_t node, const twai_rx_done_event_data_t* event, void* context);
     // ISR-SAFE
-    VERTEX_RAM_CODE static bool onSent(twai_node_handle_t node,
-                                       const twai_tx_done_event_data_t* event, void* context);
+    VERTEX_RAM_CODE __attribute__((flatten)) static bool
+    onSent(twai_node_handle_t node, const twai_tx_done_event_data_t* event, void* context);
     // ISR-SAFE
     VERTEX_RAM_CODE static bool onStateChange(twai_node_handle_t node,
                                               const twai_state_change_event_data_t* event,
                                               void* context);
 
-    bool onOwnCore() const;
-
     twai_node_handle_t node_ = nullptr;
     portMUX_TYPE lock_ = portMUX_INITIALIZER_UNLOCKED;
     std::array<Slot, QUEUE_DEPTH> slots_{};
     core::TxWindow<QUEUE_DEPTH> window_;
-    // shortcut: a frame beyond 32 not yet read is dropped; the toolhead sends a hello and an
-    // e-stop, so grow or count the drops when it gets a periodic frame (link §5).
+    // TODO(#88): a frame beyond 32 not yet read is dropped without a count; the toolhead sends
+    // only a hello and an e-stop (link §5).
     core::SpscRing<hal::CanFrame, 32> received_;
     BaseType_t core_ = 0;
     volatile bool recovering_ = false;

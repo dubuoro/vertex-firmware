@@ -81,6 +81,11 @@ class VirtualCanBus
             if (state_ == hal::CanBusState::BusOff) {
                 return core::Status::BusOff;
             }
+            if (lose_next_) {
+                lose_next_ = false;
+                state_ = hal::CanBusState::BusOff;
+                return core::Status::Ok;
+            }
             return peer_->rx_.push(frame) ? core::Status::Ok : core::Status::TxFull;
         }
         bool receive(hal::CanFrame& out) override { return rx_.pop(out); }
@@ -96,6 +101,8 @@ class VirtualCanBus
         void forceState(hal::CanBusState state) { state_ = state; }
         // A controller that stays bus-off after recover() until the test says it is back.
         void setSlowRecovery(bool slow) { slow_recovery_ = slow; }
+        // The next frame is accepted and then lost on the wire, with the node going bus-off.
+        void loseNextFrame() { lose_next_ = true; }
 
       private:
         friend class VirtualCanBus;
@@ -103,6 +110,7 @@ class VirtualCanBus
         CanQueue rx_;
         hal::CanBusState state_ = hal::CanBusState::Active;
         bool slow_recovery_ = false;
+        bool lose_next_ = false;
     };
 
     VirtualCanBus()

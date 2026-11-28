@@ -38,28 +38,34 @@ core::Status CanBus::init()
     callbacks.on_tx_done = onSent;
     callbacks.on_state_change = onStateChange;
 
-    const bool ok = twai_new_node_onchip(&config, &node_) == ESP_OK &&
-                    twai_node_register_event_callbacks(node_, &callbacks, this) == ESP_OK &&
-                    twai_node_enable(node_) == ESP_OK;
-    return ok ? core::Status::Ok : core::Status::IoError;
-}
-
-bool CanBus::onOwnCore() const
-{
-    return !xPortInIsrContext() && xPortGetCoreID() == core_;
+    twai_node_handle_t node = nullptr;
+    const bool ok = twai_new_node_onchip(&config, &node) == ESP_OK &&
+                    twai_node_register_event_callbacks(node, &callbacks, this) == ESP_OK &&
+                    twai_node_enable(node) == ESP_OK;
+    if (!ok) {
+        return core::Status::IoError;
+    }
+    // Only a node that works: the driver logs a bad handle, here with the interrupts masked.
+    node_ = node;
+    return core::Status::Ok;
 }
 
 core::Status CanBus::send(const hal::CanFrame& frame)
 {
     VERTEX_ASSERT(frame.dlc <= 8);
-    if (!onOwnCore()) {
+    if (node_ == nullptr) {
+        return core::Status::BusOff;
+    }
+    if (xPortInIsrContext()) {
         return core::Status::TxFull;
     }
     core::Status status = core::Status::TxFull;
     portENTER_CRITICAL(&lock_);
-    if (state() == hal::CanBusState::BusOff) {
+    // The core is read here, where the task can no longer move to the other one.
+    const bool own_core = xPortGetCoreID() == core_;
+    if (own_core && state() == hal::CanBusState::BusOff) {
         status = core::Status::BusOff;
-    } else if (!window_.full()) {
+    } else if (own_core && !window_.full()) {
         Slot& slot = slots_[window_.next()];
         slot.data = frame.data;
         slot.frame = {};
@@ -80,7 +86,7 @@ core::Status CanBus::send(const hal::CanFrame& frame)
 hal::CanBusState CanBus::state() const
 {
     twai_node_status_t status{};
-    if (twai_node_get_info(node_, &status, nullptr) != ESP_OK) {
+    if (node_ == nullptr || twai_node_get_info(node_, &status, nullptr) != ESP_OK) {
         return hal::CanBusState::BusOff; // no controller, no bus
     }
     switch (status.state) {
@@ -95,13 +101,18 @@ hal::CanBusState CanBus::state() const
 
 core::Status CanBus::recover()
 {
-    if (!onOwnCore()) {
+    if (node_ == nullptr) {
+        return core::Status::IoError;
+    }
+    if (xPortInIsrContext()) {
         return core::Status::Rejected;
     }
     core::Status result = core::Status::Ok;
     portENTER_CRITICAL(&lock_);
     twai_node_status_t status{};
-    if (twai_node_get_info(node_, &status, nullptr) != ESP_OK) {
+    if (xPortGetCoreID() != core_) {
+        result = core::Status::Rejected;
+    } else if (twai_node_get_info(node_, &status, nullptr) != ESP_OK) {
         result = core::Status::IoError;
     } else if (status.state == TWAI_ERROR_BUS_OFF && !recovering_) {
         // The frame on the wire at the bus-off may get no report; only the queued ones are sent
@@ -117,6 +128,7 @@ core::Status CanBus::recover()
     return result;
 }
 
+// TODO(#87): an ESTOP frame sets the latch here, without waiting for the state task.
 bool CanBus::onReceive(twai_node_handle_t node, const twai_rx_done_event_data_t*, void* context)
 {
     hal::CanFrame received;
