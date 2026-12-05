@@ -20,3 +20,4 @@ decision supersedes it and says so in its `Status`.
 | [0012](0012-host-policies.md)          | Host-side policies: the job values, the report of a limit, the toolhead's exit from ESTOP   | Accepted |
 | [0013](0013-link-messages.md)          | Link messages: an identifier for each message and direction, equal builds at the handshake  | Accepted |
 | [0014](0014-flash-write-gate.md)       | Flash writes: a lock shared with motion, at one gate and at the ESP-IDF write functions     | Accepted |
+| [0015](0015-assertion-halt.md)         | A failed assertion halts the board with the watchdogs fed, and does not reset it            | Accepted |

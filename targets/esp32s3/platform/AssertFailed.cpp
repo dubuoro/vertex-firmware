@@ -3,6 +3,13 @@
 
 #include "esp_attr.h"
 #include "esp_rom_sys.h"
+// IDF's low-level watchdog header trips -Wconversion in its inline functions; off for it only.
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wconversion"
+#include "hal/wdt_hal.h"
+
+#include "soc/timer_group_struct.h"
+#pragma GCC diagnostic pop
 
 #include "Platform.hpp"
 #include "StepOutput.hpp"
@@ -17,6 +24,30 @@ namespace
 
 core::EstopLatch* assert_latch = nullptr;
 StepOutput* assert_steps = nullptr;
+
+// The task watchdog and the interrupt watchdog are the timer-group watchdogs, fed here by register
+// writes because the assertion may come from an interrupt, where no task can feed them. They stay
+// on (rule 1); this loop is what feeds them.
+// ISR-SAFE
+VERTEX_RAM_CODE __attribute__((flatten)) void feed(wdt_hal_context_t& wdt)
+{
+    wdt_hal_write_protect_disable(&wdt);
+    wdt_hal_feed(&wdt);
+    wdt_hal_write_protect_enable(&wdt);
+}
+
+// ISR-SAFE
+VERTEX_RAM_CODE __attribute__((flatten)) void feedHardwareWatchdogs()
+{
+    wdt_hal_context_t task_wdt{};
+    task_wdt.inst = WDT_MWDT0;
+    task_wdt.mwdt_dev = &TIMERG0;
+    wdt_hal_context_t interrupt_wdt{};
+    interrupt_wdt.inst = WDT_MWDT1;
+    interrupt_wdt.mwdt_dev = &TIMERG1;
+    feed(task_wdt);
+    feed(interrupt_wdt);
+}
 
 } // namespace
 
@@ -44,9 +75,8 @@ vertex_assert_failed(uint32_t id, const char*, uint32_t line)
     assert_record = {ASSERT_MAGIC, id, line};
     esp_rom_printf(DRAM_STR("!! assert %08x line %u\n"), static_cast<unsigned>(id),
                    static_cast<unsigned>(line));
-    // TODO(#93): whether to stay halted is not decided. The watchdogs stay on (rule 1), so the
-    // board resets after their timeout.
+    // Stays halted (ADR 0015): the reset that would end it floats DRIVER_ENABLE for about 0.95 s.
     for (;;) {
-        __asm__ volatile("");
+        feedHardwareWatchdogs();
     }
 }

@@ -71,9 +71,10 @@ The exit criteria are in `README.md`.
   the platform of each seam and runs `MainBoard` on core 0 once each millisecond, with the boot lines,
   the last assertion record and each change of state on the console. The watchdog timeout is the 5 s
   default of ESP-IDF until it is measured (#26). A step output that stops by itself during a move
-  raises the e-stop (#90), and a failed assertion aborts the stream and sets the latch; whether it
-  then stays halted is open (#93).
-- `tools/check_iram.py` runs in CI on the ESP32-S3 image with nine functions of the step path, the
+  raises the e-stop (#90), and a failed assertion aborts the stream, sets the latch and stays halted
+  with the two timer-group watchdogs fed by the halt loop, on both boards: a reset would float
+  `DRIVER_ENABLE` for about 0.95 s (ADR 0015, #93). Not run on a board.
+- `tools/check_iram.py` runs in CI on the ESP32-S3 image with ten functions of the step path, the
   stop and the CAN interrupt (#38). The CAN receive callback is not listed.
 - `tools/make_config_blob.py` makes the configuration blob of the bench from
   `tools/config_bench.json`, whose values are not verified on the machine; a test on each side holds
