@@ -49,9 +49,10 @@ core::MachineConfig validConfig()
 struct Rig
 {
     explicit Rig(uint32_t tool_version = VERSION, bool with_config = true)
-        : main_dog(clock), tool_dog(clock), main({clock, bus.a(), main_drivers, tmc, main_dog,
-                                                  main_reset, steps, store, console, main_latch},
-                                                 {VERSION, core::Ticks(2'000'000), 110}),
+        : main_dog(clock), tool_dog(clock),
+          main({clock, bus.a(), main_drivers, tmc, main_dog, main_reset, steps, store, console,
+                main_latch, interlock},
+               {VERSION, core::Ticks(2'000'000), 110}),
           tool({clock, bus.b(), extruder, tool_dog, tool_reset, tool_latch},
                {tool_version, core::Ticks(2'000'000)})
     {
@@ -99,6 +100,7 @@ struct Rig
     host::FakeBlobStore store;
     host::FakeConsole console;
     core::EstopLatch main_latch;
+    core::FlashInterlock interlock;
     host::FakeDriverEnable extruder;
     host::FakeWatchdog tool_dog;
     host::FakeBoardReset tool_reset;
@@ -372,6 +374,43 @@ void test_m999_that_cannot_be_sent_is_answered_with_an_error()
     TEST_ASSERT_EQUAL_STRING("!! error", rig.console.lastOutput());
 }
 
+// ADR 0014: the stream never runs without the claim, and a flash write refuses the move.
+void test_motion_holds_the_flash_lock_from_the_start_to_the_stop_of_the_stream()
+{
+    Rig rig;
+    rig.boot();
+    TEST_ASSERT_FALSE(rig.interlock.motionHeld());
+    rig.console.type("G1 X10 F600");
+    rig.run(1);
+    TEST_ASSERT_TRUE(rig.interlock.motionHeld());
+    TEST_ASSERT_EQUAL(Status::Rejected, rig.interlock.claimFlash());
+    rig.run(150);
+    TEST_ASSERT_FALSE(rig.steps.running());
+    TEST_ASSERT_FALSE(rig.interlock.motionHeld());
+    rig.console.type("G1 X20 F600");
+    rig.run(1);
+    rig.console.type("M112");
+    rig.run(2);
+    TEST_ASSERT_FALSE(rig.steps.running());
+    TEST_ASSERT_FALSE(rig.interlock.motionHeld());
+}
+
+void test_a_move_is_refused_while_a_flash_write_holds_the_lock()
+{
+    Rig rig;
+    rig.boot();
+    TEST_ASSERT_EQUAL(Status::Ok, rig.interlock.claimFlash());
+    rig.console.type("G1 X10 F600");
+    rig.run(1);
+    TEST_ASSERT_EQUAL_STRING("!! rejected", rig.console.lastOutput());
+    TEST_ASSERT_FALSE(rig.steps.running());
+    TEST_ASSERT_EQUAL(TopState::Idle, rig.main.state());
+    rig.interlock.releaseFlash();
+    rig.console.type("G1 X10 F600");
+    rig.run(1);
+    TEST_ASSERT_EQUAL_STRING("ok", rig.console.lastOutput());
+}
+
 void test_a_second_move_while_moving_is_rejected()
 {
     Rig rig;
@@ -566,6 +605,8 @@ int main()
     RUN_TEST(test_m999_from_idle_restarts_a_latched_toolhead);
     RUN_TEST(test_m999_is_rejected_out_of_idle_and_sends_nothing);
     RUN_TEST(test_m999_that_cannot_be_sent_is_answered_with_an_error);
+    RUN_TEST(test_motion_holds_the_flash_lock_from_the_start_to_the_stop_of_the_stream);
+    RUN_TEST(test_a_move_is_refused_while_a_flash_write_holds_the_lock);
     RUN_TEST(test_a_second_move_while_moving_is_rejected);
     RUN_TEST(test_the_console_estop_stops_both_boards_during_a_move);
     RUN_TEST(test_a_toolhead_estop_stops_the_main_board_without_an_echo);

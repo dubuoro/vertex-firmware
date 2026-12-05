@@ -7,6 +7,7 @@
 #include "platform/StepOutput.hpp"
 #include "vertex/app/MainBoard.hpp"
 #include "vertex/core/BuildId.hpp"
+#include "vertex/core/FlashInterlock.hpp"
 #include "vertex/core/assertion.hpp"
 
 namespace
@@ -49,6 +50,7 @@ extern "C" void app_main()
 
     // Static: they live as long as the board, and the step ring is 65 KB of internal RAM.
     static vertex::core::EstopLatch latch;
+    static vertex::core::FlashInterlock interlock;
     static platform::StepOutput steps;
     platform::setAssertTargets(latch, steps);
     static platform::TickSource clock;
@@ -68,7 +70,7 @@ extern "C" void app_main()
     (void)store.init();
 
     static vertex::app::MainBoard board(
-        {clock, can, drivers, driver_bus, watchdog, reset, steps, store, console, latch},
+        {clock, can, drivers, driver_bus, watchdog, reset, steps, store, console, latch, interlock},
         {vertex::core::BUILD_ID, WATCHDOG_TIMEOUT, DRIVER_SENSE_MILLIOHM});
 
     char line[96];
