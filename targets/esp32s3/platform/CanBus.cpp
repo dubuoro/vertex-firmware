@@ -2,7 +2,9 @@
 
 #include "freertos/task.h"
 
+#include "StepOutput.hpp"
 #include "vertex/core/assertion.hpp"
+#include "vertex/proto/Messages.hpp"
 
 namespace vertex::platform
 {
@@ -48,6 +50,12 @@ core::Status CanBus::init()
     // Only a node that works: the driver logs a bad handle, here with the interrupts masked.
     node_ = node;
     return core::Status::Ok;
+}
+
+void CanBus::setEstopTargets(core::EstopLatch& latch, StepOutput& steps)
+{
+    estop_latch_ = &latch;
+    estop_steps_ = &steps;
 }
 
 core::Status CanBus::send(const hal::CanFrame& frame)
@@ -128,7 +136,8 @@ core::Status CanBus::recover()
     return result;
 }
 
-// TODO(#87): an ESTOP frame sets the latch here, without waiting for the state task.
+// An ESTOP trips the latch and aborts the step stream here, before the frame goes into the ring:
+// neither waits for the state task, and a full ring cannot lose it (state §4, #87).
 bool CanBus::onReceive(twai_node_handle_t node, const twai_rx_done_event_data_t*, void* context)
 {
     hal::CanFrame received;
@@ -140,7 +149,12 @@ bool CanBus::onReceive(twai_node_handle_t node, const twai_rx_done_event_data_t*
         !frame.header.rtr && frame.header.dlc <= 8) {
         received.id = frame.header.id;
         received.dlc = static_cast<uint8_t>(frame.header.dlc);
-        (void)static_cast<CanBus*>(context)->received_.push(received);
+        CanBus& bus = *static_cast<CanBus*>(context);
+        if (proto::isEstop(received) && bus.estop_latch_ != nullptr) {
+            bus.estop_latch_->trip(core::EstopReason::Remote);
+            bus.estop_steps_->abort();
+        }
+        (void)bus.received_.push(received);
     }
     return false;
 }

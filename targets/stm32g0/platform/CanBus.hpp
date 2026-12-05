@@ -1,26 +1,38 @@
 #pragma once
 
 // The CAN bus of the toolhead: FDCAN2 in classic mode (#75).
+#include "vertex/core/EstopLatch.hpp"
+#include "vertex/core/SpscRing.hpp"
 #include "vertex/hal/ICanBus.hpp"
 
 namespace vertex::platform
 {
 
-// Frames are read out of the controller by receive(), with no interrupt: the reception FIFO holds
-// three, and the state task looks at every pass. send() from an interrupt returns TxFull.
-// TODO(#87): the reception moves to the interrupt, so that an ESTOP sets the latch from it.
+// The reception interrupt empties the controller's FIFO, which holds three frames, into a ring that
+// receive() reads. An ESTOP trips the latch and cuts the extruder there, before the frame goes into
+// the ring, so that neither waits for the state task and a full ring cannot lose it (state §4,
+// #87). send() from an interrupt returns TxFull.
 class CanBus final : public hal::ICanBus
 {
   public:
     // After initClocks().
+    // Before init(): the interrupt trips this latch on an ESTOP.
+    void setEstopLatch(core::EstopLatch& latch) { estop_latch_ = &latch; }
     [[nodiscard]] core::Status init();
     [[nodiscard]] core::Status send(const hal::CanFrame& frame) override;
-    [[nodiscard]] bool receive(hal::CanFrame& out) override;
+    [[nodiscard]] bool receive(hal::CanFrame& out) override { return received_.pop(out); }
     hal::CanBusState state() const override;
     [[nodiscard]] core::Status recover() override;
 
+    // Called by the FDCAN interrupt vector, and by nothing else.
+    static void onInterrupt();
+
   private:
+    static CanBus* instance_;
+
     bool ready_ = false;
+    core::EstopLatch* estop_latch_ = nullptr; // set before the interrupt is enabled
+    core::SpscRing<hal::CanFrame, 8> received_;
 };
 
 } // namespace vertex::platform

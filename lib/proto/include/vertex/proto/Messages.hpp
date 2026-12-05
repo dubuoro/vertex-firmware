@@ -73,13 +73,20 @@ constexpr hal::CanFrame makeHello(MessageId id, uint32_t firmware_version)
     return f;
 }
 
+// For an interrupt that sets the latch on an ESTOP before the frame reaches the state task (state
+// §4). A comparison and no switch, so that it compiles to no table in flash.
+constexpr bool isEstop(const hal::CanFrame& f)
+{
+    return f.id == static_cast<uint32_t>(MessageId::Estop) && f.dlc == 1;
+}
+
 // The type of a frame, by identifier and length: a frame of the right identifier and the wrong
 // length is Unknown, not a shorter message.
 constexpr MessageType classify(const hal::CanFrame& f)
 {
     switch (f.id) {
     case static_cast<uint32_t>(MessageId::Estop):
-        return f.dlc == 1 ? MessageType::Estop : MessageType::Unknown;
+        return isEstop(f) ? MessageType::Estop : MessageType::Unknown;
     case static_cast<uint32_t>(MessageId::Reset):
         return f.dlc == 0 ? MessageType::Reset : MessageType::Unknown;
     case static_cast<uint32_t>(MessageId::Sync):
