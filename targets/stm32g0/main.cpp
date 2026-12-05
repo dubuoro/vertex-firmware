@@ -35,11 +35,12 @@ int main()
 
     static platform::TickSource clock;
     VERTEX_ALWAYS_ASSERT(clock.init() == Status::Ok);
+    static vertex::core::EstopLatch latch;
     static platform::CanBus can;
+    can.setEstopLatch(latch);
     VERTEX_ALWAYS_ASSERT(can.init() == Status::Ok);
     static platform::Watchdog watchdog;
     static platform::BoardReset reset;
-    static vertex::core::EstopLatch latch;
 
     static vertex::toolhead::Toolhead tool({clock, can, extruder, watchdog, reset, latch},
                                            {vertex::core::BUILD_ID, WATCHDOG_TIMEOUT});

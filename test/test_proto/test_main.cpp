@@ -31,6 +31,19 @@ void test_every_message_classifies_as_itself()
                       proto::classify(proto::makeHello(MessageId::HelloToolhead, 7)));
 }
 
+// The receive interrupts of both boards trip the latch on this alone (state §4, #87).
+void test_the_interrupt_predicate_accepts_only_a_whole_estop()
+{
+    hal::CanFrame f = proto::makeEstop(core::EstopReason::Console);
+    TEST_ASSERT_TRUE(proto::isEstop(f));
+    f.dlc = 0;
+    TEST_ASSERT_FALSE(proto::isEstop(f));
+    f = proto::makeEstop(core::EstopReason::Console);
+    f.id = static_cast<uint32_t>(MessageId::Reset);
+    TEST_ASSERT_FALSE(proto::isEstop(f));
+    TEST_ASSERT_FALSE(proto::isEstop(proto::makeHello(MessageId::HelloMain, 1)));
+}
+
 void test_a_frame_of_the_wrong_length_is_unknown()
 {
     hal::CanFrame f = proto::makeEstop(core::EstopReason::Console);
@@ -86,6 +99,7 @@ int main()
     UNITY_BEGIN();
     RUN_TEST(test_ids_are_in_priority_order);
     RUN_TEST(test_every_message_classifies_as_itself);
+    RUN_TEST(test_the_interrupt_predicate_accepts_only_a_whole_estop);
     RUN_TEST(test_a_frame_of_the_wrong_length_is_unknown);
     RUN_TEST(test_an_unrelated_identifier_is_unknown);
     RUN_TEST(test_hello_carries_the_version_little_endian);

@@ -53,8 +53,10 @@ The exit criteria are in `README.md`.
   and 21 with its interrupt safe with the cache off, `core::SpscRing` for the frames received and
   `core::TxWindow` for the transmit buffers, which frees the frame a bus-off loses without a report
   (the case of #51, tested on the host and not reproduced on the bench). `hal::ICanBus` states that a
-  recovery takes time. A received `ESTOP` is read by the state task; the interrupt does not set the
-  latch yet (state §4, #87), and a frame into a full ring is dropped without a count (#88).
+  recovery takes time. The receive interrupt sets the latch and aborts the step stream on an `ESTOP`
+  before the frame goes into the ring (state §4, #87), so a full ring cannot lose it; the drivers are
+  disabled by the state task on its next pass. Any other frame into a full ring is dropped without a
+  count (#88).
 - The step output of the main board (#74), built and not run on the board: the ring of ADR 0002 on
   the LCD_CAM and GDMA, one descriptor for each buffer, the fill in the interrupt on core 1, an abort
   that forces the STEP pads low first, and a stream that runs dry stopped and counted (#90). The ring
@@ -81,11 +83,11 @@ The exit criteria are in `README.md`.
 - The image of the composition root is 304 KB of flash and 84 KB of static RAM.
 - The platform code and the composition root of the toolhead (#75), built and not run on the board:
   64 MHz from the crystal, the tick on TIM2 extended to 64 bits (`core::TickExtender`), the extruder
-  enable on PD2, FDCAN2 at 1 Mbit/s read by the state task with no interrupt (#87), the independent
-  watchdog at the 1 s of the spikes (#26), the reset and `vertex_assert_failed` (#93). The image is
+  enable on PD2, FDCAN2 at 1 Mbit/s, whose receive interrupt empties the FIFO into a ring, trips the
+  latch and cuts the extruder on an `ESTOP` (#87), the independent watchdog at the 1 s of the spikes (#26), the reset and `vertex_assert_failed` (#93). The image is
   linked behind the bootloader and its upload by PlatformIO is refused. It does not read the request
   for the bootloader (#95), and the heater pin is not configured.
-- The toolhead image is 8,004 bytes of flash and 264 bytes of static RAM, with no double-precision
+- The toolhead image is 8,656 bytes of flash and 408 bytes of static RAM, with no double-precision
   routine and no allocator linked.
 - The console command `M999` sends the `RESET` of the toolhead from the `IDLE` of the main board
   (#75), tested on the host. The handshake after that restart is not repeated (#98).

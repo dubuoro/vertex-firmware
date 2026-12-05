@@ -9,6 +9,7 @@
 
 #include "Platform.hpp"
 #include "vertex/core/assertion.hpp"
+#include "vertex/proto/Messages.hpp"
 
 namespace vertex::platform
 {
@@ -84,7 +85,14 @@ core::Status CanBus::init()
         HAL_FDCAN_Start(&controller) != HAL_OK) {
         return core::Status::IoError;
     }
+    instance_ = this;
     ready_ = true;
+    // Line 0, the one the interrupt enable of the new frame in FIFO 0 uses by default.
+    if (HAL_FDCAN_ActivateNotification(&controller, FDCAN_IT_RX_FIFO0_NEW_MESSAGE, 0) != HAL_OK) {
+        return core::Status::IoError;
+    }
+    SET_BIT(FDCAN2->ILE, FDCAN_ILE_EINT0);
+    HAL_NVIC_EnableIRQ(TIM16_FDCAN_IT0_IRQn);
     return core::Status::Ok;
 }
 
@@ -113,27 +121,37 @@ core::Status CanBus::send(const hal::CanFrame& frame)
                : core::Status::TxFull;
 }
 
-bool CanBus::receive(hal::CanFrame& out)
+CanBus* CanBus::instance_ = nullptr;
+
+// Not marked ISR-SAFE: the toolhead writes no flash while it runs (the update is the bootloader's),
+// so its interrupts may run from flash.
+void CanBus::onInterrupt()
 {
-    while (ready_ && HAL_FDCAN_GetRxFifoFillLevel(&controller, FDCAN_RX_FIFO0) != 0) {
+    CanBus& bus = *instance_;
+    FDCAN2->IR = FDCAN_IR_RF0N; // write one to clear
+    while (HAL_FDCAN_GetRxFifoFillLevel(&controller, FDCAN_RX_FIFO0) != 0) {
         FDCAN_RxHeaderTypeDef header{};
         // Room for the longest length a frame can name: a dlc of 9 to 15 from another node makes
         // the HAL copy more than 8 bytes.
         uint8_t data[LONGEST_PAYLOAD] = {};
         if (HAL_FDCAN_GetRxMessage(&controller, FDCAN_RX_FIFO0, &header, data) != HAL_OK) {
-            return false;
+            return;
         }
         if (header.DataLength > 8) {
             continue; // not in the contract of the seam
         }
-        out.id = header.Identifier;
-        out.dlc = static_cast<uint8_t>(header.DataLength);
-        for (size_t i = 0; i < out.data.size(); ++i) {
-            out.data[i] = data[i];
+        hal::CanFrame frame;
+        frame.id = header.Identifier;
+        frame.dlc = static_cast<uint8_t>(header.DataLength);
+        for (size_t i = 0; i < frame.data.size(); ++i) {
+            frame.data[i] = data[i];
         }
-        return true;
+        if (proto::isEstop(frame) && bus.estop_latch_ != nullptr) {
+            bus.estop_latch_->trip(core::EstopReason::Remote);
+            disableExtruderNow();
+        }
+        (void)bus.received_.push(frame);
     }
-    return false;
 }
 
 hal::CanBusState CanBus::state() const
@@ -162,3 +180,9 @@ core::Status CanBus::recover()
 }
 
 } // namespace vertex::platform
+
+// The vector shared by TIM16, FDCAN1 and FDCAN2 (line 0); neither timer is used.
+extern "C" void TIM16_FDCAN_IT0_IRQHandler()
+{
+    vertex::platform::CanBus::onInterrupt();
+}

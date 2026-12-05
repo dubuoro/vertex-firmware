@@ -12,6 +12,7 @@
 #pragma GCC diagnostic pop
 #include "freertos/FreeRTOS.h"
 
+#include "vertex/core/EstopLatch.hpp"
 #include "vertex/core/RamCode.hpp"
 #include "vertex/core/SpscRing.hpp"
 #include "vertex/core/TxWindow.hpp"
@@ -19,6 +20,8 @@
 
 namespace vertex::platform
 {
+
+class StepOutput;
 
 // The controller's interrupt runs on the core that calls init(), core 0 (resources §2), and every
 // other call is made from a task on that core. send() from an interrupt or from the other core
@@ -28,12 +31,16 @@ class CanBus final : public hal::ICanBus
 {
   public:
     [[nodiscard]] core::Status init();
+    // Before init(): the receive interrupt trips the latch and aborts the steps on an ESTOP.
+    void setEstopTargets(core::EstopLatch& latch, StepOutput& steps);
     [[nodiscard]] core::Status send(const hal::CanFrame& frame) override;
     [[nodiscard]] bool receive(hal::CanFrame& out) override { return received_.pop(out); }
     hal::CanBusState state() const override;
     [[nodiscard]] core::Status recover() override;
 
   private:
+    core::EstopLatch* estop_latch_ = nullptr; // set before the interrupt can run
+    StepOutput* estop_steps_ = nullptr;
     static constexpr uint32_t QUEUE_DEPTH = 8;
 
     // The driver keeps a pointer to a frame until it has sent it.
