@@ -9,6 +9,7 @@
 
 #include "driver/gptimer.h"
 #include "vertex/core/EstopLatch.hpp"
+#include "vertex/core/FlashInterlock.hpp"
 #include "vertex/core/LineBuffer.hpp"
 #include "vertex/core/RamCode.hpp"
 #include "vertex/hal/IBlobStore.hpp"
@@ -16,6 +17,7 @@
 #include "vertex/hal/IConsole.hpp"
 #include "vertex/hal/IDriverBus.hpp"
 #include "vertex/hal/IDriverEnable.hpp"
+#include "vertex/hal/IFlash.hpp"
 #include "vertex/hal/ITickSource.hpp"
 #include "vertex/hal/IWatchdog.hpp"
 
@@ -111,6 +113,23 @@ class BlobStore final : public hal::IBlobStore
   private:
     const esp_partition_t* partition_ = nullptr;
 };
+
+// The `config` partition for writing, through storage::FlashGate only (ADR 0014).
+class Flash final : public hal::IFlash
+{
+  public:
+    [[nodiscard]] core::Status init();
+    [[nodiscard]] core::Status erase(uint32_t sector) override;
+    [[nodiscard]] core::Status write(uint32_t offset, const uint8_t* data, size_t size) override;
+
+  private:
+    const esp_partition_t* partition_ = nullptr;
+};
+
+// The wrap of the ESP-IDF write functions (FlashWrap.cpp) takes this lock from the call on; before
+// it, writes pass. A write it refuses is counted.
+void setFlashInterlock(core::FlashInterlock& lock);
+uint32_t flashWritesRefused();
 
 // What the last failed assertion left in RTC memory, which a reset keeps and a power cycle does
 // not. No flash write: the board may be moving (rule 2).

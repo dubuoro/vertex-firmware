@@ -3,6 +3,7 @@
 #include <cstdint>
 
 #include "vertex/core/EstopLatch.hpp"
+#include "vertex/core/FlashInterlock.hpp"
 #include "vertex/core/MachineConfig.hpp"
 #include "vertex/core/State.hpp"
 #include "vertex/core/Status.hpp"
@@ -34,6 +35,7 @@ struct MainBoardPorts
     hal::IBlobStore& store;
     hal::IConsole& console;
     core::EstopLatch& latch;
+    core::FlashInterlock& interlock;
 };
 
 struct MainBoardSettings
@@ -79,6 +81,7 @@ class MainBoard
     [[nodiscard]] core::Status resetToolhead();
     void finishMoveIfDone();
     void sendPeriodic();
+    void releaseMotionIfStopped();
 
     MainBoardPorts ports_;
     MainBoardSettings settings_;
@@ -94,6 +97,7 @@ class MainBoard
     core::Tick next_send_{};
     bool estop_notify_pending_ = false;
     bool estop_sent_ = false;
+    bool motion_claimed_ = false;
 };
 
 } // namespace vertex::app

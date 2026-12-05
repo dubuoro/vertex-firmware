@@ -19,3 +19,4 @@ decision supersedes it and says so in its `Status`.
 | [0011](0011-web-interface-files.md)    | Web interface files: a 4 MB partition, gzipped one by one, read through the cache           | Accepted |
 | [0012](0012-host-policies.md)          | Host-side policies: the job values, the report of a limit, the toolhead's exit from ESTOP   | Accepted |
 | [0013](0013-link-messages.md)          | Link messages: an identifier for each message and direction, equal builds at the handshake  | Accepted |
+| [0014](0014-flash-write-gate.md)       | Flash writes: a lock shared with motion, at one gate and at the ESP-IDF write functions     | Accepted |
