@@ -34,6 +34,12 @@ core::Status CanBus::init()
     // A frame that failed is sent again until it succeeds: none is dropped in silence.
     config.fail_retry_cnt = -1;
     config.tx_queue_depth = QUEUE_DEPTH;
+#ifdef VERTEX_BENCH
+    // The node receives its own frames, so that the bench can send an ESTOP into the receive
+    // interrupt (#106). Every frame of this board comes back to it: MainBoard ignores all but its
+    // own ESTOP, which only repeats the stop it has just sent.
+    config.flags.enable_loopback = 1;
+#endif
 
     twai_event_callbacks_t callbacks{};
     callbacks.on_rx_done = onReceive;

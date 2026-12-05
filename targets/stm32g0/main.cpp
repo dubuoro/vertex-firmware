@@ -47,6 +47,9 @@ int main()
     VERTEX_ALWAYS_ASSERT(tool.init() == Status::Ok);
     for (;;) {
         tool.poll();
+#ifdef VERTEX_BENCH
+        platform::benchPoll();
+#endif
         led.set(vertex::toolhead::statusLedLit(tool.state(), clock.now()));
     }
 }

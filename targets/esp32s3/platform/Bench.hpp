@@ -1,0 +1,52 @@
+#pragma once
+
+// The fault commands of the bench environment (#106), for the checks of
+// docs/phases/01-bench-runbook-safety.md. Compiled only with VERTEX_BENCH: the production image
+// holds none of it, and nothing here turns a protection off except where a command says so.
+#ifdef VERTEX_BENCH
+
+#    include <cstddef>
+
+#    include "vertex/core/EstopLatch.hpp"
+#    include "vertex/hal/ICanBus.hpp"
+#    include "vertex/hal/IConsole.hpp"
+#    include "vertex/hal/IFlash.hpp"
+#    include "vertex/storage/FlashGate.hpp"
+
+namespace vertex::bench
+{
+
+// One sector at a time of the `coredump` partition, which holds nothing since the core dump to
+// flash is off. The erase goes through the ESP-IDF function, so the link wraps it.
+class BenchFlash final : public hal::IFlash
+{
+  public:
+    [[nodiscard]] core::Status erase(uint32_t sector) override;
+    [[nodiscard]] core::Status write(uint32_t offset, const uint8_t* data, size_t size) override;
+};
+
+struct BenchPorts
+{
+    hal::ICanBus& can;
+    storage::FlashGate& gate;
+    core::EstopLatch& latch;
+};
+
+// Takes the lines that start with `!` and passes the others on, so MainBoard is unchanged.
+class BenchConsole final : public hal::IConsole
+{
+  public:
+    BenchConsole(hal::IConsole& inner, const BenchPorts& ports) : inner_(inner), ports_(ports) {}
+    [[nodiscard]] bool readLine(char* out, size_t capacity) override;
+    void writeLine(const char* text) override { inner_.writeLine(text); }
+
+  private:
+    void run(const char* line);
+
+    hal::IConsole& inner_;
+    BenchPorts ports_;
+};
+
+} // namespace vertex::bench
+
+#endif // VERTEX_BENCH

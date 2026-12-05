@@ -2,6 +2,7 @@
 // app::MainBoard by reference and runs its state task on core 0.
 #include <cstdio>
 
+#include "platform/Bench.hpp"
 #include "platform/CanBus.hpp"
 #include "platform/Platform.hpp"
 #include "platform/StepOutput.hpp"
@@ -72,8 +73,19 @@ extern "C" void app_main()
 
     platform::setFlashInterlock(interlock);
 
+#ifdef VERTEX_BENCH
+    // The bench environment (#106): the fault commands sit in front of the console.
+    static vertex::bench::BenchFlash bench_flash;
+    static vertex::storage::FlashGate bench_gate(bench_flash, interlock);
+    static vertex::bench::BenchConsole bench_console(console, {can, bench_gate, latch});
+    vertex::hal::IConsole& board_console = bench_console;
+#else
+    vertex::hal::IConsole& board_console = console;
+#endif
+
     static vertex::app::MainBoard board(
-        {clock, can, drivers, driver_bus, watchdog, reset, steps, store, console, latch, interlock},
+        {clock, can, drivers, driver_bus, watchdog, reset, steps, store, board_console, latch,
+         interlock},
         {vertex::core::BUILD_ID, WATCHDOG_TIMEOUT, DRIVER_SENSE_MILLIOHM});
 
     char line[96];

@@ -101,6 +101,10 @@ The exit criteria are in `README.md`.
   first; both are changed. A toolhead halted by an assertion now lights its LED, and the test that
   `M999` sends nothing during a move now has a latched toolhead to restart (#75).
 - The bench run of the skeleton is open (#30, #74, #75).
+- The bench environments `esp32s3-bench` and `stm32g0-bench` (#106), built and not run on a board:
+  the fault commands of the safety runbook, a decorator of the console on the main board and a bench
+  frame on the toolhead, with the TWAI loopback to send an `ESTOP` into the node's own receive
+  interrupt. The production images hold no symbol of it, and CI builds both.
 
 ## Measurements
 
