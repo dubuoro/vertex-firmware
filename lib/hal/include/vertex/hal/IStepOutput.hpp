@@ -16,15 +16,15 @@ constexpr size_t STEP_BUFFER_COUNT = 64;
 // (phase 0 report, experiment 4).
 constexpr size_t STEP_DRAIN_FILLS = STEP_BUFFER_COUNT + 2;
 
-// What fills a buffer. Called in the end-of-buffer interrupt, so it follows the rules of
-// interrupt-reachable code (conventions §6). `buffer` holds exactly STEP_BUFFER_BYTES.
-class IStepFiller
+// What fills a buffer: a function and its context, and not an interface, because a call through a
+// virtual table reads it from flash and the interrupt that calls this runs with the cache off
+// during a flash operation (#91). `fn` is called in the end-of-buffer interrupt, so it and what it
+// calls follow the rules of interrupt-reachable code (conventions §6), and it is in internal RAM on
+// the hardware. `buffer` holds exactly STEP_BUFFER_BYTES.
+struct StepFiller
 {
-  public:
-    virtual void fill(uint8_t* buffer) = 0;
-
-  protected:
-    ~IStepFiller() = default;
+    void (*fn)(void* context, uint8_t* buffer) = nullptr;
+    void* context = nullptr;
 };
 
 // Contract: start() fills every buffer once before the first byte leaves, then calls fill() once
@@ -36,7 +36,7 @@ class IStepFiller
 class IStepOutput
 {
   public:
-    [[nodiscard]] virtual core::Status start(IStepFiller& filler) = 0;
+    [[nodiscard]] virtual core::Status start(StepFiller filler) = 0;
     virtual void abort() = 0;
     virtual bool running() const = 0;
 

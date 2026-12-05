@@ -86,6 +86,9 @@ the constrained target). A value comes back through an output parameter:
   `tools/check_iram.py`, run in CI on the ESP32-S3 image, walks the call tree from the
   functions in `tools/iram_symbols.txt` and reports a read of cached data and a call into flash;
   it does not follow indirect calls or a read through a pointer it was given.
+- An interrupt does not call through a virtual table, which is `.rodata` in flash. What it calls
+  through a seam is a function pointer and a context held in DRAM, as `hal::StepFiller`, or a
+  concrete `final` type.
 
 ## 7. Comments
 

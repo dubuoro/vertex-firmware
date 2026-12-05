@@ -27,7 +27,7 @@ class StepOutput final : public hal::IStepOutput
     // Sets the peripheral up from a task on core 1, so that its interrupt is there, and leaves the
     // STEP lines low. Called once, from a task.
     [[nodiscard]] core::Status init();
-    [[nodiscard]] core::Status start(hal::IStepFiller& filler) override;
+    [[nodiscard]] core::Status start(hal::StepFiller filler) override;
     // abort() and the callbacks inline all they can (flatten): a register function emitted out of
     // line would land in flash.
     // ISR-SAFE
@@ -50,7 +50,7 @@ class StepOutput final : public hal::IStepOutput
     alignas(4) uint8_t ring_[hal::STEP_BUFFER_COUNT][hal::STEP_BUFFER_BYTES] = {};
     alignas(4) dma_descriptor_t descriptors_[hal::STEP_BUFFER_COUNT] = {};
     gdma_channel_handle_t dma_ = nullptr;
-    hal::IStepFiller* filler_ = nullptr;
+    hal::StepFiller filler_; // in DRAM: the interrupt reads it
     portMUX_TYPE lock_ = portMUX_INITIALIZER_UNLOCKED;
     uint32_t next_ = 0; // the buffer to fill next, counted from the start of the stream
     std::atomic<bool> running_{false};

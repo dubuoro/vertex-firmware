@@ -36,7 +36,7 @@ constexpr float MAX_MOVE_SECONDS = 2'000.0F;     // the ticks of a move are coun
 //
 // shortcut: the constants come from floats, so the times of a move are right to about 1 part in
 // 10^7 of its length; phase 2 caps the length of a block (ADR 0007).
-class AxisMove final : public hal::IStepFiller
+class AxisMove final
 {
   public:
     // Plans `distance_mm` (the magnitude) on `axis`. Call it while the output is stopped: fill()
@@ -48,7 +48,10 @@ class AxisMove final : public hal::IStepFiller
     // Fills one buffer of STEP_BUFFER_BYTES. Interrupt context on hardware: integers only, no
     // allocation, no logging.
     // ISR-SAFE
-    VERTEX_RAM_CODE void fill(uint8_t* buffer) override;
+    VERTEX_RAM_CODE void fill(uint8_t* buffer);
+
+    // The filler the step output calls: no virtual table to read from flash (#91).
+    hal::StepFiller filler() { return {&fillThunk, this}; }
 
     bool finished() const { return steps_emitted_ >= total_steps_; }
     uint32_t stepsEmitted() const { return steps_emitted_; }
@@ -58,6 +61,8 @@ class AxisMove final : public hal::IStepFiller
     uint32_t idleBuffers() const { return finished() ? idle_buffers_ : 0; }
 
   private:
+    // ISR-SAFE
+    VERTEX_RAM_CODE static void fillThunk(void* self, uint8_t* buffer);
     // ISR-SAFE
     VERTEX_RAM_CODE uint32_t stepTick(uint32_t index) const;
 

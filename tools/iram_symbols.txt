@@ -10,6 +10,7 @@
 
 # The step path.
 vertex::motion::AxisMove::fill
+vertex::motion::AxisMove::fillThunk
 vertex::platform::StepOutput::onBufferSent
 vertex::platform::StepOutput::onRingDry
 

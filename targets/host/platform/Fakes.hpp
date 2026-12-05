@@ -187,31 +187,31 @@ class FakeBoardReset final : public hal::IBoardReset
 class FakeStepOutput final : public hal::IStepOutput
 {
   public:
-    core::Status start(hal::IStepFiller& filler) override
+    core::Status start(hal::StepFiller filler) override
     {
-        if (filler_ != nullptr) {
+        if (filler_.fn != nullptr) {
             return core::Status::Rejected;
         }
-        filler_ = &filler;
+        filler_ = filler;
         previous_ = 0;
         oldest_ = 0;
         fifo_ = {};
         for (auto& buffer : ring_) {
-            filler.fill(buffer.data());
+            filler.fn(filler.context, buffer.data());
         }
         return core::Status::Ok;
     }
-    void abort() override { filler_ = nullptr; }
-    bool running() const override { return filler_ != nullptr; }
+    void abort() override { filler_ = {}; }
+    bool running() const override { return filler_.fn != nullptr; }
 
     // The DMA finishes `count` buffers and each is refilled. The pins run a buffer behind it, as
     // behind the FIFO of the hardware, and what they have not sent when the output stops is lost.
     void advance(size_t count)
     {
-        for (size_t i = 0; i < count && filler_ != nullptr; ++i) {
+        for (size_t i = 0; i < count && filler_.fn != nullptr; ++i) {
             send(fifo_);
             fifo_ = ring_[oldest_];
-            filler_->fill(ring_[oldest_].data());
+            filler_.fn(filler_.context, ring_[oldest_].data());
             oldest_ = (oldest_ + 1) % hal::STEP_BUFFER_COUNT;
         }
     }
@@ -231,7 +231,7 @@ class FakeStepOutput final : public hal::IStepOutput
         }
     }
 
-    hal::IStepFiller* filler_ = nullptr;
+    hal::StepFiller filler_;
     std::array<Buffer, hal::STEP_BUFFER_COUNT> ring_{};
     Buffer fifo_{};
     size_t oldest_ = 0;
