@@ -217,4 +217,31 @@ core::Status BlobStore::read(uint8_t copy, uint8_t* out, size_t size)
                : core::Status::IoError;
 }
 
+core::Status Flash::init()
+{
+    partition_ =
+        esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_ANY, "config");
+    return partition_ == nullptr ? core::Status::IoError : core::Status::Ok;
+}
+
+core::Status Flash::erase(uint32_t sector)
+{
+    const size_t offset = static_cast<size_t>(sector) * hal::FLASH_SECTOR_BYTES;
+    if (partition_ == nullptr || offset + hal::FLASH_SECTOR_BYTES > partition_->size) {
+        return core::Status::IoError;
+    }
+    return esp_partition_erase_range(partition_, offset, hal::FLASH_SECTOR_BYTES) == ESP_OK
+               ? core::Status::Ok
+               : core::Status::IoError;
+}
+
+core::Status Flash::write(uint32_t offset, const uint8_t* data, size_t size)
+{
+    if (partition_ == nullptr) {
+        return core::Status::IoError;
+    }
+    return esp_partition_write(partition_, offset, data, size) == ESP_OK ? core::Status::Ok
+                                                                         : core::Status::IoError;
+}
+
 } // namespace vertex::platform

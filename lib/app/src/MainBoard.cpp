@@ -195,8 +195,15 @@ core::Status MainBoard::startMove(const gcode::Command& command)
     if (move_.totalSteps() == 0) {
         return core::Status::Ok; // already there
     }
+    // The only path that starts the stream (ADR 0014): a flash write in progress refuses it, and
+    // the sender repeats the line.
+    if (ports_.interlock.claimMotion() != core::Status::Ok) {
+        return core::Status::Rejected;
+    }
+    motion_claimed_ = true;
     const core::Status started = ports_.steps.start(move_);
     if (started != core::Status::Ok) {
+        releaseMotionIfStopped();
         return started;
     }
     ports_.drivers.enable();
@@ -235,6 +242,15 @@ void MainBoard::finishMoveIfDone()
     } else if (!ports_.steps.running()) {
         // The output stopped without being told to: steps were lost, and so was the position.
         estop(core::EstopReason::StepStream);
+    }
+}
+
+// Released only once the stream reads as stopped, so an abort from an interrupt releases nothing.
+void MainBoard::releaseMotionIfStopped()
+{
+    if (motion_claimed_ && !ports_.steps.running()) {
+        ports_.interlock.releaseMotion();
+        motion_claimed_ = false;
     }
 }
 
@@ -294,6 +310,7 @@ void MainBoard::poll()
     }
     sendPeriodic();
     finishMoveIfDone();
+    releaseMotionIfStopped();
 }
 
 } // namespace vertex::app

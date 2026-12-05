@@ -3,6 +3,7 @@
 idf_component_register(SRCS "esp32s3/main.cpp"
                             "esp32s3/platform/AssertFailed.cpp"
                             "esp32s3/platform/CanBus.cpp"
+                            "esp32s3/platform/FlashWrap.cpp"
                             "esp32s3/platform/Platform.cpp"
                             "esp32s3/platform/StepOutput.cpp")
 
@@ -16,3 +17,8 @@ target_compile_options(${COMPONENT_LIB} PRIVATE
     -Wall -Wextra -Wshadow -Wdouble-promotion -Wconversion -Wsign-conversion
     $<$<COMPILE_LANGUAGE:CXX>:-Wnon-virtual-dtor>
     -Werror)
+
+# ADR 0014: every ESP-IDF flash write and erase takes the interlock of motion.
+foreach(fn esp_flash_write esp_flash_write_encrypted esp_flash_erase_region esp_flash_erase_chip)
+    target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=${fn}")
+endforeach()
