@@ -27,6 +27,10 @@ void takeVectorTable();
 // it. The pin has to be an output already (ExtruderEnable::init).
 void disableExtruderNow();
 
+// Feeds the independent watchdog with no object: the halt of a failed assertion calls it (ADR
+// 0015).
+void feedWatchdogNow();
+
 // PD2, the ENN of the extruder driver, active low (hardware §2).
 class ExtruderEnable final : public hal::IDriverEnable
 {

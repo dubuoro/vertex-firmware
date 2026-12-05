@@ -48,7 +48,10 @@ the constrained target). A value comes back through an output parameter:
 - **`VERTEX_ALWAYS_ASSERT`**: never compiled out; a few safety-critical single comparisons
   off the motion path (heater duty range, thermal state consistency, e-stop pin mask).
 - A failing assertion **cuts the hardware, then records, then halts** (halting first leaves
-  heaters at duty with no controller): trigger e-stop, store id and location, latch error.
+  heaters at duty with no controller): trigger e-stop, store id and location, latch error. The halt
+  is final: the loop feeds the watchdogs and only the reset button or a power cycle leaves it, since
+  a reset of the main board floats `DRIVER_ENABLE` for about 0.95 s
+  ([ADR 0015](../adr/0015-assertion-halt.md)).
 - Never inside the step interrupt or per-step inner loop, even in dev builds (a branch
   perturbs the timing measured). Check at the producer instead.
 

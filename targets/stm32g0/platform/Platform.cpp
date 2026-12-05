@@ -70,6 +70,11 @@ core::Status initClocks()
                                                             : core::Status::IoError;
 }
 
+void feedWatchdogNow()
+{
+    IWDG->KR = IWDG_FEED;
+}
+
 void disableExtruderNow()
 {
     GPIOD->BSRR = 1U << ENABLE_PIN; // high is disabled
