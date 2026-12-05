@@ -69,6 +69,8 @@ extern "C" void app_main()
     // Not asserted: without its partition the read fails and the board says so in ERROR.
     (void)store.init();
 
+    platform::setFlashInterlock(interlock);
+
     static vertex::app::MainBoard board(
         {clock, can, drivers, driver_bus, watchdog, reset, steps, store, console, latch, interlock},
         {vertex::core::BUILD_ID, WATCHDOG_TIMEOUT, DRIVER_SENSE_MILLIOHM});
