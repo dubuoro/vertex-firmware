@@ -201,7 +201,7 @@ core::Status MainBoard::startMove(const gcode::Command& command)
         return core::Status::Rejected;
     }
     motion_claimed_ = true;
-    const core::Status started = ports_.steps.start(move_);
+    const core::Status started = ports_.steps.start(move_.filler());
     if (started != core::Status::Ok) {
         releaseMotionIfStopped();
         return started;

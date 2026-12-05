@@ -155,7 +155,7 @@ core::Status StepOutput::setUp()
     return core::Status::Ok;
 }
 
-core::Status StepOutput::start(hal::IStepFiller& filler)
+core::Status StepOutput::start(hal::StepFiller filler)
 {
     if (dma_ == nullptr) {
         return core::Status::IoError;
@@ -174,10 +174,10 @@ core::Status StepOutput::start(hal::IStepFiller& filler)
     if (gdma_reset(dma_) != ESP_OK) {
         return core::Status::IoError;
     }
-    filler_ = &filler;
+    filler_ = filler;
     next_ = 0;
     for (size_t i = 0; i < hal::STEP_BUFFER_COUNT; ++i) {
-        filler.fill(ring_[i]);
+        filler.fn(filler.context, ring_[i]);
         dma_descriptor_t& d = descriptors_[i];
         d.dw0.size = hal::STEP_BUFFER_BYTES;
         d.dw0.length = hal::STEP_BUFFER_BYTES;
@@ -229,7 +229,6 @@ void StepOutput::abort()
 }
 
 // Fills every buffer the DMA has handed back, in order.
-// TODO(#91): the call of the filler reads its virtual table in flash.
 void StepOutput::refill()
 {
     filling_.store(true, std::memory_order_seq_cst);
@@ -239,7 +238,7 @@ void StepOutput::refill()
         if (d.dw0.owner != DMA_DESCRIPTOR_BUFFER_OWNER_CPU) {
             break;
         }
-        filler_->fill(ring_[slot]);
+        filler_.fn(filler_.context, ring_[slot]);
         __sync_synchronize(); // the bytes before the DMA owns them again
         d.dw0.owner = DMA_DESCRIPTOR_BUFFER_OWNER_DMA;
         ++next_;

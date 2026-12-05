@@ -119,6 +119,11 @@ uint32_t AxisMove::stepTick(uint32_t index) const
     return total_ticks_ - roundedSqrt((total_steps_ - step) * ramp_ticks2_);
 }
 
+void AxisMove::fillThunk(void* self, uint8_t* buffer)
+{
+    static_cast<AxisMove*>(self)->fill(buffer);
+}
+
 void AxisMove::fill(uint8_t* buffer)
 {
     std::memset(buffer, dir_bits_, hal::STEP_BUFFER_BYTES);

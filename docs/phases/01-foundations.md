@@ -63,7 +63,8 @@ The exit criteria are in `README.md`.
   and its descriptors are 65 KB of internal RAM. `check_iram`, run by hand on an image linked only
   for the check, reports `abort`, the two callbacks and `AxisMove::fill` in IRAM with no flash read;
   `tools/iram_symbols.txt` stays empty until the composition root links them (#74). It does not
-  follow the call of the filler, whose virtual table is in flash (#91). The cost of the fill with the
+  follow the call of the filler, which is a function pointer and a context in DRAM and no longer a
+  virtual call (#91). The cost of the fill with the
   integer square root is not measured. The steps are not counted by the PCNT, and the position after an
   abort is not recovered (#32).
 - The composition root of the main board (#74), built and not run on the board: `app_main` makes

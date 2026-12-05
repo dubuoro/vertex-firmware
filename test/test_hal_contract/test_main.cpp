@@ -47,11 +47,17 @@ hal::CanFrame frame(uint32_t id, uint8_t first)
 }
 
 // A step filler that stamps each buffer with a running number.
-class CountingFiller final : public hal::IStepFiller
+class CountingFiller
 {
   public:
-    void fill(uint8_t* buffer) override { buffer[0] = static_cast<uint8_t>(calls++); }
+    hal::StepFiller filler() { return {&fill, this}; }
     uint32_t calls = 0;
+
+  private:
+    static void fill(void* self, uint8_t* buffer)
+    {
+        buffer[0] = static_cast<uint8_t>(static_cast<CountingFiller*>(self)->calls++);
+    }
 };
 
 } // namespace
@@ -185,7 +191,7 @@ void test_step_start_prefills_every_buffer_then_refills_one_per_buffer_finished(
     host::FakeStepOutput fake;
     hal::IStepOutput& out = fake;
     CountingFiller filler;
-    TEST_ASSERT_EQUAL(Status::Ok, out.start(filler));
+    TEST_ASSERT_EQUAL(Status::Ok, out.start(filler.filler()));
     TEST_ASSERT_EQUAL_UINT32(hal::STEP_BUFFER_COUNT, filler.calls);
     fake.advance(3);
     TEST_ASSERT_EQUAL_UINT32(hal::STEP_BUFFER_COUNT + 3, filler.calls);
@@ -196,15 +202,15 @@ void test_step_abort_stops_the_fills_and_allows_a_new_start()
     host::FakeStepOutput fake;
     hal::IStepOutput& out = fake;
     CountingFiller filler;
-    TEST_ASSERT_EQUAL(Status::Ok, out.start(filler));
-    TEST_ASSERT_EQUAL(Status::Rejected, out.start(filler)); // while running
+    TEST_ASSERT_EQUAL(Status::Ok, out.start(filler.filler()));
+    TEST_ASSERT_EQUAL(Status::Rejected, out.start(filler.filler())); // while running
     out.abort();
     out.abort(); // idempotent
     TEST_ASSERT_FALSE(out.running());
     const uint32_t after_abort = filler.calls;
     fake.advance(5);
     TEST_ASSERT_EQUAL_UINT32(after_abort, filler.calls);
-    TEST_ASSERT_EQUAL(Status::Ok, out.start(filler));
+    TEST_ASSERT_EQUAL(Status::Ok, out.start(filler.filler()));
 }
 
 // --- IBlobStore ---
