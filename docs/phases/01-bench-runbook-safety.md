@@ -68,9 +68,13 @@ are the list of #106.
 | `!estop-rx <ms>` | An `ESTOP` frame into the receive interrupt, then the state task stalled  |
 | `!th assert`     | Bench frame 0x3F0: a failed assertion on the toolhead                     |
 | `!th stall <ms>` | Bench frame 0x3F0: the state task of the toolhead stalled, at most 800 ms |
-| `!counters`      | Refused flash writes, and interrupts that saw an `ESTOP`                  |
+| `!counters`      | Refused flash writes, and the reason of the latch (0 not tripped)         |
 
 Each prints `ok` when it has done what it does, or the status that refused it.
+
+The bench image of the main board sets the TWAI loopback, so every frame that the board sends comes
+back to its own receive interrupt. `!estop-rx` relies on it. The bench images are built by CI as
+`esp32s3-bench` and `stm32g0-bench`.
 
 ## 5. Capture
 
@@ -107,13 +111,13 @@ A move of `G1 X200 F600` under way, 5 s in.
 1. `!estop-rx 50`: an `ESTOP` frame goes into the receive interrupt of the node, and the state task
    stalls for 50 ms.
 
-| Check                       | Expected                                                    |
-| --------------------------- | ----------------------------------------------------------- |
-| STEP_X (D0), from the frame | The last edge within 100 us                                 |
-| `DRIVER_ENABLE` (D6)        | Rises after the stall, about 50 ms after the last STEP edge |
-| Console                     | `ESTOP`, with the reason `Remote`                           |
-| `!counters`                 | One interrupt that saw an `ESTOP`                           |
-| Toolhead                    | LED lit: it received the same frame                         |
+| Check                       | Expected                                                           |
+| --------------------------- | ------------------------------------------------------------------ |
+| STEP_X (D0), from the frame | The last edge within 100 us                                        |
+| `DRIVER_ENABLE` (D6)        | Rises after the stall, about 50 ms after the last STEP edge        |
+| Console                     | `ESTOP`, with the reason `Remote`                                  |
+| `!counters`                 | `latch 2`: the reason `Remote`, which only a received `ESTOP` sets |
+| Toolhead                    | LED lit: it received the same frame                                |
 
 The 100 us is the criterion of the step spike for the stop of the pads (phase 0 report, experiment 4).
 If the last edge comes after the stall instead, the abort is not in the interrupt: report it.
