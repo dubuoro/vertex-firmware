@@ -1,0 +1,170 @@
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+
+#include "vertex/core/Status.hpp"
+#include "vertex/hal/ICanBus.hpp"
+
+// The commands of the bench environments (#106) and the frame that carries two of them to the
+// toolhead. Parsed on the host so that a typo is a test failure, not a wasted bench run. The
+// production images never call anything here.
+namespace vertex::proto
+{
+
+enum class BenchCommand : uint8_t {
+    AssertTask,
+    AssertIsr,
+    Dry,          // interrupts masked on core 1 for `arg` ms
+    EraseGate,    // through FlashGate
+    EraseWrapped, // through the wrapped ESP-IDF function
+    EraseRaw,     // through the real function, no lock
+    EstopRx,      // an ESTOP into the receive interrupt, then the state task stalled `arg` ms
+    ThAssert,
+    ThStall, // the toolhead's state task stalled `arg` ms
+    Counters,
+};
+
+// Longest stall of each command, in ms: under the watchdog of the board that stalls (1 s on the
+// toolhead, 300 ms for the interrupt watchdog of the main board).
+constexpr uint32_t BENCH_MAX_STALL_MAIN_MS = 200;
+constexpr uint32_t BENCH_MAX_STALL_TOOLHEAD_MS = 800;
+
+struct BenchLine
+{
+    BenchCommand command = BenchCommand::Counters;
+    uint32_t arg = 0;
+};
+
+namespace detail
+{
+
+struct Word
+{
+    const char* text = nullptr;
+    size_t size = 0;
+};
+
+constexpr bool is(const Word& w, const char* literal)
+{
+    size_t i = 0;
+    for (; i < w.size; ++i) {
+        if (literal[i] == '\0' || literal[i] != w.text[i]) {
+            return false;
+        }
+    }
+    return literal[i] == '\0';
+}
+
+// Up to three words after the `!`, split on spaces. A fourth is a syntax error.
+inline size_t split(const char* line, Word (&words)[3])
+{
+    size_t count = 0;
+    const char* p = line + 1;
+    while (*p != '\0') {
+        while (*p == ' ') {
+            ++p;
+        }
+        if (*p == '\0') {
+            break;
+        }
+        if (count == 3) {
+            return 4;
+        }
+        words[count].text = p;
+        while (*p != '\0' && *p != ' ') {
+            ++p;
+        }
+        words[count].size = static_cast<size_t>(p - words[count].text);
+        ++count;
+    }
+    return count;
+}
+
+// Digits only, one to four of them.
+inline bool number(const Word& w, uint32_t& out)
+{
+    if (w.size == 0 || w.size > 4) {
+        return false;
+    }
+    uint32_t value = 0;
+    for (size_t i = 0; i < w.size; ++i) {
+        if (w.text[i] < '0' || w.text[i] > '9') {
+            return false;
+        }
+        value = value * 10U + static_cast<uint32_t>(w.text[i] - '0');
+    }
+    out = value;
+    return true;
+}
+
+} // namespace detail
+
+// ParseError for a line that is not a bench command, Rejected for a stall over the limit.
+inline core::Status parseBenchLine(const char* line, BenchLine& out)
+{
+    detail::Word w[3];
+    if (line[0] != '!') {
+        return core::Status::ParseError;
+    }
+    const size_t n = detail::split(line, w);
+    uint32_t arg = 0;
+    if (n == 2 && detail::is(w[0], "assert") && detail::is(w[1], "task")) {
+        out = {BenchCommand::AssertTask, 0};
+    } else if (n == 2 && detail::is(w[0], "assert") && detail::is(w[1], "isr")) {
+        out = {BenchCommand::AssertIsr, 0};
+    } else if (n == 2 && detail::is(w[0], "erase") && detail::is(w[1], "gate")) {
+        out = {BenchCommand::EraseGate, 0};
+    } else if (n == 2 && detail::is(w[0], "erase") && detail::is(w[1], "wrapped")) {
+        out = {BenchCommand::EraseWrapped, 0};
+    } else if (n == 2 && detail::is(w[0], "erase") && detail::is(w[1], "raw")) {
+        out = {BenchCommand::EraseRaw, 0};
+    } else if (n == 2 && detail::is(w[0], "th") && detail::is(w[1], "assert")) {
+        out = {BenchCommand::ThAssert, 0};
+    } else if (n == 1 && detail::is(w[0], "counters")) {
+        out = {BenchCommand::Counters, 0};
+    } else if (n == 2 && (detail::is(w[0], "dry") || detail::is(w[0], "estop-rx")) &&
+               detail::number(w[1], arg)) {
+        if (arg > BENCH_MAX_STALL_MAIN_MS) {
+            return core::Status::Rejected;
+        }
+        out = {detail::is(w[0], "dry") ? BenchCommand::Dry : BenchCommand::EstopRx, arg};
+    } else if (n == 3 && detail::is(w[0], "th") && detail::is(w[1], "stall") &&
+               detail::number(w[2], arg)) {
+        if (arg > BENCH_MAX_STALL_TOOLHEAD_MS) {
+            return core::Status::Rejected;
+        }
+        out = {BenchCommand::ThStall, arg};
+    } else {
+        return core::Status::ParseError;
+    }
+    return core::Status::Ok;
+}
+
+// The frame to the toolhead: inside the 0x001 to 0x3FF its filter takes, and over the identifiers
+// of the link. Data: the command, then the stall in ms, little endian.
+constexpr uint32_t BENCH_FRAME_ID = 0x3F0;
+enum class BenchToolheadCommand : uint8_t { Assert = 1, Stall = 2 };
+
+constexpr hal::CanFrame makeBenchFrame(BenchToolheadCommand command, uint32_t stall_ms)
+{
+    hal::CanFrame f;
+    f.id = BENCH_FRAME_ID;
+    f.dlc = 3;
+    f.data[0] = static_cast<uint8_t>(command);
+    f.data[1] = static_cast<uint8_t>(stall_ms & 0xFFU);
+    f.data[2] = static_cast<uint8_t>((stall_ms >> 8U) & 0xFFU);
+    return f;
+}
+
+constexpr bool isBenchFrame(const hal::CanFrame& f)
+{
+    return f.id == BENCH_FRAME_ID && f.dlc == 3;
+}
+
+constexpr uint32_t benchStallMs(const hal::CanFrame& f)
+{
+    return static_cast<uint32_t>(f.data[1]) | (static_cast<uint32_t>(f.data[2]) << 8U);
+}
+
+} // namespace vertex::proto

@@ -1,6 +1,7 @@
 // Host test of the link messages (link §1, ADR 0006): identifiers, encoding and classification.
 #include <unity.h>
 
+#include "vertex/proto/Bench.hpp"
 #include "vertex/proto/Messages.hpp"
 
 using namespace vertex;
@@ -94,6 +95,64 @@ void test_the_latch_keeps_the_first_reason_and_never_clears()
     TEST_ASSERT_EQUAL(core::EstopReason::Console, latch.reason());
 }
 
+// The bench commands (#106): a typo is a failed test and not a wasted bench run.
+void test_every_bench_command_parses()
+{
+    proto::BenchLine b;
+    TEST_ASSERT_EQUAL(core::Status::Ok, proto::parseBenchLine("!assert task", b));
+    TEST_ASSERT_EQUAL(proto::BenchCommand::AssertTask, b.command);
+    TEST_ASSERT_EQUAL(core::Status::Ok, proto::parseBenchLine("!assert isr", b));
+    TEST_ASSERT_EQUAL(proto::BenchCommand::AssertIsr, b.command);
+    TEST_ASSERT_EQUAL(core::Status::Ok, proto::parseBenchLine("!erase gate", b));
+    TEST_ASSERT_EQUAL(proto::BenchCommand::EraseGate, b.command);
+    TEST_ASSERT_EQUAL(core::Status::Ok, proto::parseBenchLine("!erase wrapped", b));
+    TEST_ASSERT_EQUAL(proto::BenchCommand::EraseWrapped, b.command);
+    TEST_ASSERT_EQUAL(core::Status::Ok, proto::parseBenchLine("!erase raw", b));
+    TEST_ASSERT_EQUAL(proto::BenchCommand::EraseRaw, b.command);
+    TEST_ASSERT_EQUAL(core::Status::Ok, proto::parseBenchLine("!th assert", b));
+    TEST_ASSERT_EQUAL(proto::BenchCommand::ThAssert, b.command);
+    TEST_ASSERT_EQUAL(core::Status::Ok, proto::parseBenchLine("!counters", b));
+    TEST_ASSERT_EQUAL(proto::BenchCommand::Counters, b.command);
+    TEST_ASSERT_EQUAL(core::Status::Ok, proto::parseBenchLine("!dry 60", b));
+    TEST_ASSERT_EQUAL(proto::BenchCommand::Dry, b.command);
+    TEST_ASSERT_EQUAL_UINT32(60, b.arg);
+    TEST_ASSERT_EQUAL(core::Status::Ok, proto::parseBenchLine("!estop-rx  50", b));
+    TEST_ASSERT_EQUAL(proto::BenchCommand::EstopRx, b.command);
+    TEST_ASSERT_EQUAL_UINT32(50, b.arg);
+    TEST_ASSERT_EQUAL(core::Status::Ok, proto::parseBenchLine("!th stall 800", b));
+    TEST_ASSERT_EQUAL(proto::BenchCommand::ThStall, b.command);
+    TEST_ASSERT_EQUAL_UINT32(800, b.arg);
+}
+
+void test_a_bad_bench_line_is_refused_and_a_long_stall_is_rejected()
+{
+    proto::BenchLine b;
+    TEST_ASSERT_EQUAL(core::Status::ParseError, proto::parseBenchLine("G1 X1", b));
+    TEST_ASSERT_EQUAL(core::Status::ParseError, proto::parseBenchLine("!", b));
+    TEST_ASSERT_EQUAL(core::Status::ParseError, proto::parseBenchLine("!assert", b));
+    TEST_ASSERT_EQUAL(core::Status::ParseError, proto::parseBenchLine("!assert tas", b));
+    TEST_ASSERT_EQUAL(core::Status::ParseError, proto::parseBenchLine("!assert tasks", b));
+    TEST_ASSERT_EQUAL(core::Status::ParseError, proto::parseBenchLine("!dry", b));
+    TEST_ASSERT_EQUAL(core::Status::ParseError, proto::parseBenchLine("!dry x", b));
+    TEST_ASSERT_EQUAL(core::Status::ParseError, proto::parseBenchLine("!dry 12345", b));
+    TEST_ASSERT_EQUAL(core::Status::ParseError, proto::parseBenchLine("!counters now", b));
+    TEST_ASSERT_EQUAL(core::Status::ParseError, proto::parseBenchLine("!th stall 5 6", b));
+    TEST_ASSERT_EQUAL(core::Status::Rejected, proto::parseBenchLine("!dry 201", b));
+    TEST_ASSERT_EQUAL(core::Status::Rejected, proto::parseBenchLine("!estop-rx 201", b));
+    TEST_ASSERT_EQUAL(core::Status::Rejected, proto::parseBenchLine("!th stall 801", b));
+}
+
+void test_the_bench_frame_carries_its_command_and_stall_and_is_not_a_link_message()
+{
+    const hal::CanFrame f = proto::makeBenchFrame(proto::BenchToolheadCommand::Stall, 800);
+    TEST_ASSERT_TRUE(proto::isBenchFrame(f));
+    TEST_ASSERT_EQUAL_UINT32(800, proto::benchStallMs(f));
+    TEST_ASSERT_EQUAL_UINT8(2, f.data[0]);
+    TEST_ASSERT_EQUAL(MessageType::Unknown, proto::classify(f));
+    TEST_ASSERT_TRUE(f.id >= 0x001 && f.id <= 0x3FF); // inside the filter of the toolhead
+    TEST_ASSERT_FALSE(proto::isBenchFrame(proto::makeEstop(core::EstopReason::Console)));
+}
+
 int main()
 {
     UNITY_BEGIN();
@@ -106,5 +165,8 @@ int main()
     RUN_TEST(test_sync_carries_the_low_32_bits_of_the_time);
     RUN_TEST(test_estop_carries_its_reason);
     RUN_TEST(test_the_latch_keeps_the_first_reason_and_never_clears);
+    RUN_TEST(test_every_bench_command_parses);
+    RUN_TEST(test_a_bad_bench_line_is_refused_and_a_long_stall_is_rejected);
+    RUN_TEST(test_the_bench_frame_carries_its_command_and_stall_and_is_not_a_link_message);
     return UNITY_END();
 }

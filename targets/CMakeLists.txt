@@ -1,6 +1,7 @@
 # ESP-IDF selects sources through CMake and ignores build_src_filter, so this names the one
 # entry point that belongs to this image (conventions section 9).
 idf_component_register(SRCS "esp32s3/main.cpp"
+                            "esp32s3/platform/Bench.cpp"
                             "esp32s3/platform/AssertFailed.cpp"
                             "esp32s3/platform/CanBus.cpp"
                             "esp32s3/platform/FlashWrap.cpp"

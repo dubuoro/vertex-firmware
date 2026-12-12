@@ -48,5 +48,10 @@ int main()
     for (;;) {
         tool.poll();
         led.set(vertex::toolhead::statusLedLit(tool.state(), clock.now()));
+#ifdef VERTEX_BENCH
+        // After the LED: a stall ends at the next poll(), which takes a queued ESTOP, and not at a
+        // write of the state from before the stall over the LED that the interrupt lit.
+        platform::benchPoll();
+#endif
     }
 }

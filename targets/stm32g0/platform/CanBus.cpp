@@ -9,6 +9,7 @@
 
 #include "Platform.hpp"
 #include "vertex/core/assertion.hpp"
+#include "vertex/proto/Bench.hpp"
 #include "vertex/proto/Messages.hpp"
 
 namespace vertex::platform
@@ -30,6 +31,12 @@ static_assert(SYSTEM_CLOCK_HZ / PRESCALER / (1U + SEGMENT_1 + SEGMENT_2) == 1000
 constexpr size_t LONGEST_PAYLOAD = 64;
 
 FDCAN_HandleTypeDef controller;
+
+#ifdef VERTEX_BENCH
+// The command of the last bench frame: the command in the high half, the stall in ms in the low.
+// Written by the interrupt, taken by benchPoll().
+volatile uint32_t bench_pending = 0;
+#endif
 
 } // namespace
 
@@ -146,9 +153,21 @@ void CanBus::onInterrupt()
         for (size_t i = 0; i < frame.data.size(); ++i) {
             frame.data[i] = data[i];
         }
+#ifdef VERTEX_BENCH
+        if (proto::isBenchFrame(frame)) {
+            bench_pending =
+                (static_cast<uint32_t>(frame.data[0]) << 16U) | proto::benchStallMs(frame);
+            continue; // not a message of the link
+        }
+#endif
         if (proto::isEstop(frame) && bus.estop_latch_ != nullptr) {
             bus.estop_latch_->trip(core::EstopReason::Remote);
             disableExtruderNow();
+#ifdef VERTEX_BENCH
+            // The state task alone lights the LED in production. Here the interrupt does too, so
+            // that a stalled state task can be told from one that took the frame (#106).
+            setStatusLedNow(true);
+#endif
         }
         (void)bus.received_.push(frame);
     }
@@ -186,3 +205,28 @@ extern "C" void TIM16_FDCAN_IT0_IRQHandler()
 {
     vertex::platform::CanBus::onInterrupt();
 }
+
+#ifdef VERTEX_BENCH
+namespace vertex::platform
+{
+
+void benchPoll()
+{
+    const uint32_t pending = bench_pending;
+    if (pending == 0) {
+        return;
+    }
+    bench_pending = 0;
+    const uint32_t command = pending >> 16U;
+    if (command == static_cast<uint32_t>(proto::BenchToolheadCommand::Assert)) {
+        volatile bool never = false; // not a constant, so the compiler keeps the check
+        VERTEX_ALWAYS_ASSERT(never);
+    } else if (command == static_cast<uint32_t>(proto::BenchToolheadCommand::Stall)) {
+        const uint32_t start = HAL_GetTick();
+        while (HAL_GetTick() - start < (pending & 0xFFFFU)) {
+        }
+    }
+}
+
+} // namespace vertex::platform
+#endif

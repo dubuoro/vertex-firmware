@@ -151,6 +151,15 @@ ESP32-S3 entry point; the other targets use `build_src_filter`. `tools/check_lay
 when an environment's `lib_ignore` differs from the complement of its row in the table, and
 when a host environment ignores any layer.
 
+**The bench environments** `esp32s3-bench` and `stm32g0-bench` extend the production ones and add
+`-DVERTEX_BENCH`: fault commands for the checks of the bench runbooks (`!assert`, `!dry`, `!erase`
+and the rest). The commands are parsed by `proto::parseBenchLine`, which the host tests; what
+acts on them sits behind `VERTEX_BENCH` in `platform/` and in the composition roots, so the
+production images run none of it. A bench image has a build identifier of its own, set in
+`core/BuildId.hpp`, the one use of `VERTEX_BENCH` in a layer, and pairs only with the bench image of
+the other board. CI builds and checks both. A bench image is not flashed
+for normal use.
+
 **What `library.json` does not do:** its `dependencies` do not isolate layers, since all
 libraries share one include path. Rank and the forbidden edges are enforced by
 `tools/check_layering.py`.

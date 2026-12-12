@@ -1,0 +1,211 @@
+#ifdef VERTEX_BENCH
+
+#    include "Bench.hpp"
+
+#    include <cstdint>
+#    include <cstdio>
+
+#    include "esp_flash.h"
+#    include "esp_partition.h"
+#    include "esp_rom_sys.h"
+#    include "freertos/FreeRTOS.h"
+#    include "freertos/task.h"
+
+// IDF's timer header trips -Wconversion in its inline functions; off for it only.
+#    pragma GCC diagnostic push
+#    pragma GCC diagnostic ignored "-Wconversion"
+#    include "driver/gptimer.h"
+#    pragma GCC diagnostic pop
+
+#    include "../platform/Platform.hpp"
+#    include "vertex/core/assertion.hpp"
+#    include "vertex/proto/Bench.hpp"
+#    include "vertex/proto/Messages.hpp"
+
+extern "C" esp_err_t __real_esp_flash_erase_region(esp_flash_t*, uint32_t, uint32_t);
+
+namespace vertex::bench
+{
+namespace
+{
+
+constexpr uint32_t SECTOR_BYTES = hal::FLASH_SECTOR_BYTES;
+
+uint32_t scratchBase()
+{
+    const esp_partition_t* part = esp_partition_find_first(
+        ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_COREDUMP, nullptr);
+    VERTEX_ALWAYS_ASSERT(part != nullptr);
+    return part->address;
+}
+
+[[noreturn]] void failAssertion()
+{
+    // Not a constant, so the compiler keeps the check.
+    volatile bool never = false;
+    VERTEX_ALWAYS_ASSERT(never);
+    for (;;) {
+    }
+}
+
+// The assertion in an interrupt, where no task can feed a watchdog (ADR 0015).
+bool onAssertAlarm(gptimer_handle_t, const gptimer_alarm_event_data_t*, void*)
+{
+    failAssertion();
+}
+
+gptimer_handle_t assert_timer = nullptr;
+TaskHandle_t dry_task = nullptr;
+
+core::Status makeAssertTimer()
+{
+    gptimer_config_t config{};
+    config.clk_src = GPTIMER_CLK_SRC_DEFAULT;
+    config.direction = GPTIMER_COUNT_UP;
+    config.resolution_hz = 1000000;
+    gptimer_event_callbacks_t callbacks{};
+    callbacks.on_alarm = onAssertAlarm;
+    gptimer_alarm_config_t alarm{};
+    alarm.alarm_count = 1000; // 1 ms
+    if (gptimer_new_timer(&config, &assert_timer) != ESP_OK ||
+        gptimer_register_event_callbacks(assert_timer, &callbacks, nullptr) != ESP_OK ||
+        gptimer_enable(assert_timer) != ESP_OK ||
+        gptimer_set_alarm_action(assert_timer, &alarm) != ESP_OK) {
+        return core::Status::IoError;
+    }
+    return core::Status::Ok;
+}
+
+// Interrupts masked on core 1, where the fill of the step buffers runs, for the time asked.
+void dryTask(void*)
+{
+    static portMUX_TYPE lock = portMUX_INITIALIZER_UNLOCKED;
+    for (;;) {
+        uint32_t ms = 0;
+        if (xTaskNotifyWait(0, 0, &ms, portMAX_DELAY) != pdTRUE) {
+            continue;
+        }
+        portENTER_CRITICAL(&lock);
+        esp_rom_delay_us(ms * 1000U);
+        portEXIT_CRITICAL(&lock);
+    }
+}
+
+core::Status makeDryTask()
+{
+    constexpr uint32_t STACK_BYTES = 2048;
+    static StackType_t stack[STACK_BYTES];
+    static StaticTask_t task;
+    dry_task = xTaskCreateStaticPinnedToCore(dryTask, "dry", STACK_BYTES, nullptr,
+                                             configMAX_PRIORITIES - 1, stack, &task, 1);
+    return dry_task != nullptr ? core::Status::Ok : core::Status::IoError;
+}
+
+const char* statusText(core::Status status)
+{
+    if (status == core::Status::ParseError) {
+        return "!! parse"; // as MainBoard says it: a typo is not a failure of the board
+    }
+    return status == core::Status::Rejected ? "!! rejected" : "!! failed";
+}
+
+} // namespace
+
+core::Status BenchFlash::erase(uint32_t sector)
+{
+    return esp_flash_erase_region(esp_flash_default_chip, scratchBase() + sector * SECTOR_BYTES,
+                                  SECTOR_BYTES) == ESP_OK
+               ? core::Status::Ok
+               : core::Status::IoError;
+}
+
+core::Status BenchFlash::write(uint32_t offset, const uint8_t* data, size_t size)
+{
+    return esp_flash_write(esp_flash_default_chip, data, scratchBase() + offset,
+                           static_cast<uint32_t>(size)) == ESP_OK
+               ? core::Status::Ok
+               : core::Status::IoError;
+}
+
+core::Status BenchConsole::init()
+{
+    const core::Status timer = makeAssertTimer();
+    return timer == core::Status::Ok ? makeDryTask() : timer;
+}
+
+bool BenchConsole::readLine(char* out, size_t capacity)
+{
+    while (inner_.readLine(out, capacity)) {
+        if (out[0] != '!') {
+            return true;
+        }
+        run(out);
+    }
+    return false;
+}
+
+void BenchConsole::run(const char* line)
+{
+    proto::BenchLine parsed;
+    const core::Status parse = proto::parseBenchLine(line, parsed);
+    if (parse != core::Status::Ok) {
+        inner_.writeLine(statusText(parse));
+        return;
+    }
+    char text[64];
+    core::Status status = core::Status::Ok;
+    switch (parsed.command) {
+    case proto::BenchCommand::AssertTask:
+        failAssertion();
+    case proto::BenchCommand::AssertIsr:
+        status = gptimer_start(assert_timer) == ESP_OK ? core::Status::Ok : core::Status::IoError;
+        break;
+    case proto::BenchCommand::Dry:
+        (void)xTaskNotify(dry_task, parsed.arg, eSetValueWithOverwrite);
+        break;
+    case proto::BenchCommand::EraseGate:
+        status = ports_.gate.erase(0);
+        break;
+    case proto::BenchCommand::EraseWrapped: {
+        // Refused during a move, and with assertions compiled in the wrapper then asserts (ADR
+        // 0014).
+        const esp_err_t err =
+            esp_flash_erase_region(esp_flash_default_chip, scratchBase(), SECTOR_BYTES);
+        std::snprintf(text, sizeof text, "erase wrapped err %d", static_cast<int>(err));
+        inner_.writeLine(text);
+        status = err == ESP_OK ? core::Status::Ok : core::Status::Rejected;
+        break;
+    }
+    case proto::BenchCommand::EraseRaw:
+        // A bypass on purpose: no lock, the case of #91.
+        status = __real_esp_flash_erase_region(esp_flash_default_chip, scratchBase(),
+                                               SECTOR_BYTES) == ESP_OK
+                     ? core::Status::Ok
+                     : core::Status::IoError;
+        break;
+    case proto::BenchCommand::EstopRx:
+        // The node receives its own frame (loopback), so it reaches the receive interrupt; the
+        // state task, which is this one, then stalls so that only the interrupt can have acted.
+        status = ports_.can.send(proto::makeEstop(core::EstopReason::Remote));
+        esp_rom_delay_us(parsed.arg * 1000U);
+        break;
+    case proto::BenchCommand::ThAssert:
+        status = ports_.can.send(proto::makeBenchFrame(proto::BenchToolheadCommand::Assert, 0));
+        break;
+    case proto::BenchCommand::ThStall:
+        status =
+            ports_.can.send(proto::makeBenchFrame(proto::BenchToolheadCommand::Stall, parsed.arg));
+        break;
+    case proto::BenchCommand::Counters:
+        std::snprintf(text, sizeof text, "refused %u latch %u",
+                      static_cast<unsigned>(platform::flashWritesRefused()),
+                      static_cast<unsigned>(ports_.latch.reason()));
+        inner_.writeLine(text);
+        return;
+    }
+    inner_.writeLine(status == core::Status::Ok ? "ok" : statusText(status));
+}
+
+} // namespace vertex::bench
+
+#endif // VERTEX_BENCH

@@ -35,4 +35,11 @@ class CanBus final : public hal::ICanBus
     core::SpscRing<hal::CanFrame, 8> received_;
 };
 
+#ifdef VERTEX_BENCH
+// The bench frame of #106, taken by the interrupt and run here, from the state task's loop: an
+// assertion, or a stall of that many ms (under the 1 s of the watchdog). Does nothing when no frame
+// came.
+void benchPoll();
+#endif
+
 } // namespace vertex::platform
