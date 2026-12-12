@@ -47,6 +47,8 @@ the backups of its section 5, which are taken again into a folder of their own. 
 - Analyser D7 on the status LED pin of the toolhead, for checks A and G.
 - The bench images are not the production ones. They are the two `-bench` environments of #106, and
   the production images are flashed back at the end (section 12).
+- A bench image has a build identifier of its own, and the boot line of the main board ends in
+  `bench`. Both boards carry bench images: a mixed pair ends in `ERROR` at the handshake.
 - Section 7 of the skeleton runbook gives the flashing, with `pio run -e esp32s3-bench -t upload`
   and the toolhead image of `stm32g0-bench` written as its section 6 does.
 - The `coredump` partition (`0x14000`, 64 KB) is the scratch of checks D and E. The core dump to flash
@@ -91,15 +93,21 @@ A move is `G1 X40 F600` (about 4 s a turn, 3,200 steps each way) unless it says 
 
 Both boards in `IDLE`, a move of `G1 X200 F600` under way.
 
-1. `!th stall 800`: the state task of the toolhead stalls for 800 ms. The watchdog of the toolhead is
-   1 s.
-2. Within that time, `M112`.
+1. Paste both lines at once, so that they reach the console in one write; typed one after the other,
+   `M112` comes after the stall is over:
 
-| Check                         | Expected                                                       |
-| ----------------------------- | -------------------------------------------------------------- |
-| LED pin (D7), from the `M112` | Rises within 2 ms, long before the 800 ms of the stall is over |
-| `DRIVER_ENABLE` (D6)          | Rises at the same moment                                       |
-| Toolhead after the stall      | LED stays lit; no blink of `INIT`                              |
+   ```text
+   !th stall 800
+   M112
+   ```
+
+`!th stall 800` stalls the state task of the toolhead for 800 ms; its watchdog is 1 s.
+
+| Check                          | Expected                                                       |
+| ------------------------------ | -------------------------------------------------------------- |
+| LED pin (D7), from the D6 edge | Rises within 2 ms, long before the 800 ms of the stall is over |
+| `DRIVER_ENABLE` (D6)           | Rises at the same moment                                       |
+| Toolhead after the stall       | LED stays lit; no blink of `INIT`                              |
 
 The control, with no stall: the same `M112` lights the LED within the 1 ms of a pass. The two runs
 differ by the interrupt only if the first is not late.
@@ -168,8 +176,10 @@ Experiment 6 of the step spike, once, with the fill in the interrupt of this fir
 | Check       | Expected                                                                |
 | ----------- | ----------------------------------------------------------------------- |
 | Console     | `ok`; no reset, no `rst:`, no panic text, no `last assert` at next boot |
-| STEP_X (D0) | The edge count of the move; no gap over 33 ms                           |
+| STEP_X (D0) | The edge count of the move; at cruise no interval over 1.5 ms           |
 | State       | `IDLE` at the end of the move                                           |
+
+At cruise the interval between steps is 1.25 ms (800 steps/s).
 
 A reset here means that the interrupt read something from flash with the cache off: the table of the
 filler before #91, or another read that `check_iram` does not see. Report the reset reason and the
@@ -215,6 +225,8 @@ Then reset the toolhead: the LED blinks in `INIT` and the main board's `M999` is
 - Power off both boards.
 - Flash the production images back, by the steps of the skeleton runbook, or restore from the folder of
   section 3.
+- After flashing the production images, the boot line of the main board has no `bench` and the board
+  reaches `IDLE`.
 - Write in each issue its result: the commit, the build identifier, the check, the numbers read and
   what was not run. A check that was not run is said so.
 - Add the measurements to [01-foundations](01-foundations.md). The decisions that the result changes go
