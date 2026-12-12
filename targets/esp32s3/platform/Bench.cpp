@@ -54,43 +54,51 @@ bool onAssertAlarm(gptimer_handle_t, const gptimer_alarm_event_data_t*, void*)
     failAssertion();
 }
 
-core::Status armAssertTimer()
+gptimer_handle_t assert_timer = nullptr;
+TaskHandle_t dry_task = nullptr;
+
+core::Status makeAssertTimer()
 {
     gptimer_config_t config{};
     config.clk_src = GPTIMER_CLK_SRC_DEFAULT;
     config.direction = GPTIMER_COUNT_UP;
     config.resolution_hz = 1000000;
-    gptimer_handle_t timer = nullptr;
     gptimer_event_callbacks_t callbacks{};
     callbacks.on_alarm = onAssertAlarm;
     gptimer_alarm_config_t alarm{};
     alarm.alarm_count = 1000; // 1 ms
-    if (gptimer_new_timer(&config, &timer) != ESP_OK ||
-        gptimer_register_event_callbacks(timer, &callbacks, nullptr) != ESP_OK ||
-        gptimer_enable(timer) != ESP_OK || gptimer_set_alarm_action(timer, &alarm) != ESP_OK ||
-        gptimer_start(timer) != ESP_OK) {
+    if (gptimer_new_timer(&config, &assert_timer) != ESP_OK ||
+        gptimer_register_event_callbacks(assert_timer, &callbacks, nullptr) != ESP_OK ||
+        gptimer_enable(assert_timer) != ESP_OK ||
+        gptimer_set_alarm_action(assert_timer, &alarm) != ESP_OK) {
         return core::Status::IoError;
     }
     return core::Status::Ok;
 }
 
 // Interrupts masked on core 1, where the fill of the step buffers runs, for the time asked.
-void dryTask(void* arg)
+void dryTask(void*)
 {
     static portMUX_TYPE lock = portMUX_INITIALIZER_UNLOCKED;
-    const uint32_t ms = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(arg));
-    portENTER_CRITICAL(&lock);
-    esp_rom_delay_us(ms * 1000U);
-    portEXIT_CRITICAL(&lock);
-    vTaskDelete(nullptr);
+    for (;;) {
+        uint32_t ms = 0;
+        if (xTaskNotifyWait(0, 0, &ms, portMAX_DELAY) != pdTRUE) {
+            continue;
+        }
+        portENTER_CRITICAL(&lock);
+        esp_rom_delay_us(ms * 1000U);
+        portEXIT_CRITICAL(&lock);
+    }
 }
 
-core::Status startDry(uint32_t ms)
+core::Status makeDryTask()
 {
-    return xTaskCreatePinnedToCore(dryTask, "dry", 2048, reinterpret_cast<void*>(uintptr_t{ms}),
-                                   configMAX_PRIORITIES - 1, nullptr, 1) == pdPASS
-               ? core::Status::Ok
-               : core::Status::IoError;
+    constexpr uint32_t STACK_BYTES = 2048;
+    static StackType_t stack[STACK_BYTES];
+    static StaticTask_t task;
+    dry_task = xTaskCreateStaticPinnedToCore(dryTask, "dry", STACK_BYTES, nullptr,
+                                             configMAX_PRIORITIES - 1, stack, &task, 1);
+    return dry_task != nullptr ? core::Status::Ok : core::Status::IoError;
 }
 
 const char* statusText(core::Status status)
@@ -114,6 +122,12 @@ core::Status BenchFlash::write(uint32_t offset, const uint8_t* data, size_t size
                            static_cast<uint32_t>(size)) == ESP_OK
                ? core::Status::Ok
                : core::Status::IoError;
+}
+
+core::Status BenchConsole::init()
+{
+    const core::Status timer = makeAssertTimer();
+    return timer == core::Status::Ok ? makeDryTask() : timer;
 }
 
 bool BenchConsole::readLine(char* out, size_t capacity)
@@ -141,10 +155,10 @@ void BenchConsole::run(const char* line)
     case proto::BenchCommand::AssertTask:
         failAssertion();
     case proto::BenchCommand::AssertIsr:
-        status = armAssertTimer();
+        status = gptimer_start(assert_timer) == ESP_OK ? core::Status::Ok : core::Status::IoError;
         break;
     case proto::BenchCommand::Dry:
-        status = startDry(parsed.arg);
+        (void)xTaskNotify(dry_task, parsed.arg, eSetValueWithOverwrite);
         break;
     case proto::BenchCommand::EraseGate:
         status = ports_.gate.erase(0);

@@ -78,6 +78,7 @@ extern "C" void app_main()
     static vertex::bench::BenchFlash bench_flash;
     static vertex::storage::FlashGate bench_gate(bench_flash, interlock);
     static vertex::bench::BenchConsole bench_console(console, {can, bench_gate, latch});
+    VERTEX_ALWAYS_ASSERT(bench_console.init() == Status::Ok);
     vertex::hal::IConsole& board_console = bench_console;
 #else
     vertex::hal::IConsole& board_console = console;
@@ -89,7 +90,13 @@ extern "C" void app_main()
         {vertex::core::BUILD_ID, WATCHDOG_TIMEOUT, DRIVER_SENSE_MILLIOHM});
 
     char line[96];
-    std::snprintf(line, sizeof line, "vertex %08x", static_cast<unsigned>(vertex::core::BUILD_ID));
+#ifdef VERTEX_BENCH
+    const char* const image = " bench";
+#else
+    const char* const image = "";
+#endif
+    std::snprintf(line, sizeof line, "vertex %08x%s", static_cast<unsigned>(vertex::core::BUILD_ID),
+                  image);
     console.writeLine(line);
     if (platform::assert_record.magic == platform::ASSERT_MAGIC) {
         std::snprintf(line, sizeof line, "last assert %08x line %u",

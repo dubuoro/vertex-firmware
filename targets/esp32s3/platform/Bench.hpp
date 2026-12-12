@@ -37,6 +37,8 @@ class BenchConsole final : public hal::IConsole
 {
   public:
     BenchConsole(hal::IConsole& inner, const BenchPorts& ports) : inner_(inner), ports_(ports) {}
+    // The task and the timer of the commands, made once: no heap after initialisation.
+    [[nodiscard]] core::Status init();
     [[nodiscard]] bool readLine(char* out, size_t capacity) override;
     void writeLine(const char* text) override { inner_.writeLine(text); }
 
