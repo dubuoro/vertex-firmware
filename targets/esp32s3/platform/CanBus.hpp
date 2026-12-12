@@ -36,6 +36,8 @@ class CanBus final : public hal::ICanBus
     [[nodiscard]] core::Status send(const hal::CanFrame& frame) override;
     [[nodiscard]] bool receive(hal::CanFrame& out) override { return received_.pop(out); }
     hal::CanBusState state() const override;
+    // Frames received into a full ring since boot, and lost (#88). An ESTOP has acted before that.
+    uint32_t droppedFrames() const { return received_.dropped(); }
     [[nodiscard]] core::Status recover() override;
 
   private:
@@ -67,8 +69,6 @@ class CanBus final : public hal::ICanBus
     portMUX_TYPE lock_ = portMUX_INITIALIZER_UNLOCKED;
     std::array<Slot, QUEUE_DEPTH> slots_{};
     core::TxWindow<QUEUE_DEPTH> window_;
-    // TODO(#88): a frame beyond 32 not yet read is dropped without a count; the toolhead sends
-    // only a hello and an e-stop (link §5).
     core::SpscRing<hal::CanFrame, 32> received_;
     BaseType_t core_ = 0;
     volatile bool recovering_ = false;

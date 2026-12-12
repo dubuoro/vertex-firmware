@@ -49,8 +49,9 @@ that opens (1 record in 64) and a write: about 37 ms.
 
 Both cores are suspended during an internal flash write or erase, so nothing is written while the
 machine moves ([CLAUDE.md](../../CLAUDE.md) rule 2). The configuration and the print state are saved
-with the machine stopped, at a pause or a change of layer. The single gate through which every write
-passes is not decided (#35).
+with the machine stopped, at a pause or a change of layer. Every write passes through
+`storage::FlashGate`, and on the main board the ESP-IDF write and erase functions take the same lock
+([ADR 0014](../adr/0014-flash-write-gate.md)).
 
 ## 6. Not decided
 

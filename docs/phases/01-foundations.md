@@ -109,6 +109,16 @@ The exit criteria are in `README.md`.
 
 ## Measurements
 
+- What the ESP32-S3 image writes to flash on its own (#35), read from the `sdkconfig` and the symbols
+  of the linked `esp32s3` image, not observed on the board. The image links no `esp_flash` write or
+  erase, no `esp_partition` write, and nothing of NVS, WiFi, radio calibration or core dump: the
+  application writes no flash, and the link-time wrap has no caller to cover. The brownout handler
+  sends a reset command to the flash chip, which is not a write. What the bootloader and the start-up
+  of the flash driver write before `app_main`, such as a status register of the chip, was not checked.
+- `sdkconfig` keeps the WiFi settings in NVS and the storage of the radio calibration enabled, so both
+  are expected to write once the network starts; they are decided with the network. The paths that
+  escape the wrap cannot be listed until an image links a writer, and are listed then.
+
 ## Bugs found
 
 - `AxisMove::fill` computed the step times in `float`, in what is the step interrupt on hardware,
