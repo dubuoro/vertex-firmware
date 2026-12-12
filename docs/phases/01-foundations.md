@@ -116,8 +116,12 @@ The exit criteria are in `README.md`.
   sends a reset command to the flash chip, which is not a write. What the bootloader and the start-up
   of the flash driver write before `app_main`, such as a status register of the chip, was not checked.
 - `sdkconfig` keeps the WiFi settings in NVS and the storage of the radio calibration enabled, so both
-  are expected to write once the network starts; they are decided with the network. The paths that
-  escape the wrap cannot be listed until an image links a writer, and are listed then.
+  are expected to write once the network starts; they are decided with the network.
+- The paths that escape the wrap (ADR 0014) were read from the `esp32s3-bench` image, the one that
+  links a writer (`esp_flash_write` and `esp_flash_erase_region`). The direct references to them are
+  the two wrappers and the `!erase raw` command, which bypasses the wrap on purpose: no call inside
+  the object file that defines them escapes it. Calls through a pointer are not followed, and the
+  list is read again when the network adds writers.
 
 ## Bugs found
 

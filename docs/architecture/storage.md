@@ -49,8 +49,10 @@ that opens (1 record in 64) and a write: about 37 ms.
 
 Both cores are suspended during an internal flash write or erase, so nothing is written while the
 machine moves ([CLAUDE.md](../../CLAUDE.md) rule 2). The configuration and the print state are saved
-with the machine stopped, at a pause or a change of layer. Every write passes through
-`storage::FlashGate`, and on the main board the ESP-IDF write and erase functions take the same lock
+with the machine stopped, at a pause or a change of layer. Every write of the firmware passes through
+`storage::FlashGate`. On the main board the ESP-IDF write and erase functions take the same lock, so
+a write that ESP-IDF makes on its own is refused during motion; the wrap reaches neither the ROM
+functions nor a call made inside the object file that defines the function
 ([ADR 0014](../adr/0014-flash-write-gate.md)).
 
 ## 6. Not decided
