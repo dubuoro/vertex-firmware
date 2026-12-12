@@ -30,7 +30,10 @@ void a_full_ring_refuses_and_keeps_what_it_holds()
     for (int i = 0; i < 4; ++i) {
         TEST_ASSERT_TRUE(ring.push(i));
     }
+    TEST_ASSERT_EQUAL(0U, ring.dropped());
     TEST_ASSERT_FALSE(ring.push(4));
+    TEST_ASSERT_FALSE(ring.push(5));
+    TEST_ASSERT_EQUAL(2U, ring.dropped());
     int out = -1;
     TEST_ASSERT_TRUE(ring.pop(out));
     TEST_ASSERT_EQUAL(0, out);

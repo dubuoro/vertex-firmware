@@ -111,8 +111,14 @@ extern "C" void app_main()
 
     vertex::core::TopState shown = board.state();
     console.writeLine(stateName(shown));
+    uint32_t dropped = 0;
     for (;;) {
         board.poll();
+        if (can.droppedFrames() != dropped) {
+            dropped = can.droppedFrames();
+            std::snprintf(line, sizeof line, "can rx dropped %u", static_cast<unsigned>(dropped));
+            console.writeLine(line);
+        }
         if (board.state() != shown) {
             shown = board.state();
             console.writeLine(stateName(shown));

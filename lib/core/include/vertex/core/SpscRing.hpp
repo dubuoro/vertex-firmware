@@ -16,11 +16,14 @@ class SpscRing
     static_assert(N > 0 && (N & (N - 1U)) == 0, "the counters wrap onto the ring");
 
   public:
-    // False, and nothing changes, when the ring is full.
+    // False when the ring is full: the item is not taken, and is counted in dropped().
     [[nodiscard]] __attribute__((always_inline)) inline bool push(const T& item)
     {
         const uint32_t head = head_.load(std::memory_order_relaxed);
         if (head - tail_.load(std::memory_order_acquire) == N) {
+            // One producer, so a load and a store: the Cortex-M0+ has no read-modify-write.
+            dropped_.store(dropped_.load(std::memory_order_relaxed) + 1U,
+                           std::memory_order_relaxed);
             return false;
         }
         items_[head % N] = item;
@@ -40,10 +43,13 @@ class SpscRing
         return true;
     }
 
+    uint32_t dropped() const { return dropped_.load(std::memory_order_relaxed); }
+
   private:
     std::array<T, N> items_{};
-    std::atomic<uint32_t> head_{0}; // written by the producer
-    std::atomic<uint32_t> tail_{0}; // written by the consumer
+    std::atomic<uint32_t> head_{0};    // written by the producer
+    std::atomic<uint32_t> tail_{0};    // written by the consumer
+    std::atomic<uint32_t> dropped_{0}; // written by the producer
 };
 
 } // namespace vertex::core
