@@ -155,16 +155,17 @@ Then `G1 X10 F600`: `!! rejected`, no edge.
 
 A move of `G1 X200 F600` under way. In this order, one at a time, each from a boot:
 
-| Command          | Expected                                                     |
-| ---------------- | ------------------------------------------------------------ |
-| `!erase gate`    | `!! rejected`; `!counters` shows no flash write refused      |
-| `!erase gate`    | After the move, in `IDLE`: `ok`                              |
-| `!erase wrapped` | An error, and `!counters` shows one write refused; see below |
+| Command          | Expected                                                 |
+| ---------------- | -------------------------------------------------------- |
+| `!erase gate`    | `!! rejected`; `!counters` shows no flash write refused  |
+| `!erase gate`    | After the move, in `IDLE`: `ok`                          |
+| `!erase wrapped` | The board stops as in check F: `!! assert <id> line <n>` |
 
-`!erase wrapped` runs `VERTEX_ASSERT(false)` in the wrapper (ADR 0014). With assertions compiled in,
-the board then stops as check F does, so the counter is read from the line the assertion prints or
-from a bench image built with `NDEBUG`; which of the two is used is noted with the result. The move
-is not disturbed by the refused write in either case.
+`!erase wrapped` reaches `VERTEX_ASSERT(false)` in the wrapper (ADR 0014), and the bench image has
+assertions compiled in. The board halts and the move is aborted. The evidence of the refusal is the
+line of that assertion, the one of `VERTEX_ASSERT(false)` in `FlashWrap.cpp`; the count of refused
+writes cannot be read from a halted board. The move is not disturbed by the write that the gate
+refuses.
 
 ## 10. Check E: a flash erase with no lock does not disturb the fill (#91)
 
