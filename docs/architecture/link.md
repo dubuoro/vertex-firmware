@@ -18,6 +18,9 @@ frame whose identifier is known but whose length is not the message's is ignored
 | `0x010`    | `HELLO_MAIN`     | main     | 4      | The identifier of the firmware build      |
 | `0x011`    | `HELLO_TOOLHEAD` | toolhead | 4      | The identifier of the firmware build      |
 
+`0x3F0` carries the bench commands to the toolhead and is used by the bench images alone
+([conventions](conventions.md) §9).
+
 Integers are little-endian. The extruder stream has identifiers of its own, below `SYNC`
 ([extrusion](extrusion.md) §2).
 

@@ -103,6 +103,9 @@ core::Status makeDryTask()
 
 const char* statusText(core::Status status)
 {
+    if (status == core::Status::ParseError) {
+        return "!! parse"; // as MainBoard says it: a typo is not a failure of the board
+    }
     return status == core::Status::Rejected ? "!! rejected" : "!! failed";
 }
 
