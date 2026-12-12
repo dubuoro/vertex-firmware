@@ -95,7 +95,8 @@ The exit criteria are in `README.md`.
   (#75), tested on the host. The handshake after that restart is not repeated (#98).
 - The toolhead shows its state on its status LED (`toolhead::statusLedLit`, tested on the host), the
   bench having no SWD probe, so that its stop and its restart can be seen (#75).
-- The runbook of the bench run is [01-bench-runbook](01-bench-runbook.md).
+- The runbook of the bench run is [01-bench-runbook](01-bench-runbook.md). The checks of #35, #87, #90, #91 and #93 are
+  in [01-bench-runbook-safety](01-bench-runbook-safety.md) and need the bench environments of #106.
 - A review of these found that the runbook wrote the toolhead's image with the old launch stub still
   valid and read little of it back, and that a second run would have written over the backup of the
   first; both are changed. A toolhead halted by an assertion now lights its LED, and the test that
