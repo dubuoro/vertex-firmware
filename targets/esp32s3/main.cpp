@@ -20,6 +20,9 @@ using vertex::core::Status;
 // measures it with the planner.
 constexpr vertex::core::Ticks WATCHDOG_TIMEOUT(10'000'000);
 constexpr uint16_t DRIVER_SENSE_MILLIOHM = 110; // hardware §1.2
+// At most one notice of dropped frames a second, so that a sustained overrun does not fill the
+// console and push out the lines of the state.
+constexpr vertex::core::Ticks DROP_NOTICE_PERIOD(2'000'000);
 
 const char* stateName(vertex::core::TopState state)
 {
@@ -112,9 +115,11 @@ extern "C" void app_main()
     vertex::core::TopState shown = board.state();
     console.writeLine(stateName(shown));
     uint32_t dropped = 0;
+    vertex::core::Tick dropped_at;
     for (;;) {
         board.poll();
-        if (can.droppedFrames() != dropped) {
+        if (can.droppedFrames() != dropped && DROP_NOTICE_PERIOD < clock.now() - dropped_at) {
+            dropped_at = clock.now();
             dropped = can.droppedFrames();
             std::snprintf(line, sizeof line, "can rx dropped %u", static_cast<unsigned>(dropped));
             console.writeLine(line);

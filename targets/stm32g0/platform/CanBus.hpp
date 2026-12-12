@@ -32,6 +32,7 @@ class CanBus final : public hal::ICanBus
 
     bool ready_ = false;
     core::EstopLatch* estop_latch_ = nullptr; // set before the interrupt is enabled
+    // TODO(#110): nothing reads the count of the frames a full ring drops.
     core::SpscRing<hal::CanFrame, 8> received_;
 };
 
