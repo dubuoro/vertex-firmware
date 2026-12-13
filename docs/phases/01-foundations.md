@@ -104,7 +104,7 @@ The exit criteria are in `README.md`.
 - The bench run of the skeleton passed on 2026-12-13 at `58bdaf6` (#30, #74, #75, #89); its numbers
   are in "Measurements". The stop of the extruder driver was seen in the state of the toolhead, not
   at PD2, which reaches no header.
-- The bench environments `esp32s3-bench` and `stm32g0-bench` (#106), built and not run on a board:
+- The bench environments `esp32s3-bench` and `stm32g0-bench` (#106), run on the boards on 2026-12-13:
   the fault commands of the safety runbook, a decorator of the console on the main board and a bench
   frame on the toolhead, with the TWAI loopback to send an `ESTOP` into the node's own receive
   interrupt. The production images hold no symbol of it, and CI builds both.
@@ -132,8 +132,19 @@ The exit criteria are in `README.md`.
   `DRIVER_ENABLE` high.
 - PB13 of the toolhead: 10 kOhm to ground with the power off, 0 V with the image running (#97). The
   level during a reset was not measured.
+- Safety runbook on the bench (2026-12-13, `865bbb4`, `-bench` images, D7 on PB3). The toolhead lit
+  its LED 0.11 ms after `DRIVER_ENABLE` rose with its state task stalled, and the main board took an
+  `ESTOP` in its receive interrupt with its state task stalled for 50 ms (#87). A write during a move
+  was refused at the gate and at the wrapped ESP-IDF call (#35). An erase with no lock during a move
+  left the cruise intervals between 1.25 and 1.25025 ms (#91). A toolhead halted by an assertion
+  stayed lit for 56 s, and a main board stayed halted for about 51 s with `DRIVER_ENABLE` high (#93).
+- Not met: with a dry step ring `DRIVER_ENABLE` rose 29 ms after the last step, not within one pass
+  (#90); a main board halted by an assertion sent no `ESTOP` (#114).
 
 ## Bugs found
+
+- A main board halted by a failed assertion does not tell the toolhead, which stays in `IDLE`,
+  against ADR 0015. Found by check F of the safety runbook, not yet fixed (#114).
 
 - `AxisMove::fill` computed the step times in `float`, in what is the step interrupt on hardware,
   where the ESP32-S3 cannot use the FPU (ADR 0002). It was found by reading the code, before the
