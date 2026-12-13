@@ -44,7 +44,9 @@ the backups of its section 5, which are taken again into a folder of their own. 
 
 - The skeleton run has passed on the same commit: boot to `IDLE`, a long move there and back, `M112`
   and `M999`.
-- Analyser D7 on the status LED pin of the toolhead, for checks A and G.
+- Analyser D7 on PB3 of the toolhead (SCL of the I2C header), for checks A and G. The status LED
+  (PA13) reaches no header, and the toolhead bench image repeats it on PB3. Nothing else is on the
+  I2C header.
 - The bench images are not the production ones. They are the two `-bench` environments of #106, and
   the production images are flashed back at the end (section 12).
 - A bench image has a build identifier of its own, and the boot line of the main board ends in
