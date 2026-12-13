@@ -25,8 +25,8 @@ int main()
 
     platform::takeVectorTable();
     // First: the extruder driver off.
-    // TODO(#97): the heater gate, PB13, floats while this image runs. Nothing configures it before
-    // phase 7, and the heater stays disconnected until then.
+    // PB13, the heater gate, is not configured before phase 7: the 10 kOhm pull-down of the board
+    // holds it low (hardware §2).
     static platform::ExtruderEnable extruder;
     VERTEX_ALWAYS_ASSERT(extruder.init() == Status::Ok);
     static platform::StatusLed led;
