@@ -100,7 +100,7 @@ pins that exist follow the package.
 | Driver address   | TMC2209 UART address 0                                 | Verified          |
 | Extruder steps   | 418.5 steps/mm at 1/16 microstep (209.25 at 1/8)       | Verified          |
 | Extruder current | IRUN 600 mA RMS, IHOLD 300 mA RMS, not yet tested      | Previous codebase |
-| Hotend heater    | PB13, PWM                                              | Verified          |
+| Hotend heater    | PB13, PWM; 10 kOhm pull-down to ground on the board    | Verified          |
 | Hotend sensor    | PA3, NTC 100 kOhm B3950 with a 4.7 kOhm pull-up        | Verified          |
 | Fan 1 / fan 2    | PA0 / PA1, PWM                                         | Verified          |
 | Accelerometer    | ADXL345 on SPI: PB2 MISO, PB10 CLK, PB11 MOSI, PB12 CS | Verified          |

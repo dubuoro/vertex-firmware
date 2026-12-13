@@ -101,7 +101,9 @@ The exit criteria are in `README.md`.
   valid and read little of it back, and that a second run would have written over the backup of the
   first; both are changed. A toolhead halted by an assertion now lights its LED, and the test that
   `M999` sends nothing during a move now has a latched toolhead to restart (#75).
-- The bench run of the skeleton is open (#30, #74, #75).
+- The bench run of the skeleton passed on 2026-12-13 at `58bdaf6` (#30, #74, #75, #89); its numbers
+  are in "Measurements". The stop of the extruder driver was seen in the state of the toolhead, not
+  at PD2, which reaches no header.
 - The bench environments `esp32s3-bench` and `stm32g0-bench` (#106), built and not run on a board:
   the fault commands of the safety runbook, a decorator of the console on the main board and a bench
   frame on the toolhead, with the TWAI loopback to send an `ESTOP` into the node's own receive
@@ -122,6 +124,14 @@ The exit criteria are in `README.md`.
   the two wrappers and the `!erase raw` command, which bypasses the wrap on purpose: no call inside
   the object file that defines them escapes it. Calls through a pointer are not followed, and the
   list is read again when the network adds writers.
+
+- Walking skeleton on the bench (2026-12-13, `58bdaf6`, motor supply 12 V, one unloaded motor on X,
+  analyser at 4 MHz): a move of one turn there and one back gave 3,200 STEP_X edges each, with no
+  reset. `M112` about 5 s into a move stopped it after 3,986 edges, with `DRIVER_ENABLE` high 1.2 ms
+  after the last one. At a reset of the main board, STEP and DIR show one pulse of about 120 ms with
+  `DRIVER_ENABLE` high.
+- PB13 of the toolhead: 10 kOhm to ground with the power off, 0 V with the image running (#97). The
+  level during a reset was not measured.
 
 ## Bugs found
 
