@@ -97,6 +97,25 @@ core::Status CanBus::send(const hal::CanFrame& frame)
     return status;
 }
 
+core::Status CanBus::sendAfterHalt(const hal::CanFrame& frame)
+{
+    VERTEX_ASSERT(frame.dlc <= 8);
+    if (node_ == nullptr) {
+        return core::Status::BusOff;
+    }
+    halt_slot_.data = frame.data;
+    halt_slot_.frame = {};
+    halt_slot_.frame.header.id = frame.id;
+    halt_slot_.frame.header.dlc = frame.dlc;
+    halt_slot_.frame.buffer = halt_slot_.data.data();
+    halt_slot_.frame.buffer_len = frame.dlc;
+    // shortcut: a bus-off controller is not recovered from here (recover() belongs to core_), and a
+    // frame queued behind one whose interrupt the assertion blocks never leaves. The toolhead's own
+    // loss of SYNC covers both once it can heat.
+    return twai_node_transmit(node_, &halt_slot_.frame, 0) == ESP_OK ? core::Status::Ok
+                                                                     : core::Status::TxFull;
+}
+
 hal::CanBusState CanBus::state() const
 {
     twai_node_status_t status{};

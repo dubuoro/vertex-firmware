@@ -8,7 +8,8 @@ measurements are in [ADR 0008](../adr/0008-main-board-resources.md) and the
 ## 1. Cores
 
 - **Core 1 runs the print path**: the fill of the step ring in the GDMA end-of-buffer interrupt, and
-  the tasks of the SD read, the G-code parser, the planner, the block consumer and the TMC poll.
+  the tasks of the SD read, the G-code parser, the planner, the block consumer and the TMC poll,
+  and the task that sends the `ESTOP` of a halted state task (link §4).
 - **Core 0 runs the network and the rest**: WiFi, lwIP, the HTTP and WebSocket server, the upload,
   and the CAN node (TWAI).
 - The fill takes 9.5% of core 1 at 40,000 steps/s on three axes, a mean of 48.4 us and a longest of
