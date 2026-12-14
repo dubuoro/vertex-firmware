@@ -1,0 +1,80 @@
+#pragma once
+
+#include <cstdint>
+
+#include "vertex/core/MachineConfig.hpp"
+#include "vertex/core/RamCode.hpp"
+#include "vertex/motion/StepLanes.hpp"
+
+namespace vertex::motion
+{
+
+// A linear move in step space, or a part of it: steps k_first+1..k_last of each axis, the geometry
+// from fraction u_begin to u_end of the whole move.
+struct Block
+{
+    int32_t steps[core::AXIS_COUNT] = {};
+    int32_t k_first[core::AXIS_COUNT] = {};
+    int32_t k_last[core::AXIS_COUNT] = {};
+    float u_begin = 0.0F;
+    float u_end = 1.0F;
+    float length_mm = 0.0F; // of the whole move
+    float unit[core::AXIS_COUNT] = {};
+    float nominal_v = 0.0F;
+    float accel = 0.0F;
+    float max_entry_v2 = 0.0F;
+    float entry_v2 = 0.0F;
+
+    float partLength() const { return (u_end - u_begin) * length_mm; }
+};
+
+// A block with its speeds fixed: what the generator takes.
+struct PlannedBlock
+{
+    Block block;
+    float v_in = 0.0F;
+    float v_out = 0.0F;
+};
+
+// The step times of one part, as the integer constants of a closed form per phase of its trapezoid
+// (ADR 0007): in Q32 ticks, so that the step interrupt, which cannot use the FPU, reads them alone.
+struct PartTiming
+{
+    uint64_t start_tick = 0; // the part starts at start_tick + frac_q / 2^32
+    int64_t frac_q = 0;
+    uint64_t total_q = 0;  // the duration
+    uint64_t end_tick = 0; // set by the caller from advanceCursor
+    bool ends_moving = false;
+
+    int32_t k_first[core::AXIS_COUNT] = {};
+    int32_t k_last[core::AXIS_COUNT] = {};
+    int8_t dir[core::AXIS_COUNT] = {};
+    int32_t ka_last[core::AXIS_COUNT] = {}; // the last step of the acceleration
+    int32_t kc_last[core::AXIS_COUNT] = {}; // the last step of the cruise
+    int32_t kca[core::AXIS_COUNT] = {};
+    int32_t kef[core::AXIS_COUNT] = {};
+    uint64_t a_a[core::AXIS_COUNT] = {};
+    uint64_t b_a[core::AXIS_COUNT] = {};
+    uint64_t a_d[core::AXIS_COUNT] = {};
+    uint64_t b_d[core::AXIS_COUNT] = {};
+    uint64_t pc_q[core::AXIS_COUNT] = {};
+    uint64_t cru_q[core::AXIS_COUNT] = {};
+    uint64_t lam_a = 0;
+    uint64_t lam_d = 0;
+    uint64_t g_a = 0;
+    uint64_t g_d = 0;
+    uint8_t sh_a = 0;
+    uint8_t sh_d = 0;
+};
+
+// Float setup of a part: it runs in a task, never in the step interrupt (ADR 0002).
+void setupPart(PartTiming& part, const PlannedBlock& planned, uint64_t start_tick, int64_t frac_q);
+
+// The tick of step k of one axis, 1-based and counted on the whole block.
+// ISR-SAFE
+VERTEX_RAM_CODE uint64_t stepTick(const PartTiming& part, uint8_t axis, int32_t k);
+
+// Moves a timeline cursor (a tick and a Q32 fraction) forward by `total_q`.
+void advanceCursor(uint64_t& tick, int64_t& frac_q, uint64_t total_q);
+
+} // namespace vertex::motion

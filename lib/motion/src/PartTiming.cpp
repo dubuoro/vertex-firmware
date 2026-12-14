@@ -1,0 +1,240 @@
+#include "vertex/motion/PartTiming.hpp"
+
+#include <cmath>
+
+// The position of a part as a function of time, inverted per axis: the k-th step happens when the
+// axis has covered k steps. With lam = 2 v0 / (v0 + v1), c = 4 (1 - lam) / (steps in the phase)
+// and G = (v0 + v1) / (2 a) in ticks, t = (sqrt(lam^2 + c x) - lam) * G from the start of a ramp,
+// mirrored from the end for the deceleration (ADR 0007).
+
+namespace vertex::motion
+{
+
+namespace
+{
+
+constexpr float Q32 = 4294967296.0F;
+constexpr float SCALE58 = 288230376151711744.0F; // 2^58
+constexpr float SCALE29 = 536870912.0F;          // 2^29
+constexpr float MAX_U62 = 4611686018427387904.0F;
+
+struct Trapezoid
+{
+    float v_pk;
+    float d_acc;
+    float d_cru;
+    float t_acc;
+    float t_cru;
+    float t_dec;
+};
+
+Trapezoid makeTrapezoid(float length, float v_in, float v_nom, float v_out, float a)
+{
+    Trapezoid p{};
+    const float floor_v = v_in > v_out ? v_in : v_out;
+    if (v_nom < floor_v) {
+        v_nom = floor_v; // a square root can leave the entry speed one ulp above the limit
+    }
+    const float two_a = 2.0F * a;
+    float d_acc = (v_nom * v_nom - v_in * v_in) / two_a;
+    float d_dec = (v_nom * v_nom - v_out * v_out) / two_a;
+    if (d_acc < 0.0F) {
+        d_acc = 0.0F;
+    }
+    if (d_dec < 0.0F) {
+        d_dec = 0.0F;
+    }
+    if (d_acc + d_dec <= length) {
+        p.v_pk = v_nom;
+        p.d_acc = d_acc;
+        p.d_cru = length - d_acc - d_dec;
+    } else {
+        float pk = std::sqrt((two_a * length + v_in * v_in + v_out * v_out) * 0.5F);
+        if (pk < floor_v) {
+            pk = floor_v;
+        }
+        p.v_pk = pk;
+        float da = (pk * pk - v_in * v_in) / two_a;
+        if (da < 0.0F) {
+            da = 0.0F;
+        }
+        p.d_acc = da > length ? length : da;
+        p.d_cru = 0.0F;
+    }
+    p.t_acc = (p.v_pk - v_in) / a;
+    p.t_dec = (p.v_pk - v_out) / a;
+    p.t_cru = p.d_cru > 0.0F ? p.d_cru / p.v_pk : 0.0F;
+    return p;
+}
+
+uint64_t toQ32(float x)
+{
+    return x <= 0.0F ? 0 : static_cast<uint64_t>(x * Q32);
+}
+
+uint64_t toU62(float x)
+{
+    if (x <= 0.0F) {
+        return 0;
+    }
+    return static_cast<uint64_t>(x > MAX_U62 ? MAX_U62 : x);
+}
+
+int32_t clampStep(float v, int32_t lo, int32_t hi)
+{
+    const int32_t k = static_cast<int32_t>(std::floor(v));
+    return k < lo ? lo : (k > hi ? hi : k);
+}
+
+// G in fixed point with as many fractional bits as fit, so that (r - lam) * G < 2^62.
+void scaleG(float g, uint64_t& g_i, uint8_t& sh)
+{
+    const float v = g * 8.0F; // r carries 29 fractional bits, the result 32
+    g_i = 0;
+    sh = 0;
+    if (v <= 0.0F) {
+        return;
+    }
+    int e = 0;
+    const float m = std::frexp(v, &e); // v = m * 2^e, m in [0.5, 1)
+    int q = 32 - e;
+    q = q < 0 ? 0 : (q > 62 ? 62 : q);
+    g_i = static_cast<uint64_t>(std::ldexp(m, e + q));
+    sh = static_cast<uint8_t>(q);
+}
+
+// Floor of the square root, digit by digit (about 32 iterations). No division.
+// ISR-SAFE
+VERTEX_RAM_CODE uint32_t isqrt64(uint64_t x)
+{
+    uint64_t res = 0;
+    uint64_t bit = 1ULL << 62U;
+    while (bit > x) {
+        bit >>= 2U;
+    }
+    while (bit != 0) {
+        if (x >= res + bit) {
+            x -= res + bit;
+            res = (res >> 1U) + bit;
+        } else {
+            res >>= 1U;
+        }
+        bit >>= 2U;
+    }
+    return static_cast<uint32_t>(res);
+}
+
+// Ticks from rest on a ramp, in Q32: (sqrt(a + b i) - lam) * G.
+// ISR-SAFE
+VERTEX_RAM_CODE int64_t rampTicks(uint64_t a, uint64_t b, int32_t i, uint64_t lam, uint64_t g,
+                                  uint8_t sh)
+{
+    int64_t xx = static_cast<int64_t>(a) + static_cast<int64_t>(b) * i;
+    if (xx < 0) {
+        xx = 0;
+    }
+    const int64_t d =
+        static_cast<int64_t>(isqrt64(static_cast<uint64_t>(xx))) - static_cast<int64_t>(lam);
+    return d <= 0 ? 0 : static_cast<int64_t>((static_cast<uint64_t>(d) * g) >> sh);
+}
+
+} // namespace
+
+void setupPart(PartTiming& p, const PlannedBlock& planned, uint64_t start_tick, int64_t frac_q)
+{
+    const Block& b = planned.block;
+    const float f = static_cast<float>(TICK_HZ);
+    const float len = b.partLength();
+    const Trapezoid pr = makeTrapezoid(len, planned.v_in, b.nominal_v, planned.v_out, b.accel);
+    const float ta = pr.t_acc * f;
+    const float tc = pr.t_cru * f;
+    const float td = pr.t_dec * f;
+    p.start_tick = start_tick;
+    p.frac_q = frac_q;
+    p.total_q = toQ32(ta + tc + td);
+    p.ends_moving = planned.v_out > 0.0F;
+
+    const float vs_a = pr.v_pk + planned.v_in;
+    const float vs_d = pr.v_pk + planned.v_out;
+    const float lam_a = vs_a > 0.0F ? 2.0F * planned.v_in / vs_a : 0.0F;
+    const float lam_d = vs_d > 0.0F ? 2.0F * planned.v_out / vs_d : 0.0F;
+    const float oml_a = vs_a > 0.0F ? (pr.v_pk - planned.v_in) / vs_a : 0.0F;
+    const float oml_d = vs_d > 0.0F ? (pr.v_pk - planned.v_out) / vs_d : 0.0F;
+    p.lam_a = toU62(lam_a * SCALE29);
+    p.lam_d = toU62(lam_d * SCALE29);
+    scaleG(vs_a / (2.0F * b.accel) * f, p.g_a, p.sh_a);
+    scaleG(vs_d / (2.0F * b.accel) * f, p.g_d, p.sh_d);
+
+    const float wa = len > 0.0F ? pr.d_acc / len : 0.0F;
+    const float wc = len > 0.0F ? (pr.d_acc + pr.d_cru) / len : 0.0F;
+
+    for (uint8_t a = 0; a < core::AXIS_COUNT; ++a) {
+        const int32_t n = b.steps[a] < 0 ? -b.steps[a] : b.steps[a];
+        p.dir[a] = static_cast<int8_t>(b.steps[a] > 0 ? 1 : (b.steps[a] < 0 ? -1 : 0));
+        p.k_first[a] = b.k_first[a];
+        p.k_last[a] = b.k_last[a] < n ? b.k_last[a] : n;
+        const float kb = static_cast<float>(n) * b.u_begin;
+        const float ke = static_cast<float>(n) * b.u_end;
+        const float m = ke - kb;
+        if (p.k_last[a] <= p.k_first[a] || m <= 0.0F) {
+            p.k_last[a] = p.k_first[a];
+            p.ka_last[a] = p.k_first[a];
+            p.kc_last[a] = p.k_first[a];
+            continue;
+        }
+        const float xa = wa * m;
+        const float xc = wc * m;
+        const float xd = m - xc;
+        p.ka_last[a] = clampStep(kb + xa, p.k_first[a], p.k_last[a]);
+        p.kc_last[a] = clampStep(kb + xc, p.ka_last[a], p.k_last[a]);
+
+        const float ca = xa > 0.0F ? 4.0F * oml_a / xa : 0.0F;
+        p.kca[a] = static_cast<int32_t>(std::ceil(kb));
+        const float fa = static_cast<float>(p.kca[a]) - kb;
+        p.a_a[a] = toU62((lam_a * lam_a + ca * fa) * SCALE58);
+        p.b_a[a] = toU62(ca * SCALE58);
+
+        const float cd = xd > 0.0F ? 4.0F * oml_d / xd : 0.0F;
+        p.kef[a] = static_cast<int32_t>(std::floor(ke));
+        const float fe = ke - static_cast<float>(p.kef[a]);
+        p.a_d[a] = toU62((lam_d * lam_d + cd * fe) * SCALE58);
+        p.b_d[a] = toU62(cd * SCALE58);
+
+        const float pc = (xc > xa && tc > 0.0F) ? tc / (xc - xa) : 0.0F;
+        p.pc_q[a] = toQ32(pc);
+        float fc = static_cast<float>(p.ka_last[a] + 1) - (kb + xa);
+        if (fc < 0.0F) {
+            fc = 0.0F;
+        }
+        p.cru_q[a] = toQ32(ta) + toQ32(fc * pc);
+    }
+}
+
+uint64_t stepTick(const PartTiming& p, uint8_t a, int32_t k)
+{
+    int64_t tq;
+    if (k <= p.ka_last[a]) {
+        tq = rampTicks(p.a_a[a], p.b_a[a], k - p.kca[a], p.lam_a, p.g_a, p.sh_a);
+    } else if (k <= p.kc_last[a]) {
+        const int64_t i = k - (p.ka_last[a] + 1);
+        tq = static_cast<int64_t>(p.cru_q[a] + static_cast<uint64_t>(i) * p.pc_q[a]);
+    } else {
+        tq = static_cast<int64_t>(p.total_q) -
+             rampTicks(p.a_d[a], p.b_d[a], p.kef[a] - k, p.lam_d, p.g_d, p.sh_d);
+    }
+    int64_t v = tq + p.frac_q + (1LL << 31U);
+    if (v < 0) {
+        v = 0;
+    }
+    return p.start_tick + static_cast<uint64_t>(v >> 32U);
+}
+
+void advanceCursor(uint64_t& tick, int64_t& frac_q, uint64_t total_q)
+{
+    const int64_t sum = frac_q + static_cast<int64_t>(total_q);
+    const int64_t whole = (sum + (1LL << 31U)) >> 32U;
+    tick += static_cast<uint64_t>(whole);
+    frac_q = sum - (whole << 32U);
+}
+
+} // namespace vertex::motion
