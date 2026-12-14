@@ -1,6 +1,6 @@
 # 0007. Motion: an incremental planner, a generator fed by a window of parts, and a pause in mid-block
 
-Status: Proposed
+Status: Accepted
 Date: 2026-11-21
 Related: #20, #32, #33, #63, #12, [ADR 0002](0002-step-generation.md),
 [ADR 0005](0005-time-base.md), [ADR 0006](0006-extruder-step-delivery.md),
@@ -53,10 +53,11 @@ Alternatives considered:
 
 The planner is a fixed queue of 256 blocks with junction deviation, the speeds of a block fixed at
 the moment it is popped by the generator, and an incremental backward pass that stops at the first
-block whose entry speed cannot change; the passes may run every K adds. The generator fills a
-buffer on the ring's refill, from a window of parts (16), with the step time in closed form per
-phase on an absolute integer tick (ADR 0005) and a fraction carried across parts, and a cap on the
-length of a block. A pause starts decelerating at the end of the committed ring at `pause_decel`
+block whose entry speed cannot change; the passes may run every K adds. A task plans the blocks and
+prepares each part in `float`, into a window of 64 parts; the step interrupt fills the buffers from
+that window with integers only (ADR 0002). The step time is in closed form per phase on an absolute
+integer tick (ADR 0005), with a fraction carried across parts and a cap on the length of a block. A
+pause starts decelerating at the end of the committed ring at `pause_decel`
 (5,000 mm/s^2, a machine parameter) and holds the rest of the block for the resume, from zero
 speed. Homing is in two passes and the stream stops on a trigger by the abort of the e-stop; there
 is no sensorless homing. The extruder steps leave `motion` as a batch of absolute step times with
@@ -77,10 +78,8 @@ evaluates the position as a function of time per axis, so a shaper is a convolut
 - A shaper costs lookahead (10 to 20 ms) and position evaluations a step, which the fill must carry;
   the structure leaves room and its cost on the ESP32-S3 is not measured.
 - `motion` knows neither the wire format of the extruder nor the unit of its segments.
-- Open: whether the fill is integer or float (float runs in a task, integer can run in the
-  interrupt; neither was measured in cycles on the ESP32-S3), the value of K and the depth of the
-  queue, the cap on the length of a block (5 mm restored 0.44 tick), the cost of the planner and
-  the generator at R on three axes against the 30% of one core of #12, the mechanical effect of a
-  pause deceleration other than 5,000 mm/s^2 and of the dead stop, and the effect of a shaper on
-  vibration. Revisit if the cost on the ESP32-S3 exceeds its budget, if the dead stop damages the
-  mechanics, or if the fill in a task does not survive a flash operation.
+- The fill at R on three axes takes at most 97 us of a 512 us buffer, built for speed
+  ([phase 2 report](../phases/02-motion-xyz.md)).
+- Open: the value of K, the mechanical effect of a pause deceleration other than 5,000 mm/s^2 and of the dead stop, and the effect of a shaper on
+  vibration. Revisit if the cost on the ESP32-S3 exceeds its budget or if the dead stop damages the
+  mechanics.

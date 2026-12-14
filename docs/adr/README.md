@@ -12,7 +12,7 @@ decision supersedes it and says so in its `Status`.
 | [0004](0004-global-state-model.md)     | Global state: one top-level state and orthogonal facets, with a lock-free e-stop latch      | Accepted |
 | [0005](0005-time-base.md)              | Time base: a fixed 2 MHz tick on both boards, converted at the link                         | Accepted |
 | [0006](0006-extruder-step-delivery.md) | Extruder steps: timestamped segments over CAN, stopped by a deadline on the toolhead        | Accepted |
-| [0007](0007-motion-architecture.md)    | Motion: an incremental planner, a generator fed by a window of parts, and a mid-block pause | Proposed |
+| [0007](0007-motion-architecture.md)    | Motion: an incremental planner, a generator fed by a window of parts, and a mid-block pause | Accepted |
 | [0008](0008-main-board-resources.md)   | Main-board resources: the whole print path on core 1, and budgets measured by a soak        | Proposed |
 | [0009](0009-flash-layout.md)           | Flash layout: two OTA slots without a factory image, a log for the print state              | Accepted |
 | [0010](0010-toolhead-update.md)        | Toolhead update: Katapult behind a launch stub that is written last                         | Accepted |
