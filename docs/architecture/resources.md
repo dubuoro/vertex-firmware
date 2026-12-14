@@ -20,7 +20,7 @@ measurements are in [ADR 0008](../adr/0008-main-board-resources.md) and the
 
 | Core | Interrupt                                                  | Level |
 | ---- | ---------------------------------------------------------- | ----- |
-| 1    | `DMA_OUT_CH0` (the ring), PCNT                             | 1     |
+| 1    | `DMA_OUT_CH0` (the ring), PCNT, GPTimer (halt notifier)    | 1     |
 | 1    | The e-stop interrupt (GPTimer, allocated cache-safe)       | 2     |
 | 0    | TWAI, SPI2 (SD), UART1 (TMC), RMT, AES, system timers, WDT | 1     |
 
