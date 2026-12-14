@@ -132,7 +132,16 @@ same moves were repeated:
   The long moves are cut into blocks of 5 mm: the planner on short blocks, its expensive case, was
   not measured on the production code.
 - The write of the DIR levels and the start of the motion task were changed after these
-  measurements, on the review of the branch, and were not measured on the board.
+  measurements, on the review of the branch. The cost of the fill with that change was not measured.
+
+The production images of `dfbf48f`, which hold that change, on the built boards (2026-12-14):
+
+- The square and the diagonal, three times: two captures with every edge as commanded, X 12,800,
+  Y 12,800 and Z 8,000. The first held one edge more on Y, at its first pulse, with a low of 0.25 us
+  inside it. The output changes at most every 0.5 us, so the step stream cannot produce that shape.
+  It was attributed to the probe on STEP_Y, reseated before the captures.
+- `M112` during a three-axis move: the last STEP edge 258 us before `DRIVER_ENABLE` rose, at an
+  interval of 357 us between steps, and no edge after it.
 - The three-axis move was captured three times. One capture held every edge, 128,000 on each axis.
   The other two held 126,118 and 127,966 edges on Y alone, with pulses of up to 1,074 us, on the
   same fill work, and X and Z exact. It was attributed to the contact of the analyser probe on
