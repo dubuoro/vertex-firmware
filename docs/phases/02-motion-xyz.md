@@ -114,7 +114,9 @@ The same moves of 800 mm, with every edge emitted again:
 | X, Y and Z             | 201 us, 39%                     | 12.2%                   |
 
 - The fill at R on three axes is still over the 30%, 153 us, of the criterion (#20). The images are
-  built with `CONFIG_COMPILER_OPTIMIZATION_DEBUG`; the effect of another level was not measured.
+  built with `CONFIG_COMPILER_OPTIMIZATION_DEBUG`, although `resources.md` section 3.1 states
+  `CONFIG_COMPILER_OPTIMIZATION_PERF`: the root `sdkconfig.defaults` sets no level. The effect of the
+  documented level was not measured.
 
 ## Bugs found
 
