@@ -66,7 +66,9 @@ A driver that lost its supply takes the marks of all axes with it. The three dri
 `GSTAT` before a move from `IDLE`, when a move ends, on `M24` with the move held and on `M998`, never
 while steps are being written; one that restarted, shut itself down or does not answer is lost. The
 move is refused or reported with `!! driver`, a held move is dropped, and `M998` configures the
-drivers again. A loss and return inside one move is seen only when it ends.
+drivers again. Lines that join a move under way are not checked on their own, so a loss and return is
+seen only when the queue drains or at a pause: a job that keeps it fed is checked at its first line
+alone.
 
 ## 4. Owner and snapshot
 

@@ -40,7 +40,9 @@ A check takes a few milliseconds of the state task, and at most about 40 ms when
 
 - A loss and return inside one move is seen when the move ends. Until then the driver may run at a
   coarser microstep, and X may travel twice as far.
-- A move queued behind the one under way is not checked on its own.
+- A move queued behind the one under way is not checked on its own. A job that keeps the queue fed is
+  checked at its first move only, until it drains or is paused; closing this takes the reading while
+  moving or the sense of the 24 V.
 
 ## Verification
 

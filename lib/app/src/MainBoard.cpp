@@ -330,12 +330,14 @@ core::Status MainBoard::resumeMove()
     if (!moving() || ports_.latch.tripped()) {
         return core::Status::Rejected;
     }
-    if (ports_.motion.pauseState() == motion::PauseState::Held) {
-        const core::Status drivers = checkDrivers();
-        if (drivers != core::Status::Ok) {
-            endMove(); // the held move would run from a position that is no longer true
-            return drivers;
-        }
+    // Read once: the motion context may publish Held between two reads, and resume unchecked.
+    if (ports_.motion.pauseState() != motion::PauseState::Held) {
+        return core::Status::Rejected;
+    }
+    const core::Status drivers = checkDrivers();
+    if (drivers != core::Status::Ok) {
+        endMove(); // the held move would run from a position that is no longer true
+        return drivers;
     }
     return ports_.motion.resume();
 }
