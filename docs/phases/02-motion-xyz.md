@@ -51,6 +51,36 @@ the host; pause, homing, e-stop and watchdog on the bench; the machine.
 
 ## Measurements
 
+Cost of the host model on the ESP32-S3 (#20), `spikes/motion-cycles` on the main board at 240 MHz
+(2026-12-14, `d1ad15d`): interrupts off, hot cache, code run from flash. The fill cases are blocks
+of 0.1 mm at the rate limit; a buffer is 512 us.
+
+| Fill    | Axes | Steps/s, all axes | Share of one core, mean | Max   |
+| ------- | ---- | ----------------- | ----------------------- | ----- |
+| `float` | 1    | 38,130            | 16.8%                   | 18.6% |
+| `float` | 3    | 66,049            | 31.5%                   | 34.5% |
+| integer | 1    | 38,130            | 27.8%                   | 30.0% |
+| integer | 3    | 66,049            | 50.6%                   | 55.4% |
+
+- The timed call of the table includes the `float` setup of each part, which ADR 0007 runs in a
+  task. It was then measured apart, the setup by the new `Generator::prepare` and the stepping by
+  `fill` after it, on the same cases:
+
+| Fill    | Axes | Stepping, mean | Stepping, max | Setup, mean | Setup, max |
+| ------- | ---- | -------------- | ------------- | ----------- | ---------- |
+| `float` | 1    | 10.2%          | 10.5%         | 6.6%        | 8.6%       |
+| `float` | 3    | 21.9%          | 22.8%         | 9.6%        | 12.2%      |
+| integer | 1    | 19.8%          | 21.0%         | 8.0%        | 10.1%      |
+| integer | 3    | 36.8%          | 40.4%         | 13.8%       | 17.7%      |
+
+- It was decided to keep ADR 0002: the fill stays integer, in the interrupt.
+- The integer stepping is over the 30% of core 1 of the criterion on three axes. By the cycles of
+  each step, 1,336, it fits to about 54,000 steps/s, all axes. The code is that of the model.
+- The integer fill costs 1.6 times the `float` one.
+- Three axes at R each, 120,000 steps/s, were not measured.
+- Planner: 31 cycles for each block visit in a full pass, where 80 were assumed; 2,182 cycles for
+  each add on random moves; 3,251 for each on 0.1 mm collinear blocks with a pass every 16 adds.
+
 ## Bugs found
 
 ## Architecture changes
