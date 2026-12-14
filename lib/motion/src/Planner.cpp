@@ -18,6 +18,9 @@ constexpr uint32_t PASS_ALWAYS_BELOW = 32;
 // 1 mm/min. A part of more than 2^31 ticks (18 min) overflows the fixed-point times; at this speed
 // a block of MAX_BLOCK_MM takes 300 s.
 constexpr float MIN_SPEED_MM_S = 1.0F / 60.0F;
+// A brake that ends this close to the end of the path ends there: the planned stop, seen through
+// float, would otherwise leave a few steps held.
+constexpr float STOP_SLACK_MM = 0.05F;
 
 float magnitude(float x)
 {
@@ -29,7 +32,10 @@ float magnitude(float x)
 void Planner::init(const core::MachineConfig& config)
 {
     head_ = 0;
+    popped_ = 0;
     count_ = 0;
+    braking_ = false;
+    brake_v_ = 0.0F;
     pending_ = 0;
     have_last_ = false;
     front_lock_v2_ = 0.0F;
@@ -62,7 +68,7 @@ core::Status Planner::addMove(const float target_mm[core::AXIS_COUNT], float fee
     // A long move is cut into equal chunks in step space, at integer points, so the sums are
     // exact. The chunks are collinear: the junction rule lets them run at full speed.
     const float chunks_f = std::ceil(std::sqrt(length2) / MAX_BLOCK_MM);
-    if (chunks_f > static_cast<float>(CAPACITY - count_)) {
+    if (chunks_f > static_cast<float>(CAPACITY - popped_ - count_)) {
         return core::Status::Rejected;
     }
     const int64_t chunks = chunks_f < 1.0F ? 1 : static_cast<int64_t>(chunks_f);
@@ -178,8 +184,18 @@ void Planner::recalculate(uint32_t added)
     }
 }
 
+void Planner::consume()
+{
+    ++popped_;
+    --count_;
+    pending_ = pending_ < count_ ? pending_ : count_;
+}
+
 bool Planner::pop(PlannedBlock& out)
 {
+    if (braking_) {
+        return popBrake(out);
+    }
     if (count_ == 0) {
         return false;
     }
@@ -188,10 +204,104 @@ bool Planner::pop(PlannedBlock& out)
     const float exit_v2 = count_ > 1 ? slot(1).entry_v2 : 0.0F;
     out.v_out = std::sqrt(exit_v2);
     front_lock_v2_ = exit_v2;
-    head_ = (head_ + 1) % CAPACITY;
-    --count_;
-    pending_ = pending_ < count_ ? pending_ : count_;
+    consume();
     return true;
+}
+
+bool Planner::popBrake(PlannedBlock& out)
+{
+    if (count_ == 0 || brake_v_ == 0.0F) {
+        brake_v_ = 0.0F;
+        return false;
+    }
+    Block& b = slot(0);
+    const float length = b.partLength();
+    const float distance = brake_v_ * brake_v_ / (2.0F * b.accel);
+    const bool last = count_ == 1;
+    out.block = b;
+    out.v_in = brake_v_;
+    out.block.nominal_v = brake_v_;
+    if (distance > length && !last) {
+        brake_v_ = std::sqrt(brake_v_ * brake_v_ - 2.0F * b.accel * length);
+        out.v_out = brake_v_;
+        consume();
+        return true;
+    }
+    out.v_out = 0.0F;
+    brake_v_ = 0.0F;
+    if (distance >= length || (last && length - distance < STOP_SLACK_MM)) {
+        consume();
+        return true;
+    }
+    // The stop falls inside the block: it is split at whole steps, and the slot keeps the rest.
+    const float u = b.u_begin + distance / b.length_mm;
+    bool rest = false;
+    for (uint8_t a = 0; a < core::AXIS_COUNT; ++a) {
+        const int32_t n = b.steps[a] < 0 ? -b.steps[a] : b.steps[a];
+        int32_t k = static_cast<int32_t>(std::floor(static_cast<float>(n) * u));
+        k = k < b.k_first[a] ? b.k_first[a] : (k > b.k_last[a] ? b.k_last[a] : k);
+        out.block.k_last[a] = k;
+        rest = rest || k < b.k_last[a];
+    }
+    out.block.u_end = u;
+    if (!rest) {
+        consume();
+        return true;
+    }
+    b.u_begin = u;
+    for (uint8_t a = 0; a < core::AXIS_COUNT; ++a) {
+        b.k_first[a] = out.block.k_last[a];
+    }
+    return true;
+}
+
+void Planner::discard()
+{
+    head_ = (head_ + popped_ + count_) % CAPACITY;
+    popped_ = 0;
+    count_ = 0;
+    pending_ = 0;
+    braking_ = false;
+    brake_v_ = 0.0F;
+    front_lock_v2_ = 0.0F;
+}
+
+void Planner::release(uint32_t n)
+{
+    head_ = (head_ + n) % CAPACITY;
+    popped_ -= n;
+}
+
+void Planner::brake(uint32_t from, float u, const int32_t k[core::AXIS_COUNT], float v)
+{
+    count_ += popped_ - from;
+    popped_ = from;
+    braking_ = true;
+    brake_v_ = v;
+    if (count_ == 0) {
+        brake_v_ = 0.0F;
+        return;
+    }
+    Block& b = slot(0);
+    if (u > b.u_begin) {
+        b.u_begin = u;
+        for (uint8_t a = 0; a < core::AXIS_COUNT; ++a) {
+            b.k_first[a] = k[a];
+        }
+    }
+}
+
+void Planner::resume()
+{
+    braking_ = false;
+    brake_v_ = 0.0F;
+    release(popped_);
+    front_lock_v2_ = 0.0F;
+    if (count_ > 0) {
+        slot(0).entry_v2 = 0.0F;
+        recalculate(count_);
+    }
+    pending_ = 0;
 }
 
 } // namespace vertex::motion

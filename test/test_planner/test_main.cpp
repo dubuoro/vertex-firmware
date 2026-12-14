@@ -117,6 +117,7 @@ void test_move_under_one_step_queues_nothing_and_does_not_drift()
         while (planner.pop(pb)) {
             steps += pb.block.k_last[0];
         }
+        planner.release(planner.poppedCount());
     }
     TEST_ASSERT_EQUAL_INT32(320, steps);
 }
@@ -191,7 +192,128 @@ void test_full_queue_rejects_the_whole_move()
     TEST_ASSERT_EQUAL(Status::Rejected, add(5.0F, 0.0F, 0.0F));
     TEST_ASSERT_EQUAL_UINT32(Planner::CAPACITY, planner.size());
     (void)popped();
+    planner.release(1);
     TEST_ASSERT_EQUAL(Status::Ok, add(5.0F, 0.0F, 0.0F));
+}
+
+void test_popped_blocks_hold_their_slots_until_released()
+{
+    planner.init(config());
+    for (uint32_t i = 0; i < Planner::CAPACITY; ++i) {
+        (void)add(i % 2 == 0 ? 5.0F : 0.0F, 0.0F, 0.0F);
+    }
+    for (int i = 0; i < 4; ++i) {
+        (void)popped();
+    }
+    TEST_ASSERT_EQUAL_UINT32(4, planner.poppedCount());
+    TEST_ASSERT_EQUAL(Status::Rejected, add(5.0F, 0.0F, 0.0F));
+    planner.release(4);
+    TEST_ASSERT_EQUAL_UINT32(0, planner.poppedCount());
+    TEST_ASSERT_EQUAL(Status::Ok, add(5.0F, 0.0F, 0.0F));
+}
+
+// 100 mm along X in 20 blocks of 400 steps, three popped, braking from 100 mm/s: 2.5 mm.
+void brakeAfterThree()
+{
+    planner.init(config(2000.0F));
+    TEST_ASSERT_EQUAL(Status::Ok, add(100.0F, 0.0F, 0.0F));
+    for (int i = 0; i < 3; ++i) {
+        (void)popped();
+    }
+    const int32_t k[core::AXIS_COUNT] = {};
+    planner.brake(3, 0.0F, k, 100.0F);
+}
+
+void test_brake_stops_within_the_acceleration()
+{
+    brakeAfterThree();
+    float v = 100.0F;
+    float length = 0.0F;
+    PlannedBlock pb;
+    while (planner.pop(pb)) {
+        TEST_ASSERT_FLOAT_WITHIN(0.01F, v, pb.v_in);
+        TEST_ASSERT_TRUE(pb.v_out * pb.v_out >=
+                         pb.v_in * pb.v_in - 2.0F * pb.block.accel * pb.block.partLength() - 1e-3F);
+        v = pb.v_out;
+        length += pb.block.partLength();
+    }
+    TEST_ASSERT_TRUE(planner.stopped());
+    TEST_ASSERT_EQUAL_FLOAT(0.0F, v);
+    TEST_ASSERT_FLOAT_WITHIN(0.01F, 2.5F, length);
+}
+
+void test_brake_splits_the_block_at_whole_steps()
+{
+    brakeAfterThree();
+    const PlannedBlock part = popped();
+    planner.resume();
+    TEST_ASSERT_FALSE(planner.stopped());
+    const PlannedBlock rest = popped();
+    TEST_ASSERT_EQUAL_INT32(0, part.block.k_first[0]);
+    TEST_ASSERT_EQUAL_INT32(200, part.block.k_last[0]);
+    TEST_ASSERT_EQUAL_INT32(200, rest.block.k_first[0]);
+    TEST_ASSERT_EQUAL_INT32(400, rest.block.k_last[0]);
+}
+
+void test_resume_starts_from_rest_and_covers_the_move()
+{
+    brakeAfterThree();
+    const PlannedBlock part = popped();
+    int32_t steps = 3 * 400 + part.block.k_last[0];
+    planner.resume();
+    PlannedBlock pb = popped();
+    TEST_ASSERT_EQUAL_FLOAT(0.0F, pb.v_in);
+    do {
+        steps += pb.block.k_last[0] - pb.block.k_first[0];
+    } while (planner.pop(pb));
+    TEST_ASSERT_EQUAL_INT32(8000, steps);
+    TEST_ASSERT_EQUAL_FLOAT(0.0F, pb.v_out);
+}
+
+void test_brake_from_a_trimmed_block()
+{
+    planner.init(config(2000.0F));
+    (void)add(100.0F, 0.0F, 0.0F);
+    (void)popped();
+    const int32_t k[core::AXIS_COUNT] = {200, 0, 0};
+    planner.brake(0, 0.5F, k, 50.0F);
+    const PlannedBlock pb = popped();
+    TEST_ASSERT_EQUAL_FLOAT(0.5F, pb.block.u_begin);
+    TEST_ASSERT_EQUAL_INT32(200, pb.block.k_first[0]);
+    TEST_ASSERT_EQUAL_FLOAT(50.0F, pb.v_in);
+    TEST_ASSERT_TRUE(planner.stopped()); // 0.625 mm of the 2.5 left in the block
+}
+
+// In the last block, 1.5 mm from the end, already decelerating as planned.
+void test_a_path_shorter_than_the_brake_ends_as_planned()
+{
+    planner.init(config(2000.0F));
+    (void)add(100.0F, 0.0F, 0.0F);
+    for (int i = 0; i < 20; ++i) {
+        (void)popped();
+    }
+    const int32_t k[core::AXIS_COUNT] = {280, 0, 0};
+    planner.brake(19, 0.7F, k, 77.46F);
+    const PlannedBlock pb = popped();
+    TEST_ASSERT_EQUAL_FLOAT(1.0F, pb.block.u_end);
+    TEST_ASSERT_EQUAL_INT32(400, pb.block.k_last[0]);
+    TEST_ASSERT_EQUAL_FLOAT(0.0F, pb.v_out);
+    TEST_ASSERT_TRUE(planner.empty());
+    TEST_ASSERT_TRUE(planner.stopped());
+}
+
+void test_discard_drops_popped_and_queued_and_keeps_the_position()
+{
+    planner.init(config());
+    (void)add(100.0F, 0.0F, 0.0F);
+    (void)popped();
+    planner.discard();
+    TEST_ASSERT_EQUAL_UINT32(0, planner.size());
+    TEST_ASSERT_EQUAL_UINT32(0, planner.poppedCount());
+    TEST_ASSERT_EQUAL(Status::Ok, add(105.0F, 0.0F, 0.0F));
+    const PlannedBlock pb = popped();
+    TEST_ASSERT_EQUAL_INT32(400, pb.block.k_last[0]);
+    TEST_ASSERT_EQUAL_FLOAT(0.0F, pb.v_in);
 }
 
 int main()
@@ -207,5 +329,12 @@ int main()
     RUN_TEST(test_incremental_passes_match_full_passes);
     RUN_TEST(test_a_very_low_feed_is_raised_to_1_mm_per_minute);
     RUN_TEST(test_full_queue_rejects_the_whole_move);
+    RUN_TEST(test_popped_blocks_hold_their_slots_until_released);
+    RUN_TEST(test_brake_stops_within_the_acceleration);
+    RUN_TEST(test_brake_splits_the_block_at_whole_steps);
+    RUN_TEST(test_resume_starts_from_rest_and_covers_the_move);
+    RUN_TEST(test_brake_from_a_trimmed_block);
+    RUN_TEST(test_a_path_shorter_than_the_brake_ends_as_planned);
+    RUN_TEST(test_discard_drops_popped_and_queued_and_keeps_the_position);
     return UNITY_END();
 }

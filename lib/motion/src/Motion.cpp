@@ -30,9 +30,7 @@ void Motion::init(const core::MachineConfig& config)
 // Only with the output stopped: it writes what the interrupt owns.
 void Motion::resetStream()
 {
-    PlannedBlock discarded;
-    while (planner_.pop(discarded)) {
-    }
+    planner_.discard();
     while (parts_.peek(0) != nullptr) {
         parts_.drop();
     }
@@ -118,9 +116,7 @@ void Motion::takeRequests()
             if (!restartQueued()) {
                 return;
             }
-            PlannedBlock discarded;
-            while (planner_.pop(discarded)) {
-            }
+            planner_.discard();
             continue;
         }
         planning_.store(!planner_.empty()); // before the request goes, so idle() never sees neither
@@ -143,6 +139,7 @@ void Motion::service()
         if (!planner_.pop(planned)) {
             break;
         }
+        planner_.release(planner_.poppedCount());
         // After a rest the stream has moved on: start in a buffer that is not being written, with
         // one to spare in case the interrupt runs between this read and the push.
         const uint64_t earliest = next_fill + BUFFER + LEAD_TICKS;

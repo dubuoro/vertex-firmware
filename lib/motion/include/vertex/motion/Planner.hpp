@@ -10,8 +10,8 @@ namespace vertex::motion
 {
 
 // The queue of straight moves with junction deviation and an incremental backward pass (ADR 0007).
-// The speeds of a block are fixed when it is popped. Owned by one context, the one that prepares
-// the parts.
+// The speeds of a block are fixed when it is popped, and it stays in the queue until released, so
+// that a pause can go back to it. Owned by one context, the one that prepares the parts.
 class Planner
 {
   public:
@@ -25,20 +25,42 @@ class Planner
     // the move, split in blocks, does not fit.
     [[nodiscard]] core::Status addMove(const float target_mm[core::AXIS_COUNT], float feed_mm_s);
 
-    // The oldest block with its speeds fixed. The one after it keeps the entry speed it was given.
+    // The next block with its speeds fixed. The one after it keeps the entry speed it was given.
+    // While braking, the next piece of the brake, or false once it has stopped.
     bool pop(PlannedBlock& out);
+    // Drops every block held, popped or not. The position stays at the end of the last move added.
+    void discard();
+    // Frees the n oldest popped blocks.
+    void release(uint32_t n);
+    uint32_t poppedCount() const { return popped_; }
+    // Popped block i, 0 the oldest.
+    const Block& popped(uint32_t i) const { return queue_[(head_ + i) % CAPACITY]; }
+
+    // The queue goes back to popped block `from` (poppedCount() for the next one to pop). With `u`
+    // above its u_begin, that block starts there and at the step counts `k`. pop() then brakes from
+    // `v`, each block at its own acceleration, splitting the block where the speed reaches zero.
+    void brake(uint32_t from, float u, const int32_t k[core::AXIS_COUNT], float v);
+    bool stopped() const { return braking_ && brake_v_ == 0.0F; }
+    // Leaves the brake and plans what is queued again from rest.
+    void resume();
 
     uint32_t size() const { return count_; }
     bool empty() const { return count_ == 0; }
 
   private:
-    Block& slot(uint32_t i) { return queue_[(head_ + i) % CAPACITY]; }
+    // Block i of those not popped.
+    Block& slot(uint32_t i) { return queue_[(head_ + popped_ + i) % CAPACITY]; }
+    bool popBrake(PlannedBlock& out);
+    void consume();
     void push(const int32_t delta[core::AXIS_COUNT], float feed_mm_s);
     void recalculate(uint32_t added);
 
     Block queue_[CAPACITY];
-    uint32_t head_ = 0;
-    uint32_t count_ = 0;
+    uint32_t head_ = 0;   // the oldest block held, popped or not
+    uint32_t popped_ = 0; // popped and not released
+    uint32_t count_ = 0;  // not popped
+    bool braking_ = false;
+    float brake_v_ = 0.0F;
     uint32_t pending_ = 0; // blocks added since the last pass
     int32_t position_[core::AXIS_COUNT] = {};
     float steps_per_mm_[core::AXIS_COUNT] = {};
