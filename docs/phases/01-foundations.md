@@ -144,7 +144,10 @@ The exit criteria are in `README.md`.
 ## Bugs found
 
 - A main board halted by a failed assertion does not tell the toolhead, which stays in `IDLE`,
-  against ADR 0015. Found by check F of the safety runbook, not yet fixed (#114).
+  against ADR 0015. Found by check F of the safety runbook; a task of the other core now sends the
+  `ESTOP` (#114). Its first wait was `vTaskDelay`, and check F showed that it never ended after an
+  assertion in an interrupt of core 0, the core that alone advances the tick count; a hardware timer
+  wakes it now.
 
 - `AxisMove::fill` computed the step times in `float`, in what is the step interrupt on hardware,
   where the ESP32-S3 cannot use the FPU (ADR 0002). It was found by reading the code, before the
