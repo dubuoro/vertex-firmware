@@ -49,6 +49,15 @@ void Planner::init(const core::MachineConfig& config)
     }
 }
 
+void Planner::setPosition(const float mm[core::AXIS_COUNT], uint8_t mask)
+{
+    for (uint8_t a = 0; a < core::AXIS_COUNT; ++a) {
+        if ((mask & (1U << a)) != 0) {
+            position_[a] = static_cast<int32_t>(std::lround(mm[a] * steps_per_mm_[a]));
+        }
+    }
+}
+
 core::Status Planner::addMove(const float target_mm[core::AXIS_COUNT], float feed_mm_s)
 {
     int32_t target[core::AXIS_COUNT];

@@ -25,6 +25,8 @@ const char* errorText(core::Status status)
         return "!! rejected";
     case core::Status::TravelLimitsRange:
         return "!! travel";
+    case core::Status::NotHomed:
+        return "!! not homed";
     case core::Status::SpeedRange:
         return "!! speed";
     default:
@@ -186,6 +188,9 @@ core::Status MainBoard::startMove(const gcode::Command& command)
         if ((command.axis_mask & (1U << axis)) == 0) {
             continue;
         }
+        if ((facets_.homed_mask & (1U << axis)) == 0) {
+            return core::Status::NotHomed;
+        }
         const core::AxisConfig& cfg = config_.axes[axis];
         target[axis] = command.value_mm[axis];
         if (!(target[axis] >= cfg.min_mm && target[axis] <= cfg.max_mm)) {
@@ -227,6 +232,33 @@ void MainBoard::startStreamWhenReady()
     }
     ports_.drivers.enable();
     stream_started_ = true;
+}
+
+// Only from IDLE, where nothing is queued: the travel limits hold from a position the operator
+// states, until homing finds it (#124).
+core::Status MainBoard::declarePosition(const gcode::Command& command)
+{
+    if (ports_.latch.tripped() || state_ != core::TopState::Idle) {
+        return core::Status::Rejected;
+    }
+    for (uint8_t axis = 0; axis < core::AXIS_COUNT; ++axis) {
+        const core::AxisConfig& cfg = config_.axes[axis];
+        const float at = command.value_mm[axis];
+        if ((command.axis_mask & (1U << axis)) != 0 && !(at >= cfg.min_mm && at <= cfg.max_mm)) {
+            return core::Status::TravelLimitsRange;
+        }
+    }
+    const core::Status set = ports_.motion.setPosition(command.value_mm, command.axis_mask);
+    if (set != core::Status::Ok) {
+        return set;
+    }
+    for (uint8_t axis = 0; axis < core::AXIS_COUNT; ++axis) {
+        if ((command.axis_mask & (1U << axis)) != 0) {
+            position_mm_[axis] = command.value_mm[axis];
+        }
+    }
+    facets_.homed_mask = static_cast<uint8_t>(facets_.homed_mask | command.axis_mask);
+    return core::Status::Ok;
 }
 
 // Only from IDLE, with the typed command as the confirmation (state §5). A toolhead that is not
@@ -305,6 +337,9 @@ void MainBoard::runLine(const char* line)
             break;
         case gcode::CommandType::Move:
             status = startMove(command);
+            break;
+        case gcode::CommandType::SetPosition:
+            status = declarePosition(command);
             break;
         case gcode::CommandType::ToolheadReset:
             status = resetToolhead();

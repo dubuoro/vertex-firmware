@@ -94,11 +94,18 @@ struct Rig
             pass(poll_main);
         }
     }
-    void boot()
+    // `homed` declares the three axes at zero, as an operator does before the first move.
+    void boot(bool homed = true)
     {
         TEST_ASSERT_EQUAL(Status::Ok, main.init());
         TEST_ASSERT_EQUAL(Status::Ok, tool.init());
-        run(25);
+        run(23); // 25 passes in all: the timing tests count from there
+        if (homed) {
+            console.type("M998 X0 Y0 Z0");
+            run(2); // and the motion task takes the request
+        } else {
+            run(2);
+        }
     }
 
     host::FakeTickSource clock;
@@ -788,6 +795,75 @@ void test_the_estop_stops_a_paused_board()
     TEST_ASSERT_EQUAL_UINT32(held, rig.steps.edges());
 }
 
+void test_a_move_of_an_axis_that_is_not_homed_is_refused()
+{
+    Rig rig;
+    rig.boot(false);
+    rig.console.type("G1 X10 F600");
+    rig.run(2);
+    TEST_ASSERT_EQUAL_STRING("!! not homed", rig.console.lastOutput());
+    TEST_ASSERT_EQUAL(TopState::Idle, rig.main.state());
+    TEST_ASSERT_FALSE(rig.steps.running());
+    rig.console.type("M998 X0");
+    rig.console.type("G1 X10 Y5 F600"); // Y is not homed: the whole line is refused
+    rig.run(2);
+    TEST_ASSERT_EQUAL_STRING("!! not homed", rig.console.lastOutput());
+    TEST_ASSERT_EQUAL_UINT8(1, rig.main.facets().homed_mask);
+    TEST_ASSERT_FALSE(rig.steps.running());
+}
+
+// Declared and moved in the same pass, before the motion task has run.
+void test_a_move_starts_from_the_declared_position()
+{
+    Rig rig;
+    rig.boot(false);
+    rig.console.type("M998 X100");
+    rig.console.type("G1 X110 F600");
+    rig.run(150);
+    TEST_ASSERT_EQUAL(TopState::Idle, rig.main.state());
+    TEST_ASSERT_EQUAL_UINT32(800, rig.steps.edges());
+    TEST_ASSERT_EQUAL_FLOAT(110.0F, rig.main.position(0));
+}
+
+void test_a_position_outside_the_travel_is_not_declared()
+{
+    Rig rig;
+    rig.boot(false);
+    rig.console.type("M998 X10 Y500");
+    rig.run(1);
+    TEST_ASSERT_EQUAL_STRING("!! travel", rig.console.lastOutput());
+    TEST_ASSERT_EQUAL_UINT8(0, rig.main.facets().homed_mask);
+}
+
+void test_a_position_is_declared_only_at_rest()
+{
+    Rig rig;
+    rig.boot();
+    rig.console.type("G1 X10 F600");
+    rig.run(30);
+    rig.console.type("M998 X0");
+    rig.run(1);
+    TEST_ASSERT_EQUAL_STRING("!! rejected", rig.console.lastOutput());
+    rig.console.type("M25");
+    rig.run(20);
+    rig.console.type("M998 X0");
+    rig.run(1);
+    TEST_ASSERT_EQUAL_STRING("!! rejected", rig.console.lastOutput());
+}
+
+void test_an_estop_loses_the_marks()
+{
+    Rig rig;
+    rig.boot();
+    TEST_ASSERT_EQUAL_UINT8(7, rig.main.facets().homed_mask);
+    rig.console.type("M112");
+    rig.run(2);
+    TEST_ASSERT_EQUAL_UINT8(0, rig.main.facets().homed_mask);
+    rig.console.type("M998 X0");
+    rig.run(1);
+    TEST_ASSERT_EQUAL_STRING("!! rejected", rig.console.lastOutput());
+}
+
 int main()
 {
     UNITY_BEGIN();
@@ -832,5 +908,10 @@ int main()
     RUN_TEST(test_a_paused_move_holds_with_the_drivers_on_and_resumes);
     RUN_TEST(test_a_pause_right_behind_the_move_holds_it_whole);
     RUN_TEST(test_the_estop_stops_a_paused_board);
+    RUN_TEST(test_a_move_of_an_axis_that_is_not_homed_is_refused);
+    RUN_TEST(test_a_move_starts_from_the_declared_position);
+    RUN_TEST(test_a_position_outside_the_travel_is_not_declared);
+    RUN_TEST(test_a_position_is_declared_only_at_rest);
+    RUN_TEST(test_an_estop_loses_the_marks);
     return UNITY_END();
 }

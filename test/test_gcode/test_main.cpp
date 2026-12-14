@@ -58,6 +58,17 @@ void test_m25_pauses_and_m24_resumes()
     TEST_ASSERT_EQUAL(Status::Unsupported, parseLine("M24 S0", c));
 }
 
+void test_m998_declares_the_position()
+{
+    Command c;
+    TEST_ASSERT_EQUAL(Status::Ok, parseLine("m998 X1 y2.5 Z-3", c));
+    TEST_ASSERT_EQUAL(CommandType::SetPosition, c.type);
+    TEST_ASSERT_EQUAL_UINT8(7, c.axis_mask);
+    TEST_ASSERT_EQUAL_FLOAT(2.5F, c.value_mm[1]);
+    TEST_ASSERT_EQUAL(Status::ParseError, parseLine("M998", c));
+    TEST_ASSERT_EQUAL(Status::Unsupported, parseLine("M998 X1 F100", c));
+}
+
 void test_m999_asks_for_the_reset_of_the_toolhead()
 {
     Command c;
@@ -114,6 +125,7 @@ int main()
     RUN_TEST(test_two_axes_are_parsed_and_left_to_the_caller);
     RUN_TEST(test_m112_is_the_emergency_stop);
     RUN_TEST(test_m25_pauses_and_m24_resumes);
+    RUN_TEST(test_m998_declares_the_position);
     RUN_TEST(test_m999_asks_for_the_reset_of_the_toolhead);
     RUN_TEST(test_blank_and_comment_lines_are_nothing);
     RUN_TEST(test_unsupported_words_are_named_as_such);
