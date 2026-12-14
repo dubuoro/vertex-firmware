@@ -18,7 +18,7 @@
 #include "vertex/hal/IStepOutput.hpp"
 #include "vertex/hal/ITickSource.hpp"
 #include "vertex/hal/IWatchdog.hpp"
-#include "vertex/motion/AxisMove.hpp"
+#include "vertex/motion/Motion.hpp"
 
 namespace vertex::app
 {
@@ -36,6 +36,7 @@ struct MainBoardPorts
     hal::IConsole& console;
     core::EstopLatch& latch;
     core::FlashInterlock& interlock;
+    motion::Motion& motion; // its service() runs in the context the root gives it
 };
 
 struct MainBoardSettings
@@ -49,8 +50,8 @@ struct MainBoardSettings
 };
 
 // The composition root of the main board for the walking skeleton (#30): boot into INIT, read and
-// validate the configuration, the handshake with the toolhead, IDLE, one move of one axis from a
-// console line, and the e-stop path. It wires the modules by reference and owns the state; the
+// validate the configuration, the handshake with the toolhead, IDLE, moves of up to three axes from
+// console lines, and the e-stop path. It wires the modules by reference and owns the state; the
 // state task of state §4 is poll().
 class MainBoard
 {
@@ -69,8 +70,8 @@ class MainBoard
     const core::Facets& facets() const { return facets_; }
     core::LinkState link() const { return link_; }
     const core::MachineConfig& config() const { return config_; }
+    // Where the last accepted line ends.
     float position(uint8_t axis) const { return position_mm_[axis]; }
-    const motion::AxisMove& move() const { return move_; }
 
   private:
     void apply(core::Event event);
@@ -79,6 +80,8 @@ class MainBoard
     void runLine(const char* line);
     [[nodiscard]] core::Status startMove(const gcode::Command& command);
     [[nodiscard]] core::Status resetToolhead();
+    bool moving() const;
+    void startStreamWhenReady();
     void finishMoveIfDone();
     void sendPeriodic();
     void releaseMotionIfStopped();
@@ -90,14 +93,12 @@ class MainBoard
     core::LinkState link_ = core::LinkState::Down;
     core::MachineConfig config_{};
     bool config_ok_ = false;
-    motion::AxisMove move_;
     float position_mm_[core::AXIS_COUNT] = {0.0F, 0.0F, 0.0F};
-    float move_target_mm_ = 0.0F;
-    uint8_t move_axis_ = 0;
     core::Tick next_send_{};
     bool estop_notify_pending_ = false;
     bool estop_sent_ = false;
     bool motion_claimed_ = false;
+    bool stream_started_ = false;
 };
 
 } // namespace vertex::app

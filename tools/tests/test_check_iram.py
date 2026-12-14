@@ -157,6 +157,11 @@ class ReachableProblems(unittest.TestCase):
         functions = {"root": self.IRAM, "rom_fn": 0x40001000}
         self.assertEqual(self.run_walk(functions, {"root": "call0 40001000 <rom_fn>\n"}), [])
 
+    def test_a_call_into_the_middle_of_a_function_is_a_misdecode_and_is_not_followed(self):
+        functions = {"root": self.IRAM, "malloc": self.IRAM + 0x40}
+        texts = {"root": "call0 403701f0 <malloc+0xb0>\n", "malloc": self.LITERAL}
+        self.assertEqual(self.run_walk(functions, texts), [])
+
     def test_a_recursive_call_ends(self):
         functions = {"root": self.IRAM}
         self.assertEqual(self.run_walk(functions, {"root": "call8 40370100 <root>\n"}), [])

@@ -43,6 +43,29 @@ class SpscRing
         return true;
     }
 
+    // The consumer's look at item i from the oldest, or nullptr past the last one. The item is the
+    // consumer's until drop(): it may write it.
+    [[nodiscard]] __attribute__((always_inline)) inline T* peek(uint32_t i)
+    {
+        const uint32_t tail = tail_.load(std::memory_order_relaxed);
+        if (i >= head_.load(std::memory_order_acquire) - tail) {
+            return nullptr;
+        }
+        return &items_[(tail + i) % N];
+    }
+
+    // The consumer drops the oldest item; there is one.
+    __attribute__((always_inline)) inline void drop()
+    {
+        tail_.store(tail_.load(std::memory_order_relaxed) + 1U, std::memory_order_release);
+    }
+
+    // Items held. From another context than the two, or across a push or a drop, it is what it was.
+    [[nodiscard]] __attribute__((always_inline)) inline uint32_t size() const
+    {
+        return head_.load(std::memory_order_acquire) - tail_.load(std::memory_order_acquire);
+    }
+
     uint32_t dropped() const { return dropped_.load(std::memory_order_relaxed); }
 
   private:

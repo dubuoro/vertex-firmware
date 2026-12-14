@@ -111,6 +111,8 @@ void test_every_bench_command_parses()
     TEST_ASSERT_EQUAL(proto::BenchCommand::EraseRaw, b.command);
     TEST_ASSERT_EQUAL(core::Status::Ok, proto::parseBenchLine("!th assert", b));
     TEST_ASSERT_EQUAL(proto::BenchCommand::ThAssert, b.command);
+    TEST_ASSERT_EQUAL(core::Status::Ok, proto::parseBenchLine("!fill", b));
+    TEST_ASSERT_EQUAL(proto::BenchCommand::Fill, b.command);
     TEST_ASSERT_EQUAL(core::Status::Ok, proto::parseBenchLine("!counters", b));
     TEST_ASSERT_EQUAL(proto::BenchCommand::Counters, b.command);
     TEST_ASSERT_EQUAL(core::Status::Ok, proto::parseBenchLine("!dry 60", b));

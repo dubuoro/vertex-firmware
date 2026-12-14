@@ -62,6 +62,10 @@ public:
     /// hardware level of DIR is taken as unknown.
     void restart(Tick tick);
 
+    /// Loads and sets up (float) the parts that the next `size` bytes need: the work of a task.
+    /// fill() calls it; calling it first leaves fill() with the stepping alone, to be timed.
+    void prepare(size_t size);
+
     /// Writes the next `size` bytes (a buffer) of the stream.
     void fill(uint8_t* buf, size_t size);
 

@@ -1,0 +1,321 @@
+// Host test of the generator across its three contexts (motion/Motion.hpp, #72).
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <unity.h>
+#include <vector>
+
+#include "../heap_trap.hpp"
+#include "vertex/motion/Motion.hpp"
+
+using namespace vertex;
+using core::Status;
+using motion::Motion;
+
+void setUp() {}
+void tearDown() {}
+
+namespace
+{
+
+Motion engine; // static: the planner and the prepared parts
+motion::Planner reference;
+
+constexpr uint64_t FIRST_TICK = motion::RING_TICKS + motion::LEAD_TICKS;
+
+core::MachineConfig config()
+{
+    core::MachineConfig c{};
+    for (core::AxisConfig& a : c.axes) {
+        a.steps_per_mm = 80.0F;
+        a.max_speed_mm_s = 500.0F;
+        a.max_accel_mm_s2 = 2000.0F;
+    }
+    return c;
+}
+
+Status submit(float x, float y, float z, float feed = 100.0F)
+{
+    const float target[core::AXIS_COUNT] = {x, y, z};
+    return engine.submit(target, feed);
+}
+
+struct Stream
+{
+    std::vector<uint64_t> edges[core::AXIS_COUNT];
+    std::vector<uint64_t> dir_changes[core::AXIS_COUNT];
+    uint32_t pulses_not_four_ticks = 0;
+    uint64_t ticks = 0;
+    uint64_t high_since[core::AXIS_COUNT] = {};
+    bool step[core::AXIS_COUNT] = {};
+    bool dir[core::AXIS_COUNT] = {};
+
+    void take(const std::array<uint8_t, hal::STEP_BUFFER_BYTES>& buffer)
+    {
+        for (const uint8_t byte : buffer) {
+            for (uint8_t a = 0; a < core::AXIS_COUNT; ++a) {
+                const bool now = (byte & motion::stepLane(a)) != 0;
+                if (now && !step[a]) {
+                    edges[a].push_back(ticks);
+                    high_since[a] = ticks;
+                } else if (!now && step[a] && ticks - high_since[a] != motion::PULSE_TICKS) {
+                    ++pulses_not_four_ticks;
+                }
+                step[a] = now;
+                const bool level = (byte & motion::dirLane(a)) != 0;
+                if (level != dir[a]) {
+                    dir_changes[a].push_back(ticks);
+                    dir[a] = level;
+                }
+            }
+            ++ticks;
+        }
+    }
+};
+
+std::array<uint8_t, hal::STEP_BUFFER_BYTES> buffer{};
+
+// The motion context and the interrupt in turn, until the stream has drained.
+void run(Stream& s, uint32_t limit = 100'000)
+{
+    for (uint32_t i = 0; i < limit && !engine.idle(); ++i) {
+        engine.service();
+        engine.fill(buffer.data());
+        s.take(buffer);
+    }
+    TEST_ASSERT_TRUE(engine.idle());
+}
+
+// The ticks of the edges if each block of the moves is set up one after the other.
+std::vector<uint64_t> ideal(const std::vector<std::array<float, 3>>& path, uint8_t axis)
+{
+    reference.init(config());
+    for (const auto& p : path) {
+        TEST_ASSERT_EQUAL(Status::Ok, reference.addMove(p.data(), 100.0F));
+    }
+    std::vector<uint64_t> ticks;
+    uint64_t cursor = FIRST_TICK;
+    int64_t frac = 0;
+    motion::PlannedBlock pb;
+    while (reference.pop(pb)) {
+        motion::PartTiming part;
+        motion::setupPart(part, pb, cursor, frac);
+        motion::advanceCursor(cursor, frac, part.total_q);
+        for (int32_t k = part.k_first[axis] + 1; k <= part.k_last[axis]; ++k) {
+            ticks.push_back(motion::stepTick(part, axis, k));
+        }
+    }
+    return ticks;
+}
+
+} // namespace
+
+void test_three_axis_move_emits_every_step()
+{
+    engine.init(config());
+    TEST_ASSERT_EQUAL(Status::Ok, submit(20.0F, 10.0F, 2.5F, 300.0F));
+    Stream s;
+    run(s);
+    TEST_ASSERT_EQUAL_UINT32(1600, s.edges[0].size());
+    TEST_ASSERT_EQUAL_UINT32(800, s.edges[1].size());
+    TEST_ASSERT_EQUAL_UINT32(200, s.edges[2].size());
+    TEST_ASSERT_EQUAL_UINT32(0, s.pulses_not_four_ticks);
+    TEST_ASSERT_FALSE(engine.starved());
+}
+
+void test_edges_follow_the_ideal_over_a_path()
+{
+    std::vector<std::array<float, 3>> path = {
+        {10.0F, 0.0F, 0.0F}, {10.0F, 10.0F, 0.0F}, {0.0F, 10.0F, 0.0F}, {0.0F, 0.0F, 0.0F}};
+    for (int i = 1; i <= 24; ++i) {
+        const float a = static_cast<float>(i) * 0.2617994F;
+        path.push_back({5.0F * std::sin(a), 5.0F - 5.0F * std::cos(a), 0.0F});
+    }
+    engine.init(config());
+    for (const auto& p : path) {
+        TEST_ASSERT_EQUAL(Status::Ok, engine.submit(p.data(), 100.0F));
+    }
+    Stream s;
+    run(s);
+    for (uint8_t axis = 0; axis < 2; ++axis) {
+        const std::vector<uint64_t> want = ideal(path, axis);
+        TEST_ASSERT_EQUAL_UINT32(want.size(), s.edges[axis].size());
+        for (size_t i = 0; i < want.size(); ++i) {
+            TEST_ASSERT_UINT64_WITHIN(1, want[i], s.edges[axis][i]);
+        }
+    }
+}
+
+void test_dir_changes_4_ticks_before_and_after()
+{
+    engine.init(config());
+    TEST_ASSERT_EQUAL(Status::Ok, submit(5.0F, 0.0F, 0.0F));
+    TEST_ASSERT_EQUAL(Status::Ok, submit(0.0F, 0.0F, 0.0F));
+    Stream s;
+    run(s);
+    TEST_ASSERT_EQUAL_UINT32(800, s.edges[0].size());
+    TEST_ASSERT_EQUAL_UINT32(2, s.dir_changes[0].size()); // high for the way out, low for back
+    const uint64_t back = s.dir_changes[0][1];
+    TEST_ASSERT_TRUE(back >= s.edges[0][399] + motion::PULSE_TICKS + motion::DIR_HOLD_TICKS);
+    TEST_ASSERT_TRUE(s.edges[0][400] >= back + motion::DIR_SETUP_TICKS);
+    TEST_ASSERT_TRUE(s.edges[0][0] >= s.dir_changes[0][0] + motion::DIR_SETUP_TICKS);
+}
+
+void test_an_inverted_axis_drives_the_direction_line_the_other_way()
+{
+    core::MachineConfig c = config();
+    c.axes[0].invert_direction = true;
+    engine.init(c);
+    TEST_ASSERT_EQUAL(Status::Ok, submit(-5.0F, 0.0F, 0.0F));
+    TEST_ASSERT_EQUAL(Status::Ok, submit(0.0F, 0.0F, 0.0F));
+    Stream s;
+    run(s);
+    TEST_ASSERT_EQUAL_UINT32(800, s.edges[0].size());
+    TEST_ASSERT_EQUAL_UINT32(2, s.dir_changes[0].size());
+    TEST_ASSERT_TRUE(s.dir_changes[0][0] < s.edges[0][0]); // high from the start, towards minus
+    TEST_ASSERT_TRUE(s.dir_changes[0][1] > s.edges[0][399]);
+}
+
+// One step each way with an acceleration that makes a move shorter than a buffer: X and Y turn
+// several times in the same buffer, while Z keeps its level.
+void test_several_dir_changes_in_one_buffer()
+{
+    core::MachineConfig c = config();
+    for (core::AxisConfig& a : c.axes) {
+        a.max_accel_mm_s2 = 1.0e7F;
+    }
+    engine.init(c);
+    constexpr uint32_t MOVES = 20;
+    constexpr float STEP = 0.0125F;
+    for (uint32_t i = 0; i < MOVES; ++i) {
+        const float out = i % 2 == 0 ? STEP : 0.0F;
+        TEST_ASSERT_EQUAL(Status::Ok, submit(out, out, static_cast<float>(i + 1) * STEP, 500.0F));
+    }
+    Stream s;
+    run(s);
+    for (uint8_t a = 0; a < 2; ++a) {
+        TEST_ASSERT_EQUAL_UINT32(MOVES, s.edges[a].size());
+        TEST_ASSERT_EQUAL_UINT32(MOVES, s.dir_changes[a].size());
+        for (uint32_t i = 0; i < MOVES; ++i) {
+            TEST_ASSERT_TRUE(s.edges[a][i] >= s.dir_changes[a][i] + motion::DIR_SETUP_TICKS);
+            if (i + 1 < MOVES) {
+                TEST_ASSERT_TRUE(s.dir_changes[a][i + 1] >=
+                                 s.edges[a][i] + motion::PULSE_TICKS + motion::DIR_HOLD_TICKS);
+            }
+        }
+    }
+    TEST_ASSERT_EQUAL_UINT32(MOVES, s.edges[2].size());
+    TEST_ASSERT_EQUAL_UINT32(1, s.dir_changes[2].size());
+    bool shared = false;
+    for (uint32_t i = 2; i < MOVES; ++i) {
+        shared = shared || s.dir_changes[0][i] / hal::STEP_BUFFER_BYTES ==
+                               s.dir_changes[0][i - 2] / hal::STEP_BUFFER_BYTES;
+    }
+    TEST_ASSERT_TRUE(shared); // the case under test happened
+}
+
+void test_the_first_64_buffers_are_empty()
+{
+    engine.init(config());
+    TEST_ASSERT_EQUAL(Status::Ok, submit(5.0F, 0.0F, 0.0F));
+    engine.service();
+    TEST_ASSERT_TRUE(engine.ready());
+    for (size_t i = 0; i < hal::STEP_BUFFER_COUNT; ++i) {
+        engine.fill(buffer.data());
+        for (const uint8_t byte : buffer) {
+            TEST_ASSERT_EQUAL_UINT8(0, byte & 7U);
+        }
+    }
+}
+
+void test_starved_when_service_stops_mid_move()
+{
+    engine.init(config());
+    TEST_ASSERT_EQUAL(Status::Ok, submit(200.0F, 0.0F, 0.0F));
+    engine.service();
+    for (uint32_t i = 0; i < 2000 && !engine.starved(); ++i) {
+        engine.fill(buffer.data());
+    }
+    TEST_ASSERT_TRUE(engine.starved());
+    engine.restart();
+    engine.service();
+    TEST_ASSERT_FALSE(engine.starved());
+}
+
+void test_idle_after_drain_only()
+{
+    engine.init(config());
+    TEST_ASSERT_EQUAL(Status::Ok, submit(1.0F, 0.0F, 0.0F));
+    TEST_ASSERT_FALSE(engine.idle());
+    Stream s;
+    uint32_t after_last = 0;
+    size_t seen = 0;
+    while (!engine.idle()) {
+        engine.service();
+        engine.fill(buffer.data());
+        s.take(buffer);
+        after_last = s.edges[0].size() == seen ? after_last + 1 : 0;
+        seen = s.edges[0].size();
+        TEST_ASSERT_TRUE(s.ticks < 2'000'000);
+    }
+    TEST_ASSERT_EQUAL_UINT32(80, seen);
+    TEST_ASSERT_TRUE(after_last + 1 >= hal::STEP_DRAIN_FILLS);
+}
+
+// The stream stops and starts again at tick 0; the planner keeps the position.
+void test_a_restart_keeps_the_position()
+{
+    engine.init(config());
+    TEST_ASSERT_EQUAL(Status::Ok, submit(5.0F, 0.0F, 0.0F));
+    Stream first;
+    run(first);
+    engine.restart();
+    TEST_ASSERT_EQUAL(Status::Ok, submit(2.0F, 0.0F, 0.0F));
+    engine.service();
+    Stream second;
+    run(second);
+    TEST_ASSERT_EQUAL_UINT32(240, second.edges[0].size());
+    TEST_ASSERT_TRUE(second.edges[0][0] >= FIRST_TICK);
+}
+
+void test_a_full_request_ring_rejects()
+{
+    engine.init(config());
+    for (uint32_t i = 0; i < Motion::REQUESTS; ++i) {
+        TEST_ASSERT_EQUAL(Status::Ok, submit(i % 2 == 0 ? 1.0F : 0.0F, 0.0F, 0.0F));
+    }
+    TEST_ASSERT_EQUAL(Status::Rejected, submit(1.0F, 0.0F, 0.0F));
+    engine.service();
+    TEST_ASSERT_EQUAL(Status::Ok, submit(1.0F, 0.0F, 0.0F));
+}
+
+void test_no_allocation_in_service_or_fill()
+{
+    engine.init(config());
+    TEST_ASSERT_EQUAL(Status::Ok, submit(20.0F, 10.0F, 0.0F));
+    heap_trap::reset();
+    heap_trap::arm();
+    for (uint32_t i = 0; i < 1000; ++i) {
+        engine.service();
+        engine.fill(buffer.data());
+    }
+    heap_trap::disarm();
+    TEST_ASSERT_EQUAL_UINT32(0, heap_trap::violations());
+}
+
+int main()
+{
+    UNITY_BEGIN();
+    RUN_TEST(test_three_axis_move_emits_every_step);
+    RUN_TEST(test_edges_follow_the_ideal_over_a_path);
+    RUN_TEST(test_dir_changes_4_ticks_before_and_after);
+    RUN_TEST(test_an_inverted_axis_drives_the_direction_line_the_other_way);
+    RUN_TEST(test_several_dir_changes_in_one_buffer);
+    RUN_TEST(test_the_first_64_buffers_are_empty);
+    RUN_TEST(test_starved_when_service_stops_mid_move);
+    RUN_TEST(test_idle_after_drain_only);
+    RUN_TEST(test_a_restart_keeps_the_position);
+    RUN_TEST(test_a_full_request_ring_rejects);
+    RUN_TEST(test_no_allocation_in_service_or_fill);
+    return UNITY_END();
+}

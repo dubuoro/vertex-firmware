@@ -1,0 +1,197 @@
+#include "vertex/motion/Planner.hpp"
+
+#include <cmath>
+
+#include "vertex/motion/StepLanes.hpp"
+
+namespace vertex::motion
+{
+
+namespace
+{
+
+// The deviation of the model (ADR 0007): the speed at a corner is that of an arc this far from it.
+constexpr float JUNCTION_DEVIATION_MM = 0.05F;
+constexpr float MAX_BLOCK_MM = 5.0F; // restores the exactness of a float setup (ADR 0007)
+constexpr uint32_t PASS_EVERY = 16;  // adds between two passes of a long queue
+constexpr uint32_t PASS_ALWAYS_BELOW = 32;
+// 1 mm/min. A part of more than 2^31 ticks (18 min) overflows the fixed-point times; at this speed
+// a block of MAX_BLOCK_MM takes 300 s.
+constexpr float MIN_SPEED_MM_S = 1.0F / 60.0F;
+
+float magnitude(float x)
+{
+    return x < 0.0F ? -x : x;
+}
+
+} // namespace
+
+void Planner::init(const core::MachineConfig& config)
+{
+    head_ = 0;
+    count_ = 0;
+    pending_ = 0;
+    have_last_ = false;
+    front_lock_v2_ = 0.0F;
+    for (uint8_t a = 0; a < core::AXIS_COUNT; ++a) {
+        const core::AxisConfig& axis = config.axes[a];
+        position_[a] = 0;
+        steps_per_mm_[a] = axis.steps_per_mm;
+        const float rate = MAX_STEP_RATE / axis.steps_per_mm;
+        max_speed_[a] = axis.max_speed_mm_s < rate ? axis.max_speed_mm_s : rate;
+        max_accel_[a] = axis.max_accel_mm_s2;
+    }
+}
+
+core::Status Planner::addMove(const float target_mm[core::AXIS_COUNT], float feed_mm_s)
+{
+    int32_t target[core::AXIS_COUNT];
+    int32_t delta[core::AXIS_COUNT];
+    float length2 = 0.0F;
+    bool any = false;
+    for (uint8_t a = 0; a < core::AXIS_COUNT; ++a) {
+        target[a] = static_cast<int32_t>(std::lround(target_mm[a] * steps_per_mm_[a]));
+        delta[a] = target[a] - position_[a];
+        const float mm = static_cast<float>(delta[a]) / steps_per_mm_[a];
+        length2 += mm * mm;
+        any = any || delta[a] != 0;
+    }
+    if (!any) {
+        return core::Status::Ok;
+    }
+    // A long move is cut into equal chunks in step space, at integer points, so the sums are
+    // exact. The chunks are collinear: the junction rule lets them run at full speed.
+    const float chunks_f = std::ceil(std::sqrt(length2) / MAX_BLOCK_MM);
+    if (chunks_f > static_cast<float>(CAPACITY - count_)) {
+        return core::Status::Rejected;
+    }
+    const int64_t chunks = chunks_f < 1.0F ? 1 : static_cast<int64_t>(chunks_f);
+    int32_t done[core::AXIS_COUNT] = {};
+    for (int64_t c = 1; c <= chunks; ++c) {
+        int32_t part[core::AXIS_COUNT];
+        bool moves = false;
+        for (uint8_t a = 0; a < core::AXIS_COUNT; ++a) {
+            const int32_t upto = static_cast<int32_t>(static_cast<int64_t>(delta[a]) * c / chunks);
+            part[a] = upto - done[a];
+            done[a] = upto;
+            moves = moves || part[a] != 0;
+        }
+        if (moves) {
+            push(part, feed_mm_s);
+        }
+    }
+    for (uint8_t a = 0; a < core::AXIS_COUNT; ++a) {
+        position_[a] = target[a];
+    }
+    return core::Status::Ok;
+}
+
+void Planner::push(const int32_t delta[core::AXIS_COUNT], float feed_mm_s)
+{
+    Block b;
+    float mm[core::AXIS_COUNT];
+    float length2 = 0.0F;
+    for (uint8_t a = 0; a < core::AXIS_COUNT; ++a) {
+        b.steps[a] = delta[a];
+        b.k_last[a] = delta[a] < 0 ? -delta[a] : delta[a];
+        mm[a] = static_cast<float>(delta[a]) / steps_per_mm_[a];
+        length2 += mm[a] * mm[a];
+    }
+    b.length_mm = std::sqrt(length2);
+    // Each moving axis bounds the path by its own limit over its share of the path.
+    b.nominal_v = feed_mm_s;
+    b.accel = 0.0F;
+    for (uint8_t a = 0; a < core::AXIS_COUNT; ++a) {
+        b.unit[a] = mm[a] / b.length_mm;
+        const float share = magnitude(b.unit[a]);
+        if (share > 0.0F) {
+            const float speed = max_speed_[a] / share;
+            const float accel = max_accel_[a] / share;
+            b.nominal_v = speed < b.nominal_v ? speed : b.nominal_v;
+            b.accel = b.accel == 0.0F || accel < b.accel ? accel : b.accel;
+        }
+    }
+    b.nominal_v = b.nominal_v < MIN_SPEED_MM_S ? MIN_SPEED_MM_S : b.nominal_v;
+    // cos is minus the dot product of the travel directions: -1 straight on, +1 a reversal.
+    if (have_last_) {
+        float dot = 0.0F;
+        for (uint8_t a = 0; a < core::AXIS_COUNT; ++a) {
+            dot += last_unit_[a] * b.unit[a];
+        }
+        const float cos_theta = -dot;
+        const float nominal2 = b.nominal_v * b.nominal_v;
+        const float previous2 = last_nominal_ * last_nominal_;
+        const float cap = nominal2 < previous2 ? nominal2 : previous2;
+        if (cos_theta < -0.999999F) {
+            b.max_entry_v2 = cap;
+        } else if (cos_theta <= 0.999999F) {
+            const float sin_half = std::sqrt(0.5F * (1.0F - cos_theta));
+            const float room = 1.0F - sin_half;
+            const float v2 =
+                room < 1.0e-6F ? cap : b.accel * JUNCTION_DEVIATION_MM * sin_half / room;
+            b.max_entry_v2 = v2 < cap ? v2 : cap;
+        }
+    }
+    slot(count_) = b;
+    ++count_;
+    ++pending_;
+    for (uint8_t a = 0; a < core::AXIS_COUNT; ++a) {
+        last_unit_[a] = b.unit[a];
+    }
+    last_nominal_ = b.nominal_v;
+    have_last_ = true;
+    if (pending_ >= PASS_EVERY || count_ < PASS_ALWAYS_BELOW) {
+        recalculate(pending_);
+        pending_ = 0;
+    }
+}
+
+// The same result as a full pass, visiting fewer blocks: an append can only raise entry speeds, so
+// below the `added` newest blocks, one whose entry already is at the lower of its junction limit
+// and what the block before can accelerate to cannot change, nor can any before it.
+void Planner::recalculate(uint32_t added)
+{
+    const uint32_t first_new = count_ > added ? count_ - added : 0;
+    uint32_t lo = count_; // the lowest index rewritten
+    float exit_v2 = 0.0F;
+    for (uint32_t i = count_; i-- > 1;) {
+        Block& b = slot(i);
+        const Block& previous = slot(i - 1);
+        const float forward = previous.entry_v2 + 2.0F * previous.accel * previous.partLength();
+        const float cap = b.max_entry_v2 < forward ? b.max_entry_v2 : forward;
+        if (i < first_new && b.entry_v2 >= cap) {
+            break;
+        }
+        const float reach = exit_v2 + 2.0F * b.accel * b.partLength();
+        b.entry_v2 = b.max_entry_v2 < reach ? b.max_entry_v2 : reach;
+        exit_v2 = b.entry_v2;
+        lo = i;
+    }
+    slot(0).entry_v2 = front_lock_v2_;
+    for (uint32_t i = lo > 1 ? lo - 1 : 0; i + 1 < count_; ++i) {
+        const Block& b = slot(i);
+        Block& next = slot(i + 1);
+        const float reach = b.entry_v2 + 2.0F * b.accel * b.partLength();
+        if (next.entry_v2 > reach) {
+            next.entry_v2 = reach;
+        }
+    }
+}
+
+bool Planner::pop(PlannedBlock& out)
+{
+    if (count_ == 0) {
+        return false;
+    }
+    out.block = slot(0);
+    out.v_in = std::sqrt(out.block.entry_v2);
+    const float exit_v2 = count_ > 1 ? slot(1).entry_v2 : 0.0F;
+    out.v_out = std::sqrt(exit_v2);
+    front_lock_v2_ = exit_v2;
+    head_ = (head_ + 1) % CAPACITY;
+    --count_;
+    pending_ = pending_ < count_ ? pending_ : count_;
+    return true;
+}
+
+} // namespace vertex::motion

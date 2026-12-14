@@ -6,6 +6,7 @@ idf_component_register(SRCS "esp32s3/main.cpp"
                             "esp32s3/platform/CanBus.cpp"
                             "esp32s3/platform/FlashWrap.cpp"
                             "esp32s3/platform/HaltNotifier.cpp"
+                            "esp32s3/platform/MotionTask.cpp"
                             "esp32s3/platform/Platform.cpp"
                             "esp32s3/platform/StepOutput.cpp")
 

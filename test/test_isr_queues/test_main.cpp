@@ -109,9 +109,27 @@ void repeated_losses_never_fill_the_window()
 void setUp() {}
 void tearDown() {}
 
+void the_consumer_peeks_past_the_oldest_and_drops_it()
+{
+    SpscRing<int, 4> ring;
+    TEST_ASSERT_NULL(ring.peek(0));
+    for (int i = 0; i < 6; ++i) {
+        TEST_ASSERT_TRUE(ring.push(i));
+        TEST_ASSERT_TRUE(ring.push(i + 10));
+        TEST_ASSERT_EQUAL_UINT32(2, ring.size());
+        TEST_ASSERT_EQUAL(i, *ring.peek(0));
+        TEST_ASSERT_EQUAL(i + 10, *ring.peek(1));
+        TEST_ASSERT_NULL(ring.peek(2));
+        ring.drop();
+        TEST_ASSERT_EQUAL(i + 10, *ring.peek(0));
+        ring.drop();
+    }
+}
+
 int main()
 {
     UNITY_BEGIN();
+    RUN_TEST(the_consumer_peeks_past_the_oldest_and_drops_it);
     RUN_TEST(a_ring_gives_back_in_order_across_the_wrap);
     RUN_TEST(a_full_ring_refuses_and_keeps_what_it_holds);
     RUN_TEST(a_window_is_full_until_a_frame_completes);

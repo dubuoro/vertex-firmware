@@ -1,0 +1,156 @@
+# Phase 2: Motion XYZ
+
+Status: IN PROGRESS
+
+## Scope
+
+Coordinated motion of X, Y and Z on the machine: the planner and the step generator of ADR 0007 in
+place of the single-axis trapezoid of the walking skeleton, with pause and resume, homing, and the
+e-stop and watchdog of the main board under a real planner. It is what phase 3 sends G-code to.
+
+The exit criteria are in `README.md`, in two blocks. The bench block needs the boards and the
+analyser. The machine block needs the machine assembled, with its three axes, a switch at one end
+of each wired to the main board (X_MIN, Y_MIN, Z_MIN) and 24 V motor supply.
+
+In scope:
+
+- The planner queue, junctions, lookahead and the generator on three axes (#72).
+- Pause and resume, homing in two passes, soft travel limits.
+- The motion limits of the configuration (steps per millimetre, direction, travel, speed,
+  acceleration, currents, homing speeds), with values verified on the machine.
+- Console commands enough to drive it: `G0`/`G1` with X, Y, Z and F, `G28`, pause, resume, `M112`.
+
+Out of scope:
+
+- The G-code parser and the extended commands (phase 3), the web interface (phase 4).
+- The extruder and pressure advance (phases 5 and 6), input shaping (phase 10). The structure of
+  ADR 0007 leaves room for them.
+- The toolhead and the CAN link: no change. A probe on Z, on either board, is not part of it.
+- Heaters, which stay disconnected.
+- The soak with the network and the SD card (#22): ADR 0008 stays proposed until both exist.
+- Brown-out and power-up with the motor supply on (#26), which need a switchable supply.
+
+A move outside the travel of an axis is refused. A move of an axis that is not homed is refused on
+the machine; how the bench drives such an axis is left to the implementation.
+
+## Approaches
+
+- **Measure first (chosen).** `spikes/motion-cycles` runs the planner and the generator of the
+  host model on the ESP32-S3 and counts cycles. It decides the integer fill in the interrupt or
+  the `float` fill in a task before production code is written. It measures the code of the model,
+  so the figure is measured again on the production code.
+- **Thin slice:** the three-axis generator in production, straight lines, measured in place and
+  then grown. It measures the real code early; a structure that does not fit is written twice.
+- **Host first:** the whole of motion on the host, the board at the end. It does not wait for the
+  bench; the cost is known last.
+
+The order is: the measurement and the choice of fill; the generator and then the planner, tested on
+the host; pause, homing, e-stop and watchdog on the bench; the machine.
+
+## Built
+
+## Measurements
+
+Cost of the host model on the ESP32-S3 (#20), `spikes/motion-cycles` on the main board at 240 MHz
+(2026-12-14, `d1ad15d`): interrupts off, hot cache, code run from flash. The fill cases are blocks
+of 0.1 mm at the rate limit; a buffer is 512 us.
+
+| Fill    | Axes | Steps/s, all axes | Share of one core, mean | Max   |
+| ------- | ---- | ----------------- | ----------------------- | ----- |
+| `float` | 1    | 38,130            | 16.8%                   | 18.6% |
+| `float` | 3    | 66,049            | 31.5%                   | 34.5% |
+| integer | 1    | 38,130            | 27.8%                   | 30.0% |
+| integer | 3    | 66,049            | 50.6%                   | 55.4% |
+
+- The timed call of the table includes the `float` setup of each part, which ADR 0007 runs in a
+  task. It was then measured apart, the setup by the new `Generator::prepare` and the stepping by
+  `fill` after it, on the same cases:
+
+| Fill    | Axes | Stepping, mean | Stepping, max | Setup, mean | Setup, max |
+| ------- | ---- | -------------- | ------------- | ----------- | ---------- |
+| `float` | 1    | 10.2%          | 10.5%         | 6.6%        | 8.6%       |
+| `float` | 3    | 21.9%          | 22.8%         | 9.6%        | 12.2%      |
+| integer | 1    | 19.8%          | 21.0%         | 8.0%        | 10.1%      |
+| integer | 3    | 36.8%          | 40.4%         | 13.8%       | 17.7%      |
+
+- It was decided to keep ADR 0002: the fill stays integer, in the interrupt.
+- The integer stepping is over the 30% of core 1 of the criterion on three axes. By the cycles of
+  each step, 1,336, it fits to about 54,000 steps/s, all axes. The code is that of the model.
+- The integer fill costs 1.6 times the `float` one.
+- Three axes at R each, 120,000 steps/s, were not measured.
+- Planner: 31 cycles for each block visit in a full pass, where 80 were assumed; 2,182 cycles for
+  each add on random moves; 3,251 for each on 0.1 mm collinear blocks with a pass every 16 adds.
+
+The three-axis planner and generator of #72 on the built main board, `-bench` images of `a0cd37d`
+(2026-12-14). STEP, DIR and `DRIVER_ENABLE` were captured with an analyser at 4 MHz, one motor on X.
+
+- A square of 40 mm and a three-axis diagonal, there and back, with `tools/config_bench.json`: X
+  12,800 edges, Y 12,800 and Z 8,000, as commanded, DIR balanced. STEP pulses of 2.00 to 2.25 us,
+  no DIR change under 4 us from a STEP edge.
+- Moves of 800 mm there and back with a temporary configuration of 500 mm/s on X and Y and 100 mm/s
+  on Z, so that each moving axis reaches R. Every edge was emitted: 128,000 on each moving axis, the
+  shortest interval 24.5 us.
+
+| Moving axes at up to R | Longest fill of a 512 us buffer | Fill, mean over the run | Motion task |
+| ---------------------- | ------------------------------- | ----------------------- | ----------- |
+| X                      | 152 us, 29.7%                   | 10.6%                   | 0.3%        |
+| X, Y and Z             | 400 us, 78%                     | 29.3%                   | 0.5%        |
+
+- **The fill at R on three axes is over the 30% of the criterion** (#20). The means include the ramps
+  and the buffers with no step. The longest fill was not attributed to a phase of the move. No
+  underrun occurred.
+- During the moves of the bench configuration, up to 4,000 steps/s on each axis, the longest fill was
+  119 us and the mean 12.1%.
+- `M112` during a three-axis move: the last STEP edge 70 us before `DRIVER_ENABLE` rose, and no edge
+  after it. The time from the request to the last edge was not measured: a console line leaves no
+  mark on the analyser (#26).
+
+The integer root of a ramp step was then computed by Karatsuba, with three hardware divisions in
+place of 32 rounds of 64-bit compares, and the DIR levels of a buffer by one `memset` (`dd705e3`).
+The same moves of 800 mm, with every edge emitted again:
+
+| Moving axes at up to R | Longest fill of a 512 us buffer | Fill, mean over the run |
+| ---------------------- | ------------------------------- | ----------------------- |
+| X                      | 72 us, 14%                      | 4.8%                    |
+| X, Y and Z             | 201 us, 39%                     | 12.2%                   |
+
+- The fill at R on three axes is still over the 30%, 153 us, of the criterion (#20). The images are
+  built with `CONFIG_COMPILER_OPTIMIZATION_DEBUG`, although `resources.md` section 3.1 states
+  `CONFIG_COMPILER_OPTIMIZATION_PERF`: the root `sdkconfig.defaults` sets no level. The effect of the
+  documented level was not measured.
+
+The root `sdkconfig.defaults` was then given `CONFIG_COMPILER_OPTIMIZATION_PERF` (`453f0c3`) and the
+same moves were repeated:
+
+| Moving axes at up to R | Longest fill of a 512 us buffer | Fill, mean over the run | Motion task |
+| ---------------------- | ------------------------------- | ----------------------- | ----------- |
+| X                      | 35 us, 6.8%                     | 3.8%                    | 0.3%        |
+| X, Y and Z             | 97 us, 19%                      | 9.8%                    | 0.5%        |
+
+- **The fill at R on one and three axes is within the 30% of the criterion**, and with the motion
+  task within the 60% (#20). The other conditions of the measurement are those of the tables above.
+  The long moves are cut into blocks of 5 mm: the planner on short blocks, its expensive case, was
+  not measured on the production code.
+- The write of the DIR levels and the start of the motion task were changed after these
+  measurements, on the review of the branch. The cost of the fill with that change was not measured.
+
+The production images of `dfbf48f`, which hold that change, on the built boards (2026-12-14):
+
+- The square and the diagonal, three times: two captures with every edge as commanded, X 12,800,
+  Y 12,800 and Z 8,000. The first held one edge more on Y, at its first pulse, with a low of 0.25 us
+  inside it. The output changes at most every 0.5 us, so the step stream cannot produce that shape.
+  It was attributed to the probe on STEP_Y, reseated before the captures.
+- `M112` during a three-axis move: the last STEP edge 258 us before `DRIVER_ENABLE` rose, at an
+  interval of 357 us between steps, and no edge after it.
+- The three-axis move was captured three times. One capture held every edge, 128,000 on each axis.
+  The other two held 126,118 and 127,966 edges on Y alone, with pulses of up to 1,074 us, on the
+  same fill work, and X and Z exact. It was attributed to the contact of the analyser probe on
+  STEP_Y, seen loose before; the probe was not reseated to confirm it.
+- `M112` during a three-axis move of the bench configuration: the last STEP edge 11 us before
+  `DRIVER_ENABLE` rose, and no edge after it. The time from the request was again not measured (#26).
+
+## Bugs found
+
+## Architecture changes
+
+## Carried forward

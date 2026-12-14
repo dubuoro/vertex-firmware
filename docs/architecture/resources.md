@@ -10,11 +10,16 @@ measurements are in [ADR 0008](../adr/0008-main-board-resources.md) and the
 - **Core 1 runs the print path**: the fill of the step ring in the GDMA end-of-buffer interrupt, and
   the tasks of the SD read, the G-code parser, the planner, the block consumer and the TMC poll,
   and the task that sends the `ESTOP` of a halted state task (link §4).
+- The planner and the preparation of the parts run in one task on core 1, the motion task: priority
+  `configMAX_PRIORITIES - 2`, a stack of 4,096 B, woken every 1 ms tick. It prepares up to 64
+  parts and up to 32 ms ahead of the buffer being written, and the fill reads them with integers
+  only. The planner and
+  the prepared parts take 45,920 B of internal RAM, from the linker map.
 - **Core 0 runs the network and the rest**: WiFi, lwIP, the HTTP and WebSocket server, the upload,
   and the CAN node (TWAI).
-- The fill takes 9.5% of core 1 at 40,000 steps/s on three axes, a mean of 48.4 us and a longest of
-  50 us for every 512 us buffer. The tasks on core 1 take about 37%, so the whole core is about 43%,
-  an estimate: the run-time statistics do not separate interrupt time.
+- The fill takes 9.8% of core 1 over moves of 800 mm at 40,000 steps/s on three axes, and at most
+  97 us for a 512 us buffer. The tasks on core 1 take about 37% under the load of experiment 8, so
+  the whole core is about 47%, an estimate: the run-time statistics do not separate interrupt time.
 
 ## 2. Interrupts
 
@@ -25,7 +30,7 @@ measurements are in [ADR 0008](../adr/0008-main-board-resources.md) and the
 | 0    | TWAI, SPI2 (SD), UART1 (TMC), RMT, AES, system timers, WDT | 1     |
 
 The e-stop interrupt is one level above the fill, so that its delay does not follow the length of
-the fill. At level 1 on core 1 the delay is up to the length of the fill (50 us); at level 2 or 3 the
+the fill. At level 1 on core 1 the delay is up to the length of the fill; at level 2 or 3 the
 alarms between 20 and 50 us fall from 1,359 to 32 or fewer in 22,700 and the mean from 4.1 to
 1.7 us. The longest was 57.9 us at levels 2 and 3 on both cores. Added to the 4.2 us of the abort and
 the 2.6 us to the last STEP edge, the request to the last edge is at most about 65 us, a sum of
@@ -62,8 +67,8 @@ the load.
 
 ## 5. Not decided
 
-- Task priorities and stack sizes: this document fixes the core of each piece of work and the
-  budgets, and the priorities wait for the tasks of the product.
+- Task priorities and stack sizes other than those of the motion task: this document fixes the core
+  of each piece of work and the budgets, and the priorities wait for the tasks of the product.
 - The source of the 57 us tail of the e-stop delay, and what an abort at a higher level does to a
   fill it interrupts.
 - 80,000 steps/s and above with the print path on core 1, a soak with the parser as a task of its own

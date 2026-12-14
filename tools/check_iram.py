@@ -116,12 +116,13 @@ def flash_data_reads(disassembly: str) -> list[str]:
     return sorted(reads)
 
 
-def call_targets(disassembly: str) -> set[str]:
+def call_targets(disassembly: str, entries: set[int] | None = None) -> set[str]:
+    """The names called. With `entries`, only the calls to one of those addresses."""
     targets = set()
     for line in disassembly.splitlines():
-        match = re.search(r"call(?:0|4|8|12)\s+[0-9a-f]+ <(.*)>", line)
-        if match:
-            targets.add(re.sub(r"\+0x[0-9a-f]+$", "", match.group(1)))
+        match = re.search(r"call(?:0|4|8|12)\s+([0-9a-f]+) <(.*)>", line)
+        if match and (entries is None or int(match.group(1), 16) in entries):
+            targets.add(re.sub(r"\+0x[0-9a-f]+$", "", match.group(2)))
     return targets
 
 
@@ -158,6 +159,9 @@ def reachable_problems(roots: list[str], functions: dict[str, int], disassemble)
     for full in functions:
         by_bare.setdefault(bare_name(full), []).append(full)
     pending = [full for root in roots for full in (by_bare.get(root, []) + ([root] if root in functions else []))]
+    # A call goes to the start of a function. One into the middle of a symbol is padding decoded as
+    # an instruction, which the decode from the branch target adds to and does not take away.
+    entries = set(functions.values())
     while pending:
         name = pending.pop()
         if name in seen:
@@ -169,7 +173,7 @@ def reachable_problems(roots: list[str], functions: dict[str, int], disassemble)
         if bare_name(name) not in ALLOWED_FLASH_DATA:
             for read in flash_data_reads(text):
                 problems.append(f"{name}: reads {read} in flash or PSRAM data")
-        for callee in sorted(call_targets(text)):
+        for callee in sorted(call_targets(text, entries)):
             if callee not in functions:
                 continue
             if functions[callee] >= 0x42000000:

@@ -154,7 +154,7 @@ void BenchConsole::run(const char* line)
         inner_.writeLine(statusText(parse));
         return;
     }
-    char text[64];
+    char text[128];
     core::Status status = core::Status::Ok;
     switch (parsed.command) {
     case proto::BenchCommand::AssertTask:
@@ -216,6 +216,17 @@ void BenchConsole::run(const char* line)
         status =
             ports_.can.send(proto::makeBenchFrame(proto::BenchToolheadCommand::Stall, parsed.arg));
         break;
+    case proto::BenchCommand::Fill: {
+        const platform::StepOutput::FillStats stats = ports_.steps.fillStats();
+        ports_.steps.resetFillStats();
+        std::snprintf(text, sizeof text,
+                      "fills %u longest %u us fill %u us service %u us gap %u us",
+                      static_cast<unsigned>(stats.fills), static_cast<unsigned>(stats.longest_us),
+                      static_cast<unsigned>(stats.fill_us), static_cast<unsigned>(stats.service_us),
+                      static_cast<unsigned>(stats.gap_us));
+        inner_.writeLine(text);
+        return;
+    }
     case proto::BenchCommand::Counters:
         std::snprintf(text, sizeof text, "refused %u latch %u",
                       static_cast<unsigned>(platform::flashWritesRefused()),

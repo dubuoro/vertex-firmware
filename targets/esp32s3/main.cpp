@@ -6,6 +6,7 @@
 #include "platform/Bench.hpp"
 #include "platform/CanBus.hpp"
 #include "platform/HaltNotifier.hpp"
+#include "platform/MotionTask.hpp"
 #include "platform/Platform.hpp"
 #include "platform/StepOutput.hpp"
 #include "vertex/app/MainBoard.hpp"
@@ -66,6 +67,7 @@ extern "C" void app_main()
     static platform::Watchdog watchdog;
     static platform::BoardReset reset;
     static platform::BlobStore store;
+    static vertex::motion::Motion motion;
 
     VERTEX_ALWAYS_ASSERT(clock.init() == Status::Ok);
     VERTEX_ALWAYS_ASSERT(console.init() == Status::Ok);
@@ -95,7 +97,7 @@ extern "C" void app_main()
 
     static vertex::app::MainBoard board(
         {clock, can, drivers, driver_bus, watchdog, reset, steps, store, board_console, latch,
-         interlock},
+         interlock, motion},
         {vertex::core::BUILD_ID, WATCHDOG_TIMEOUT, DRIVER_SENSE_MILLIOHM});
 
     char line[96];
@@ -115,6 +117,8 @@ extern "C" void app_main()
         platform::assert_record.magic = 0;
     }
     const Status status = board.init();
+    // After the board: its init() initializes `motion`, which nothing else may touch meanwhile.
+    VERTEX_ALWAYS_ASSERT(platform::startMotionTask(motion, steps) == Status::Ok);
     std::snprintf(line, sizeof line, "init status %u", static_cast<unsigned>(status));
     console.writeLine(line);
 
