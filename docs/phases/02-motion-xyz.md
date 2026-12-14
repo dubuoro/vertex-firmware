@@ -165,8 +165,8 @@ the console; `!pause` printed the time of the brake.
 - The stop of a resumed move was not measured apart; every edge of the resumed moves was counted.
 - **`!pause` is in stream time, from the buffer being written at the request**, because a console
   line leaves no mark on the analyser. It is `v / a` plus 2.6 ms, the cut. On the pins the ring adds up
-  to 32.8 ms: the last edge comes within the ring, `v / a` and 2.6 ms of the request, which is 2.6 ms
-  over the wording of the exit criterion.
+  to 32.8 ms: the last edge comes within the ring, `v / a` and 2.6 ms of the request. The exit
+  criterion was worded to count the cut.
 - The longest fill on three axes at R, with a pause in each direction, was 102 us of a 512 us buffer,
   19.9%, within the 30%.
 - `M112` on a paused move: no STEP edge after the brake, `DRIVER_ENABLE` rose, and `M24` and `G1`
