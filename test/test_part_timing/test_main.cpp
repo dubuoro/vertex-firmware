@@ -146,6 +146,34 @@ void test_integer_square_root_is_exact()
     }
 }
 
+// Cuts before, inside and after a 5 mm trapezoid from rest to 80 mm/s and back: 40 ms ramps of
+// 1.6 mm each and 22.5 ms of cruise.
+void test_cut_of_a_part()
+{
+    const PlannedBlock pb = block(400, 200, 100, 5.0F, 0.0F, 80.0F, 0.0F, 2000.0F);
+    PartTiming p;
+    constexpr uint64_t START = 1'000'000;
+    motion::setupPart(p, pb, START, 0);
+    const uint64_t length = p.total_q >> 32U;
+    for (uint64_t cut = START - 100; cut < START + length + 200; cut += 97) {
+        const motion::CutPoint point = motion::cutPart(p, pb, cut);
+        for (uint8_t a = 0; a < core::AXIS_COUNT; ++a) {
+            int32_t want = 0;
+            while (want < p.k_last[a] && motion::stepTick(p, a, want + 1) < cut) {
+                ++want;
+            }
+            TEST_ASSERT_EQUAL_INT32(want, point.k[a]);
+            const float n = static_cast<float>(p.k_last[a]);
+            TEST_ASSERT_FLOAT_WITHIN(1.5F / n, static_cast<float>(want) / n, point.u);
+        }
+        const float t = cut <= START ? 0.0F : static_cast<float>(cut - START) / 2.0e6F;
+        const float total = static_cast<float>(length) / 2.0e6F;
+        const float left = total > t ? total - t : 0.0F;
+        const float ramp = 2000.0F * (t < left ? t : left);
+        TEST_ASSERT_FLOAT_WITHIN(0.8F, ramp < 80.0F ? ramp : 80.0F, point.v);
+    }
+}
+
 int main()
 {
     UNITY_BEGIN();
@@ -155,5 +183,6 @@ int main()
     RUN_TEST(test_triangle_part);
     RUN_TEST(test_part_that_starts_mid_tick);
     RUN_TEST(test_duration_and_exit_speed);
+    RUN_TEST(test_cut_of_a_part);
     return UNITY_END();
 }

@@ -257,6 +257,48 @@ uint64_t stepTick(const PartTiming& p, uint8_t a, int32_t k)
     return p.start_tick + static_cast<uint64_t>(v >> 32U);
 }
 
+CutPoint cutPart(const PartTiming& p, const PlannedBlock& planned, uint64_t cut_tick)
+{
+    const Block& b = planned.block;
+    CutPoint out{};
+    // The steps counted by the times the interrupt uses, so that both agree on every one.
+    for (uint8_t a = 0; a < core::AXIS_COUNT; ++a) {
+        int32_t lo = p.k_first[a];
+        int32_t hi = p.k_last[a];
+        while (lo < hi) {
+            const int32_t mid = lo + (hi - lo + 1) / 2;
+            if (stepTick(p, a, mid) < cut_tick) {
+                lo = mid;
+            } else {
+                hi = mid - 1;
+            }
+        }
+        out.k[a] = lo;
+    }
+    const float f = static_cast<float>(TICK_HZ);
+    const float len = b.partLength();
+    const Trapezoid pr = makeTrapezoid(len, planned.v_in, b.nominal_v, planned.v_out, b.accel);
+    float t = cut_tick > p.start_tick ? static_cast<float>(cut_tick - p.start_tick) / f : 0.0F;
+    float s;
+    if (t < pr.t_acc) {
+        s = (planned.v_in + 0.5F * b.accel * t) * t;
+        out.v = planned.v_in + b.accel * t;
+    } else if (t < pr.t_acc + pr.t_cru) {
+        s = pr.d_acc + pr.v_pk * (t - pr.t_acc);
+        out.v = pr.v_pk;
+    } else if (t < pr.t_acc + pr.t_cru + pr.t_dec) {
+        t -= pr.t_acc + pr.t_cru;
+        s = pr.d_acc + pr.d_cru + (pr.v_pk - 0.5F * b.accel * t) * t;
+        out.v = pr.v_pk - b.accel * t;
+    } else {
+        s = len;
+        out.v = planned.v_out;
+    }
+    s = s > len ? len : s;
+    out.u = s >= len ? b.u_end : b.u_begin + s / b.length_mm;
+    return out;
+}
+
 void advanceCursor(uint64_t& tick, int64_t& frac_q, uint64_t total_q)
 {
     const int64_t sum = frac_q + static_cast<int64_t>(total_q);
