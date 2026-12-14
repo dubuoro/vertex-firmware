@@ -176,6 +176,44 @@ void test_an_inverted_axis_drives_the_direction_line_the_other_way()
     TEST_ASSERT_TRUE(s.dir_changes[0][1] > s.edges[0][399]);
 }
 
+// One step each way with an acceleration that makes a move shorter than a buffer: X and Y turn
+// several times in the same buffer, while Z keeps its level.
+void test_several_dir_changes_in_one_buffer()
+{
+    core::MachineConfig c = config();
+    for (core::AxisConfig& a : c.axes) {
+        a.max_accel_mm_s2 = 1.0e7F;
+    }
+    engine.init(c);
+    constexpr uint32_t MOVES = 20;
+    constexpr float STEP = 0.0125F;
+    for (uint32_t i = 0; i < MOVES; ++i) {
+        const float out = i % 2 == 0 ? STEP : 0.0F;
+        TEST_ASSERT_EQUAL(Status::Ok, submit(out, out, static_cast<float>(i + 1) * STEP, 500.0F));
+    }
+    Stream s;
+    run(s);
+    for (uint8_t a = 0; a < 2; ++a) {
+        TEST_ASSERT_EQUAL_UINT32(MOVES, s.edges[a].size());
+        TEST_ASSERT_EQUAL_UINT32(MOVES, s.dir_changes[a].size());
+        for (uint32_t i = 0; i < MOVES; ++i) {
+            TEST_ASSERT_TRUE(s.edges[a][i] >= s.dir_changes[a][i] + motion::DIR_SETUP_TICKS);
+            if (i + 1 < MOVES) {
+                TEST_ASSERT_TRUE(s.dir_changes[a][i + 1] >=
+                                 s.edges[a][i] + motion::PULSE_TICKS + motion::DIR_HOLD_TICKS);
+            }
+        }
+    }
+    TEST_ASSERT_EQUAL_UINT32(MOVES, s.edges[2].size());
+    TEST_ASSERT_EQUAL_UINT32(1, s.dir_changes[2].size());
+    bool shared = false;
+    for (uint32_t i = 2; i < MOVES; ++i) {
+        shared = shared || s.dir_changes[0][i] / hal::STEP_BUFFER_BYTES ==
+                               s.dir_changes[0][i - 2] / hal::STEP_BUFFER_BYTES;
+    }
+    TEST_ASSERT_TRUE(shared); // the case under test happened
+}
+
 void test_the_first_64_buffers_are_empty()
 {
     engine.init(config());
@@ -272,6 +310,7 @@ int main()
     RUN_TEST(test_edges_follow_the_ideal_over_a_path);
     RUN_TEST(test_dir_changes_4_ticks_before_and_after);
     RUN_TEST(test_an_inverted_axis_drives_the_direction_line_the_other_way);
+    RUN_TEST(test_several_dir_changes_in_one_buffer);
     RUN_TEST(test_the_first_64_buffers_are_empty);
     RUN_TEST(test_starved_when_service_stops_mid_move);
     RUN_TEST(test_idle_after_drain_only);

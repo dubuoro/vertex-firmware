@@ -68,7 +68,6 @@ extern "C" void app_main()
     static platform::BoardReset reset;
     static platform::BlobStore store;
     static vertex::motion::Motion motion;
-    VERTEX_ALWAYS_ASSERT(platform::startMotionTask(motion, steps) == Status::Ok);
 
     VERTEX_ALWAYS_ASSERT(clock.init() == Status::Ok);
     VERTEX_ALWAYS_ASSERT(console.init() == Status::Ok);
@@ -118,6 +117,8 @@ extern "C" void app_main()
         platform::assert_record.magic = 0;
     }
     const Status status = board.init();
+    // After the board: its init() initializes `motion`, which nothing else may touch meanwhile.
+    VERTEX_ALWAYS_ASSERT(platform::startMotionTask(motion, steps) == Status::Ok);
     std::snprintf(line, sizeof line, "init status %u", static_cast<unsigned>(status));
     console.writeLine(line);
 

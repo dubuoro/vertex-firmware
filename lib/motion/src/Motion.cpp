@@ -216,15 +216,26 @@ void Motion::fill(uint8_t* buffer)
 
     for (uint8_t a = 0; a < core::AXIS_COUNT; ++a) {
         const uint8_t dir_bit = dirLane(a);
+        // Only the stretches that differ from the memset are written, each byte at most once, so
+        // that the cost does not grow with the number of turns in a buffer.
+        const bool base = fill_dir_[a] != 0;
+        uint32_t from = 0;
         for (const DirEvent* e = dir_events_[a].peek(0); e != nullptr && e->tick < b1;
              e = dir_events_[a].peek(0)) {
-            for (uint32_t i = e->tick > b0 ? static_cast<uint32_t>(e->tick - b0) : 0; i < BUFFER;
-                 ++i) {
-                buffer[i] = static_cast<uint8_t>(e->level != 0 ? buffer[i] | dir_bit
-                                                               : buffer[i] & ~dir_bit);
+            const uint32_t at = e->tick > b0 ? static_cast<uint32_t>(e->tick - b0) : 0;
+            if ((fill_dir_[a] != 0) != base) {
+                for (uint32_t i = from; i < at; ++i) {
+                    buffer[i] = static_cast<uint8_t>(buffer[i] ^ dir_bit);
+                }
             }
+            from = at;
             fill_dir_[a] = e->level;
             dir_events_[a].drop();
+        }
+        if ((fill_dir_[a] != 0) != base) {
+            for (uint32_t i = from; i < BUFFER; ++i) {
+                buffer[i] = static_cast<uint8_t>(buffer[i] ^ dir_bit);
+            }
         }
 
         // The rest of a pulse that began in the previous buffer.
