@@ -1,6 +1,9 @@
 # Phase 1: Foundations and CI
 
-Status: IN PROGRESS
+Status: DONE (2026-12-14)
+
+Closed on 2026-12-14: every row of the exit criteria holds, as listed in "Exit criteria". What was
+left open is in "Carried forward".
 
 ## Scope
 
@@ -16,6 +19,19 @@ Unlike phase 0, the code is production code and follows `docs/architecture/conve
   line moving one XYZ axis, e-stop on both boards.
 
 The exit criteria are in `README.md`.
+
+## Exit criteria
+
+| Criterion            | How it holds                                                                  |
+| -------------------- | ----------------------------------------------------------------------------- |
+| `core` types (#69)   | `Status`, the assertions, `Tick` and `Ticks`, with `test_tick` among others   |
+| `hal` seams (#70)    | Host fakes and contract tests; `check_layering` keeps vendor headers below    |
+| CI (#71)             | `check_all.py`, `pio test -e native-test` and each image built, on every push |
+| Language (#36)       | `-Werror`; `double`, forbidden headers and heap calls fail the checks         |
+| ISR-safe (#38)       | `check_isr_safe` and `check_iram` in CI; the regression on the bench, below   |
+| Flash gate (#35)     | ADR 0014; a write during a move refused and a wrapped call trapped, below     |
+| Skeleton, host (#30) | `test/test_skeleton`                                                          |
+| Skeleton, bench      | The runs of 2026-12-13 and 2026-12-14, below (#30, #74, #75)                  |
 
 ## Built
 
@@ -205,3 +221,17 @@ The exit criteria are in `README.md`.
   firmware runs it at 64 MHz, the clock of every measurement of the phase 0 spikes on the toolhead.
 
 ## Carried forward
+
+- Issue #72: the planner and generator of ADR 0007 in place of `AxisMove`. The cost of the fill with the
+  integer square root was not measured.
+- Issue #32: the position after an abort, with homing and probing.
+- Issue #26: the watchdog timeouts, which are the 5 s of ESP-IDF on the main board and the 1 s of the
+  spikes on the toolhead.
+- Issues #88 and #110: a CAN frame dropped on a full ring is not counted, on either board.
+- Issue #95: the toolhead application does not enter the bootloader on request.
+- Issue #98: a toolhead restarted by `M999` stays in `INIT` until the main board restarts.
+- Issue #117: what ESP-IDF writes to flash with the network up, and what runs before `app_main`.
+- Issue #118: the flash gate of the toolhead.
+- Issue #120: `check_iram` does not cover the CAN receive callback.
+- No issue: the heater gate of the toolhead floats, to be designed in phase 7 with the heater
+  disconnected until then (#97, closed); the 14 us for which the LED went dark in one run.
