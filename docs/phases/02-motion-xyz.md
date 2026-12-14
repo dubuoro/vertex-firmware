@@ -81,6 +81,30 @@ of 0.1 mm at the rate limit; a buffer is 512 us.
 - Planner: 31 cycles for each block visit in a full pass, where 80 were assumed; 2,182 cycles for
   each add on random moves; 3,251 for each on 0.1 mm collinear blocks with a pass every 16 adds.
 
+
+The three-axis planner and generator of #72 on the built main board, `-bench` images of `a0cd37d`
+(2026-12-14). STEP, DIR and `DRIVER_ENABLE` were captured with an analyser at 4 MHz, one motor on X.
+
+- A square of 40 mm and a three-axis diagonal, there and back, with `tools/config_bench.json`: X
+  12,800 edges, Y 12,800 and Z 8,000, as commanded, DIR balanced. STEP pulses of 2.00 to 2.25 us,
+  no DIR change under 4 us from a STEP edge.
+- Moves of 800 mm there and back with a temporary configuration of 500 mm/s on X and Y and 100 mm/s
+  on Z, so that each moving axis reaches R. Every edge was emitted: 128,000 on each moving axis, the
+  shortest interval 24.5 us.
+
+| Moving axes at up to R | Longest fill of a 512 us buffer | Fill, mean over the run | Motion task |
+| ---------------------- | ------------------------------- | ----------------------- | ----------- |
+| X                      | 152 us, 29.7%                   | 10.6%                   | 0.3%        |
+| X, Y and Z             | 400 us, 78%                     | 29.3%                   | 0.5%        |
+
+- **The fill at R on three axes is over the 30% of the criterion** (#20). The means include the ramps
+  and the buffers with no step, so the longest fill is the figure at cruise. No underrun occurred.
+- During the moves of the bench configuration, up to 4,000 steps/s on each axis, the longest fill was
+  119 us and the mean 12.1%.
+- `M112` during a three-axis move: the last STEP edge 70 us before `DRIVER_ENABLE` rose, and no edge
+  after it. The time from the request to the last edge was not measured: a console line leaves no
+  mark on the analyser (#26).
+
 ## Bugs found
 
 ## Architecture changes
