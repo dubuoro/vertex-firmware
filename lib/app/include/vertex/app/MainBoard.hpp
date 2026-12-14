@@ -79,6 +79,7 @@ class MainBoard
     void trySendEstop();
     void runLine(const char* line);
     [[nodiscard]] core::Status startMove(const gcode::Command& command);
+    [[nodiscard]] core::Status declarePosition(const gcode::Command& command);
     [[nodiscard]] core::Status resetToolhead();
     [[nodiscard]] core::Status pauseMove();
     [[nodiscard]] core::Status resumeMove();

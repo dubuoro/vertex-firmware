@@ -28,6 +28,8 @@ class Planner
     // The next block with its speeds fixed. The one after it keeps the entry speed it was given.
     // While braking, the next piece of the brake, or false once it has stopped.
     bool pop(PlannedBlock& out);
+    // Takes the axes of `mask` as being at these positions, mm. With no block held only.
+    void setPosition(const float mm[core::AXIS_COUNT], uint8_t mask);
     // Drops every block held, popped or not. The position stays at the end of the last move added.
     void discard();
     // Frees the n oldest popped blocks.

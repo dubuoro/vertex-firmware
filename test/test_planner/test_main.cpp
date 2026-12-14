@@ -316,6 +316,17 @@ void test_discard_drops_popped_and_queued_and_keeps_the_position()
     TEST_ASSERT_EQUAL_FLOAT(0.0F, pb.v_in);
 }
 
+void test_a_set_position_is_where_the_next_move_starts()
+{
+    planner.init(config());
+    const float at[core::AXIS_COUNT] = {100.0F, 50.0F, 0.0F};
+    planner.setPosition(at, 1U); // X only
+    TEST_ASSERT_EQUAL(Status::Ok, add(102.0F, 1.0F, 0.0F));
+    const PlannedBlock pb = popped();
+    TEST_ASSERT_EQUAL_INT32(160, pb.block.k_last[0]);
+    TEST_ASSERT_EQUAL_INT32(80, pb.block.k_last[1]);
+}
+
 int main()
 {
     UNITY_BEGIN();
@@ -336,5 +347,6 @@ int main()
     RUN_TEST(test_brake_from_a_trimmed_block);
     RUN_TEST(test_a_path_shorter_than_the_brake_ends_as_planned);
     RUN_TEST(test_discard_drops_popped_and_queued_and_keeps_the_position);
+    RUN_TEST(test_a_set_position_is_where_the_next_move_starts);
     return UNITY_END();
 }

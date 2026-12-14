@@ -181,4 +181,7 @@ the console; `!pause` printed the time of the brake.
 - A pause brakes at the acceleration of each block and cuts the stream ahead of the writing
   ([ADR 0016](../adr/0016-pause-brake.md)), in place of the `pause_decel` of ADR 0007 (#122).
 
+- A move of an axis that is not homed is refused, on every image; `M998` declares the position until
+  homing (#124) exists (#126). Not run on a board.
+
 ## Carried forward

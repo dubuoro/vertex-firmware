@@ -79,6 +79,19 @@ core::Status Motion::submit(const float target_mm[core::AXIS_COUNT], float feed_
     return requests_.push(r) ? core::Status::Ok : core::Status::Rejected;
 }
 
+core::Status Motion::setPosition(const float mm[core::AXIS_COUNT], uint8_t mask)
+{
+    if (requests_.size() >= REQUESTS) {
+        return core::Status::Rejected;
+    }
+    Request r{};
+    for (uint8_t a = 0; a < core::AXIS_COUNT; ++a) {
+        r.target_mm[a] = mm[a];
+    }
+    r.set_mask = mask;
+    return requests_.push(r) ? core::Status::Ok : core::Status::Rejected;
+}
+
 // The output is stopped, so a pause asked of the stream that ends here is over.
 void Motion::restart()
 {
@@ -147,6 +160,8 @@ void Motion::takeRequests()
         if (r->restart) {
             resetStream();
             restarts_.fetch_sub(1);
+        } else if (r->set_mask != 0) {
+            planner_.setPosition(r->target_mm, r->set_mask);
         } else if (planner_.addMove(r->target_mm, r->feed_mm_s) != core::Status::Ok) {
             // The planner is full. A move stays at the head until there is room, unless a restart
             // is behind it: then the blocks are dropped anyway.

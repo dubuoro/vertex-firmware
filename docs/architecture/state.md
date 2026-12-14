@@ -58,6 +58,10 @@ interlock held. Both lines are rejected outside a move, and `M24` also until the
 prepared parts. A move sent meanwhile is queued behind what is held. A brake that leaves nothing to
 hold ends the pause by itself. `M112` stops as in any state.
 
+A move of an axis that is not homed is refused. `M998 X Y Z`, from `IDLE` and within the travel,
+declares where the named axes are and marks them homed, without a step: it stands in for homing,
+which is not built.
+
 ## 4. Owner and snapshot
 
 - One state task owns the state and is the only writer. Events reach it through a queue.

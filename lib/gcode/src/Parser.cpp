@@ -69,6 +69,7 @@ core::Status parseLine(const char* line, Command& out)
     bool is_reset = false;
     bool is_pause = false;
     bool is_resume = false;
+    bool is_position = false;
     while (*p != '\0' && *p != ';') {
         if (isSpace(*p)) {
             ++p;
@@ -92,6 +93,8 @@ core::Status parseLine(const char* line, Command& out)
                 is_pause = true;
             } else if (letter == 'M' && number == 24.0F) {
                 is_resume = true;
+            } else if (letter == 'M' && number == 998.0F) {
+                is_position = true;
             } else if (letter == 'M' && number == 999.0F) {
                 is_reset = true;
             } else if (letter == 'G' || letter == 'M') {
@@ -101,7 +104,7 @@ core::Status parseLine(const char* line, Command& out)
             }
             continue;
         }
-        if (!is_move) {
+        if (!is_move && !is_position) {
             return core::Status::Unsupported;
         }
         if (letter == 'X' || letter == 'Y' || letter == 'Z') {
@@ -111,12 +114,15 @@ core::Status parseLine(const char* line, Command& out)
             }
             out.axis_mask = static_cast<uint8_t>(out.axis_mask | (1U << axis));
             out.value_mm[axis] = number;
-        } else if (letter == 'F') {
+        } else if (letter == 'F' && is_move) {
             out.has_feed = true;
             out.feed_mm_min = number;
         } else {
             return core::Status::Unsupported;
         }
+    }
+    if (is_position && out.axis_mask == 0) {
+        return core::Status::ParseError;
     }
     if (is_move) {
         out.type = CommandType::Move;
@@ -128,6 +134,8 @@ core::Status parseLine(const char* line, Command& out)
         out.type = CommandType::Pause;
     } else if (is_resume) {
         out.type = CommandType::Resume;
+    } else if (is_position) {
+        out.type = CommandType::SetPosition;
     }
     return core::Status::Ok;
 }
