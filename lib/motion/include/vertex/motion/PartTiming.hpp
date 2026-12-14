@@ -74,6 +74,10 @@ void setupPart(PartTiming& part, const PlannedBlock& planned, uint64_t start_tic
 // ISR-SAFE
 VERTEX_RAM_CODE uint64_t stepTick(const PartTiming& part, uint8_t axis, int32_t k);
 
+// The floor of the square root, the cost of a ramp step.
+// ISR-SAFE
+VERTEX_RAM_CODE uint32_t isqrt64(uint64_t x);
+
 // Moves a timeline cursor (a tick and a Q32 fraction) forward by `total_q`.
 void advanceCursor(uint64_t& tick, int64_t& frac_q, uint64_t total_q);
 

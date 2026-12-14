@@ -204,29 +204,28 @@ void Motion::fill(uint8_t* buffer)
     const uint32_t parts = parts_.size();
     bool pulsed = false;
 
-    std::memset(buffer, 0, BUFFER);
+    // The levels the buffer starts with, in one memset: a loop for each lane cost 30 us a buffer
+    // with no edge to write (#20).
+    uint8_t levels = 0;
+    for (uint8_t a = 0; a < core::AXIS_COUNT; ++a) {
+        if (fill_dir_[a] != 0) {
+            levels = static_cast<uint8_t>(levels | dirLane(a));
+        }
+    }
+    std::memset(buffer, levels, BUFFER);
 
     for (uint8_t a = 0; a < core::AXIS_COUNT; ++a) {
         const uint8_t dir_bit = dirLane(a);
-        uint8_t level = fill_dir_[a];
-        uint32_t from = 0;
         for (const DirEvent* e = dir_events_[a].peek(0); e != nullptr && e->tick < b1;
              e = dir_events_[a].peek(0)) {
-            const uint32_t at = e->tick > b0 ? static_cast<uint32_t>(e->tick - b0) : 0;
-            for (; from < at; ++from) {
-                if (level != 0) {
-                    buffer[from] = static_cast<uint8_t>(buffer[from] | dir_bit);
-                }
+            for (uint32_t i = e->tick > b0 ? static_cast<uint32_t>(e->tick - b0) : 0; i < BUFFER;
+                 ++i) {
+                buffer[i] = static_cast<uint8_t>(e->level != 0 ? buffer[i] | dir_bit
+                                                               : buffer[i] & ~dir_bit);
             }
-            level = e->level;
+            fill_dir_[a] = e->level;
             dir_events_[a].drop();
         }
-        if (level != 0) {
-            for (; from < BUFFER; ++from) {
-                buffer[from] = static_cast<uint8_t>(buffer[from] | dir_bit);
-            }
-        }
-        fill_dir_[a] = level;
 
         // The rest of a pulse that began in the previous buffer.
         for (uint32_t i = 0; i < carry_[a]; ++i) {

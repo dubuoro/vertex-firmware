@@ -1,5 +1,6 @@
 // Host test of the step times of one part (motion/PartTiming.hpp, #72).
 #include <cmath>
+#include <initializer_list>
 #include <unity.h>
 
 #include "vertex/motion/PartTiming.hpp"
@@ -115,9 +116,40 @@ void test_duration_and_exit_speed()
     TEST_ASSERT_FALSE(p.ends_moving);
 }
 
+void checkRoot(uint64_t x)
+{
+    const uint64_t r = motion::isqrt64(x);
+    TEST_ASSERT_TRUE(r * r <= x);
+    TEST_ASSERT_TRUE(r == 0xFFFFFFFFULL || (r + 1) * (r + 1) > x);
+}
+
+// The floor of the square root, on each side of squares of every size and on scattered values.
+void test_integer_square_root_is_exact()
+{
+    for (uint64_t x = 0; x < 70'000; ++x) {
+        checkRoot(x);
+    }
+    checkRoot(UINT64_MAX);
+    for (uint64_t root = 0x8000; root <= 0xFFFF; ++root) {
+        for (const uint64_t r : {root, root << 16U, (root << 16U) | 0xFFFFU}) {
+            checkRoot(r * r);
+            checkRoot(r * r - 1);
+            checkRoot(r * r + 2 * r);
+        }
+    }
+    uint64_t x = 0x9E3779B97F4A7C15ULL;
+    for (uint32_t i = 0; i < 1'000'000; ++i) {
+        x ^= x << 13U;
+        x ^= x >> 7U;
+        x ^= x << 17U;
+        checkRoot(x >> (i % 64U));
+    }
+}
+
 int main()
 {
     UNITY_BEGIN();
+    RUN_TEST(test_integer_square_root_is_exact);
     RUN_TEST(test_cruise_part_steps_are_evenly_spaced);
     RUN_TEST(test_trapezoid_matches_the_closed_form);
     RUN_TEST(test_triangle_part);

@@ -103,26 +103,54 @@ void scaleG(float g, uint64_t& g_i, uint8_t& sh)
     sh = static_cast<uint8_t>(q);
 }
 
-// Floor of the square root, digit by digit (about 32 iterations). No division.
+// The floor of the square root of m, for m >= 2^30: a chord as the seed, two Newton steps, which
+// end at most one above.
+// ISR-SAFE
+VERTEX_RAM_CODE uint32_t isqrt32(uint32_t m)
+{
+    uint32_t s = 21845U + m / 98304U;
+    s = (s + m / s) >> 1U;
+    s = (s + m / s) >> 1U;
+    if (s > 0xFFFFU) {
+        s = 0xFFFFU;
+    }
+    return s * s > m ? s - 1U : s;
+}
+
+} // namespace
+
+// Karatsuba square root (Zimmermann, "Karatsuba Square Root", INRIA RR-3805): the root of the high
+// word gives the high half, one 32-bit division the low half, and the result is at most one above.
+// Three hardware divisions in all, against 32 rounds of 64-bit compares digit by digit, which did
+// not fit the fill budget (#20).
 // ISR-SAFE
 VERTEX_RAM_CODE uint32_t isqrt64(uint64_t x)
 {
-    uint64_t res = 0;
-    uint64_t bit = 1ULL << 62U;
-    while (bit > x) {
-        bit >>= 2U;
+    if (x == 0) {
+        return 0;
     }
-    while (bit != 0) {
-        if (x >= res + bit) {
-            x -= res + bit;
-            res = (res >> 1U) + bit;
-        } else {
-            res >>= 1U;
-        }
-        bit >>= 2U;
+    const uint32_t top = static_cast<uint32_t>(x >> 32U);
+    const int zeros = top != 0 ? __builtin_clz(top) : 32 + __builtin_clz(static_cast<uint32_t>(x));
+    const uint32_t shift = static_cast<uint32_t>(zeros) & ~1U; // even, so the root shifts by half
+    const uint64_t n = x << shift;
+    const uint32_t hi = static_cast<uint32_t>(n >> 32U);
+    const uint32_t lo = static_cast<uint32_t>(n);
+
+    const uint32_t s1 = isqrt32(hi);
+    // (r1 2^16 + lo[31:16]) / (2 s1), halved so that the numerator fits 32 bits
+    const uint32_t half = ((hi - s1 * s1) << 15U) | (lo >> 17U);
+    const uint32_t q = half / s1;
+    const uint32_t u = 2U * (half - q * s1) + ((lo >> 16U) & 1U);
+
+    uint64_t s = (static_cast<uint64_t>(s1) << 16U) + q;
+    if (((static_cast<uint64_t>(u) << 16U) | (lo & 0xFFFFU)) < static_cast<uint64_t>(q) * q) {
+        --s;
     }
-    return static_cast<uint32_t>(res);
+    return static_cast<uint32_t>(s >> (shift / 2U));
 }
+
+namespace
+{
 
 // Ticks from rest on a ramp, in Q32: (sqrt(a + b i) - lam) * G.
 // ISR-SAFE
