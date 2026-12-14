@@ -7,6 +7,7 @@ append-only history: what was built, measured, and broke, and which architecture
 | ----- | ------------------ | ---------------------------------------------------- | ----------------------------------- |
 | 0     | Spikes             | Retire the largest risks with measured experiments   | [00-spikes](00-spikes.md)           |
 | 1     | Foundations and CI | The base every later phase builds on, and its checks | [01-foundations](01-foundations.md) |
+| 2     | Motion XYZ         | Coordinated, pausable, homed motion on the machine   | [02-motion-xyz](02-motion-xyz.md)   |
 
 ## Plan
 
@@ -19,7 +20,7 @@ for it.
 | ----- | ----------------------- | --------------------------------------------------------------------------------------------- | -------- |
 | 0     | Spikes                  | Retire the largest risks with measured experiments                                            | Done     |
 | 1     | Foundations and CI      | `core` types, `Status`, assertions, `hal` seams, host build, green CI, walking skeleton (#30) | Done     |
-| 2     | Motion XYZ              | Planner, lookahead, pause and resume, homing, e-stop and watchdog                             | Proposed |
+| 2     | Motion XYZ              | Planner, lookahead, pause and resume, homing, e-stop and watchdog                             | Active   |
 | 3     | G-code and commands     | Parser for G-code and Klipper-style extended commands, serial console                         | Proposed |
 | 4     | Web interface           | HTTP and WebSocket: status, jog, command console, with motion running                         | Proposed |
 | 5     | CAN and toolhead        | `proto`, TWAI to EBB42 link, toolhead image, its watchdog and e-stop                          | Proposed |
@@ -104,6 +105,31 @@ Phase 1 is DONE when each row below holds and is written in `01-foundations.md`.
 | Walking skeleton on the bench, after approval: one long move from the serial console, then `M112`  | #30, #74, #75 |
 
 Phase 1 was closed on 2026-12-14: every row holds, as written in `01-foundations.md`.
+
+### Phase 2 exit criteria
+
+Phase 2 is DONE when each row below holds and is written in `02-motion-xyz.md`. R is 40,000
+steps/s per axis.
+
+| Bench criterion                                                                                                 | Issue |
+| --------------------------------------------------------------------------------------------------------------- | ----- |
+| The fill is chosen, integer or `float`, from cycles measured on the ESP32-S3                                    | #20   |
+| Host: on a set of paths, three axes, every step is emitted and no edge is over 1 tick from the ideal            | #72   |
+| Fill at R on three axes at most 30% of core 1, and with the planner at most 60%, on the production code         | #20   |
+| Pause stops within the committed ring plus v / a, and the resumed run has the exact step count                  | #122  |
+| Homing in two passes on a simulated switch of each axis: the reported position is within 1 step of the edges    | #32   |
+| E-stop during a move of three axes: last STEP edge within 100 us, `DRIVER_ENABLE` high                          | #26   |
+| Watchdog timeout chosen; with the planner hung, STEP stops within the ring and ENABLE rises by it plus 50 ms    | #26   |
+| The STEP pulse after a reset is explained or gone; `docs/architecture/safety.md` states safe states and latency | #26   |
+| ADR 0007 accepted or replaced                                                                                   | #20   |
+
+| Machine criterion                                                                                   | Issue |
+| --------------------------------------------------------------------------------------------------- | ----- |
+| Direction, steps per millimetre, travel and driver currents of each axis verified and in the blob   | #123  |
+| `G28` homes X, Y and Z on their switches; ten homings spread at most 0.05 mm on each axis           | #124  |
+| The dead stop at the homing speeds leaves no damage and keeps the spread above                      | #124  |
+| Speed and acceleration limits found at 24 V: after long moves, homing again finds the same position | #125  |
+| A move outside the travel is refused                                                                | #126  |
 
 ## Report skeleton
 

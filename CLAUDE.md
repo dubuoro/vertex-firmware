@@ -15,8 +15,8 @@ toolhead. One repository, two firmware images, one host build used for testing a
 In source comments, cite architecture as `<file> §N` (`motion §5` is
 `docs/architecture/motion.md` section 5).
 
-**Current phase: none.** Phase 1 (Foundations and CI) is done; phase 2 (Motion XYZ) starts when
-its exit criteria are written. Status: `docs/phases/README.md`.
+**Current phase: 2 (Motion XYZ)**, in progress. Status and exit criteria:
+`docs/phases/README.md` and `docs/phases/02-motion-xyz.md`.
 
 **When an issue and a commit disagree, the commit is the record.**
 
