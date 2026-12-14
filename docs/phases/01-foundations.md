@@ -146,6 +146,14 @@ The exit criteria are in `README.md`.
   after that of one in an interrupt, with `DRIVER_ENABLE` high to the end of each 60 s capture
   (#114, #93). In one of these runs the LED went dark for 14 us right after it lit; not
   investigated.
+- The flash regression (#38), on the bench (2026-12-14, `21b8c1b`, `-bench` images, a move of 16,000
+  steps). Three erases of a written sector took 25.8 to 27.2 ms, the fill interrupt ran 55 to 58
+  times during each with no gap over 512 us, and the cruise intervals stayed between 1.25 and
+  1.25025 ms. With the fill left in flash, the control, the interrupt watchdog of core 1 reset the
+  board at the first erase, after about 4,100 steps; the control carried the build identifier of the
+  other image, so that the toolhead was not flashed again.
+- The erase of check E of 2026-12-13 was of a blank sector, which this flash erases in under 0.4 ms:
+  it did not test the fill through an erase (#91). The run above does.
 
 ## Bugs found
 
