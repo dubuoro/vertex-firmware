@@ -5,6 +5,7 @@
 #    include <cstdint>
 #    include <cstdio>
 
+#    include "esp_cpu.h"
 #    include "esp_flash.h"
 #    include "esp_partition.h"
 #    include "esp_rom_sys.h"
@@ -23,6 +24,7 @@
 #    include "vertex/proto/Messages.hpp"
 
 extern "C" esp_err_t __real_esp_flash_erase_region(esp_flash_t*, uint32_t, uint32_t);
+extern "C" esp_err_t __real_esp_flash_write(esp_flash_t*, const void*, uint32_t, uint32_t);
 
 namespace vertex::bench
 {
@@ -176,13 +178,31 @@ void BenchConsole::run(const char* line)
         status = err == ESP_OK ? core::Status::Ok : core::Status::Rejected;
         break;
     }
-    case proto::BenchCommand::EraseRaw:
-        // A bypass on purpose: no lock, the case of #91.
+    case proto::BenchCommand::EraseRaw: {
+        // A bypass on purpose: no lock, the case of #91. What the fill interrupt did meanwhile is
+        // printed too: during a move, about one fill each 512 us with no long gap (#38).
+        // Written first: a blank sector was erased in under 400 us, too short to test anything.
+        const uint8_t zeros[256] = {};
+        if (__real_esp_flash_write(esp_flash_default_chip, zeros, scratchBase(), sizeof zeros) !=
+            ESP_OK) {
+            status = core::Status::IoError;
+            break;
+        }
+        ports_.steps.resetFillStats();
+        const uint32_t begin = esp_cpu_get_cycle_count();
         status = __real_esp_flash_erase_region(esp_flash_default_chip, scratchBase(),
                                                SECTOR_BYTES) == ESP_OK
                      ? core::Status::Ok
                      : core::Status::IoError;
+        const uint32_t took = (esp_cpu_get_cycle_count() - begin) / esp_rom_get_cpu_ticks_per_us();
+        esp_rom_delay_us(2000); // an interrupt held back has run by now
+        const platform::StepOutput::FillStats stats = ports_.steps.fillStats();
+        std::snprintf(text, sizeof text, "erase %u us, fills %u, gap %u us",
+                      static_cast<unsigned>(took), static_cast<unsigned>(stats.fills),
+                      static_cast<unsigned>(stats.gap_us));
+        inner_.writeLine(text);
         break;
+    }
     case proto::BenchCommand::EstopRx:
         // The node receives its own frame (loopback), so it reaches the receive interrupt; the
         // state task, which is this one, then stalls so that only the interrupt can have acted.

@@ -1,5 +1,6 @@
 #include "StepOutput.hpp"
 
+#include "esp_cpu.h"
 #include "esp_private/periph_ctrl.h"
 #include "esp_rom_gpio.h"
 #include "esp_rom_sys.h"
@@ -246,8 +247,27 @@ void StepOutput::refill()
     filling_.store(false, std::memory_order_seq_cst);
 }
 
+#ifdef VERTEX_BENCH
+StepOutput::FillStats StepOutput::fillStats() const
+{
+    return {fills_.load(std::memory_order_relaxed),
+            gap_cycles_.load(std::memory_order_relaxed) / esp_rom_get_cpu_ticks_per_us()};
+}
+#endif
+
 bool StepOutput::onBufferSent(gdma_channel_handle_t, gdma_event_data_t*, void* context)
 {
+#ifdef VERTEX_BENCH
+    StepOutput& output = *static_cast<StepOutput*>(context);
+    const uint32_t now = esp_cpu_get_cycle_count();
+    const uint32_t gap = now - output.filled_at_;
+    output.filled_at_ = now;
+    if (gap > output.gap_cycles_.load(std::memory_order_relaxed)) {
+        output.gap_cycles_.store(gap, std::memory_order_relaxed);
+    }
+    output.fills_.store(output.fills_.load(std::memory_order_relaxed) + 1U,
+                        std::memory_order_relaxed);
+#endif
     static_cast<StepOutput*>(context)->refill();
     return false;
 }

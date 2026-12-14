@@ -174,19 +174,27 @@ refuses.
 Experiment 6 of the step spike, once, with the fill in the interrupt of this firmware. A move of
 `G1 X200 F600` under way.
 
-1. `!erase raw`: the sector `0x14000` is erased with no lock, 37 ms by the spike (a 4 KB erase).
+1. `!erase raw`: 256 bytes are written to the sector `0x14000` and it is erased, with no lock. The
+   write is needed: a blank sector was erased in under 0.4 ms, too short to test anything.
 
-| Check       | Expected                                                                |
-| ----------- | ----------------------------------------------------------------------- |
-| Console     | `ok`; no reset, no `rst:`, no panic text, no `last assert` at next boot |
-| STEP_X (D0) | The edge count of the move; at cruise no interval over 1.5 ms           |
-| State       | `IDLE` at the end of the move                                           |
+| Check       | Expected                                                                                    |
+| ----------- | ------------------------------------------------------------------------------------------- |
+| Console     | `erase <us> us, fills <n>, gap <us> us`, then `ok`; no reset, no `last assert` at next boot |
+| Erase       | Over 20,000 us: a whole erase                                                               |
+| Gap         | 512 us, the period of a buffer: the fill interrupt was never held back                      |
+| STEP_X (D0) | The edge count of the move; at cruise no interval over 1.5 ms                               |
+| State       | `IDLE` at the end of the move                                                               |
 
-At cruise the interval between steps is 1.25 ms (800 steps/s).
+At cruise the interval between steps is 1.25 ms (800 steps/s). The edges alone do not show an
+interrupt held back for less than the 32.8 ms of the ring.
 
-A reset here means that the interrupt read something from flash with the cache off: the table of the
+A reset here means that the interrupt reached something in flash with the cache off: the table of the
 filler before #91, or another read that `check_iram` does not see. Report the reset reason and the
 time from the command.
+
+**The control, which must fail** (#38): the same, with `VERTEX_RAM_CODE` removed from the three
+declarations of `motion::AxisMove`, a build that is not committed. `check_iram` reports it and the
+board resets at the erase. The toolhead takes the image of the same tree, or the handshake fails.
 
 ## 11. Checks F and G: the halt after a failed assertion (#93)
 

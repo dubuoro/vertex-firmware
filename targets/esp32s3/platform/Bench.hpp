@@ -7,6 +7,7 @@
 
 #    include <cstddef>
 
+#    include "StepOutput.hpp"
 #    include "vertex/core/EstopLatch.hpp"
 #    include "vertex/hal/ICanBus.hpp"
 #    include "vertex/hal/IConsole.hpp"
@@ -30,6 +31,7 @@ struct BenchPorts
     hal::ICanBus& can;
     storage::FlashGate& gate;
     core::EstopLatch& latch;
+    platform::StepOutput& steps;
 };
 
 // Takes the lines that start with `!` and passes the others on, so MainBoard is unchanged.

@@ -48,6 +48,22 @@ class StepOutput final : public hal::IStepOutput
     }
     // Streams that ran dry and were stopped: steps were lost.
     uint32_t underruns() const { return underruns_.load(std::memory_order_relaxed); }
+#ifdef VERTEX_BENCH
+    // What the fill interrupt did since resetFillStats() (#38). A flash operation that holds it
+    // back stretches the longest gap, which the STEP edges do not show while the ring covers it.
+    // Meaningful during a stream only.
+    struct FillStats
+    {
+        uint32_t fills;
+        uint32_t gap_us;
+    };
+    void resetFillStats()
+    {
+        fills_.store(0, std::memory_order_relaxed);
+        gap_cycles_.store(0, std::memory_order_relaxed);
+    }
+    FillStats fillStats() const;
+#endif
 
   private:
     core::Status setUp();
@@ -70,6 +86,11 @@ class StepOutput final : public hal::IStepOutput
     std::atomic<bool> filling_{false};
     std::atomic<uint32_t> aborts_{0};
     std::atomic<uint32_t> underruns_{0};
+#ifdef VERTEX_BENCH
+    uint32_t filled_at_ = 0; // cycle count of core 1, the interrupt's alone
+    std::atomic<uint32_t> fills_{0};
+    std::atomic<uint32_t> gap_cycles_{0};
+#endif
 };
 
 } // namespace vertex::platform
