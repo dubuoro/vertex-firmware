@@ -40,6 +40,7 @@ enum class Status : uint8_t {
     DriverMismatch,  // a driver that did not take a write, or reads back another value
     IoError,         // a hardware access that failed (hal IBlobStore)
     NotHomed,        // a move of an axis whose position is not known
+    DriverReset,     // a stepper driver that restarted or shut down since it was set up
 };
 
 } // namespace vertex::core

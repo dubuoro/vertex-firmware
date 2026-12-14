@@ -105,7 +105,9 @@ void test_configure_sets_1_16_and_the_current_and_keeps_the_other_bits()
     TEST_ASSERT_EQUAL_UINT32(chop_before & ~t::CHOPCONF_MRES_MASK,
                              bus.chopconf(1) & ~t::CHOPCONF_MRES_MASK);
     TEST_ASSERT_EQUAL_UINT32((6U << 16U) | (15U << 8U) | 7U, bus.ihold_irun(1));
-    TEST_ASSERT_EQUAL_UINT32(3, bus.ifcnt(1)); // GCONF, CHOPCONF, IHOLD_IRUN, each accepted once
+    TEST_ASSERT_EQUAL_UINT32(4, bus.ifcnt(1)); // GCONF, CHOPCONF, IHOLD_IRUN, GSTAT, each once
+    TEST_ASSERT_EQUAL(Status::Ok, t::checkPowered(bus, 1));
+    TEST_ASSERT_EQUAL(Status::DriverReset, t::checkPowered(bus, 0)); // never configured
     TEST_ASSERT_EQUAL_UINT32(0, bus.ifcnt(0));
     TEST_ASSERT_EQUAL_UINT32(5, bus.mres(0)); // another address is left alone
 }

@@ -62,6 +62,12 @@ A move of an axis that is not homed is refused. `M998 X Y Z`, from `IDLE` and wi
 declares where the named axes are and marks them homed, without a step: it stands in for homing,
 which is not built.
 
+A driver that lost its supply takes the marks of all axes with it. The three drivers are asked for
+`GSTAT` before a move from `IDLE`, when a move ends, on `M24` with the move held and on `M998`, never
+while steps are being written; one that restarted, shut itself down or does not answer is lost. The
+move is refused or reported with `!! driver`, a held move is dropped, and `M998` configures the
+drivers again. A loss and return inside one move is seen only when it ends.
+
 ## 4. Owner and snapshot
 
 - One state task owns the state and is the only writer. Events reach it through a queue.

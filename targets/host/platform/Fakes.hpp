@@ -338,13 +338,24 @@ class FakeTmc2209Bus final : public hal::IDriverBus
 
     FakeTmc2209Bus()
     {
-        const uint32_t mres[DRIVERS] = {5, 3, 2};
         for (size_t i = 0; i < DRIVERS; ++i) {
-            gconf_[i] = 0x141;
-            chopconf_[i] = (0x1000'0053U & ~proto::tmc2209::CHOPCONF_MRES_MASK) |
-                           (mres[i] << proto::tmc2209::CHOPCONF_MRES_SHIFT);
+            powerCycle(i);
         }
     }
+
+    // The registers as after a power-on: the microstep of the pins, and GSTAT.reset set.
+    void powerCycle(size_t address)
+    {
+        const uint32_t mres[DRIVERS] = {5, 3, 2};
+        gconf_[address] = 0x141;
+        chopconf_[address] = (0x1000'0053U & ~proto::tmc2209::CHOPCONF_MRES_MASK) |
+                             (mres[address] << proto::tmc2209::CHOPCONF_MRES_SHIFT);
+        ihold_irun_[address] = 0;
+        ifcnt_[address] = 0;
+        gstat_[address] = 1;
+    }
+    // GSTAT.drv_err: the driver shut itself down.
+    void fault(size_t address) { gstat_[address] |= 2U; }
 
     core::Status transfer(const uint8_t* request, size_t request_length, uint8_t* reply,
                           size_t reply_length) override
@@ -360,6 +371,9 @@ class FakeTmc2209Bus final : public hal::IDriverBus
             switch (request[2]) {
             case t::REG_GCONF:
                 value = gconf_[address];
+                break;
+            case t::REG_GSTAT:
+                value = gstat_[address];
                 break;
             case t::REG_CHOPCONF:
                 value = chopconf_[address];
@@ -409,7 +423,9 @@ class FakeTmc2209Bus final : public hal::IDriverBus
     void apply(size_t address, uint8_t reg, uint32_t value)
     {
         namespace t = proto::tmc2209;
-        if (reg == t::REG_GCONF) {
+        if (reg == t::REG_GSTAT) {
+            gstat_[address] &= ~value; // write one to clear
+        } else if (reg == t::REG_GCONF) {
             gconf_[address] = value;
         } else if (reg == t::REG_CHOPCONF) {
             chopconf_[address] = value;
@@ -419,7 +435,7 @@ class FakeTmc2209Bus final : public hal::IDriverBus
         ifcnt_[address] = (ifcnt_[address] + 1U) & 0xFFU;
     }
 
-    std::array<uint32_t, DRIVERS> gconf_{}, chopconf_{}, ihold_irun_{}, ifcnt_{};
+    std::array<uint32_t, DRIVERS> gconf_{}, chopconf_{}, ihold_irun_{}, ifcnt_{}, gstat_{};
     bool ignore_writes_ = false;
     size_t silent_ = DRIVERS; // none
 };

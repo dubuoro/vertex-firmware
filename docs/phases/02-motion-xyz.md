@@ -183,5 +183,7 @@ the console; `!pause` printed the time of the brake.
 
 - A move of an axis that is not homed is refused, on every image; `M998` declares the position until
   homing (#124) exists (#126). Not run on a board.
+- The drivers are asked before and after each move whether they lost power, and `M998` configures
+  them again (#133). Not run on a board.
 
 ## Carried forward

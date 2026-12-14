@@ -84,6 +84,9 @@ class MainBoard
     [[nodiscard]] core::Status pauseMove();
     [[nodiscard]] core::Status resumeMove();
     bool moving() const;
+    [[nodiscard]] core::Status configureDrivers();
+    [[nodiscard]] core::Status checkDrivers();
+    void endMove();
     void startStreamWhenReady();
     void finishMoveIfDone();
     void sendPeriodic();
