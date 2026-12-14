@@ -1,6 +1,6 @@
 # 0007. Motion: an incremental planner, a generator fed by a window of parts, and a pause in mid-block
 
-Status: Accepted
+Status: Accepted; the deceleration of a pause is superseded by 0016
 Date: 2026-11-21
 Related: #20, #32, #33, #63, #12, [ADR 0002](0002-step-generation.md),
 [ADR 0005](0005-time-base.md), [ADR 0006](0006-extruder-step-delivery.md),

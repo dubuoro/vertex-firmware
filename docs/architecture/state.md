@@ -51,6 +51,13 @@ state is rejected and changes nothing. A reset of the board is not an event: it 
 `clear` is accepted only with motion stopped and the cause resolved. An `init_fail` from an invalid
 configuration (see [configuration](configuration.md) §3) leaves `ERROR`.
 
+A pause of a move from the console is not a transition and not the job facet
+([ADR 0016](../adr/0016-pause-brake.md)). `M25` brakes the move along its path and holds the rest,
+and `M24` plays it: the board stays `ACTIVE` with activity `MOVING`, the drivers on and the flash
+interlock held. Both lines are rejected outside a move, and `M24` also until the brake has left the
+prepared parts. A move sent meanwhile is queued behind what is held. A brake that leaves nothing to
+hold ends the pause by itself. `M112` stops as in any state.
+
 ## 4. Owner and snapshot
 
 - One state task owns the state and is the only writer. Events reach it through a queue.
