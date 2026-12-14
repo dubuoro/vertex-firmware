@@ -118,6 +118,23 @@ The same moves of 800 mm, with every edge emitted again:
   `CONFIG_COMPILER_OPTIMIZATION_PERF`: the root `sdkconfig.defaults` sets no level. The effect of the
   documented level was not measured.
 
+The root `sdkconfig.defaults` was then given `CONFIG_COMPILER_OPTIMIZATION_PERF` (`453f0c3`) and the
+same moves were repeated:
+
+| Moving axes at up to R | Longest fill of a 512 us buffer | Fill, mean over the run | Motion task |
+| ---------------------- | ------------------------------- | ----------------------- | ----------- |
+| X                      | 35 us, 6.8%                     | 3.8%                    | 0.3%        |
+| X, Y and Z             | 97 us, 19%                      | 9.8%                    | 0.5%        |
+
+- **The fill at R on one and three axes is within the 30% of the criterion**, and with the motion
+  task within the 60% (#20). The other conditions of the measurement are those of the tables above.
+- The three-axis move was captured three times. One capture held every edge, 128,000 on each axis.
+  The other two held 126,118 and 127,966 edges on Y alone, with pulses of up to 1,074 us, on the
+  same fill work, and X and Z exact. It was attributed to the contact of the analyser probe on
+  STEP_Y, seen loose before; the probe was not reseated to confirm it.
+- `M112` during a three-axis move of the bench configuration: the last STEP edge 11 us before
+  `DRIVER_ENABLE` rose, and no edge after it. The time from the request was again not measured (#26).
+
 ## Bugs found
 
 ## Architecture changes
