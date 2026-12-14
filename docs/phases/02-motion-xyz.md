@@ -104,6 +104,18 @@ The three-axis planner and generator of #72 on the built main board, `-bench` im
   after it. The time from the request to the last edge was not measured: a console line leaves no
   mark on the analyser (#26).
 
+The integer root of a ramp step was then computed by Karatsuba, with three hardware divisions in
+place of 32 rounds of 64-bit compares, and the DIR levels of a buffer by one `memset` (`dd705e3`).
+The same moves of 800 mm, with every edge emitted again:
+
+| Moving axes at up to R | Longest fill of a 512 us buffer | Fill, mean over the run |
+| ---------------------- | ------------------------------- | ----------------------- |
+| X                      | 72 us, 14%                      | 4.8%                    |
+| X, Y and Z             | 201 us, 39%                     | 12.2%                   |
+
+- The fill at R on three axes is still over the 30%, 153 us, of the criterion (#20). The images are
+  built with `CONFIG_COMPILER_OPTIMIZATION_DEBUG`; the effect of another level was not measured.
+
 ## Bugs found
 
 ## Architecture changes
