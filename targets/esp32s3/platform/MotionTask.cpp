@@ -25,8 +25,9 @@ void motionTask(void* context)
 {
     const Job& job = *static_cast<const Job*>(context);
     for (;;) {
-        // A tick is far inside the 32 ms the parts are prepared ahead. A wake from the step
-        // interrupt would put FreeRTOS code, and its strings in flash, on the step path.
+        // A tick is far inside the 32 ms the parts are prepared ahead, unless 64 parts last less
+        // (TODO(#130)). A wake from the step interrupt would put FreeRTOS code, and its strings
+        // in flash, on the step path.
         vTaskDelay(1);
 #ifdef VERTEX_BENCH
         const uint32_t filled = job.steps->fillCycles();
