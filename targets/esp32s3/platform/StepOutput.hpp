@@ -56,13 +56,23 @@ class StepOutput final : public hal::IStepOutput
     {
         uint32_t fills;
         uint32_t gap_us;
+        uint32_t longest_us; // the longest fill of a buffer
+        uint32_t fill_us;    // of all the fills
+        uint32_t service_us; // in the motion task, without the fills that interrupted it
     };
+    // shortcut: the sums are in CPU cycles and wrap after 17 s of busy time; reset with `!fill`.
     void resetFillStats()
     {
         fills_.store(0, std::memory_order_relaxed);
         gap_cycles_.store(0, std::memory_order_relaxed);
+        longest_cycles_.store(0, std::memory_order_relaxed);
+        fill_cycles_.store(0, std::memory_order_relaxed);
+        service_cycles_.store(0, std::memory_order_relaxed);
     }
     FillStats fillStats() const;
+    uint32_t fillCycles() const { return fill_cycles_.load(std::memory_order_relaxed); }
+    // The motion task's alone.
+    void countService(uint32_t cycles) { service_cycles_.fetch_add(cycles); }
 #endif
 
   private:
@@ -90,6 +100,9 @@ class StepOutput final : public hal::IStepOutput
     uint32_t filled_at_ = 0; // cycle count of core 1, the interrupt's alone
     std::atomic<uint32_t> fills_{0};
     std::atomic<uint32_t> gap_cycles_{0};
+    std::atomic<uint32_t> longest_cycles_{0};
+    std::atomic<uint32_t> fill_cycles_{0};
+    std::atomic<uint32_t> service_cycles_{0};
 #endif
 };
 

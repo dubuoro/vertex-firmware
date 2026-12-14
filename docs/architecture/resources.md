@@ -10,6 +10,10 @@ measurements are in [ADR 0008](../adr/0008-main-board-resources.md) and the
 - **Core 1 runs the print path**: the fill of the step ring in the GDMA end-of-buffer interrupt, and
   the tasks of the SD read, the G-code parser, the planner, the block consumer and the TMC poll,
   and the task that sends the `ESTOP` of a halted state task (link §4).
+- The planner and the preparation of the parts run in one task on core 1, the motion task: priority
+  `configMAX_PRIORITIES - 2`, a stack of 4,096 B, woken every 1 ms tick. It prepares the parts up to
+  32 ms ahead of the buffer being written, and the fill reads them with integers only. The planner and
+  the prepared parts take 45,920 B of internal RAM, from the linker map.
 - **Core 0 runs the network and the rest**: WiFi, lwIP, the HTTP and WebSocket server, the upload,
   and the CAN node (TWAI).
 - The fill takes 9.5% of core 1 at 40,000 steps/s on three axes, a mean of 48.4 us and a longest of
@@ -62,8 +66,8 @@ the load.
 
 ## 5. Not decided
 
-- Task priorities and stack sizes: this document fixes the core of each piece of work and the
-  budgets, and the priorities wait for the tasks of the product.
+- Task priorities and stack sizes other than those of the motion task: this document fixes the core
+  of each piece of work and the budgets, and the priorities wait for the tasks of the product.
 - The source of the 57 us tail of the e-stop delay, and what an abort at a higher level does to a
   fill it interrupts.
 - 80,000 steps/s and above with the print path on core 1, a soak with the parser as a task of its own

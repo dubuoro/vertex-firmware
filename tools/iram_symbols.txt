@@ -9,8 +9,9 @@
 # paths, which the walk cannot tell from the others (#38).
 
 # The step path.
-vertex::motion::AxisMove::fill
-vertex::motion::AxisMove::fillThunk
+vertex::motion::Motion::fill
+vertex::motion::Motion::fillThunk
+vertex::motion::stepTick
 vertex::platform::StepOutput::onBufferSent
 vertex::platform::StepOutput::onRingDry
 

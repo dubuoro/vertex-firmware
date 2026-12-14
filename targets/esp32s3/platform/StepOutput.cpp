@@ -239,7 +239,18 @@ void StepOutput::refill()
         if (d.dw0.owner != DMA_DESCRIPTOR_BUFFER_OWNER_CPU) {
             break;
         }
+#ifdef VERTEX_BENCH
+        const uint32_t begin = esp_cpu_get_cycle_count();
+#endif
         filler_.fn(filler_.context, ring_[slot]);
+#ifdef VERTEX_BENCH
+        const uint32_t took = esp_cpu_get_cycle_count() - begin;
+        if (took > longest_cycles_.load(std::memory_order_relaxed)) {
+            longest_cycles_.store(took, std::memory_order_relaxed);
+        }
+        fill_cycles_.store(fill_cycles_.load(std::memory_order_relaxed) + took,
+                           std::memory_order_relaxed);
+#endif
         __sync_synchronize(); // the bytes before the DMA owns them again
         d.dw0.owner = DMA_DESCRIPTOR_BUFFER_OWNER_DMA;
         ++next_;
@@ -250,8 +261,12 @@ void StepOutput::refill()
 #ifdef VERTEX_BENCH
 StepOutput::FillStats StepOutput::fillStats() const
 {
+    const uint32_t per_us = esp_rom_get_cpu_ticks_per_us();
     return {fills_.load(std::memory_order_relaxed),
-            gap_cycles_.load(std::memory_order_relaxed) / esp_rom_get_cpu_ticks_per_us()};
+            gap_cycles_.load(std::memory_order_relaxed) / per_us,
+            longest_cycles_.load(std::memory_order_relaxed) / per_us,
+            fill_cycles_.load(std::memory_order_relaxed) / per_us,
+            service_cycles_.load(std::memory_order_relaxed) / per_us};
 }
 #endif
 

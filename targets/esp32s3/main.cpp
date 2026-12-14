@@ -6,6 +6,7 @@
 #include "platform/Bench.hpp"
 #include "platform/CanBus.hpp"
 #include "platform/HaltNotifier.hpp"
+#include "platform/MotionTask.hpp"
 #include "platform/Platform.hpp"
 #include "platform/StepOutput.hpp"
 #include "vertex/app/MainBoard.hpp"
@@ -67,6 +68,7 @@ extern "C" void app_main()
     static platform::BoardReset reset;
     static platform::BlobStore store;
     static vertex::motion::Motion motion;
+    VERTEX_ALWAYS_ASSERT(platform::startMotionTask(motion, steps) == Status::Ok);
 
     VERTEX_ALWAYS_ASSERT(clock.init() == Status::Ok);
     VERTEX_ALWAYS_ASSERT(console.init() == Status::Ok);
