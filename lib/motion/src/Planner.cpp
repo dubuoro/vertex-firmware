@@ -283,11 +283,9 @@ void Planner::brake(uint32_t from, float u, const int32_t k[core::AXIS_COUNT], f
         return;
     }
     Block& b = slot(0);
-    if (u > b.u_begin) {
-        b.u_begin = u;
-        for (uint8_t a = 0; a < core::AXIS_COUNT; ++a) {
-            b.k_first[a] = k[a];
-        }
+    b.u_begin = u > b.u_begin ? u : b.u_begin;
+    for (uint8_t a = 0; a < core::AXIS_COUNT; ++a) {
+        b.k_first[a] = k[a] > b.k_first[a] ? k[a] : b.k_first[a];
     }
 }
 

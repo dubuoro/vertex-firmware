@@ -11,6 +11,7 @@
 using namespace vertex;
 using core::Status;
 using motion::Motion;
+using motion::PauseState;
 
 void setUp() {}
 void tearDown() {}
@@ -106,6 +107,220 @@ std::vector<uint64_t> ideal(const std::vector<std::array<float, 3>>& path, uint8
         }
     }
     return ticks;
+}
+
+} // namespace
+
+namespace
+{
+
+// A turn of the motion context and one of the interrupt.
+void turn(Stream& s)
+{
+    engine.service();
+    engine.fill(buffer.data());
+    s.take(buffer);
+}
+
+// Runs `fills` turns, asks for a pause and runs until the brake is over.
+void pauseAfter(Stream& s, uint32_t fills)
+{
+    for (uint32_t i = 0; i < fills; ++i) {
+        turn(s);
+    }
+    engine.pause();
+    for (uint32_t i = 0; i < 10'000 && engine.pauseState() == PauseState::Braking; ++i) {
+        turn(s);
+    }
+    TEST_ASSERT_TRUE(engine.pauseState() != PauseState::Braking);
+}
+
+size_t edgeCount(const Stream& s)
+{
+    return s.edges[0].size() + s.edges[1].size() + s.edges[2].size();
+}
+
+// The direction of every step of an axis, and the setup and hold of each change of the DIR line.
+std::vector<bool> directions(const Stream& s, uint8_t axis)
+{
+    std::vector<bool> out;
+    size_t change = 0;
+    bool level = false;
+    for (const uint64_t edge : s.edges[axis]) {
+        while (change < s.dir_changes[axis].size() && s.dir_changes[axis][change] <= edge) {
+            TEST_ASSERT_TRUE(edge >= s.dir_changes[axis][change] + motion::DIR_SETUP_TICKS);
+            if (!out.empty()) {
+                const uint64_t previous = s.edges[axis][out.size() - 1];
+                TEST_ASSERT_TRUE(s.dir_changes[axis][change] >=
+                                 previous + motion::PULSE_TICKS + motion::DIR_HOLD_TICKS);
+            }
+            level = !level;
+            ++change;
+        }
+        out.push_back(level);
+    }
+    return out;
+}
+
+void test_pause_holds_and_resume_keeps_the_count()
+{
+    for (const uint32_t fills : {0U, 1U, 70U, 200U, 900U, 1900U}) {
+        engine.init(config());
+        TEST_ASSERT_EQUAL(Status::Ok, submit(100.0F, 0.0F, 0.0F));
+        Stream s;
+        pauseAfter(s, fills);
+        TEST_ASSERT_TRUE(engine.pauseState() == PauseState::Held);
+        const size_t held = edgeCount(s);
+        TEST_ASSERT_TRUE(held < 8000);
+        for (uint32_t i = 0; i < 200; ++i) {
+            turn(s);
+        }
+        TEST_ASSERT_EQUAL_UINT32(held, edgeCount(s));
+        TEST_ASSERT_FALSE(engine.idle());
+        TEST_ASSERT_EQUAL(Status::Ok, engine.resume());
+        run(s);
+        TEST_ASSERT_EQUAL_UINT32(8000, s.edges[0].size());
+        TEST_ASSERT_EQUAL_UINT32(0, s.pulses_not_four_ticks);
+        TEST_ASSERT_FALSE(engine.starved());
+    }
+}
+
+void test_pause_brakes_within_the_ring_and_the_acceleration()
+{
+    constexpr uint32_t FILLS = 500;
+    constexpr uint64_t BOUND = (FILLS + Motion::CUT_FILLS + 2) * 1024 + 100'000; // v / a
+    engine.init(config());
+    TEST_ASSERT_EQUAL(Status::Ok, submit(100.0F, 0.0F, 0.0F));
+    Stream s;
+    pauseAfter(s, FILLS);
+    TEST_ASSERT_TRUE(s.edges[0].back() < BOUND);
+    TEST_ASSERT_TRUE(engine.lastPauseTicks() > 100'000);
+    TEST_ASSERT_TRUE(engine.lastPauseTicks() < BOUND - FILLS * 1024);
+    constexpr size_t WINDOW = 20;
+    float speed = 0.0F;
+    float at = 0.0F;
+    for (size_t i = 0; i + WINDOW < s.edges[0].size(); i += WINDOW) {
+        const float t0 = static_cast<float>(s.edges[0][i]) / 2.0e6F;
+        const float t1 = static_cast<float>(s.edges[0][i + WINDOW]) / 2.0e6F;
+        const float v = static_cast<float>(WINDOW) / 80.0F / (t1 - t0);
+        const float mid = 0.5F * (t0 + t1);
+        if (i > 0) {
+            TEST_ASSERT_TRUE(std::fabs(v - speed) <= 1.05F * 2000.0F * (mid - at));
+        }
+        speed = v;
+        at = mid;
+    }
+}
+
+// Pauses at pseudo-random fills, once or twice, and compares every step with the run left alone.
+void pauseAtRandom(const core::MachineConfig& c, const std::vector<std::array<float, 3>>& path,
+                   uint32_t rounds)
+{
+    const auto start = [&]() {
+        engine.init(c);
+        for (const auto& p : path) {
+            TEST_ASSERT_EQUAL(Status::Ok, engine.submit(p.data(), 100.0F));
+        }
+    };
+    start();
+    Stream plain;
+    run(plain);
+    const uint32_t total = static_cast<uint32_t>(plain.ticks / hal::STEP_BUFFER_BYTES);
+    uint32_t seed = 12345;
+    const auto next = [&seed](uint32_t below) {
+        seed = seed * 1103515245U + 12345U;
+        return (seed >> 8U) % below;
+    };
+    for (uint32_t round = 0; round < rounds; ++round) {
+        start();
+        Stream s;
+        uint32_t at = next(total);
+        for (uint32_t pauses = 1 + round % 2; pauses > 0; --pauses) {
+            pauseAfter(s, at);
+            if (engine.pauseState() == PauseState::Held) {
+                TEST_ASSERT_EQUAL(Status::Ok, engine.resume());
+            }
+            at = next(200);
+        }
+        run(s);
+        TEST_ASSERT_FALSE(engine.starved());
+        TEST_ASSERT_EQUAL_UINT32(0, s.pulses_not_four_ticks);
+        for (uint8_t a = 0; a < core::AXIS_COUNT; ++a) {
+            TEST_ASSERT_EQUAL_UINT32(plain.edges[a].size(), s.edges[a].size());
+            TEST_ASSERT_TRUE(directions(plain, a) == directions(s, a));
+        }
+    }
+}
+
+void test_pause_at_random_points_of_a_path()
+{
+    std::vector<std::array<float, 3>> path = {
+        {10.0F, 0.0F, 0.0F}, {10.0F, 10.0F, 0.0F}, {0.0F, 10.0F, 0.0F}, {0.0F, 0.0F, 0.0F}};
+    for (int i = 1; i <= 24; ++i) {
+        const float a = static_cast<float>(i) * 0.2617994F;
+        path.push_back({5.0F * std::sin(a), 5.0F - 5.0F * std::cos(a), 0.0F});
+    }
+    pauseAtRandom(config(), path, 200);
+}
+
+// Moves shorter than a buffer that turn each time: a cut beside a change of the DIR line.
+void test_pause_among_reversals()
+{
+    core::MachineConfig c = config();
+    for (core::AxisConfig& a : c.axes) {
+        a.max_accel_mm_s2 = 1.0e5F;
+    }
+    std::vector<std::array<float, 3>> path;
+    for (int i = 0; i < 30; ++i) {
+        const float out = i % 2 == 0 ? 0.5F : 0.0F;
+        path.push_back({out, out, static_cast<float>(i + 1) * 0.0125F});
+    }
+    pauseAtRandom(c, path, 100);
+}
+
+void test_pause_near_the_end_finishes()
+{
+    engine.init(config());
+    TEST_ASSERT_EQUAL(Status::Ok, submit(10.0F, 0.0F, 0.0F));
+    Stream s;
+    while (s.edges[0].size() < 640) {
+        turn(s);
+    }
+    pauseAfter(s, 0);
+    TEST_ASSERT_TRUE(engine.pauseState() == PauseState::None);
+    TEST_ASSERT_EQUAL(Status::Rejected, engine.resume());
+    run(s);
+    TEST_ASSERT_EQUAL_UINT32(800, s.edges[0].size());
+    TEST_ASSERT_FALSE(engine.starved());
+}
+
+void test_moves_queued_while_paused_follow()
+{
+    engine.init(config());
+    TEST_ASSERT_EQUAL(Status::Ok, submit(20.0F, 0.0F, 0.0F));
+    Stream s;
+    pauseAfter(s, 200);
+    TEST_ASSERT_EQUAL(Status::Ok, submit(20.0F, 10.0F, 0.0F));
+    turn(s);
+    TEST_ASSERT_EQUAL(Status::Ok, engine.resume());
+    run(s);
+    TEST_ASSERT_EQUAL_UINT32(1600, s.edges[0].size());
+    TEST_ASSERT_EQUAL_UINT32(800, s.edges[1].size());
+}
+
+void test_restart_drops_a_held_move()
+{
+    engine.init(config());
+    TEST_ASSERT_EQUAL(Status::Ok, submit(20.0F, 0.0F, 0.0F));
+    Stream first;
+    pauseAfter(first, 200);
+    engine.restart();
+    TEST_ASSERT_TRUE(engine.pauseState() == PauseState::None);
+    TEST_ASSERT_EQUAL(Status::Ok, submit(22.0F, 0.0F, 0.0F));
+    engine.service();
+    Stream second;
+    run(second);
+    TEST_ASSERT_EQUAL_UINT32(160, second.edges[0].size());
 }
 
 } // namespace
@@ -296,6 +511,12 @@ void test_no_allocation_in_service_or_fill()
     heap_trap::reset();
     heap_trap::arm();
     for (uint32_t i = 0; i < 1000; ++i) {
+        if (i == 300) {
+            engine.pause();
+        }
+        if (i == 600) {
+            (void)engine.resume();
+        }
         engine.service();
         engine.fill(buffer.data());
     }
@@ -317,5 +538,12 @@ int main()
     RUN_TEST(test_a_restart_keeps_the_position);
     RUN_TEST(test_a_full_request_ring_rejects);
     RUN_TEST(test_no_allocation_in_service_or_fill);
+    RUN_TEST(test_pause_holds_and_resume_keeps_the_count);
+    RUN_TEST(test_pause_brakes_within_the_ring_and_the_acceleration);
+    RUN_TEST(test_pause_at_random_points_of_a_path);
+    RUN_TEST(test_pause_among_reversals);
+    RUN_TEST(test_pause_near_the_end_finishes);
+    RUN_TEST(test_moves_queued_while_paused_follow);
+    RUN_TEST(test_restart_drops_a_held_move);
     return UNITY_END();
 }
