@@ -308,6 +308,63 @@ void test_moves_queued_while_paused_follow()
     TEST_ASSERT_EQUAL_UINT32(800, s.edges[1].size());
 }
 
+// Nothing has been put out: the move resumes as a fresh one, with the whole ring ahead of it, as
+// the output fills every buffer before it starts.
+void test_a_pause_before_the_first_part_keeps_the_lead()
+{
+    engine.init(config());
+    TEST_ASSERT_EQUAL(Status::Ok, submit(10.0F, 0.0F, 0.0F));
+    engine.pause();
+    engine.service();
+    TEST_ASSERT_TRUE(engine.pauseState() == PauseState::Held);
+    TEST_ASSERT_EQUAL(Status::Ok, engine.resume());
+    engine.service();
+    Stream s;
+    for (size_t i = 0; i < hal::STEP_BUFFER_COUNT; ++i) {
+        engine.fill(buffer.data());
+        s.take(buffer);
+    }
+    run(s);
+    TEST_ASSERT_TRUE(s.edges[0].front() >= FIRST_TICK);
+    TEST_ASSERT_EQUAL_UINT32(800, s.edges[0].size());
+}
+
+// The output must not be started, and filled from another core, while a cut is still to be made.
+void test_ready_waits_for_a_pause_to_be_carried_out()
+{
+    engine.init(config());
+    TEST_ASSERT_EQUAL(Status::Ok, submit(10.0F, 0.0F, 0.0F));
+    engine.service();
+    TEST_ASSERT_TRUE(engine.ready());
+    engine.pause();
+    TEST_ASSERT_FALSE(engine.ready());
+    engine.service();
+    TEST_ASSERT_TRUE(engine.ready());
+    Stream s;
+    pauseAfter(s, 0);
+    TEST_ASSERT_TRUE(engine.pauseState() == PauseState::Held);
+    TEST_ASSERT_EQUAL(Status::Ok, engine.resume());
+    run(s);
+    TEST_ASSERT_EQUAL_UINT32(800, s.edges[0].size());
+}
+
+void test_requests_between_two_turns_of_the_motion_task()
+{
+    engine.init(config());
+    TEST_ASSERT_EQUAL(Status::Ok, submit(100.0F, 0.0F, 0.0F));
+    Stream s;
+    pauseAfter(s, 300);
+    TEST_ASSERT_EQUAL(Status::Ok, engine.resume());
+    engine.pause(); // before the motion task has seen the resume
+    TEST_ASSERT_EQUAL(Status::Ok, submit(100.0F, 10.0F, 0.0F)); // while braking
+    pauseAfter(s, 0);
+    TEST_ASSERT_TRUE(engine.pauseState() == PauseState::Held);
+    TEST_ASSERT_EQUAL(Status::Ok, engine.resume());
+    run(s);
+    TEST_ASSERT_EQUAL_UINT32(8000, s.edges[0].size());
+    TEST_ASSERT_EQUAL_UINT32(800, s.edges[1].size());
+}
+
 void test_restart_drops_a_held_move()
 {
     engine.init(config());
@@ -545,5 +602,8 @@ int main()
     RUN_TEST(test_pause_near_the_end_finishes);
     RUN_TEST(test_moves_queued_while_paused_follow);
     RUN_TEST(test_restart_drops_a_held_move);
+    RUN_TEST(test_a_pause_before_the_first_part_keeps_the_lead);
+    RUN_TEST(test_ready_waits_for_a_pause_to_be_carried_out);
+    RUN_TEST(test_requests_between_two_turns_of_the_motion_task);
     return UNITY_END();
 }

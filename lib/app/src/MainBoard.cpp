@@ -248,6 +248,7 @@ core::Status MainBoard::pauseMove()
         return core::Status::Rejected;
     }
     ports_.motion.pause();
+    ports_.drivers.enable(); // a move held before its stream started holds its position too
     return core::Status::Ok;
 }
 

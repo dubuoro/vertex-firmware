@@ -756,6 +756,7 @@ void test_a_pause_right_behind_the_move_holds_it_whole()
     rig.run(50);
     TEST_ASSERT_EQUAL_UINT32(0, rig.steps.edges());
     TEST_ASSERT_EQUAL(TopState::Active, rig.main.state());
+    TEST_ASSERT_TRUE(rig.main_drivers.enabled()); // a paused move holds its position
     rig.console.type("G1 X20 F600");
     rig.run(1);
     TEST_ASSERT_EQUAL_STRING("ok", rig.console.lastOutput());

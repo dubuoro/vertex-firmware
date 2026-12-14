@@ -222,7 +222,8 @@ bool Planner::popBrake(PlannedBlock& out)
     out.v_in = brake_v_;
     out.block.nominal_v = brake_v_;
     if (distance > length && !last) {
-        brake_v_ = std::sqrt(brake_v_ * brake_v_ - 2.0F * b.accel * length);
+        const float left = brake_v_ * brake_v_ - 2.0F * b.accel * length;
+        brake_v_ = left > 0.0F ? std::sqrt(left) : 0.0F; // rounding can leave it under zero
         out.v_out = brake_v_;
         consume();
         return true;

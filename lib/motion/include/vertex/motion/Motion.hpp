@@ -42,7 +42,7 @@ class Motion
     // State context, with the output stopped only. Queued after the moves already submitted:
     // drops what was not put out and starts the stream again at tick 0. The position is kept.
     void restart();
-    // A part is prepared: the output can be started.
+    // A part is prepared and no pause is waiting to be carried out: the output can be started.
     bool ready() const;
     // State context. Brakes along the path and holds the rest; nothing when braking or held.
     void pause();
@@ -125,8 +125,12 @@ class Motion
 
     // The pause: asked by the state context, carried out by the motion context.
     std::atomic<PauseState> pause_state_{PauseState::None};
-    std::atomic<bool> pause_asked_{false};
-    std::atomic<bool> resume_asked_{false};
+    // Both requests in one word, taken at once: a pause is never seen without the resume asked
+    // before it.
+    static constexpr uint32_t ASK_PAUSE = 1;
+    static constexpr uint32_t ASK_RESUME = 2;
+    std::atomic<uint32_t> asked_{0};
+    std::atomic<bool> cutting_{false}; // from the request to the cut being made
     std::atomic<uint32_t> request_fill_{0};
     std::atomic<uint32_t> last_pause_ticks_{0};
     // Read by the interrupt: items of an earlier epoch stop at the start of buffer cut_fill_.

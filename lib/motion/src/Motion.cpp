@@ -22,8 +22,8 @@ void Motion::init(const core::MachineConfig& config)
     }
     restarts_.store(0);
     pause_state_.store(PauseState::None);
-    pause_asked_.store(false);
-    resume_asked_.store(false);
+    asked_.store(0);
+    cutting_.store(false);
     last_pause_ticks_.store(0);
     for (uint8_t a = 0; a < core::AXIS_COUNT; ++a) {
         invert_[a] = config.axes[a].invert_direction;
@@ -83,8 +83,8 @@ core::Status Motion::submit(const float target_mm[core::AXIS_COUNT], float feed_
 void Motion::restart()
 {
     pause_state_.store(PauseState::None);
-    pause_asked_.store(false);
-    resume_asked_.store(false);
+    asked_.store(0);
+    cutting_.store(false);
     Request r{};
     r.restart = true;
     restarts_.fetch_add(1);
@@ -100,7 +100,8 @@ void Motion::pause()
     }
     request_fill_.store(fills_.load());
     pause_state_.store(PauseState::Braking); // before the request, so idle() is false at once
-    pause_asked_.store(true);
+    cutting_.store(true);
+    asked_.fetch_or(ASK_PAUSE);
 }
 
 core::Status Motion::resume()
@@ -108,14 +109,14 @@ core::Status Motion::resume()
     if (pause_state_.load() != PauseState::Held) {
         return core::Status::Rejected;
     }
-    resume_asked_.store(true);
+    asked_.fetch_or(ASK_RESUME);
     pause_state_.store(PauseState::None); // planning_ stays true while blocks are held
     return core::Status::Ok;
 }
 
 bool Motion::ready() const
 {
-    return restarts_.load() == 0 && parts_.size() > 0;
+    return restarts_.load() == 0 && !cutting_.load() && parts_.size() > 0;
 }
 
 bool Motion::idle() const
@@ -165,12 +166,14 @@ void Motion::service()
     takeRequests();
     // A restart still queued comes first: the pause was asked of the stream it starts.
     if (restarts_.load() == 0) {
-        if (resume_asked_.exchange(false)) {
+        const uint32_t asked = asked_.exchange(0);
+        if ((asked & ASK_RESUME) != 0) {
             planner_.resume();
             braking_ = false;
         }
-        if (pause_asked_.exchange(false)) {
+        if ((asked & ASK_PAUSE) != 0) {
             cut();
+            cutting_.store(false);
         }
     }
     if (!braking_) {
@@ -189,8 +192,9 @@ void Motion::service()
             break;
         }
     }
+    // The state before the requests: a pause asked over a resume not yet taken is not this brake's.
     if (braking_ && planner_.stopped() && parts_.size() == 0 &&
-        pause_state_.load() == PauseState::Braking) {
+        pause_state_.load() == PauseState::Braking && asked_.load() == 0) {
         finishBrake();
     }
     planning_.store(!planner_.empty());
@@ -261,7 +265,11 @@ void Motion::releaseIssued()
 void Motion::cut()
 {
     releaseIssued();
-    const uint32_t cut_fill = fills_.load() + CUT_FILLS;
+    // With the output not started nothing is out: everything prepared is cut off, and the stream
+    // begins as a fresh one. It cannot start before this cut is made, as ready() is false.
+    const uint32_t filled = fills_.load();
+    const bool started = filled != 0;
+    const uint32_t cut_fill = started ? filled + CUT_FILLS : 0;
     const uint64_t at = static_cast<uint64_t>(cut_fill) * BUFFER;
     uint32_t i = 0; // the part the cut falls in, or the next block to pop
     while (i < issued_count_ && issued(i).end_tick < at) {
@@ -286,16 +294,16 @@ void Motion::cut()
             }
         }
         plan_dir_[a] = level;
-        axis_free_tick_[a] = at + PULSE_TICKS + DIR_HOLD_TICKS;
+        axis_free_tick_[a] = started ? at + PULSE_TICKS + DIR_HOLD_TICKS : 0;
     }
     planner_.brake(i, point.u, point.k, point.v);
     braking_ = true;
     issued_count_ = 0;
     ++epoch_;
-    cursor_tick_ = at;
+    cursor_tick_ = started ? at : RING_TICKS + LEAD_TICKS;
     cursor_frac_q_ = 0;
     (void)prepare(); // the brake is there before the old parts are cut off
-    if (fills_.load() >= cut_fill) {
+    if (started && fills_.load() >= cut_fill) {
         starved_.store(true); // too late: the buffer of the cut is taken, the count is lost
         return;
     }
