@@ -51,7 +51,7 @@ struct Rig
     explicit Rig(uint32_t tool_version = VERSION, bool with_config = true)
         : main_dog(clock), tool_dog(clock),
           main({clock, bus.a(), main_drivers, tmc, main_dog, main_reset, steps, store, console,
-                main_latch, interlock},
+                main_latch, interlock, motion},
                {VERSION, core::Ticks(2'000'000), 110}),
           tool({clock, bus.b(), extruder, tool_dog, tool_reset, tool_latch},
                {tool_version, core::Ticks(2'000'000)})
@@ -63,14 +63,25 @@ struct Rig
         steps.watch(motion::stepLane(0));
     }
 
+    // One buffer of the ring: the interrupt fills it and wakes the motion task.
+    void buffer()
+    {
+        steps.advance(1);
+        if (serve) {
+            motion.service();
+        }
+    }
     // One pass of both state tasks, with the ring draining as real time passes.
     void pass(bool poll_main = true)
     {
         clock.advance(core::Ticks(STEP));
         drained_ += STEP;
         while (drained_ >= hal::STEP_BUFFER_BYTES) {
-            steps.advance(1);
+            buffer();
             drained_ -= hal::STEP_BUFFER_BYTES;
+        }
+        if (serve) {
+            motion.service();
         }
         if (poll_main) {
             main.poll();
@@ -101,6 +112,7 @@ struct Rig
     host::FakeConsole console;
     core::EstopLatch main_latch;
     core::FlashInterlock interlock;
+    motion::Motion motion;
     host::FakeDriverEnable extruder;
     host::FakeWatchdog tool_dog;
     host::FakeBoardReset tool_reset;
@@ -108,6 +120,7 @@ struct Rig
     app::MainBoard main;
     toolhead::Toolhead tool;
     size_t drained_ = 0;
+    bool serve = true; // false: the motion task never runs
 };
 
 } // namespace
@@ -196,6 +209,7 @@ void test_a_console_line_moves_one_axis_and_every_step_comes_out()
     TEST_ASSERT_EQUAL_STRING("ok", rig.console.lastOutput());
     TEST_ASSERT_EQUAL(TopState::Active, rig.main.state());
     TEST_ASSERT_EQUAL(core::Activity::Moving, rig.main.facets().activity);
+    rig.run(1); // the part is prepared: the stream starts
     TEST_ASSERT_TRUE(rig.main_drivers.enabled());
     rig.run(150); // 1.5 s: the move takes about 1 s, then the ring drains
     TEST_ASSERT_EQUAL(TopState::Idle, rig.main.state());
@@ -215,9 +229,8 @@ void test_lines_the_skeleton_cannot_run_are_answered_and_change_nothing()
     Rig rig;
     rig.boot();
     const char* cases[][2] = {
-        {"G1 X1 Y1 F600", "!! unsupported"}, {"G1 X1", "!! parse"},
-        {"G1 X500 F600", "!! travel"},       {"G1 X1 F90000", "!! speed"},
-        {"G28", "!! unsupported"},           {"G1 X", "!! parse"},
+        {"G1 F600", "!! unsupported"}, {"G1 X1", "!! parse"},     {"G1 X500 F600", "!! travel"},
+        {"G1 X1 F0", "!! speed"},      {"G28", "!! unsupported"}, {"G1 X", "!! parse"},
     };
     for (const auto& c : cases) {
         rig.console.type(c[0]);
@@ -237,7 +250,7 @@ void test_a_state_task_as_fast_as_the_ring_does_not_cut_the_end_of_a_move()
     rig.console.type("G1 X10 F600");
     rig.main.poll();
     for (uint32_t i = 0; i < 4'000 && rig.main.state() == TopState::Active; ++i) {
-        rig.steps.advance(1);
+        rig.buffer();
         rig.main.poll();
     }
     TEST_ASSERT_EQUAL(TopState::Idle, rig.main.state());
@@ -251,8 +264,10 @@ void test_a_stream_that_stops_after_the_move_has_drained_completes_it()
     rig.boot();
     rig.console.type("G1 X10 F600");
     rig.main.poll();
-    for (uint32_t i = 0; i < 4'000 && rig.main.move().idleBuffers() < hal::STEP_DRAIN_FILLS; ++i) {
-        rig.steps.advance(1); // the state task does not look meanwhile
+    rig.motion.service();
+    rig.main.poll(); // starts the stream
+    for (uint32_t i = 0; i < 4'000 && !rig.motion.idle(); ++i) {
+        rig.buffer(); // the state task does not look meanwhile
     }
     rig.steps.abort();
     rig.main.poll();
@@ -276,7 +291,6 @@ void test_a_step_stream_that_stops_by_itself_is_an_estop()
     TEST_ASSERT_FALSE(rig.main_drivers.enabled());
     TEST_ASSERT_EQUAL(TopState::Estop, rig.tool.state());
     TEST_ASSERT_FALSE(rig.extruder.enabled());
-    TEST_ASSERT_EQUAL_FLOAT(0.0F, rig.main.position(0)); // the move did not arrive
 }
 
 void test_a_move_queued_behind_an_estop_is_rejected()
@@ -411,7 +425,24 @@ void test_a_move_is_refused_while_a_flash_write_holds_the_lock()
     TEST_ASSERT_EQUAL_STRING("ok", rig.console.lastOutput());
 }
 
-void test_a_second_move_while_moving_is_rejected()
+void test_one_line_moves_the_three_axes()
+{
+    const uint32_t steps[3] = {800, 400, 80};
+    for (uint8_t axis = 0; axis < 3; ++axis) {
+        Rig rig;
+        rig.steps.watch(motion::stepLane(axis));
+        rig.boot();
+        rig.console.type("G1 X10 Y5 Z1 F600");
+        rig.run(1);
+        TEST_ASSERT_EQUAL_STRING("ok", rig.console.lastOutput());
+        rig.run(150);
+        TEST_ASSERT_EQUAL(TopState::Idle, rig.main.state());
+        TEST_ASSERT_EQUAL_UINT32(steps[axis], rig.steps.edges());
+        TEST_ASSERT_EQUAL_FLOAT(static_cast<float>(steps[axis]) / 80.0F, rig.main.position(axis));
+    }
+}
+
+void test_a_second_move_while_moving_joins_the_queue()
 {
     Rig rig;
     rig.boot();
@@ -419,8 +450,95 @@ void test_a_second_move_while_moving_is_rejected()
     rig.run(10);
     rig.console.type("G1 X20 F600");
     rig.run(1);
-    TEST_ASSERT_EQUAL_STRING("!! rejected", rig.console.lastOutput());
+    TEST_ASSERT_EQUAL_STRING("ok", rig.console.lastOutput());
     TEST_ASSERT_EQUAL(TopState::Active, rig.main.state());
+    TEST_ASSERT_EQUAL_FLOAT(20.0F, rig.main.position(0)); // where the last accepted line ends
+    rig.run(250);
+    TEST_ASSERT_EQUAL(TopState::Idle, rig.main.state());
+    TEST_ASSERT_EQUAL_UINT32(1600, rig.steps.edges());
+}
+
+void test_a_line_while_the_ring_drains_is_put_out_too()
+{
+    Rig rig;
+    rig.boot();
+    rig.console.type("G1 X10 F600");
+    rig.run(3);
+    for (uint32_t i = 0; i < 4'000 && rig.motion.ready(); ++i) {
+        rig.buffer(); // until the last part is written
+        rig.main.poll();
+    }
+    TEST_ASSERT_EQUAL(TopState::Active, rig.main.state()); // the pins are not past the end yet
+    TEST_ASSERT_TRUE(rig.steps.edges() < 800);
+    rig.console.type("G1 X0 F600");
+    rig.run(1);
+    TEST_ASSERT_EQUAL_STRING("ok", rig.console.lastOutput());
+    rig.run(150);
+    TEST_ASSERT_EQUAL(TopState::Idle, rig.main.state());
+    TEST_ASSERT_EQUAL_UINT32(1600, rig.steps.edges());
+    TEST_ASSERT_FALSE(rig.main_latch.tripped());
+}
+
+void test_a_full_queue_rejects_a_line_and_takes_it_later()
+{
+    Rig rig;
+    rig.boot();
+    const char* lines[2] = {"G1 X1 F600", "G1 X0 F600"};
+    for (uint32_t i = 0; i < motion::Motion::REQUESTS; ++i) {
+        rig.console.type(lines[i % 2]);
+        rig.main.poll(); // the motion task has not run
+        TEST_ASSERT_EQUAL_STRING("ok", rig.console.lastOutput());
+    }
+    rig.console.type("G1 X2 F600");
+    rig.main.poll();
+    TEST_ASSERT_EQUAL_STRING("!! rejected", rig.console.lastOutput());
+    TEST_ASSERT_EQUAL_FLOAT(0.0F, rig.main.position(0)); // the refused line moved nothing
+    rig.run(1);
+    rig.console.type("G1 X2 F600");
+    rig.run(1);
+    TEST_ASSERT_EQUAL_STRING("ok", rig.console.lastOutput());
+}
+
+void test_an_estop_before_the_stream_starts_leaves_it_stopped()
+{
+    Rig rig;
+    rig.boot();
+    rig.console.type("G1 X10 F600");
+    rig.main.poll(); // accepted, not prepared yet
+    TEST_ASSERT_FALSE(rig.steps.running());
+    TEST_ASSERT_TRUE(rig.interlock.motionHeld());
+    rig.console.type("M112");
+    rig.run(3);
+    TEST_ASSERT_EQUAL(TopState::Estop, rig.main.state());
+    TEST_ASSERT_FALSE(rig.steps.running());
+    TEST_ASSERT_FALSE(rig.main_drivers.enabled());
+    TEST_ASSERT_FALSE(rig.interlock.motionHeld());
+}
+
+void test_a_speed_over_the_axis_limit_is_limited()
+{
+    Rig rig;
+    rig.boot();
+    rig.console.type("G1 X10 F90000");
+    rig.run(1);
+    TEST_ASSERT_EQUAL_STRING("ok", rig.console.lastOutput());
+    rig.run(100);
+    TEST_ASSERT_EQUAL(TopState::Idle, rig.main.state());
+    TEST_ASSERT_EQUAL_UINT32(800, rig.steps.edges());
+}
+
+void test_a_motion_task_that_falls_behind_is_an_estop()
+{
+    Rig rig;
+    rig.boot();
+    rig.console.type("G1 X200 F6000");
+    rig.run(3);
+    TEST_ASSERT_TRUE(rig.steps.running());
+    rig.serve = false;
+    rig.run(100);
+    TEST_ASSERT_EQUAL(TopState::Estop, rig.main.state());
+    TEST_ASSERT_EQUAL(EstopReason::StepStream, rig.main_latch.reason());
+    TEST_ASSERT_FALSE(rig.main_drivers.enabled());
 }
 
 void test_the_console_estop_stops_both_boards_during_a_move()
@@ -607,7 +725,13 @@ int main()
     RUN_TEST(test_m999_that_cannot_be_sent_is_answered_with_an_error);
     RUN_TEST(test_motion_holds_the_flash_lock_from_the_start_to_the_stop_of_the_stream);
     RUN_TEST(test_a_move_is_refused_while_a_flash_write_holds_the_lock);
-    RUN_TEST(test_a_second_move_while_moving_is_rejected);
+    RUN_TEST(test_one_line_moves_the_three_axes);
+    RUN_TEST(test_a_second_move_while_moving_joins_the_queue);
+    RUN_TEST(test_a_line_while_the_ring_drains_is_put_out_too);
+    RUN_TEST(test_a_full_queue_rejects_a_line_and_takes_it_later);
+    RUN_TEST(test_an_estop_before_the_stream_starts_leaves_it_stopped);
+    RUN_TEST(test_a_speed_over_the_axis_limit_is_limited);
+    RUN_TEST(test_a_motion_task_that_falls_behind_is_an_estop);
     RUN_TEST(test_the_console_estop_stops_both_boards_during_a_move);
     RUN_TEST(test_a_toolhead_estop_stops_the_main_board_without_an_echo);
     RUN_TEST(test_nothing_starts_in_estop);

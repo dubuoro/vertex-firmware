@@ -94,6 +94,7 @@ class Motion
     uint64_t last_start_ = 0; // of the last part prepared
     uint64_t axis_free_tick_[core::AXIS_COUNT] = {};
     uint8_t plan_dir_[core::AXIS_COUNT] = {};
+    bool invert_[core::AXIS_COUNT] = {};
 
     // Step interrupt.
     uint8_t fill_dir_[core::AXIS_COUNT] = {};

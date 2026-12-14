@@ -1,7 +1,5 @@
 #include "vertex/app/MainBoard.hpp"
 
-#include <cmath>
-
 #include "vertex/app/config_validation.hpp"
 #include "vertex/app/state_table.hpp"
 #include "vertex/proto/Messages.hpp"
@@ -88,6 +86,7 @@ core::Status MainBoard::init()
             return status;
         }
     }
+    ports_.motion.init(config_);
     config_ok_ = true;
     return core::Status::Ok;
 }
@@ -156,62 +155,78 @@ void MainBoard::sendPeriodic()
     }
 }
 
+bool MainBoard::moving() const
+{
+    return state_ == core::TopState::Active && facets_.activity == core::Activity::Moving;
+}
+
 core::Status MainBoard::startMove(const gcode::Command& command)
 {
-    // The machine is stopped and ready, or nothing starts (state §3: `start` only from IDLE).
+    // A move starts from IDLE, the only place of the start event (state §3); while moving, a line
+    // joins the queue. The latch too: a stop of this same pass has not reached the state yet.
+    const bool queued = moving();
     core::TopState next = state_;
-    // The latch too: a stop of this same pass has not reached the state yet.
     if (ports_.latch.tripped() ||
-        transition(state_, core::Event::Start, next) != core::Status::Ok) {
+        (!queued && transition(state_, core::Event::Start, next) != core::Status::Ok)) {
         return core::Status::Rejected;
     }
-    if (command.axis_mask != 1 && command.axis_mask != 2 && command.axis_mask != 4) {
-        return core::Status::Unsupported; // one axis at a time in the skeleton
+    if (command.axis_mask == 0) {
+        return core::Status::Unsupported;
     }
     if (!command.has_feed) {
         return core::Status::ParseError;
     }
-    uint8_t axis = 0;
-    while ((command.axis_mask & (1U << axis)) == 0) {
-        ++axis;
-    }
-    const core::AxisConfig& cfg = config_.axes[axis];
-    const float target = command.value_mm[axis];
-    if (!(target >= cfg.min_mm && target <= cfg.max_mm)) {
-        return core::Status::TravelLimitsRange;
-    }
     const float speed = command.feed_mm_min / 60.0F;
-    if (!(speed > 0.0F && speed <= cfg.max_speed_mm_s)) {
+    if (!(speed > 0.0F)) {
         return core::Status::SpeedRange;
     }
-    const float delta = target - position_mm_[axis];
-    const bool positive = delta > 0.0F;
-    const core::Status planned =
-        move_.plan(axis, std::fabs(delta), positive != cfg.invert_direction, cfg.steps_per_mm,
-                   speed, cfg.max_accel_mm_s2);
-    if (planned != core::Status::Ok) {
-        return planned;
+    float target[core::AXIS_COUNT];
+    for (uint8_t axis = 0; axis < core::AXIS_COUNT; ++axis) {
+        target[axis] = position_mm_[axis];
+        if ((command.axis_mask & (1U << axis)) == 0) {
+            continue;
+        }
+        const core::AxisConfig& cfg = config_.axes[axis];
+        target[axis] = command.value_mm[axis];
+        if (!(target[axis] >= cfg.min_mm && target[axis] <= cfg.max_mm)) {
+            return core::Status::TravelLimitsRange;
+        }
     }
-    if (move_.totalSteps() == 0) {
-        return core::Status::Ok; // already there
+    // The only path that leads to the stream (ADR 0014): a flash write in progress refuses it,
+    // and the sender repeats the line.
+    if (!queued) {
+        if (ports_.interlock.claimMotion() != core::Status::Ok) {
+            return core::Status::Rejected;
+        }
+        motion_claimed_ = true;
     }
-    // The only path that starts the stream (ADR 0014): a flash write in progress refuses it, and
-    // the sender repeats the line.
-    if (ports_.interlock.claimMotion() != core::Status::Ok) {
-        return core::Status::Rejected;
-    }
-    motion_claimed_ = true;
-    const core::Status started = ports_.steps.start(move_.filler());
-    if (started != core::Status::Ok) {
+    const core::Status submitted = ports_.motion.submit(target, speed);
+    if (submitted != core::Status::Ok) {
         releaseMotionIfStopped();
-        return started;
+        return submitted;
+    }
+    if (!queued) {
+        state_ = next;
+        facets_.activity = core::Activity::Moving;
+    }
+    for (uint8_t axis = 0; axis < core::AXIS_COUNT; ++axis) {
+        position_mm_[axis] = target[axis];
+    }
+    return core::Status::Ok;
+}
+
+// The stream is started once the motion task has a part for it: the drivers come on with it.
+void MainBoard::startStreamWhenReady()
+{
+    if (!moving() || stream_started_ || ports_.latch.tripped() || !ports_.motion.ready()) {
+        return;
+    }
+    if (ports_.steps.start(ports_.motion.filler()) != core::Status::Ok) {
+        estop(core::EstopReason::StepStream); // a move was accepted and cannot be put out
+        return;
     }
     ports_.drivers.enable();
-    state_ = next;
-    facets_.activity = core::Activity::Moving;
-    move_axis_ = axis;
-    move_target_mm_ = target;
-    return core::Status::Ok;
+    stream_started_ = true;
 }
 
 // Only from IDLE, with the typed command as the confirmation (state §5). A toolhead that is not
@@ -228,27 +243,31 @@ core::Status MainBoard::resetToolhead()
 
 void MainBoard::finishMoveIfDone()
 {
-    if (state_ != core::TopState::Active || facets_.activity != core::Activity::Moving ||
-        ports_.latch.tripped()) {
+    if (!moving() || ports_.latch.tripped()) {
         return;
     }
-    // The move is done when its last pulse has left the ring, not when it was last written. One
-    // that has drained is done even if the output stopped since: nothing was lost.
-    if (move_.idleBuffers() >= hal::STEP_DRAIN_FILLS) {
+    if (ports_.motion.starved()) {
+        // The motion task fell behind inside a move: the machine would stop without braking.
+        estop(core::EstopReason::StepStream);
+    } else if (ports_.motion.idle()) {
+        // Done when the last pulse has left the ring, not when it was last written. A ring that
+        // drained is done even if the output stopped since: nothing was lost.
         ports_.steps.abort();
-        position_mm_[move_axis_] = move_target_mm_;
+        ports_.motion.restart();
+        stream_started_ = false;
         facets_.activity = core::Activity::None;
         apply(core::Event::Done);
-    } else if (!ports_.steps.running()) {
+    } else if (stream_started_ && !ports_.steps.running()) {
         // The output stopped without being told to: steps were lost, and so was the position.
         estop(core::EstopReason::StepStream);
     }
 }
 
-// Released only once the stream reads as stopped, so an abort from an interrupt releases nothing.
+// Released only once the move is over and the stream reads as stopped, so an abort from an
+// interrupt releases nothing.
 void MainBoard::releaseMotionIfStopped()
 {
-    if (motion_claimed_ && !ports_.steps.running()) {
+    if (motion_claimed_ && !moving() && !ports_.steps.running()) {
         ports_.interlock.releaseMotion();
         motion_claimed_ = false;
     }
@@ -293,6 +312,7 @@ void MainBoard::poll()
     while (ports_.console.readLine(line, sizeof line)) {
         runLine(line);
     }
+    startStreamWhenReady(); // before the latch is looked at: a stop from an interrupt is seen
     if (ports_.latch.tripped() && state_ != core::TopState::Estop) {
         // Whatever tripped it, the hardware is stopped before the state is written.
         ports_.steps.abort();

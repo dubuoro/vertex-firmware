@@ -66,6 +66,7 @@ extern "C" void app_main()
     static platform::Watchdog watchdog;
     static platform::BoardReset reset;
     static platform::BlobStore store;
+    static vertex::motion::Motion motion;
 
     VERTEX_ALWAYS_ASSERT(clock.init() == Status::Ok);
     VERTEX_ALWAYS_ASSERT(console.init() == Status::Ok);
@@ -95,7 +96,7 @@ extern "C" void app_main()
 
     static vertex::app::MainBoard board(
         {clock, can, drivers, driver_bus, watchdog, reset, steps, store, board_console, latch,
-         interlock},
+         interlock, motion},
         {vertex::core::BUILD_ID, WATCHDOG_TIMEOUT, DRIVER_SENSE_MILLIOHM});
 
     char line[96];

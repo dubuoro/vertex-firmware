@@ -21,6 +21,9 @@ void Motion::init(const core::MachineConfig& config)
         requests_.drop();
     }
     restarts_.store(0);
+    for (uint8_t a = 0; a < core::AXIS_COUNT; ++a) {
+        invert_[a] = config.axes[a].invert_direction;
+    }
     resetStream();
 }
 
@@ -170,7 +173,7 @@ void Motion::scheduleDir(const Prepared& part)
         if (t.k_last[a] <= t.k_first[a]) {
             continue;
         }
-        const uint8_t level = t.dir[a] > 0 ? 1U : 0U;
+        const uint8_t level = (t.dir[a] > 0) != invert_[a] ? 1U : 0U;
         if (plan_dir_[a] != level) {
             // As soon as the hold of the last step allows, and never later than the setup of the
             // first one: a reversal from rest has milliseconds between the two.

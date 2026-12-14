@@ -161,6 +161,21 @@ void test_dir_changes_4_ticks_before_and_after()
     TEST_ASSERT_TRUE(s.edges[0][0] >= s.dir_changes[0][0] + motion::DIR_SETUP_TICKS);
 }
 
+void test_an_inverted_axis_drives_the_direction_line_the_other_way()
+{
+    core::MachineConfig c = config();
+    c.axes[0].invert_direction = true;
+    engine.init(c);
+    TEST_ASSERT_EQUAL(Status::Ok, submit(-5.0F, 0.0F, 0.0F));
+    TEST_ASSERT_EQUAL(Status::Ok, submit(0.0F, 0.0F, 0.0F));
+    Stream s;
+    run(s);
+    TEST_ASSERT_EQUAL_UINT32(800, s.edges[0].size());
+    TEST_ASSERT_EQUAL_UINT32(2, s.dir_changes[0].size());
+    TEST_ASSERT_TRUE(s.dir_changes[0][0] < s.edges[0][0]); // high from the start, towards minus
+    TEST_ASSERT_TRUE(s.dir_changes[0][1] > s.edges[0][399]);
+}
+
 void test_the_first_64_buffers_are_empty()
 {
     engine.init(config());
@@ -256,6 +271,7 @@ int main()
     RUN_TEST(test_three_axis_move_emits_every_step);
     RUN_TEST(test_edges_follow_the_ideal_over_a_path);
     RUN_TEST(test_dir_changes_4_ticks_before_and_after);
+    RUN_TEST(test_an_inverted_axis_drives_the_direction_line_the_other_way);
     RUN_TEST(test_the_first_64_buffers_are_empty);
     RUN_TEST(test_starved_when_service_stops_mid_move);
     RUN_TEST(test_idle_after_drain_only);
