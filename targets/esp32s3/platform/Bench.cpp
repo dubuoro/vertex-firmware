@@ -24,6 +24,7 @@
 #    include "vertex/proto/Messages.hpp"
 
 extern "C" esp_err_t __real_esp_flash_erase_region(esp_flash_t*, uint32_t, uint32_t);
+extern "C" esp_err_t __real_esp_flash_write(esp_flash_t*, const void*, uint32_t, uint32_t);
 
 namespace vertex::bench
 {
@@ -180,6 +181,13 @@ void BenchConsole::run(const char* line)
     case proto::BenchCommand::EraseRaw: {
         // A bypass on purpose: no lock, the case of #91. What the fill interrupt did meanwhile is
         // printed too: during a move, about one fill each 512 us with no long gap (#38).
+        // Written first: a blank sector was erased in under 400 us, too short to test anything.
+        const uint8_t zeros[256] = {};
+        if (__real_esp_flash_write(esp_flash_default_chip, zeros, scratchBase(), sizeof zeros) !=
+            ESP_OK) {
+            status = core::Status::IoError;
+            break;
+        }
         ports_.steps.resetFillStats();
         const uint32_t begin = esp_cpu_get_cycle_count();
         status = __real_esp_flash_erase_region(esp_flash_default_chip, scratchBase(),
