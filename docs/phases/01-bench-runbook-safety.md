@@ -192,7 +192,9 @@ time from the command.
 
 ### F: the main board
 
-Each from a boot, 60 s capture, a move of `G1 X200 F600` under way 5 s in.
+Each from a boot of both boards, 60 s capture, a move of `G1 X200 F600` under way 5 s in. The
+reset button of the toolhead is pressed before each run: only that leaves the `ESTOP` of the run
+before, and its LED stays lit until then.
 
 | Run | Command        |
 | --- | -------------- |

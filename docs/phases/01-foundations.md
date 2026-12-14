@@ -140,6 +140,12 @@ The exit criteria are in `README.md`.
   stayed lit for 56 s, and a main board stayed halted for about 51 s with `DRIVER_ENABLE` high (#93).
 - Not met: with a dry step ring `DRIVER_ENABLE` rose 29 ms after the last step, not within one pass
   (#90); a main board halted by an assertion sent no `ESTOP` (#114).
+- Checks C and F again, on the bench (2026-12-14, `-bench` images). On `56e31a2` a stall of 15 ms
+  stopped nothing, and with a dry ring `DRIVER_ENABLE` rose 1.5 ms after the last step (#90). On
+  `04bc517` the toolhead LED lit 37 ms after the last step of an assertion in the state task and 33 ms
+  after that of one in an interrupt, with `DRIVER_ENABLE` high to the end of each 60 s capture
+  (#114, #93). In one of these runs the LED went dark for 14 us right after it lit; not
+  investigated.
 
 ## Bugs found
 
