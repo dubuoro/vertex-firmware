@@ -140,11 +140,20 @@ The exit criteria are in `README.md`.
   stayed lit for 56 s, and a main board stayed halted for about 51 s with `DRIVER_ENABLE` high (#93).
 - Not met: with a dry step ring `DRIVER_ENABLE` rose 29 ms after the last step, not within one pass
   (#90); a main board halted by an assertion sent no `ESTOP` (#114).
+- Checks C and F again, on the bench (2026-12-14, `-bench` images). On `56e31a2` a stall of 15 ms
+  stopped nothing, and with a dry ring `DRIVER_ENABLE` rose 1.5 ms after the last step (#90). On
+  `04bc517` the toolhead LED lit 37 ms after the last step of an assertion in the state task and 33 ms
+  after that of one in an interrupt, with `DRIVER_ENABLE` high to the end of each 60 s capture
+  (#114, #93). In one of these runs the LED went dark for 14 us right after it lit; not
+  investigated.
 
 ## Bugs found
 
 - A main board halted by a failed assertion does not tell the toolhead, which stays in `IDLE`,
-  against ADR 0015. Found by check F of the safety runbook, not yet fixed (#114).
+  against ADR 0015. Found by check F of the safety runbook; a task of the other core now sends the
+  `ESTOP` (#114). Its first wait was `vTaskDelay`, and check F showed that it never ended after an
+  assertion in an interrupt of core 0, the core that alone advances the tick count; a hardware timer
+  wakes it now.
 
 - `AxisMove::fill` computed the step times in `float`, in what is the step interrupt on hardware,
   where the ESP32-S3 cannot use the FPU (ADR 0002). It was found by reading the code, before the

@@ -39,6 +39,9 @@ class CanBus final : public hal::ICanBus
     // Frames received into a full ring since boot, and lost (#88). An ESTOP has acted before that.
     uint32_t droppedFrames() const { return received_.dropped(); }
     [[nodiscard]] core::Status recover() override;
+    // For the halt notifier alone, from the other core, once the state task no longer sends
+    // (core::HaltNotice). Once it returns Ok it is not called again: the driver keeps the frame.
+    [[nodiscard]] core::Status sendAfterHalt(const hal::CanFrame& frame);
 
   private:
     core::EstopLatch* estop_latch_ = nullptr; // set before the interrupt can run
@@ -68,6 +71,7 @@ class CanBus final : public hal::ICanBus
     twai_node_handle_t node_ = nullptr;
     portMUX_TYPE lock_ = portMUX_INITIALIZER_UNLOCKED;
     std::array<Slot, QUEUE_DEPTH> slots_{};
+    Slot halt_slot_{}; // outside the window: onSent() ignores it
     core::TxWindow<QUEUE_DEPTH> window_;
     core::SpscRing<hal::CanFrame, 32> received_;
     BaseType_t core_ = 0;

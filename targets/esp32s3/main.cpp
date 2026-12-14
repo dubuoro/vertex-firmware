@@ -1,9 +1,11 @@
 // The composition root of the main board (#74): it makes the platform of each seam, wires
 // app::MainBoard by reference and runs its state task on core 0.
+#include <atomic>
 #include <cstdio>
 
 #include "platform/Bench.hpp"
 #include "platform/CanBus.hpp"
+#include "platform/HaltNotifier.hpp"
 #include "platform/Platform.hpp"
 #include "platform/StepOutput.hpp"
 #include "vertex/app/MainBoard.hpp"
@@ -76,6 +78,10 @@ extern "C" void app_main()
 
     platform::setFlashInterlock(interlock);
 
+    // Before the board starts, so that an assertion in its init is told too (#114).
+    static std::atomic<uint32_t> passes{0};
+    VERTEX_ALWAYS_ASSERT(platform::startHaltNotifier(can, latch, passes) == Status::Ok);
+
 #ifdef VERTEX_BENCH
     // The bench environment (#106): the fault commands sit in front of the console.
     static vertex::bench::BenchFlash bench_flash;
@@ -118,6 +124,7 @@ extern "C" void app_main()
     vertex::core::Tick dropped_at;
     for (;;) {
         board.poll();
+        passes.fetch_add(1, std::memory_order_relaxed);
         if (can.droppedFrames() != dropped && DROP_NOTICE_PERIOD < clock.now() - dropped_at) {
             dropped_at = clock.now();
             dropped = can.droppedFrames();

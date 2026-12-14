@@ -26,8 +26,9 @@ a power cycle.
 
 - **Main board:** the loop feeds the two hardware watchdogs that a halt would otherwise trip, the
   task watchdog and the interrupt watchdog, by register writes. The assertion can come from an
-  interrupt, where no task can feed anything. The other core keeps running; the latch is tripped, so
-  its state task moves to `ESTOP`.
+  interrupt, where no task can feed anything. The other core keeps running. The latch is tripped:
+  a state task that still runs moves to `ESTOP`, and a halted one is stood in for by a task of the
+  other core that sends the `ESTOP` to the toolhead (link §4).
 - **Toolhead:** the loop feeds the independent watchdog. The extruder enable is cut and the status
   LED is lit, as in `ESTOP`.
 

@@ -32,7 +32,20 @@ class StepOutput final : public hal::IStepOutput
     // line would land in flash.
     // ISR-SAFE
     VERTEX_RAM_CODE __attribute__((flatten)) void abort() override;
-    bool running() const override { return running_.load(std::memory_order_acquire); }
+    // False once the DMA has handed every buffer back: the ring is dry, and the interrupt that says
+    // so may be masked with its core, where the state task does not see it (#90).
+    bool running() const override
+    {
+        if (!running_.load(std::memory_order_acquire)) {
+            return false;
+        }
+        for (const volatile dma_descriptor_t& d : descriptors_) {
+            if (d.dw0.owner != DMA_DESCRIPTOR_BUFFER_OWNER_CPU) {
+                return true;
+            }
+        }
+        return false;
+    }
     // Streams that ran dry and were stopped: steps were lost.
     uint32_t underruns() const { return underruns_.load(std::memory_order_relaxed); }
 

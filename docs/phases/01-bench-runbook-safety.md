@@ -192,7 +192,9 @@ time from the command.
 
 ### F: the main board
 
-Each from a boot, 60 s capture, a move of `G1 X200 F600` under way 5 s in.
+Each from a boot of both boards, 60 s capture, a move of `G1 X200 F600` under way 5 s in. The
+reset button of the toolhead is pressed before each run: only that leaves the `ESTOP` of the run
+before, and its LED stays lit until then.
 
 | Run | Command        |
 | --- | -------------- |
@@ -201,11 +203,11 @@ Each from a boot, 60 s capture, a move of `G1 X200 F600` under way 5 s in.
 
 | Check                | Expected                                                               |
 | -------------------- | ---------------------------------------------------------------------- |
-| Console              | A line `!! assert <id> line <n>`, then `ESTOP`, and nothing after it   |
+| Console              | A line `!! assert <id> line <n>`, and nothing after it                 |
 | STEP_X (D0)          | No edge after the assertion                                            |
 | `DRIVER_ENABLE` (D6) | High from the assertion to the end of the capture; **no low interval** |
 | Time                 | The board still halted at 30 s: more than the 5 s of the task watchdog |
-| Toolhead             | LED lit: it received the `ESTOP` of the state task                     |
+| Toolhead             | LED lit: it received the `ESTOP` of the halt notifier (link §4)        |
 
 Then the reset button: the boot prints `last assert <id> line <n>` with the same values.
 
