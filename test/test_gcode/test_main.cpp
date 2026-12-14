@@ -47,6 +47,17 @@ void test_m112_is_the_emergency_stop()
     TEST_ASSERT_EQUAL(CommandType::EmergencyStop, c.type);
 }
 
+void test_m25_pauses_and_m24_resumes()
+{
+    Command c;
+    TEST_ASSERT_EQUAL(Status::Ok, parseLine("M25", c));
+    TEST_ASSERT_EQUAL(CommandType::Pause, c.type);
+    TEST_ASSERT_EQUAL(Status::Ok, parseLine(" m24 ; go on", c));
+    TEST_ASSERT_EQUAL(CommandType::Resume, c.type);
+    TEST_ASSERT_EQUAL(Status::Unsupported, parseLine("M25 X1", c));
+    TEST_ASSERT_EQUAL(Status::Unsupported, parseLine("M24 S0", c));
+}
+
 void test_m999_asks_for_the_reset_of_the_toolhead()
 {
     Command c;
@@ -102,6 +113,7 @@ int main()
     RUN_TEST(test_case_spaces_g0_and_a_comment_are_accepted);
     RUN_TEST(test_two_axes_are_parsed_and_left_to_the_caller);
     RUN_TEST(test_m112_is_the_emergency_stop);
+    RUN_TEST(test_m25_pauses_and_m24_resumes);
     RUN_TEST(test_m999_asks_for_the_reset_of_the_toolhead);
     RUN_TEST(test_blank_and_comment_lines_are_nothing);
     RUN_TEST(test_unsupported_words_are_named_as_such);

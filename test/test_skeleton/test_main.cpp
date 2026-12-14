@@ -703,6 +703,90 @@ void test_nothing_allocates_after_initialisation()
     TEST_ASSERT_EQUAL_UINT32(0, heap_trap::violations());
 }
 
+void test_pause_and_resume_are_rejected_at_rest()
+{
+    Rig rig;
+    rig.boot();
+    for (const char* line : {"M25", "M24"}) {
+        rig.console.type(line);
+        rig.run(1);
+        TEST_ASSERT_EQUAL_STRING("!! rejected", rig.console.lastOutput());
+        TEST_ASSERT_EQUAL(TopState::Idle, rig.main.state());
+    }
+}
+
+void test_a_paused_move_holds_with_the_drivers_on_and_resumes()
+{
+    Rig rig;
+    rig.boot();
+    rig.console.type("G1 X10 F600");
+    rig.run(30);
+    rig.console.type("M24"); // no pause to leave
+    rig.run(1);
+    TEST_ASSERT_EQUAL_STRING("!! rejected", rig.console.lastOutput());
+    rig.console.type("M25");
+    rig.console.type("M24"); // still braking: the sender repeats it
+    rig.main.poll();
+    TEST_ASSERT_EQUAL_STRING("!! rejected", rig.console.lastOutput());
+    rig.console.type("M25");
+    rig.run(20);
+    TEST_ASSERT_EQUAL_STRING("ok", rig.console.lastOutput());
+    const uint32_t held = rig.steps.edges();
+    TEST_ASSERT_TRUE(held > 0 && held < 800);
+    rig.run(200); // longer than the whole move
+    TEST_ASSERT_EQUAL_UINT32(held, rig.steps.edges());
+    TEST_ASSERT_EQUAL(TopState::Active, rig.main.state());
+    TEST_ASSERT_TRUE(rig.main_drivers.enabled());
+    TEST_ASSERT_TRUE(rig.interlock.motionHeld());
+    rig.console.type("M24");
+    rig.run(150);
+    TEST_ASSERT_EQUAL(TopState::Idle, rig.main.state());
+    TEST_ASSERT_EQUAL_UINT32(800, rig.steps.edges());
+    TEST_ASSERT_FALSE(rig.main_latch.tripped());
+    TEST_ASSERT_FALSE(rig.interlock.motionHeld());
+}
+
+// The move is accepted and the stream has not started.
+void test_a_pause_right_behind_the_move_holds_it_whole()
+{
+    Rig rig;
+    rig.boot();
+    rig.console.type("G1 X10 F600");
+    rig.console.type("M25");
+    rig.run(50);
+    TEST_ASSERT_EQUAL_UINT32(0, rig.steps.edges());
+    TEST_ASSERT_EQUAL(TopState::Active, rig.main.state());
+    rig.console.type("G1 X20 F600");
+    rig.run(1);
+    TEST_ASSERT_EQUAL_STRING("ok", rig.console.lastOutput());
+    TEST_ASSERT_EQUAL_UINT32(0, rig.steps.edges());
+    rig.console.type("M24");
+    rig.run(250);
+    TEST_ASSERT_EQUAL(TopState::Idle, rig.main.state());
+    TEST_ASSERT_EQUAL_UINT32(1600, rig.steps.edges());
+}
+
+void test_the_estop_stops_a_paused_board()
+{
+    Rig rig;
+    rig.boot();
+    rig.console.type("G1 X10 F600");
+    rig.run(30);
+    rig.console.type("M25");
+    rig.run(20);
+    const uint32_t held = rig.steps.edges();
+    rig.console.type("M112");
+    rig.run(3);
+    TEST_ASSERT_EQUAL(TopState::Estop, rig.main.state());
+    TEST_ASSERT_FALSE(rig.steps.running());
+    TEST_ASSERT_FALSE(rig.main_drivers.enabled());
+    TEST_ASSERT_FALSE(rig.interlock.motionHeld());
+    rig.console.type("M24");
+    rig.run(20);
+    TEST_ASSERT_EQUAL_STRING("!! rejected", rig.console.lastOutput());
+    TEST_ASSERT_EQUAL_UINT32(held, rig.steps.edges());
+}
+
 int main()
 {
     UNITY_BEGIN();
@@ -743,5 +827,9 @@ int main()
     RUN_TEST(test_only_a_latched_estop_leaves_by_the_reset_command);
     RUN_TEST(test_the_watchdogs_expire_without_polling_and_not_with_it);
     RUN_TEST(test_nothing_allocates_after_initialisation);
+    RUN_TEST(test_pause_and_resume_are_rejected_at_rest);
+    RUN_TEST(test_a_paused_move_holds_with_the_drivers_on_and_resumes);
+    RUN_TEST(test_a_pause_right_behind_the_move_holds_it_whole);
+    RUN_TEST(test_the_estop_stops_a_paused_board);
     return UNITY_END();
 }

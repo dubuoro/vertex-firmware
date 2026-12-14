@@ -67,6 +67,8 @@ core::Status parseLine(const char* line, Command& out)
     bool is_move = false;
     bool is_estop = false;
     bool is_reset = false;
+    bool is_pause = false;
+    bool is_resume = false;
     while (*p != '\0' && *p != ';') {
         if (isSpace(*p)) {
             ++p;
@@ -86,6 +88,10 @@ core::Status parseLine(const char* line, Command& out)
                 is_move = true;
             } else if (letter == 'M' && number == 112.0F) {
                 is_estop = true;
+            } else if (letter == 'M' && number == 25.0F) {
+                is_pause = true;
+            } else if (letter == 'M' && number == 24.0F) {
+                is_resume = true;
             } else if (letter == 'M' && number == 999.0F) {
                 is_reset = true;
             } else if (letter == 'G' || letter == 'M') {
@@ -118,6 +124,10 @@ core::Status parseLine(const char* line, Command& out)
         out.type = CommandType::EmergencyStop;
     } else if (is_reset) {
         out.type = CommandType::ToolheadReset;
+    } else if (is_pause) {
+        out.type = CommandType::Pause;
+    } else if (is_resume) {
+        out.type = CommandType::Resume;
     }
     return core::Status::Ok;
 }
