@@ -3,9 +3,10 @@
 Phases are ordered by the risk they retire, not by how visible the output is. A report is
 append-only history: what was built, measured, and broke, and which architecture text changed.
 
-| Phase | Name   | Goal                                               | Report                    |
-| ----- | ------ | -------------------------------------------------- | ------------------------- |
-| 0     | Spikes | Retire the largest risks with measured experiments | [00-spikes](00-spikes.md) |
+| Phase | Name               | Goal                                                 | Report                              |
+| ----- | ------------------ | ---------------------------------------------------- | ----------------------------------- |
+| 0     | Spikes             | Retire the largest risks with measured experiments   | [00-spikes](00-spikes.md)           |
+| 1     | Foundations and CI | The base every later phase builds on, and its checks | [01-foundations](01-foundations.md) |
 
 ## Plan
 
@@ -17,7 +18,7 @@ for it.
 | Phase | Name                    | Goal                                                                                          | Status   |
 | ----- | ----------------------- | --------------------------------------------------------------------------------------------- | -------- |
 | 0     | Spikes                  | Retire the largest risks with measured experiments                                            | Done     |
-| 1     | Foundations and CI      | `core` types, `Status`, assertions, `hal` seams, host build, green CI, walking skeleton (#30) | Active   |
+| 1     | Foundations and CI      | `core` types, `Status`, assertions, `hal` seams, host build, green CI, walking skeleton (#30) | Done     |
 | 2     | Motion XYZ              | Planner, lookahead, pause and resume, homing, e-stop and watchdog                             | Proposed |
 | 3     | G-code and commands     | Parser for G-code and Klipper-style extended commands, serial console                         | Proposed |
 | 4     | Web interface           | HTTP and WebSocket: status, jog, command console, with motion running                         | Proposed |
@@ -101,6 +102,8 @@ Phase 1 is DONE when each row below holds and is written in `01-foundations.md`.
 | One gate owns every flash write and refuses it during motion; bypasses trip a trap                 | #35           |
 | Walking skeleton passes on the host with the virtual CAN bus, a fake step sink and the e-stop      | #30           |
 | Walking skeleton on the bench, after approval: one long move from the serial console, then `M112`  | #30, #74, #75 |
+
+Phase 1 was closed on 2026-12-14: every row holds, as written in `01-foundations.md`.
 
 ## Report skeleton
 
