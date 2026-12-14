@@ -169,6 +169,17 @@ bool Generator::loadOne(Tick b0)
     return true;
 }
 
+void Generator::prepare(size_t size)
+{
+    const Tick b0 = next_fill_tick_;
+    const Tick b1 = b0 + size;
+    while (window_count_ < WINDOW && (window_count_ == 0 || cursor_tick_ < b1)) {
+        if (!loadOne(b0)) {
+            break;
+        }
+    }
+}
+
 void Generator::fill(uint8_t* buf, size_t size)
 {
     const Tick b0 = next_fill_tick_;
@@ -176,11 +187,7 @@ void Generator::fill(uint8_t* buf, size_t size)
     ++ops_.buffers;
     ops_.i64other += 2;
 
-    while (window_count_ < WINDOW && (window_count_ == 0 || cursor_tick_ < b1)) {
-        if (!loadOne(b0)) {
-            break;
-        }
-    }
+    prepare(size);
     if (window_count_ > window_max_) {
         window_max_ = window_count_;
     }

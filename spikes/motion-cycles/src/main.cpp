@@ -304,6 +304,7 @@ void measureFill(FillMode mode, bool three_axes)
     constexpr uint32_t WARM = 1500;  // 0.77 s: the speed reaches its plateau
     constexpr uint32_t RUN = 3000;
     Acc acc;
+    Acc prep;  // part setup: in a task in production, not in the step interrupt
     uint64_t steps0 = 0;
     for (uint32_t i = 0; i < WARM + RUN; ++i) {
         topUp();
@@ -313,6 +314,7 @@ void measureFill(FillMode mode, bool three_axes)
             if (i == WARM) {
                 steps0 = g_gen.ops().steps;
             }
+            TIMED(prep, g_gen.prepare(BUF_BYTES));
             TIMED(acc, g_gen.fill(g_buf, BUF_BYTES));
         }
         yieldEvery(i, 32);
@@ -320,6 +322,11 @@ void measureFill(FillMode mode, bool three_axes)
     const double steps = static_cast<double>(g_gen.ops().steps - steps0);
     const double per_fill = steps / static_cast<double>(acc.n);
     const double budget = 512e-6 * static_cast<double>(CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ) * 1e6;
+    printf("RESULT C setup %s, %s: %.0f cycles per buffer (max %u), share of one core %.1f%% (mean) "
+           "%.1f%% (max)\n",
+           mode == FillMode::Float ? "float" : "integer", three_axes ? "3 axes" : "1 axis",
+           prep.mean(), static_cast<unsigned>(prep.max), prep.mean() / budget * 100.0,
+           static_cast<double>(prep.max) / budget * 100.0);
     printf("RESULT C fill %s, %s: %.0f cycles per buffer (max %u), %.1f steps per buffer = %.0f "
            "steps/s, %.1f cycles per step, share of one core %.1f%% (mean) %.1f%% (max); late %u "
            "spacing %u\n",
