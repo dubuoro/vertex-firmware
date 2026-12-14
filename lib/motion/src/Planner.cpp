@@ -15,6 +15,9 @@ constexpr float JUNCTION_DEVIATION_MM = 0.05F;
 constexpr float MAX_BLOCK_MM = 5.0F; // restores the exactness of a float setup (ADR 0007)
 constexpr uint32_t PASS_EVERY = 16;  // adds between two passes of a long queue
 constexpr uint32_t PASS_ALWAYS_BELOW = 32;
+// 1 mm/min. A part of more than 2^31 ticks (18 min) overflows the fixed-point times; at this speed
+// a block of MAX_BLOCK_MM takes 300 s.
+constexpr float MIN_SPEED_MM_S = 1.0F / 60.0F;
 
 float magnitude(float x)
 {
@@ -108,6 +111,7 @@ void Planner::push(const int32_t delta[core::AXIS_COUNT], float feed_mm_s)
             b.accel = b.accel == 0.0F || accel < b.accel ? accel : b.accel;
         }
     }
+    b.nominal_v = b.nominal_v < MIN_SPEED_MM_S ? MIN_SPEED_MM_S : b.nominal_v;
     // cos is minus the dot product of the travel directions: -1 straight on, +1 a reversal.
     if (have_last_) {
         float dot = 0.0F;

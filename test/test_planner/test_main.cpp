@@ -164,6 +164,24 @@ void test_incremental_passes_match_full_passes()
     }
 }
 
+// A part of more than 2^31 ticks overflows the fixed-point times: the steps would come out at once.
+void test_a_very_low_feed_is_raised_to_1_mm_per_minute()
+{
+    planner.init(config());
+    TEST_ASSERT_EQUAL(Status::Ok, add(5.0F, 0.0F, 0.0F, 0.1F / 60.0F));
+    const PlannedBlock pb = popped();
+    TEST_ASSERT_FLOAT_WITHIN(1.0e-5F, 1.0F / 60.0F, pb.block.nominal_v);
+    motion::PartTiming part;
+    motion::setupPart(part, pb, 0, 0);
+    uint64_t previous = motion::stepTick(part, 0, 1);
+    for (int32_t k = 2; k <= part.k_last[0]; ++k) {
+        const uint64_t tick = motion::stepTick(part, 0, k);
+        TEST_ASSERT_TRUE(tick > previous + 1'000'000);
+        previous = tick;
+    }
+    TEST_ASSERT_TRUE(previous < 700'000'000); // 300 s
+}
+
 void test_full_queue_rejects_the_whole_move()
 {
     planner.init(config());
@@ -187,6 +205,7 @@ int main()
     RUN_TEST(test_the_step_rate_limits_the_speed);
     RUN_TEST(test_move_under_one_step_queues_nothing_and_does_not_drift);
     RUN_TEST(test_incremental_passes_match_full_passes);
+    RUN_TEST(test_a_very_low_feed_is_raised_to_1_mm_per_minute);
     RUN_TEST(test_full_queue_rejects_the_whole_move);
     return UNITY_END();
 }
