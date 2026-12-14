@@ -20,11 +20,19 @@ namespace vertex::motion
 //   - the motion context, service(), plans them and prepares the parts in float;
 //   - the step interrupt, fill(), writes the pulses of the prepared parts with integers only.
 // Single-producer, single-consumer rings carry everything between them.
+//
+// A pause cuts the stream a few buffers ahead of the one being written: the interrupt puts out the
+// parts prepared before up to that tick only, and the motion context prepares the brake from there.
+
+enum class PauseState : uint8_t { None, Braking, Held };
+
 class Motion
 {
   public:
-    static constexpr uint32_t REQUESTS = 32; // moves waiting for the motion context
-    static constexpr uint32_t PARTS = 64;    // prepared parts waiting for the interrupt
+    static constexpr uint32_t REQUESTS = 32;  // moves waiting for the motion context
+    static constexpr uint32_t PARTS = 64;     // prepared parts waiting for the interrupt
+    static constexpr uint32_t CUT_FILLS = 4;  // buffers between the one being written and a cut
+    static constexpr uint32_t BRAKE_ROOM = 8; // parts kept free for the brake
 
     // Before the other contexts run. The position is zero.
     void init(const core::MachineConfig& config);
@@ -34,9 +42,17 @@ class Motion
     // State context, with the output stopped only. Queued after the moves already submitted:
     // drops what was not put out and starts the stream again at tick 0. The position is kept.
     void restart();
-    // A part is prepared: the output can be started.
+    // A part is prepared and no pause is waiting to be carried out: the output can be started.
     bool ready() const;
-    // Nothing queued, and the last pulse has reached the pins.
+    // State context. Brakes along the path and holds the rest; nothing when braking or held.
+    void pause();
+    // State context. Plays what is held, from rest. Rejected unless the state is Held.
+    [[nodiscard]] core::Status resume();
+    // Held from the moment the brake has left the parts; None again if it left nothing to hold.
+    PauseState pauseState() const { return pause_state_.load(); }
+    // From the request to the end of the last brake, 0 before one.
+    uint32_t lastPauseTicks() const { return last_pause_ticks_.load(); }
+    // Nothing queued or held, and the last pulse has reached the pins.
     bool idle() const;
     // The stream ran past a part that ends moving before the next one was prepared.
     bool starved() const;
@@ -62,11 +78,26 @@ class Motion
         PartTiming timing;
         int32_t k_next[core::AXIS_COUNT];
         uint64_t next_tick[core::AXIS_COUNT];
+        uint32_t epoch;
     };
     struct DirEvent
     {
         uint64_t tick;
+        uint32_t epoch;
         uint8_t level;
+    };
+    // What the motion context keeps of a part to set it up again at a cut, in step with the popped
+    // blocks of the planner.
+    struct Issued
+    {
+        uint64_t start_tick;
+        int64_t frac_q;
+        uint64_t end_tick;
+        float v_in;
+        float v_out;
+        uint64_t dir_tick[core::AXIS_COUNT];
+        uint8_t dir_level[core::AXIS_COUNT];
+        uint8_t dir_mask;
     };
 
     // ISR-SAFE
@@ -74,7 +105,12 @@ class Motion
     void resetStream();
     bool restartQueued();
     void takeRequests();
-    void scheduleDir(const Prepared& part);
+    bool prepare(); // one part of the next block; false when the planner has none
+    void scheduleDir(const Prepared& part, Issued& issued);
+    Issued& issued(uint32_t i) { return issued_[(issued_head_ + i) % PARTS]; }
+    void releaseIssued();
+    void cut();
+    void finishBrake();
 
     Planner planner_;
     core::SpscRing<Request, 2 * REQUESTS> requests_; // room for a restart behind a full queue
@@ -87,6 +123,20 @@ class Motion
     std::atomic<uint32_t> fills_{0};       // buffers filled or being filled since the restart
     std::atomic<uint32_t> quiet_fills_{0}; // the last ones without a pulse
 
+    // The pause: asked by the state context, carried out by the motion context.
+    std::atomic<PauseState> pause_state_{PauseState::None};
+    // Both requests in one word, taken at once: a pause is never seen without the resume asked
+    // before it.
+    static constexpr uint32_t ASK_PAUSE = 1;
+    static constexpr uint32_t ASK_RESUME = 2;
+    std::atomic<uint32_t> asked_{0};
+    std::atomic<bool> cutting_{false}; // from the request to the cut being made
+    std::atomic<uint32_t> request_fill_{0};
+    std::atomic<uint32_t> last_pause_ticks_{0};
+    // Read by the interrupt: items of an earlier epoch stop at the start of buffer cut_fill_.
+    std::atomic<uint32_t> cut_epoch_{0};
+    std::atomic<uint32_t> cut_fill_{0};
+
     // Motion context.
     Prepared scratch_{};
     uint64_t cursor_tick_ = 0;
@@ -95,6 +145,13 @@ class Motion
     uint64_t axis_free_tick_[core::AXIS_COUNT] = {};
     uint8_t plan_dir_[core::AXIS_COUNT] = {};
     bool invert_[core::AXIS_COUNT] = {};
+    Issued issued_[PARTS] = {};
+    uint32_t issued_head_ = 0;
+    uint32_t issued_count_ = 0;
+    float released_v_out_ = 0.0F;
+    uint8_t released_dir_[core::AXIS_COUNT] = {};
+    uint32_t epoch_ = 0;
+    bool braking_ = false;
 
     // Step interrupt.
     uint8_t fill_dir_[core::AXIS_COUNT] = {};

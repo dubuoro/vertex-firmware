@@ -12,6 +12,7 @@
 #    include "vertex/hal/ICanBus.hpp"
 #    include "vertex/hal/IConsole.hpp"
 #    include "vertex/hal/IFlash.hpp"
+#    include "vertex/motion/Motion.hpp"
 #    include "vertex/storage/FlashGate.hpp"
 
 namespace vertex::bench
@@ -32,6 +33,7 @@ struct BenchPorts
     storage::FlashGate& gate;
     core::EstopLatch& latch;
     platform::StepOutput& steps;
+    const motion::Motion& motion;
 };
 
 // Takes the lines that start with `!` and passes the others on, so MainBoard is unchanged.

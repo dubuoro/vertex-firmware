@@ -227,6 +227,13 @@ void BenchConsole::run(const char* line)
         inner_.writeLine(text);
         return;
     }
+    case proto::BenchCommand::Pause:
+        // A request leaves no mark on an analyser: the time comes from the counters of the fill.
+        std::snprintf(
+            text, sizeof text, "pause %u us",
+            static_cast<unsigned>(ports_.motion.lastPauseTicks() / (motion::TICK_HZ / 1'000'000U)));
+        inner_.writeLine(text);
+        return;
     case proto::BenchCommand::Counters:
         std::snprintf(text, sizeof text, "refused %u latch %u",
                       static_cast<unsigned>(platform::flashWritesRefused()),

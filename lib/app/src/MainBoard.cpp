@@ -241,6 +241,25 @@ core::Status MainBoard::resetToolhead()
     return ports_.can.send(proto::makeReset());
 }
 
+// A paused move stays ACTIVE and MOVING: the drivers hold the position and the flash lock is kept.
+core::Status MainBoard::pauseMove()
+{
+    if (!moving() || ports_.latch.tripped()) {
+        return core::Status::Rejected;
+    }
+    ports_.motion.pause();
+    ports_.drivers.enable(); // a move held before its stream started holds its position too
+    return core::Status::Ok;
+}
+
+core::Status MainBoard::resumeMove()
+{
+    if (!moving() || ports_.latch.tripped()) {
+        return core::Status::Rejected;
+    }
+    return ports_.motion.resume();
+}
+
 void MainBoard::finishMoveIfDone()
 {
     if (!moving() || ports_.latch.tripped()) {
@@ -289,6 +308,12 @@ void MainBoard::runLine(const char* line)
             break;
         case gcode::CommandType::ToolheadReset:
             status = resetToolhead();
+            break;
+        case gcode::CommandType::Pause:
+            status = pauseMove();
+            break;
+        case gcode::CommandType::Resume:
+            status = resumeMove();
             break;
         }
     }

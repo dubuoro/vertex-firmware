@@ -116,7 +116,7 @@ steps/s per axis.
 | The fill is chosen, integer or `float`, from cycles measured on the ESP32-S3                                    | #20   |
 | Host: on a set of paths, three axes, every step is emitted and no edge is over 1 tick from the ideal            | #72   |
 | Fill at R on three axes at most 30% of core 1, and with the planner at most 60%, on the production code         | #20   |
-| Pause stops within the committed ring plus v / a, and the resumed run has the exact step count                  | #122  |
+| Pause stops within the committed ring, the cut (under 3 ms) and v / a; the resumed run has the exact step count | #122  |
 | Homing in two passes on a simulated switch of each axis: the reported position is within 1 step of the edges    | #32   |
 | E-stop during a move of three axes: last STEP edge within 100 us, `DRIVER_ENABLE` high                          | #26   |
 | Watchdog timeout chosen; with the planner hung, STEP stops within the ring and ENABLE rises by it plus 50 ms    | #26   |

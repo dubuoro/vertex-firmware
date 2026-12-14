@@ -78,6 +78,16 @@ VERTEX_RAM_CODE uint64_t stepTick(const PartTiming& part, uint8_t axis, int32_t 
 // ISR-SAFE
 VERTEX_RAM_CODE uint32_t isqrt64(uint64_t x);
 
+// Where a part is at a tick, for a pause that cuts it there.
+struct CutPoint
+{
+    int32_t k[core::AXIS_COUNT]; // the last step of each axis whose tick is before the cut
+    float u;                     // the fraction of the block reached
+    float v;                     // the speed there, mm/s
+};
+// Task context. `planned` is what `part` was set up from.
+CutPoint cutPart(const PartTiming& part, const PlannedBlock& planned, uint64_t cut_tick);
+
 // Moves a timeline cursor (a tick and a Q32 fraction) forward by `total_q`.
 void advanceCursor(uint64_t& tick, int64_t& frac_q, uint64_t total_q);
 

@@ -21,6 +21,10 @@ void Motion::init(const core::MachineConfig& config)
         requests_.drop();
     }
     restarts_.store(0);
+    pause_state_.store(PauseState::None);
+    asked_.store(0);
+    cutting_.store(false);
+    last_pause_ticks_.store(0);
     for (uint8_t a = 0; a < core::AXIS_COUNT; ++a) {
         invert_[a] = config.axes[a].invert_direction;
     }
@@ -30,9 +34,7 @@ void Motion::init(const core::MachineConfig& config)
 // Only with the output stopped: it writes what the interrupt owns.
 void Motion::resetStream()
 {
-    PlannedBlock discarded;
-    while (planner_.pop(discarded)) {
-    }
+    planner_.discard();
     while (parts_.peek(0) != nullptr) {
         parts_.drop();
     }
@@ -42,6 +44,7 @@ void Motion::resetStream()
         }
         axis_free_tick_[a] = 0;
         plan_dir_[a] = 0;
+        released_dir_[a] = 0;
         fill_dir_[a] = 0;
         carry_[a] = 0;
         next_allowed_[a] = 0;
@@ -50,6 +53,13 @@ void Motion::resetStream()
     cursor_tick_ = RING_TICKS + LEAD_TICKS;
     cursor_frac_q_ = 0;
     last_start_ = 0;
+    issued_head_ = 0;
+    issued_count_ = 0;
+    released_v_out_ = 0.0F;
+    epoch_ = 0;
+    braking_ = false;
+    cut_epoch_.store(0);
+    cut_fill_.store(0);
     planning_.store(false);
     starved_.store(false);
     fills_.store(0);
@@ -69,8 +79,12 @@ core::Status Motion::submit(const float target_mm[core::AXIS_COUNT], float feed_
     return requests_.push(r) ? core::Status::Ok : core::Status::Rejected;
 }
 
+// The output is stopped, so a pause asked of the stream that ends here is over.
 void Motion::restart()
 {
+    pause_state_.store(PauseState::None);
+    asked_.store(0);
+    cutting_.store(false);
     Request r{};
     r.restart = true;
     restarts_.fetch_add(1);
@@ -79,16 +93,37 @@ void Motion::restart()
     }
 }
 
+void Motion::pause()
+{
+    if (pause_state_.load() != PauseState::None) {
+        return;
+    }
+    request_fill_.store(fills_.load());
+    pause_state_.store(PauseState::Braking); // before the request, so idle() is false at once
+    cutting_.store(true);
+    asked_.fetch_or(ASK_PAUSE);
+}
+
+core::Status Motion::resume()
+{
+    if (pause_state_.load() != PauseState::Held) {
+        return core::Status::Rejected;
+    }
+    asked_.fetch_or(ASK_RESUME);
+    pause_state_.store(PauseState::None); // planning_ stays true while blocks are held
+    return core::Status::Ok;
+}
+
 bool Motion::ready() const
 {
-    return restarts_.load() == 0 && parts_.size() > 0;
+    return restarts_.load() == 0 && !cutting_.load() && parts_.size() > 0;
 }
 
 bool Motion::idle() const
 {
     // In the order the work moves: request, planner, part, pulses.
-    return requests_.size() == 0 && !planning_.load() && parts_.size() == 0 &&
-           quiet_fills_.load() >= DRAINED;
+    return pause_state_.load() == PauseState::None && requests_.size() == 0 && !planning_.load() &&
+           parts_.size() == 0 && quiet_fills_.load() >= DRAINED;
 }
 
 bool Motion::starved() const
@@ -118,9 +153,7 @@ void Motion::takeRequests()
             if (!restartQueued()) {
                 return;
             }
-            PlannedBlock discarded;
-            while (planner_.pop(discarded)) {
-            }
+            planner_.discard();
             continue;
         }
         planning_.store(!planner_.empty()); // before the request goes, so idle() never sees neither
@@ -131,42 +164,175 @@ void Motion::takeRequests()
 void Motion::service()
 {
     takeRequests();
+    // A restart still queued comes first: the pause was asked of the stream it starts.
+    if (restarts_.load() == 0) {
+        const uint32_t asked = asked_.exchange(0);
+        if ((asked & ASK_RESUME) != 0) {
+            planner_.resume();
+            braking_ = false;
+        }
+        if ((asked & ASK_PAUSE) != 0) {
+            cut();
+            cutting_.store(false);
+        }
+    }
+    if (!braking_) {
+        releaseIssued();
+    }
     // Parts are prepared up to one ring past the one being written; later ones stay in the
     // planner, where their speeds can still rise.
     for (;;) {
         const uint64_t next_fill = static_cast<uint64_t>(fills_.load()) * BUFFER;
-        const bool none = parts_.size() == 0;
-        if (parts_.size() >= PARTS || (!none && last_start_ >= next_fill + RING_TICKS)) {
+        const uint32_t room = braking_ ? PARTS : PARTS - BRAKE_ROOM;
+        if (parts_.size() >= room ||
+            (parts_.size() != 0 && last_start_ >= next_fill + RING_TICKS)) {
             break;
         }
-        PlannedBlock planned;
-        if (!planner_.pop(planned)) {
+        if (!prepare()) {
             break;
         }
-        // After a rest the stream has moved on: start in a buffer that is not being written, with
-        // one to spare in case the interrupt runs between this read and the push.
-        const uint64_t earliest = next_fill + BUFFER + LEAD_TICKS;
-        if (none && cursor_tick_ < earliest) {
-            cursor_tick_ = earliest;
-            cursor_frac_q_ = 0;
-        }
-        setupPart(scratch_.timing, planned, cursor_tick_, cursor_frac_q_);
-        advanceCursor(cursor_tick_, cursor_frac_q_, scratch_.timing.total_q);
-        scratch_.timing.end_tick = cursor_tick_;
-        last_start_ = scratch_.timing.start_tick;
-        const PartTiming& t = scratch_.timing;
-        for (uint8_t a = 0; a < core::AXIS_COUNT; ++a) {
-            scratch_.k_next[a] = t.k_first[a] + 1;
-            scratch_.next_tick[a] =
-                scratch_.k_next[a] <= t.k_last[a] ? stepTick(t, a, scratch_.k_next[a]) : NEVER;
-        }
-        scheduleDir(scratch_);       // before the part, so the interrupt never sees one without it
-        (void)parts_.push(scratch_); // room was checked above
+    }
+    // The state before the requests: a pause asked over a resume not yet taken is not this brake's.
+    if (braking_ && planner_.stopped() && parts_.size() == 0 &&
+        pause_state_.load() == PauseState::Braking && asked_.load() == 0) {
+        finishBrake();
     }
     planning_.store(!planner_.empty());
 }
 
-void Motion::scheduleDir(const Prepared& part)
+bool Motion::prepare()
+{
+    PlannedBlock planned;
+    if (!planner_.pop(planned)) {
+        return false;
+    }
+    const uint64_t next_fill = static_cast<uint64_t>(fills_.load()) * BUFFER;
+    // After a rest the stream has moved on: start in a buffer that is not being written, with one
+    // to spare in case the interrupt runs between this read and the push.
+    const uint64_t earliest = next_fill + BUFFER + LEAD_TICKS;
+    if (parts_.size() == 0 && cursor_tick_ < earliest) {
+        cursor_tick_ = earliest;
+        cursor_frac_q_ = 0;
+    }
+    Issued record{};
+    record.start_tick = cursor_tick_;
+    record.frac_q = cursor_frac_q_;
+    record.v_in = planned.v_in;
+    record.v_out = planned.v_out;
+    setupPart(scratch_.timing, planned, cursor_tick_, cursor_frac_q_);
+    advanceCursor(cursor_tick_, cursor_frac_q_, scratch_.timing.total_q);
+    scratch_.timing.end_tick = cursor_tick_;
+    record.end_tick = cursor_tick_;
+    last_start_ = scratch_.timing.start_tick;
+    const PartTiming& t = scratch_.timing;
+    for (uint8_t a = 0; a < core::AXIS_COUNT; ++a) {
+        scratch_.k_next[a] = t.k_first[a] + 1;
+        scratch_.next_tick[a] =
+            scratch_.k_next[a] <= t.k_last[a] ? stepTick(t, a, scratch_.k_next[a]) : NEVER;
+    }
+    scratch_.epoch = epoch_;
+    scheduleDir(scratch_, record); // before the part, so the interrupt never sees one without it
+    (void)parts_.push(scratch_);   // room was checked by the caller
+    if (!braking_) {
+        issued(issued_count_) = record; // a brake is never cut again
+        ++issued_count_;
+    }
+    return true;
+}
+
+// The parts the interrupt has dropped: their blocks are not needed any more.
+void Motion::releaseIssued()
+{
+    const uint32_t held = parts_.size();
+    if (issued_count_ <= held) {
+        return;
+    }
+    const uint32_t n = issued_count_ - held;
+    for (uint32_t i = 0; i < n; ++i) {
+        const Issued& r = issued(i);
+        for (uint8_t a = 0; a < core::AXIS_COUNT; ++a) {
+            if ((r.dir_mask & (1U << a)) != 0) {
+                released_dir_[a] = r.dir_level[a];
+            }
+        }
+        released_v_out_ = r.v_out;
+    }
+    issued_head_ = (issued_head_ + n) % PARTS;
+    issued_count_ -= n;
+    planner_.release(n);
+}
+
+void Motion::cut()
+{
+    releaseIssued();
+    // With the output not started nothing is out: everything prepared is cut off, and the stream
+    // begins as a fresh one. It cannot start before this cut is made, as ready() is false.
+    const uint32_t filled = fills_.load();
+    const bool started = filled != 0;
+    const uint32_t cut_fill = started ? filled + CUT_FILLS : 0;
+    const uint64_t at = static_cast<uint64_t>(cut_fill) * BUFFER;
+    uint32_t i = 0; // the part the cut falls in, or the next block to pop
+    while (i < issued_count_ && issued(i).end_tick < at) {
+        ++i;
+    }
+    CutPoint point{};
+    point.v = i > 0 ? issued(i - 1).v_out : released_v_out_;
+    if (i < issued_count_) {
+        // The same inputs give the same integers as the ones the interrupt reads.
+        const Issued& r = issued(i);
+        const PlannedBlock planned{planner_.popped(i), r.v_in, r.v_out};
+        setupPart(scratch_.timing, planned, r.start_tick, r.frac_q);
+        point = cutPart(scratch_.timing, planned, at);
+    }
+    // The DIR levels as the interrupt will leave them, and no change before the cut is past.
+    for (uint8_t a = 0; a < core::AXIS_COUNT; ++a) {
+        uint8_t level = released_dir_[a];
+        for (uint32_t j = 0; j < issued_count_; ++j) {
+            const Issued& r = issued(j);
+            if ((r.dir_mask & (1U << a)) != 0 && r.dir_tick[a] < at) {
+                level = r.dir_level[a];
+            }
+        }
+        plan_dir_[a] = level;
+        axis_free_tick_[a] = started ? at + PULSE_TICKS + DIR_HOLD_TICKS : 0;
+    }
+    planner_.brake(i, point.u, point.k, point.v);
+    braking_ = true;
+    issued_count_ = 0;
+    ++epoch_;
+    cursor_tick_ = started ? at : RING_TICKS + LEAD_TICKS;
+    cursor_frac_q_ = 0;
+    (void)prepare(); // the brake is there before the old parts are cut off
+    if (started && fills_.load() >= cut_fill) {
+        starved_.store(true); // too late: the buffer of the cut is taken, the count is lost
+        return;
+    }
+    cut_fill_.store(cut_fill, std::memory_order_relaxed);
+    cut_epoch_.store(epoch_, std::memory_order_release);
+}
+
+// The interrupt has put out the whole brake.
+void Motion::finishBrake()
+{
+    const uint64_t request = static_cast<uint64_t>(request_fill_.load()) * BUFFER;
+    last_pause_ticks_.store(static_cast<uint32_t>(cursor_tick_ - request));
+    // Every event has been played: the levels planned are the levels of the lines, at rest.
+    for (uint8_t a = 0; a < core::AXIS_COUNT; ++a) {
+        released_dir_[a] = plan_dir_[a];
+    }
+    released_v_out_ = 0.0F;
+    if (planner_.empty() && requests_.size() == 0) {
+        planner_.resume(); // nothing left to hold
+        braking_ = false;
+        planning_.store(false);
+        pause_state_.store(PauseState::None);
+    } else {
+        planning_.store(true);
+        pause_state_.store(PauseState::Held);
+    }
+}
+
+void Motion::scheduleDir(const Prepared& part, Issued& record)
 {
     const PartTiming& t = part.timing;
     for (uint8_t a = 0; a < core::AXIS_COUNT; ++a) {
@@ -182,7 +348,10 @@ void Motion::scheduleDir(const Prepared& part)
             if (first < tick + DIR_SETUP_TICKS) {
                 tick = first - DIR_SETUP_TICKS;
             }
-            (void)dir_events_[a].push(DirEvent{tick, level});
+            (void)dir_events_[a].push(DirEvent{tick, part.epoch, level});
+            record.dir_tick[a] = tick;
+            record.dir_level[a] = level;
+            record.dir_mask = static_cast<uint8_t>(record.dir_mask | (1U << a));
             plan_dir_[a] = level;
         }
         axis_free_tick_[a] = t.end_tick + PULSE_TICKS + DIR_HOLD_TICKS;
@@ -202,6 +371,8 @@ void Motion::fill(uint8_t* buffer)
     fills_.store(count + 1U); // before the parts are read: this buffer is taken
     // The parts seen now have their DIR events in the queues already.
     const uint32_t parts = parts_.size();
+    const uint32_t epoch = cut_epoch_.load(std::memory_order_acquire);
+    const uint64_t cut = static_cast<uint64_t>(cut_fill_.load(std::memory_order_relaxed)) * BUFFER;
     bool pulsed = false;
 
     // The levels the buffer starts with, in one memset: a loop for each lane cost 30 us a buffer
@@ -220,8 +391,14 @@ void Motion::fill(uint8_t* buffer)
         // that the cost does not grow with the number of turns in a buffer.
         const bool base = fill_dir_[a] != 0;
         uint32_t from = 0;
-        for (const DirEvent* e = dir_events_[a].peek(0); e != nullptr && e->tick < b1;
-             e = dir_events_[a].peek(0)) {
+        for (const DirEvent* e = dir_events_[a].peek(0); e != nullptr; e = dir_events_[a].peek(0)) {
+            if (e->epoch < epoch && e->tick >= cut) {
+                dir_events_[a].drop(); // of a part the pause cut off
+                continue;
+            }
+            if (e->tick >= b1) {
+                break;
+            }
             const uint32_t at = e->tick > b0 ? static_cast<uint32_t>(e->tick - b0) : 0;
             if ((fill_dir_[a] != 0) != base) {
                 for (uint32_t i = from; i < at; ++i) {
@@ -248,9 +425,11 @@ void Motion::fill(uint8_t* buffer)
 
     for (uint32_t i = 0; i < parts; ++i) {
         Prepared& p = *parts_.peek(i);
+        // By the time as computed: a step pushed later still counts as before the cut.
+        const uint64_t limit = p.epoch < epoch ? cut : NEVER;
         for (uint8_t a = 0; a < core::AXIS_COUNT; ++a) {
             const uint8_t step_bit = stepLane(a);
-            while (p.k_next[a] <= p.timing.k_last[a]) {
+            while (p.k_next[a] <= p.timing.k_last[a] && p.next_tick[a] < limit) {
                 uint64_t s = p.next_tick[a];
                 if (s < next_allowed_[a]) {
                     s = next_allowed_[a]; // one tick low between two pulses
@@ -290,14 +469,16 @@ void Motion::fill(uint8_t* buffer)
 
     for (uint32_t i = 0; i < parts; ++i) {
         const Prepared& p = *parts_.peek(0);
-        bool done = p.timing.end_tick <= b1;
+        const bool cut_off = p.epoch < epoch;
+        const uint64_t limit = cut_off ? cut : NEVER;
+        bool done = (p.timing.end_tick < limit ? p.timing.end_tick : limit) <= b1;
         for (uint8_t a = 0; a < core::AXIS_COUNT; ++a) {
-            done = done && p.k_next[a] > p.timing.k_last[a];
+            done = done && (p.k_next[a] > p.timing.k_last[a] || p.next_tick[a] >= limit);
         }
         if (!done) {
             break;
         }
-        if (p.timing.ends_moving && parts_.size() == 1) {
+        if (!cut_off && p.timing.ends_moving && parts_.size() == 1) {
             starved_.store(true);
         }
         parts_.drop();

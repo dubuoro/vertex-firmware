@@ -23,7 +23,8 @@ enum class BenchCommand : uint8_t {
     ThAssert,
     ThStall, // the toolhead's state task stalled `arg` ms
     Counters,
-    Fill, // the cost of the step fill and of the motion task since the last one
+    Fill,  // the cost of the step fill and of the motion task since the last one
+    Pause, // the last brake in stream time, from the buffer being written at the M25
 };
 
 // Longest stall of each command, in ms: under the watchdog of the board that stalls (1 s on the
@@ -124,6 +125,8 @@ inline core::Status parseBenchLine(const char* line, BenchLine& out)
         out = {BenchCommand::ThAssert, 0};
     } else if (n == 1 && detail::is(w[0], "fill")) {
         out = {BenchCommand::Fill, 0};
+    } else if (n == 1 && detail::is(w[0], "pause")) {
+        out = {BenchCommand::Pause, 0};
     } else if (n == 1 && detail::is(w[0], "counters")) {
         out = {BenchCommand::Counters, 0};
     } else if (n == 2 && (detail::is(w[0], "dry") || detail::is(w[0], "estop-rx")) &&
