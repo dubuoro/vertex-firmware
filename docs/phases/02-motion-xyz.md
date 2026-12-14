@@ -149,8 +149,36 @@ The production images of `dfbf48f`, which hold that change, on the built boards 
 - `M112` during a three-axis move of the bench configuration: the last STEP edge 11 us before
   `DRIVER_ENABLE` rose, and no edge after it. The time from the request was again not measured (#26).
 
+The pause of a move (#122), `-bench` images of `7fc7cd0` on both boards (2026-12-14), STEP, DIR and
+`DRIVER_ENABLE` captured with an analyser at 4 MHz, one motor on X. `M25` and `M24` were sent from
+the console; `!pause` printed the time of the brake.
+
+| Move                                               | Configuration  | Edges on each moving axis, commanded and counted | `!pause`           |
+| -------------------------------------------------- | -------------- | ------------------------------------------------ | ------------------ |
+| Square of 40 mm and three-axis diagonal, there and | bench          | X 12,800, Y 12,800, Z 8,000                      | 102.6 and 74.9 ms  |
+| 200 mm on X at 50 mm/s, and back                   | bench          | 32,000                                           | 102.6 ms           |
+| 800, 800, 160 mm on X, Y, Z at R, and back         | 500 mm/s on XY | 128,000                                          | 252.6 ms, each way |
+
+- The square was run three times, two paused on a side and one inside the diagonal. One capture held
+  8,001 edges on Z, the extra one a pulse of 0.25 us, which the output cannot produce: it was
+  attributed to the probe. The other two were exact.
+- The stop of a resumed move was not measured apart; every edge of the resumed moves was counted.
+- **`!pause` is in stream time, from the buffer being written at the request**, because a console
+  line leaves no mark on the analyser. It is `v / a` plus 2.6 ms, the cut. On the pins the ring adds up
+  to 32.8 ms: the last edge comes within the ring, `v / a` and 2.6 ms of the request, which is 2.6 ms
+  over the wording of the exit criterion.
+- The longest fill on three axes at R, with a pause in each direction, was 102 us of a 512 us buffer,
+  19.9%, within the 30%.
+- `M112` on a paused move: no STEP edge after the brake, `DRIVER_ENABLE` rose, and `M24` and `G1`
+  were rejected.
+- Not run on the board: a pause before the stream starts, a second pause in one move, and `M25`
+  right after `M24`. They are covered on the host only.
+
 ## Bugs found
 
 ## Architecture changes
+
+- A pause brakes at the acceleration of each block and cuts the stream ahead of the writing
+  ([ADR 0016](../adr/0016-pause-brake.md)), in place of the `pause_decel` of ADR 0007 (#122).
 
 ## Carried forward

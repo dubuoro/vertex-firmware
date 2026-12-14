@@ -24,7 +24,7 @@ enum class BenchCommand : uint8_t {
     ThStall, // the toolhead's state task stalled `arg` ms
     Counters,
     Fill,  // the cost of the step fill and of the motion task since the last one
-    Pause, // the time from the last M25 to the end of its brake
+    Pause, // the last brake in stream time, from the buffer being written at the M25
 };
 
 // Longest stall of each command, in ms: under the watchdog of the board that stalls (1 s on the
