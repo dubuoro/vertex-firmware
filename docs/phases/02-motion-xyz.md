@@ -97,7 +97,8 @@ The three-axis planner and generator of #72 on the built main board, `-bench` im
 | X, Y and Z             | 400 us, 78%                     | 29.3%                   | 0.5%        |
 
 - **The fill at R on three axes is over the 30% of the criterion** (#20). The means include the ramps
-  and the buffers with no step, so the longest fill is the figure at cruise. No underrun occurred.
+  and the buffers with no step. The longest fill was not attributed to a phase of the move. No
+  underrun occurred.
 - During the moves of the bench configuration, up to 4,000 steps/s on each axis, the longest fill was
   119 us and the mean 12.1%.
 - `M112` during a three-axis move: the last STEP edge 70 us before `DRIVER_ENABLE` rose, and no edge
@@ -128,6 +129,10 @@ same moves were repeated:
 
 - **The fill at R on one and three axes is within the 30% of the criterion**, and with the motion
   task within the 60% (#20). The other conditions of the measurement are those of the tables above.
+  The long moves are cut into blocks of 5 mm: the planner on short blocks, its expensive case, was
+  not measured on the production code.
+- The write of the DIR levels and the start of the motion task were changed after these
+  measurements, on the review of the branch, and were not measured on the board.
 - The three-axis move was captured three times. One capture held every edge, 128,000 on each axis.
   The other two held 126,118 and 127,966 edges on Y alone, with pulses of up to 1,074 us, on the
   same fill work, and X and Z exact. It was attributed to the contact of the analyser probe on

@@ -53,10 +53,10 @@ Alternatives considered:
 
 The planner is a fixed queue of 256 blocks with junction deviation, the speeds of a block fixed at
 the moment it is popped by the generator, and an incremental backward pass that stops at the first
-block whose entry speed cannot change; the passes may run every K adds. A task plans the blocks and
+block whose entry speed cannot change; on a long queue a pass runs every 16 adds. A task plans the blocks and
 prepares each part in `float`, into a window of 64 parts; the step interrupt fills the buffers from
 that window with integers only (ADR 0002). The step time is in closed form per phase on an absolute
-integer tick (ADR 0005), with a fraction carried across parts and a cap on the length of a block. A
+integer tick (ADR 0005), with a fraction carried across parts and blocks of at most 5 mm. A
 pause starts decelerating at the end of the committed ring at `pause_decel`
 (5,000 mm/s^2, a machine parameter) and holds the rest of the block for the resume, from zero
 speed. Homing is in two passes and the stream stops on a trigger by the abort of the e-stop; there
@@ -80,6 +80,6 @@ evaluates the position as a function of time per axis, so a shaper is a convolut
 - `motion` knows neither the wire format of the extruder nor the unit of its segments.
 - The fill at R on three axes takes at most 97 us of a 512 us buffer, built for speed
   ([phase 2 report](../phases/02-motion-xyz.md)).
-- Open: the value of K, the mechanical effect of a pause deceleration other than 5,000 mm/s^2 and of the dead stop, and the effect of a shaper on
+- Open: the mechanical effect of a pause deceleration other than 5,000 mm/s^2 and of the dead stop, and the effect of a shaper on
   vibration. Revisit if the cost on the ESP32-S3 exceeds its budget or if the dead stop damages the
   mechanics.
