@@ -4,6 +4,7 @@
 
 #    include <cstdint>
 #    include <cstdio>
+#    include <cstring>
 
 #    include "esp_cpu.h"
 #    include "esp_flash.h"
@@ -11,6 +12,8 @@
 #    include "esp_rom_sys.h"
 #    include "freertos/FreeRTOS.h"
 #    include "freertos/task.h"
+
+#    include "driver/gpio.h"
 
 // IDF's timer header trips -Wconversion in its inline functions; off for it only.
 #    pragma GCC diagnostic push
@@ -32,6 +35,9 @@ namespace
 {
 
 constexpr uint32_t SECTOR_BYTES = hal::FLASH_SECTOR_BYTES;
+
+// GPIO 2 is free (hardware.md); its rising edge is the request of an e-stop on the analyser.
+constexpr gpio_num_t ESTOP_MARK = GPIO_NUM_2;
 
 uint32_t scratchBase()
 {
@@ -131,6 +137,13 @@ core::Status BenchFlash::write(uint32_t offset, const uint8_t* data, size_t size
 
 core::Status BenchConsole::init()
 {
+    gpio_config_t mark{};
+    mark.pin_bit_mask = 1ULL << ESTOP_MARK;
+    mark.mode = GPIO_MODE_OUTPUT;
+    if (gpio_config(&mark) != ESP_OK) {
+        return core::Status::IoError;
+    }
+    gpio_set_level(ESTOP_MARK, 0);
     const core::Status timer = makeAssertTimer();
     return timer == core::Status::Ok ? makeDryTask() : timer;
 }
@@ -139,6 +152,11 @@ bool BenchConsole::readLine(char* out, size_t capacity)
 {
     while (inner_.readLine(out, capacity)) {
         if (out[0] != '!') {
+            // Before the line goes on: from here to the last STEP and to ENABLE is the path of
+            // M112 in the state task, which a console line otherwise leaves unmarked (#26).
+            if (std::strncmp(out, "M112", 4) == 0) {
+                gpio_set_level(ESTOP_MARK, 1);
+            }
             return true;
         }
         run(out);
