@@ -62,6 +62,8 @@ class Motion
 
     // Motion context. To be called after each fill and at least once a millisecond.
     void service();
+    // The passes of service(): the state context watches it to see that the planner runs (#26).
+    uint32_t passes() const { return passes_.load(std::memory_order_acquire); }
 
     // Step interrupt: fills one buffer of STEP_BUFFER_BYTES.
     // ISR-SAFE
@@ -121,6 +123,7 @@ class Motion
     core::SpscRing<Prepared, PARTS> parts_;
     core::SpscRing<DirEvent, PARTS> dir_events_[core::AXIS_COUNT]; // at most one per part
 
+    std::atomic<uint32_t> passes_{0};   // one writer: the motion context
     std::atomic<uint32_t> restarts_{0}; // queued and not yet done
     std::atomic<bool> planning_{false}; // the planner holds blocks
     std::atomic<bool> starved_{false};

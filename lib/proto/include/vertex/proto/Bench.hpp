@@ -27,6 +27,7 @@ enum class BenchCommand : uint8_t {
     Pause,      // the last brake in stream time, from the buffer being written at the M25
     HangState,  // the state task loops for good: the task watchdog is the only way out (#26)
     HangMotion, // the motion task is suspended for good: the ring runs dry
+    Beat, // the longest gaps between passes of the planner and of the state task, then cleared
 };
 
 // Longest stall of each command, in ms: under the watchdog of the board that stalls (1 s on the
@@ -131,6 +132,8 @@ inline core::Status parseBenchLine(const char* line, BenchLine& out)
         out = {BenchCommand::Pause, 0};
     } else if (n == 1 && detail::is(w[0], "counters")) {
         out = {BenchCommand::Counters, 0};
+    } else if (n == 1 && detail::is(w[0], "beat")) {
+        out = {BenchCommand::Beat, 0};
     } else if (n == 2 && detail::is(w[0], "hang") && detail::is(w[1], "state")) {
         out = {BenchCommand::HangState, 0};
     } else if (n == 2 && detail::is(w[0], "hang") && detail::is(w[1], "motion")) {

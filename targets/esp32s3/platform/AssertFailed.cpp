@@ -57,6 +57,18 @@ void setAssertTargets(core::EstopLatch& latch, StepOutput& steps)
     assert_steps = &steps;
 }
 
+// ISR-SAFE
+VERTEX_RAM_CODE __attribute__((flatten)) void cutOutputsNow(core::EstopReason reason)
+{
+    disableDriversNow();
+    if (assert_latch != nullptr) {
+        assert_latch->trip(reason);
+    }
+    if (assert_steps != nullptr) {
+        assert_steps->abort();
+    }
+}
+
 } // namespace vertex::platform
 
 // The task watchdog expired: the state task or an idle task did not run for the timeout. The
@@ -65,14 +77,7 @@ void setAssertTargets(core::EstopLatch& latch, StepOutput& steps)
 // ISR-SAFE
 extern "C" VERTEX_RAM_CODE __attribute__((flatten)) void esp_task_wdt_isr_user_handler()
 {
-    using namespace vertex::platform;
-    disableDriversNow();
-    if (assert_latch != nullptr) {
-        assert_latch->trip(vertex::core::EstopReason::Watchdog);
-    }
-    if (assert_steps != nullptr) {
-        assert_steps->abort();
-    }
+    vertex::platform::cutOutputsNow(vertex::core::EstopReason::Watchdog);
 }
 
 // No frame goes to the toolhead from here: it has its own protection (CLAUDE.md rule 3).

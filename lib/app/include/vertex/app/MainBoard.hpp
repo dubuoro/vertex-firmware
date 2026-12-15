@@ -4,6 +4,7 @@
 
 #include "vertex/core/EstopLatch.hpp"
 #include "vertex/core/FlashInterlock.hpp"
+#include "vertex/core/Heartbeat.hpp"
 #include "vertex/core/MachineConfig.hpp"
 #include "vertex/core/State.hpp"
 #include "vertex/core/Status.hpp"
@@ -88,13 +89,20 @@ class MainBoard
     [[nodiscard]] core::Status checkDrivers();
     void endMove();
     void pollDrivers();
+    void pollMotionBeat();
     void startStreamWhenReady();
     void finishMoveIfDone();
     void sendPeriodic();
     void releaseMotionIfStopped();
 
+    // A planner that has not run for this long, with a move under way, is hung: the stream it
+    // prepared ahead lasts 0.27 to 0.41 s at 30 mm/s, which is too long to wait (#26). Its pass is
+    // 1 ms; the value is not yet measured against the longest pass under load (#26).
+    static constexpr core::Ticks MOTION_BEAT_LIMIT{40'000}; // 20 ms of 0.5 us ticks
+
     MainBoardPorts ports_;
     MainBoardSettings settings_;
+    core::HeartbeatWatch motion_watch_{MOTION_BEAT_LIMIT};
     core::TopState state_ = core::TopState::Init;
     core::Facets facets_{};
     core::LinkState link_ = core::LinkState::Down;

@@ -39,6 +39,12 @@ void sleepOneTick();
 // ISR-SAFE
 VERTEX_RAM_CODE void disableDriversNow();
 
+// The e-stop of a context that cannot wait for the state task, with nothing but registers: the
+// drivers off, the latch tripped with `reason` and the step output aborted (#26). Needs
+// setAssertTargets first.
+// ISR-SAFE
+VERTEX_RAM_CODE void cutOutputsNow(core::EstopReason reason);
+
 class DriverEnable final : public hal::IDriverEnable
 {
   public:

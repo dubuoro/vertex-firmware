@@ -21,6 +21,7 @@ vertex::platform::DriverEnable::disable
 vertex::platform::disableDriversNow
 vertex_assert_failed
 esp_task_wdt_isr_user_handler
+vertex::platform::cutOutputsNow
 
 # The CAN interrupt.
 vertex::platform::CanBus::onSent

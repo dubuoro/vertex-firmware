@@ -265,6 +265,13 @@ void BenchConsole::run(const char* line)
         gpio_set_level(ESTOP_MARK, 1);
         platform::suspendMotionTask();
         break;
+    case proto::BenchCommand::Beat: {
+        const platform::BeatGaps gaps = platform::beatGaps(true);
+        std::snprintf(text, sizeof text, "beat service %u us state %u us",
+                      static_cast<unsigned>(gaps.service_us), static_cast<unsigned>(gaps.state_us));
+        inner_.writeLine(text);
+        return;
+    }
     case proto::BenchCommand::Counters:
         std::snprintf(text, sizeof text, "refused %u latch %u",
                       static_cast<unsigned>(platform::flashWritesRefused()),

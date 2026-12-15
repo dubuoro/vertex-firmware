@@ -178,6 +178,8 @@ void Motion::takeRequests()
 
 void Motion::service()
 {
+    // A load and a store: the motion context is the only writer.
+    passes_.store(passes_.load(std::memory_order_relaxed) + 1U, std::memory_order_release);
     takeRequests();
     // A restart still queued comes first: the pause was asked of the stream it starts.
     if (restarts_.load() == 0) {

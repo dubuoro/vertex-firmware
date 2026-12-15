@@ -1,10 +1,15 @@
 #include "MotionTask.hpp"
 
+#include <atomic>
 #include <cstdint>
 
 #include "esp_cpu.h"
+#include "esp_rom_sys.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+
+#include "Platform.hpp"
+#include "vertex/core/Heartbeat.hpp"
 
 namespace vertex::platform
 {
@@ -15,19 +20,35 @@ namespace
 constexpr uint32_t STACK_BYTES = 4096;
 constexpr BaseType_t MOTION_CORE = 1; // the core of the step interrupt (resources §1)
 
+// A state task that has not passed for this long, with the output running, is hung (#26). The
+// planner would otherwise go on feeding the ring for the whole queue. Over 63 ms: a driver that
+// does not answer holds the state task for three reads of 20 ms each, and that is a lost driver to
+// report (#133), not a hung task. Not yet measured against the longest pass under load.
+constexpr core::Ticks STATE_BEAT_LIMIT{200'000}; // 100 ms of 0.5 us ticks
+
 #ifdef VERTEX_BENCH
 TaskHandle_t motion_handle = nullptr;
+std::atomic<uint32_t> longest_service_gap_us{0};
+std::atomic<uint32_t> longest_state_gap_us{0};
+std::atomic<bool> clear_gaps{false};
 #endif
 
 struct Job
 {
     motion::Motion* motion;
     StepOutput* steps;
+    const hal::ITickSource* clock;
+    const std::atomic<uint32_t>* state_passes;
 };
 
 void motionTask(void* context)
 {
     const Job& job = *static_cast<const Job*>(context);
+    core::HeartbeatWatch state_watch(STATE_BEAT_LIMIT);
+    state_watch.rearm(job.clock->now(), job.state_passes->load(std::memory_order_relaxed));
+#ifdef VERTEX_BENCH
+    uint32_t last_begin = esp_cpu_get_cycle_count();
+#endif
     for (;;) {
         // A tick is far inside the 32 ms the parts are prepared ahead, unless 64 parts last less
         // (TODO(#130)). A wake from the step interrupt would put FreeRTOS code, and its strings
@@ -36,23 +57,45 @@ void motionTask(void* context)
 #ifdef VERTEX_BENCH
         const uint32_t filled = job.steps->fillCycles();
         const uint32_t begin = esp_cpu_get_cycle_count();
+        if (clear_gaps.exchange(false)) {
+            longest_service_gap_us.store(0);
+            longest_state_gap_us.store(0);
+            state_watch.clearLongest();
+        }
+        const uint32_t gap_us = (begin - last_begin) / esp_rom_get_cpu_ticks_per_us();
+        if (gap_us > longest_service_gap_us.load(std::memory_order_relaxed)) {
+            longest_service_gap_us.store(gap_us, std::memory_order_relaxed);
+        }
+        last_begin = begin;
 #endif
         job.motion->service();
 #ifdef VERTEX_BENCH
         job.steps->countService(esp_cpu_get_cycle_count() - begin -
                                 (job.steps->fillCycles() - filled));
 #endif
+        const core::Tick now = job.clock->now();
+        const uint32_t passes = job.state_passes->load(std::memory_order_relaxed);
+        if (!job.steps->running()) {
+            state_watch.rearm(now, passes); // nothing is put out: nothing to cut
+        } else if (state_watch.stale(now, passes)) {
+            cutOutputsNow(core::EstopReason::Watchdog);
+        }
+#ifdef VERTEX_BENCH
+        longest_state_gap_us.store(state_watch.longest().count() / 2U, std::memory_order_relaxed);
+#endif
     }
 }
 
 } // namespace
 
-core::Status startMotionTask(motion::Motion& motion, StepOutput& steps)
+core::Status startMotionTask(motion::Motion& motion, StepOutput& steps,
+                             const hal::ITickSource& clock,
+                             const std::atomic<uint32_t>& state_passes)
 {
     static StackType_t stack[STACK_BYTES];
     static StaticTask_t task;
     static Job job;
-    job = {&motion, &steps};
+    job = {&motion, &steps, &clock, &state_passes};
     const TaskHandle_t handle =
         xTaskCreateStaticPinnedToCore(motionTask, "motion", STACK_BYTES, &job,
                                       configMAX_PRIORITIES - 2, stack, &task, MOTION_CORE);
@@ -71,6 +114,15 @@ void suspendMotionTask()
     if (motion_handle != nullptr) {
         vTaskSuspend(motion_handle);
     }
+}
+
+BeatGaps beatGaps(bool clear)
+{
+    const BeatGaps gaps{longest_service_gap_us.load(), longest_state_gap_us.load()};
+    if (clear) {
+        clear_gaps.store(true);
+    }
+    return gaps;
 }
 #endif
 

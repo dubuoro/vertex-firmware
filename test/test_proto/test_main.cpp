@@ -117,6 +117,8 @@ void test_every_bench_command_parses()
     TEST_ASSERT_EQUAL(proto::BenchCommand::Pause, b.command);
     TEST_ASSERT_EQUAL(core::Status::Ok, proto::parseBenchLine("!counters", b));
     TEST_ASSERT_EQUAL(proto::BenchCommand::Counters, b.command);
+    TEST_ASSERT_EQUAL(core::Status::Ok, proto::parseBenchLine("!beat", b));
+    TEST_ASSERT_EQUAL(proto::BenchCommand::Beat, b.command);
     TEST_ASSERT_EQUAL(core::Status::Ok, proto::parseBenchLine("!hang state", b));
     TEST_ASSERT_EQUAL(proto::BenchCommand::HangState, b.command);
     TEST_ASSERT_EQUAL(core::Status::Ok, proto::parseBenchLine("!hang motion", b));
