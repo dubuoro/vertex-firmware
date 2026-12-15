@@ -35,6 +35,17 @@ core::Status writeRegister(hal::IDriverBus& bus, uint8_t address, uint8_t reg, u
     return ((after - before) & 0xFFU) == 1U ? core::Status::Ok : core::Status::DriverMismatch;
 }
 
+core::Status checkPowered(hal::IDriverBus& bus, uint8_t address)
+{
+    uint32_t gstat = 0;
+    const core::Status status = readRegister(bus, address, REG_GSTAT, gstat);
+    if (status != core::Status::Ok) {
+        return status;
+    }
+    return (gstat & (GSTAT_RESET | GSTAT_DRV_ERR)) == 0 ? core::Status::Ok
+                                                        : core::Status::DriverReset;
+}
+
 namespace
 {
 
@@ -87,7 +98,12 @@ core::Status configure(hal::IDriverBus& bus, uint8_t address, uint16_t run_curre
     // IHOLD has the scale of IRUN.
     const uint32_t irun = irunFor(run_current_ma, sense_milliohm);
     const uint32_t ihold = irunFor(hold_current_ma, sense_milliohm);
-    return writeRegister(bus, address, REG_IHOLD_IRUN, (6U << 16U) | (irun << 8U) | ihold);
+    status = writeRegister(bus, address, REG_IHOLD_IRUN, (6U << 16U) | (irun << 8U) | ihold);
+    if (status != core::Status::Ok) {
+        return status;
+    }
+    // Last: from here a set bit means the setup above was lost. Not read back: the bits clear.
+    return writeRegister(bus, address, REG_GSTAT, GSTAT_CLEAR);
 }
 
 } // namespace vertex::proto::tmc2209

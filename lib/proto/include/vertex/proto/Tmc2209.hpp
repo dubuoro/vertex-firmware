@@ -15,10 +15,15 @@ namespace vertex::proto::tmc2209
 // board in the phase 0 spike (experiment 7A).
 
 constexpr uint8_t REG_GCONF = 0x00;
+constexpr uint8_t REG_GSTAT = 0x01;
 constexpr uint8_t REG_IFCNT = 0x02;
 constexpr uint8_t REG_IHOLD_IRUN = 0x10;
 constexpr uint8_t REG_CHOPCONF = 0x6C;
 
+// GSTAT, latched until written back with a one: a power-on, and a shutdown of the driver.
+constexpr uint32_t GSTAT_RESET = 1U << 0;
+constexpr uint32_t GSTAT_DRV_ERR = 1U << 1;
+constexpr uint32_t GSTAT_CLEAR = 7U;                 // those two and uv_cp
 constexpr uint32_t GCONF_PDN_DISABLE = 1U << 6;      // the PDN_UART pin is the UART, not power down
 constexpr uint32_t GCONF_MSTEP_REG_SELECT = 1U << 7; // microsteps from CHOPCONF, not from MS1/MS2
 constexpr uint32_t CHOPCONF_MRES_SHIFT = 24;
@@ -113,10 +118,14 @@ constexpr uint8_t irunFor(uint16_t current_ma, uint16_t sense_milliohm)
     return static_cast<uint8_t>(clamped - 1U);
 }
 
+// DriverReset if the driver restarted or shut itself down since configure(), or the status of the
+// read if it does not answer. Either way its setup and the position of its axis cannot be trusted.
+[[nodiscard]] core::Status checkPowered(hal::IDriverBus& bus, uint8_t address);
+
 // Puts one driver in 1/16 microstep from its registers (the pins MS1 and MS2 are what it starts
-// with), sets the run and the hold current, and reads back what it can. A current above the full
-// scale of the sense resistor is Status::CurrentRange, with nothing written.
-// Any failure leaves the driver's outputs to the caller's enable line, which stays off.
+// with), sets the run and the hold current, reads back what it can and clears GSTAT. A current
+// above the full scale of the sense resistor is Status::CurrentRange, with nothing written. Any
+// failure leaves the driver's outputs to the caller's enable line, which stays off.
 [[nodiscard]] core::Status configure(hal::IDriverBus& bus, uint8_t address, uint16_t run_current_ma,
                                      uint16_t hold_current_ma, uint16_t sense_milliohm);
 

@@ -864,6 +864,92 @@ void test_an_estop_loses_the_marks()
     TEST_ASSERT_EQUAL_STRING("!! rejected", rig.console.lastOutput());
 }
 
+// The three ways a driver is lost, each before a move from rest.
+void test_a_lost_driver_refuses_the_move_and_drops_the_marks()
+{
+    for (int how = 0; how < 3; ++how) {
+        Rig rig;
+        rig.boot();
+        if (how == 0) {
+            rig.tmc.powerCycle(1);
+        } else if (how == 1) {
+            rig.tmc.silence(2);
+        } else {
+            rig.tmc.fault(0);
+        }
+        rig.console.type("G1 X10 F600");
+        rig.run(2);
+        TEST_ASSERT_EQUAL_STRING("!! driver", rig.console.lastOutput());
+        TEST_ASSERT_EQUAL(TopState::Idle, rig.main.state());
+        TEST_ASSERT_EQUAL_UINT8(0, rig.main.facets().homed_mask);
+        TEST_ASSERT_FALSE(rig.steps.running());
+    }
+}
+
+void test_m998_configures_a_driver_that_lost_power()
+{
+    Rig rig;
+    rig.boot();
+    rig.tmc.powerCycle(0);
+    rig.console.type("M998 X0");
+    rig.run(2);
+    TEST_ASSERT_EQUAL_STRING("ok", rig.console.lastOutput());
+    TEST_ASSERT_EQUAL_UINT32(proto::tmc2209::MRES_16, rig.tmc.mres(0));
+    TEST_ASSERT_EQUAL_UINT8(1, rig.main.facets().homed_mask); // Y and Z were lost with it
+    rig.console.type("G1 X10 F600");
+    rig.run(150);
+    TEST_ASSERT_EQUAL_STRING("ok", rig.console.lastOutput());
+    TEST_ASSERT_EQUAL_UINT32(800, rig.steps.edges());
+}
+
+void test_m998_marks_nothing_while_a_driver_is_silent()
+{
+    Rig rig;
+    rig.boot();
+    rig.tmc.silence(1);
+    rig.console.type("M998 X0");
+    rig.run(2);
+    TEST_ASSERT_EQUAL_STRING("!! driver", rig.console.lastOutput());
+    TEST_ASSERT_EQUAL_UINT8(0, rig.main.facets().homed_mask);
+}
+
+void test_a_driver_lost_during_a_move_is_reported_at_its_end()
+{
+    Rig rig;
+    rig.boot();
+    rig.console.type("G1 X10 F600");
+    rig.run(30);
+    rig.tmc.powerCycle(0);
+    rig.run(150);
+    TEST_ASSERT_EQUAL_STRING("!! driver", rig.console.lastOutput());
+    TEST_ASSERT_EQUAL(TopState::Idle, rig.main.state());
+    TEST_ASSERT_EQUAL_UINT8(0, rig.main.facets().homed_mask);
+}
+
+void test_a_paused_move_is_dropped_when_a_driver_was_lost()
+{
+    Rig rig;
+    rig.boot();
+    rig.console.type("G1 X50 F600");
+    rig.run(30);
+    rig.console.type("M25");
+    rig.run(30);
+    const uint32_t stopped_at = rig.steps.edges();
+    rig.tmc.powerCycle(0);
+    rig.console.type("M24");
+    rig.run(100);
+    TEST_ASSERT_EQUAL_STRING("!! driver", rig.console.lastOutput());
+    TEST_ASSERT_EQUAL(TopState::Idle, rig.main.state());
+    TEST_ASSERT_EQUAL_UINT8(0, rig.main.facets().homed_mask);
+    TEST_ASSERT_EQUAL_UINT32(stopped_at, rig.steps.edges());
+    // Recovered without a reset: the interlock was released and the queue dropped.
+    rig.console.type("M998 X0");
+    rig.run(2);
+    rig.console.type("G1 X1 F600");
+    rig.run(100);
+    TEST_ASSERT_EQUAL_UINT32(stopped_at + 80, rig.steps.edges());
+}
+
 int main()
 {
     UNITY_BEGIN();
@@ -913,5 +999,10 @@ int main()
     RUN_TEST(test_a_position_outside_the_travel_is_not_declared);
     RUN_TEST(test_a_position_is_declared_only_at_rest);
     RUN_TEST(test_an_estop_loses_the_marks);
+    RUN_TEST(test_a_lost_driver_refuses_the_move_and_drops_the_marks);
+    RUN_TEST(test_m998_configures_a_driver_that_lost_power);
+    RUN_TEST(test_m998_marks_nothing_while_a_driver_is_silent);
+    RUN_TEST(test_a_driver_lost_during_a_move_is_reported_at_its_end);
+    RUN_TEST(test_a_paused_move_is_dropped_when_a_driver_was_lost);
     return UNITY_END();
 }

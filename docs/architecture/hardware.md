@@ -64,7 +64,8 @@ and are free for another purpose if one is needed.
   1/64 on the built board (phase 0 report, experiment 7A). The firmware sets 1/16 on every driver
   over the UART at `INIT`, before the enable line is ever driven low, and the steps per millimetre of
   the configuration are those of 1/16 ([configuration](configuration.md) §1). A driver that does not
-  answer or does not take the setup leaves the board in `ERROR`. The sense resistors of the drivers of both boards are 0.11 ohm (the usual value, as stated
+  answer or does not take the setup leaves the board in `ERROR`. The setup ends by clearing `GSTAT`,
+  which the firmware reads afterwards to know that a driver lost it ([state](state.md) §3). The sense resistors of the drivers of both boards are 0.11 ohm (the usual value, as stated
   for the built boards and not measured), which is what the conversion of the current into `IRUN` assumes.
 - Direction polarity is per axis because reversed coils reverse the axis: X is inverted, Y and Z
   are not (Previous codebase).

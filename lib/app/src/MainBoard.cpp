@@ -27,6 +27,11 @@ const char* errorText(core::Status status)
         return "!! travel";
     case core::Status::NotHomed:
         return "!! not homed";
+    case core::Status::IoError:
+    case core::Status::DriverReply:
+    case core::Status::DriverMismatch:
+    case core::Status::DriverReset:
+        return "!! driver";
     case core::Status::SpeedRange:
         return "!! speed";
     default:
@@ -79,17 +84,40 @@ core::Status MainBoard::init()
     // The drivers start in the microstep their pins give (X 1/8, Y 1/32, Z 1/64 on the board),
     // which is not the one the steps per millimetre of the configuration assume: nothing moves
     // before each is set to 1/16 and its current. The enable line stays off until a move.
-    for (uint8_t axis = 0; axis < core::AXIS_COUNT; ++axis) {
-        status = proto::tmc2209::configure(
-            ports_.driver_bus, axis, config_.axes[axis].run_current_ma,
-            config_.axes[axis].hold_current_ma, settings_.driver_sense_milliohm);
-        if (status != core::Status::Ok) {
-            apply(core::Event::InitFail);
-            return status;
-        }
+    status = configureDrivers();
+    if (status != core::Status::Ok) {
+        apply(core::Event::InitFail);
+        return status;
     }
     ports_.motion.init(config_);
     config_ok_ = true;
+    return core::Status::Ok;
+}
+
+core::Status MainBoard::configureDrivers()
+{
+    for (uint8_t axis = 0; axis < core::AXIS_COUNT; ++axis) {
+        const core::Status status = proto::tmc2209::configure(
+            ports_.driver_bus, axis, config_.axes[axis].run_current_ma,
+            config_.axes[axis].hold_current_ma, settings_.driver_sense_milliohm);
+        if (status != core::Status::Ok) {
+            return status;
+        }
+    }
+    return core::Status::Ok;
+}
+
+// A driver that lost power moves its axis by another microstep: no position is kept past it. It
+// blocks on the UART, so it is called only where no step is being written (#133).
+core::Status MainBoard::checkDrivers()
+{
+    for (uint8_t axis = 0; axis < core::AXIS_COUNT; ++axis) {
+        const core::Status status = proto::tmc2209::checkPowered(ports_.driver_bus, axis);
+        if (status != core::Status::Ok) {
+            facets_.homed_mask = 0;
+            return status;
+        }
+    }
     return core::Status::Ok;
 }
 
@@ -197,6 +225,12 @@ core::Status MainBoard::startMove(const gcode::Command& command)
             return core::Status::TravelLimitsRange;
         }
     }
+    if (!queued) {
+        const core::Status drivers = checkDrivers();
+        if (drivers != core::Status::Ok) {
+            return drivers;
+        }
+    }
     // The only path that leads to the stream (ADR 0014): a flash write in progress refuses it,
     // and the sender repeats the line.
     if (!queued) {
@@ -248,6 +282,13 @@ core::Status MainBoard::declarePosition(const gcode::Command& command)
             return core::Status::TravelLimitsRange;
         }
     }
+    // Asked before the setup, which clears what a lost driver reports: the marks of the axes not
+    // named here must not outlive it.
+    (void)checkDrivers();
+    const core::Status configured = configureDrivers();
+    if (configured != core::Status::Ok) {
+        return configured;
+    }
     const core::Status set = ports_.motion.setPosition(command.value_mm, command.axis_mask);
     if (set != core::Status::Ok) {
         return set;
@@ -289,7 +330,26 @@ core::Status MainBoard::resumeMove()
     if (!moving() || ports_.latch.tripped()) {
         return core::Status::Rejected;
     }
+    // Read once: the motion context may publish Held between two reads, and resume unchecked.
+    if (ports_.motion.pauseState() != motion::PauseState::Held) {
+        return core::Status::Rejected;
+    }
+    const core::Status drivers = checkDrivers();
+    if (drivers != core::Status::Ok) {
+        endMove(); // the held move would run from a position that is no longer true
+        return drivers;
+    }
     return ports_.motion.resume();
+}
+
+// The output stopped, the queue and what is held dropped, back to IDLE.
+void MainBoard::endMove()
+{
+    ports_.steps.abort();
+    ports_.motion.restart();
+    stream_started_ = false;
+    facets_.activity = core::Activity::None;
+    apply(core::Event::Done);
 }
 
 void MainBoard::finishMoveIfDone()
@@ -303,11 +363,11 @@ void MainBoard::finishMoveIfDone()
     } else if (ports_.motion.idle()) {
         // Done when the last pulse has left the ring, not when it was last written. A ring that
         // drained is done even if the output stopped since: nothing was lost.
-        ports_.steps.abort();
-        ports_.motion.restart();
-        stream_started_ = false;
-        facets_.activity = core::Activity::None;
-        apply(core::Event::Done);
+        endMove();
+        const core::Status drivers = checkDrivers();
+        if (drivers != core::Status::Ok) {
+            ports_.console.writeLine(errorText(drivers)); // lost during the move
+        }
     } else if (stream_started_ && !ports_.steps.running()) {
         // The output stopped without being told to: steps were lost, and so was the position.
         estop(core::EstopReason::StepStream);
