@@ -917,10 +917,10 @@ void test_a_driver_lost_during_a_move_is_reported_at_its_end()
 {
     Rig rig;
     rig.boot();
-    rig.console.type("G1 X10 F600");
-    rig.run(30);
+    rig.console.type("G1 X0.5 F600"); // over before the drivers are asked in the move
+    rig.run(2);
     rig.tmc.powerCycle(0);
-    rig.run(150);
+    rig.run(60);
     TEST_ASSERT_EQUAL_STRING("!! driver", rig.console.lastOutput());
     TEST_ASSERT_EQUAL(TopState::Idle, rig.main.state());
     TEST_ASSERT_EQUAL_UINT8(0, rig.main.facets().homed_mask);
@@ -948,6 +948,64 @@ void test_a_paused_move_is_dropped_when_a_driver_was_lost()
     rig.console.type("G1 X1 F600");
     rig.run(100);
     TEST_ASSERT_EQUAL_UINT32(stopped_at + 80, rig.steps.edges());
+}
+
+// Lines queued behind a move are not checked on their own: the reads of the move are what sees it.
+void test_a_driver_lost_inside_a_move_stops_it()
+{
+    for (int how = 0; how < 2; ++how) {
+        Rig rig;
+        rig.boot();
+        rig.console.type("G1 X20 F600");
+        rig.console.type("G1 X0 F600");
+        rig.console.type("G1 X20 F600");
+        rig.run(30);
+        if (how == 0) {
+            rig.tmc.powerCycle(1);
+        } else {
+            rig.tmc.silence(2);
+        }
+        rig.run(31);
+        TEST_ASSERT_EQUAL_STRING("!! driver", rig.console.lastOutput());
+        TEST_ASSERT_EQUAL(TopState::Idle, rig.main.state());
+        TEST_ASSERT_EQUAL_UINT8(0, rig.main.facets().homed_mask);
+        const uint32_t stopped_at = rig.steps.edges();
+        TEST_ASSERT_LESS_THAN_UINT32(1600, stopped_at); // inside the first line
+        rig.run(100);
+        TEST_ASSERT_EQUAL_UINT32(stopped_at, rig.steps.edges());
+    }
+}
+
+void test_a_held_move_is_dropped_when_a_driver_is_lost()
+{
+    Rig rig;
+    rig.boot();
+    rig.console.type("G1 X50 F600");
+    rig.run(30);
+    rig.console.type("M25");
+    rig.run(30);
+    rig.tmc.powerCycle(0);
+    rig.run(31);
+    TEST_ASSERT_EQUAL_STRING("!! driver", rig.console.lastOutput());
+    TEST_ASSERT_EQUAL(TopState::Idle, rig.main.state());
+}
+
+void test_two_failed_reads_are_noise_and_three_are_a_lost_driver()
+{
+    Rig rig;
+    rig.boot();
+    rig.tmc.failTransfers(2);
+    rig.console.type("G1 X50 F600");
+    rig.run(1);
+    TEST_ASSERT_EQUAL_STRING("ok", rig.console.lastOutput());
+    rig.run(20);
+    rig.tmc.failTransfers(2);
+    rig.run(30);
+    TEST_ASSERT_EQUAL(TopState::Active, rig.main.state());
+    rig.tmc.failTransfers(3);
+    rig.run(12);
+    TEST_ASSERT_EQUAL_STRING("!! driver", rig.console.lastOutput());
+    TEST_ASSERT_EQUAL(TopState::Idle, rig.main.state());
 }
 
 int main()
@@ -1004,5 +1062,8 @@ int main()
     RUN_TEST(test_m998_marks_nothing_while_a_driver_is_silent);
     RUN_TEST(test_a_driver_lost_during_a_move_is_reported_at_its_end);
     RUN_TEST(test_a_paused_move_is_dropped_when_a_driver_was_lost);
+    RUN_TEST(test_a_driver_lost_inside_a_move_stops_it);
+    RUN_TEST(test_a_held_move_is_dropped_when_a_driver_is_lost);
+    RUN_TEST(test_two_failed_reads_are_noise_and_three_are_a_lost_driver);
     return UNITY_END();
 }

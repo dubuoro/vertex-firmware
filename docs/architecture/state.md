@@ -63,12 +63,12 @@ declares where the named axes are and marks them homed, without a step: it stand
 which is not built.
 
 A driver that lost its supply takes the marks of all axes with it. The three drivers are asked for
-`GSTAT` before a move from `IDLE`, when a move ends, on `M24` with the move held and on `M998`, never
-while steps are being written; one that restarted, shut itself down or does not answer is lost. The
-move is refused or reported with `!! driver`, a held move is dropped, and `M998` configures the
-drivers again. Lines that join a move under way are not checked on their own, so a loss and return is
-seen only when the queue drains or at a pause: a job that keeps it fed is checked at its first line
-alone.
+`GSTAT` before a move from `IDLE`, when a move ends, on `M24` with the move held and on `M998`, and
+while moving, held included, one every 100 ms in turn. One that restarted or shut itself down is
+lost at once, one that does not answer after three reads in a row. A move from rest is refused with
+`!! driver`; a move under way or held is stopped without braking and dropped, with no e-stop, and
+`M998` configures the drivers again. A loss and return shorter than the 300 ms between two reads of
+a driver moves its axis at a coarser microstep until it is asked.
 
 ## 4. Owner and snapshot
 

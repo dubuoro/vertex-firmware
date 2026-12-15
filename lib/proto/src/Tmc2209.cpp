@@ -38,7 +38,10 @@ core::Status writeRegister(hal::IDriverBus& bus, uint8_t address, uint8_t reg, u
 core::Status checkPowered(hal::IDriverBus& bus, uint8_t address)
 {
     uint32_t gstat = 0;
-    const core::Status status = readRegister(bus, address, REG_GSTAT, gstat);
+    core::Status status = readRegister(bus, address, REG_GSTAT, gstat);
+    for (uint32_t tried = 1; status != core::Status::Ok && tried < GSTAT_TRIES; ++tried) {
+        status = readRegister(bus, address, REG_GSTAT, gstat);
+    }
     if (status != core::Status::Ok) {
         return status;
     }

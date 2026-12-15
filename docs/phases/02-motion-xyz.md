@@ -185,5 +185,7 @@ the console; `!pause` printed the time of the brake.
   homing (#124) exists (#126). Not run on a board.
 - The drivers are asked before and after each move whether they lost power, and `M998` configures
   them again (#133). Not run on a board.
+- They are also asked while moving, one every 100 ms. The time of a read and the rate of failed
+  reads were not measured (#133).
 
 ## Carried forward

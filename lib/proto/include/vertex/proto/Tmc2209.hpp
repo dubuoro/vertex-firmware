@@ -23,7 +23,9 @@ constexpr uint8_t REG_CHOPCONF = 0x6C;
 // GSTAT, latched until written back with a one: a power-on, and a shutdown of the driver.
 constexpr uint32_t GSTAT_RESET = 1U << 0;
 constexpr uint32_t GSTAT_DRV_ERR = 1U << 1;
-constexpr uint32_t GSTAT_CLEAR = 7U;                 // those two and uv_cp
+constexpr uint32_t GSTAT_CLEAR = 7U; // those two and uv_cp
+// Reads of GSTAT in a row without a good reply before a driver is taken as lost: line noise is not.
+constexpr uint32_t GSTAT_TRIES = 3;
 constexpr uint32_t GCONF_PDN_DISABLE = 1U << 6;      // the PDN_UART pin is the UART, not power down
 constexpr uint32_t GCONF_MSTEP_REG_SELECT = 1U << 7; // microsteps from CHOPCONF, not from MS1/MS2
 constexpr uint32_t CHOPCONF_MRES_SHIFT = 24;
@@ -119,7 +121,8 @@ constexpr uint8_t irunFor(uint16_t current_ma, uint16_t sense_milliohm)
 }
 
 // DriverReset if the driver restarted or shut itself down since configure(), or the status of the
-// read if it does not answer. Either way its setup and the position of its axis cannot be trusted.
+// last read if it does not answer GSTAT_TRIES of them. Either way its setup and the position of its
+// axis cannot be trusted.
 [[nodiscard]] core::Status checkPowered(hal::IDriverBus& bus, uint8_t address);
 
 // Puts one driver in 1/16 microstep from its registers (the pins MS1 and MS2 are what it starts
