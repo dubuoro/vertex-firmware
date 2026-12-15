@@ -195,6 +195,33 @@ GPIO 2 when the line leaves the console, before it goes on to the state task. Th
 - The step rate reached about 3,900 steps/s on Z, the highest of the bench configuration. A higher
   rate was not measured. Only the motor of X was present: Y and Z were seen on their STEP pins.
 
+A hung task during `G1 X100 Y100 Z60 F1800` (#26): `-bench` images of `7df0f24` for the first
+two rows and of `05eb938` for the last two, 12 V, analyser at 4 MHz. `!hang motion` and
+`!hang state` raise GPIO 2 and then stop the planner or the state task for good.
+
+| Hung task  | Watch                | Mark to last STEP edge | Mark to `DRIVER_ENABLE` high |
+| ---------- | -------------------- | ---------------------- | ---------------------------- |
+| Planner    | none                 | 267 ms and 411 ms      | 267 ms and 411 ms            |
+| State task | task watchdog only   | 3.64 s, the whole move | 5.0 s                        |
+| Planner    | passes, limit 20 ms  | 20.8 ms                | 20.9 ms                      |
+| State task | passes, limit 100 ms | 99.3 ms                | 99.4 ms                      |
+
+- Without the watch the hung planner left the stream it had prepared ahead, and the hung state task
+  left the whole queued move to finish. The watch of the passes bounds both. The task watchdog
+  remains the reserve: its log line `task_wdt: Task watchdog got triggered` was seen and the board
+  restarted.
+- The planner is cut within the 32.8 ms of the ring and the output is off by 20.9 ms. The state
+  task is cut at the limit of 100 ms, which is over the ring: the limit is set by the 63 ms that a
+  driver that does not answer holds the state task, not by the ring.
+- The longest gap between passes of the planner was 2.0 ms and of the state task 3.0 ms, over five
+  round trips of `G1 X100 Y100 Z60 F1800` with `M998` and no false e-stop. The board did not answer
+  on the network in this run, so the gaps under network load were not measured, nor was the stream
+  of a job.
+- A cut of the 12 V by hand in a move still ended in `!! driver` and `IDLE`, not `ESTOP`. The STEP
+  edges ended 1.4 s after they began, and `DRIVER_ENABLE` did not change level in the 16 s of the
+  capture. Whether the line is expected to stay low after `!! driver` was not checked. The instant
+  of the cut was not measured.
+
 ## Bugs found
 
 ## Architecture changes

@@ -83,6 +83,16 @@ a driver moves its axis at a coarser microstep until it is asked.
   state task. The state task sees the latch, moves to `ESTOP` and publishes the snapshot.
 - A failed assertion sets the latch too. So does the state task when the step output stops by itself
   during a move: steps were lost and the position is no longer true.
+- The task watchdog of the main board is 5 s and is fed by the state task. Its interrupt trips the
+  latch, disables the drivers and aborts the step output at once, because the reset after it leaves
+  `DRIVER_ENABLE` floating for about 0.95 s.
+- The two tasks that keep a move going watch each other by a count of their passes. The state task
+  trips the latch when the planner has not run for 20 ms with a move under way; without it the
+  output goes on for the parts prepared ahead, 0.27 to 0.41 s at 30 mm/s. The planner cuts the
+  outputs, as the watchdog does, when the state task has not passed for 100 ms with the output
+  running; without it the queued move finishes. The second limit is over the 63 ms that a driver
+  that does not answer holds the state task (three reads of 20 ms), which is a lost driver to
+  report, not a hung task.
 
 ## 5. One machine for each board
 

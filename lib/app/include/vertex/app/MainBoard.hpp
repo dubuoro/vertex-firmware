@@ -43,7 +43,7 @@ struct MainBoardPorts
 struct MainBoardSettings
 {
     uint32_t firmware_version; // the identifier of this build, compared at the handshake
-    // TODO(#26): the watchdog timeout is not decided; the root passes a value.
+    // The task watchdog: 5 s on the main board, with the outputs cut when it expires (state §4).
     core::Ticks watchdog_timeout;
     // The sense resistor of the TMC2209 drivers, which converts the configured current into IRUN:
     // 110 on both boards (hardware §1.2).

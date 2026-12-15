@@ -19,8 +19,8 @@ namespace
 
 using vertex::core::Status;
 
-// TODO(#26): the timeout is not chosen; this is ESP-IDF's default of 5 s, in ticks, until phase 2
-// measures it with the planner.
+// 5 s. The drivers and the step output are cut by the planner and the state task when the other
+// stops (state §4), so this bounds only a hang of both, and is long enough for a flash erase.
 constexpr vertex::core::Ticks WATCHDOG_TIMEOUT(10'000'000);
 constexpr uint16_t DRIVER_SENSE_MILLIOHM = 110; // hardware §1.2
 // At most one notice of dropped frames a second, so that a sustained overrun does not fill the
