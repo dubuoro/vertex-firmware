@@ -22,6 +22,10 @@ class Planner
     // The longest line addMove can take, even into an empty queue. One block less than the
     // capacity, so that the rounding of the length cannot tip a line at the limit over it.
     static constexpr float MAX_LINE_MM = static_cast<float>(CAPACITY - 1U) * MAX_BLOCK_MM;
+    // A block does not last less than this at its nominal speed. A block is a part of the stream,
+    // the interrupt holds 56 of them, and the motion task may be 2 ms late (the longest gap seen on
+    // the bench): 4 ms over 56 parts is 71 us (ADR 0018).
+    static constexpr float MIN_BLOCK_S = 71.0e-6F;
 
     // Empties the queue and takes the position as zero.
     void init(const core::MachineConfig& config);

@@ -126,6 +126,10 @@ void Planner::push(const int32_t delta[core::AXIS_COUNT], float feed_mm_s)
             b.accel = b.accel == 0.0F || accel < b.accel ? accel : b.accel;
         }
     }
+    // A segment shorter than the speed would cross in MIN_BLOCK_S is taken slower, so that the
+    // parts prepared ahead last long enough for a late pass of the motion task (#130).
+    const float slowest = b.length_mm / MIN_BLOCK_S;
+    b.nominal_v = b.nominal_v < slowest ? b.nominal_v : slowest;
     b.nominal_v = b.nominal_v < MIN_SPEED_MM_S ? MIN_SPEED_MM_S : b.nominal_v;
     // cos is minus the dot product of the travel directions: -1 straight on, +1 a reversal.
     if (have_last_) {

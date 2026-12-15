@@ -628,6 +628,54 @@ void test_a_full_request_ring_rejects()
     TEST_ASSERT_EQUAL(Status::Ok, submit(1.0F, 0.0F, 0.0F));
 }
 
+// The motion task wakes once a millisecond, two buffers of the ring, and the longest gap between
+// two passes seen on the bench was 2.0 ms, four buffers (#130). Parts are prepared up to a ring
+// ahead, but the queue of parts holds 56: short parts have to last long enough for a late pass.
+void runShortSegments(uint32_t fills_per_service, uint32_t total)
+{
+    core::MachineConfig c = config();
+    for (core::AxisConfig& a : c.axes) {
+        a.max_accel_mm_s2 = 100'000.0F; // the speed is reached within a few segments
+    }
+    engine.init(c);
+    uint32_t sent = 0;
+    Stream s;
+    for (uint32_t guard = 0; (sent < total || !engine.idle()) && guard < 200'000; ++guard) {
+        while (sent < total) {
+            const float target[core::AXIS_COUNT] = {static_cast<float>(sent + 1) / 80.0F, 0.0F,
+                                                    0.0F};
+            if (engine.submit(target, 500.0F) != Status::Ok) {
+                break;
+            }
+            ++sent;
+        }
+        engine.service();
+        for (uint32_t i = 0; i < fills_per_service; ++i) {
+            engine.fill(buffer.data());
+            s.take(buffer);
+        }
+        TEST_ASSERT_FALSE(engine.starved());
+    }
+    TEST_ASSERT_TRUE(engine.idle());
+    TEST_ASSERT_EQUAL_UINT32(total, s.edges[0].size());
+}
+
+void test_short_segments_at_full_speed_do_not_starve_the_stream()
+{
+    runShortSegments(2, 4000); // a pass every millisecond
+}
+
+void test_short_segments_at_full_speed_survive_a_pass_two_milliseconds_late()
+{
+    runShortSegments(4, 4000);
+}
+
+// 56 parts of 71 us last 4.0 ms: a pass seven buffers (3.6 ms) after the last is still in time.
+void test_short_segments_at_full_speed_survive_a_pass_3_6_milliseconds_late()
+{
+    runShortSegments(7, 4000);
+}
+
 void test_no_allocation_in_service_or_fill()
 {
     engine.init(config());
@@ -665,6 +713,9 @@ int main()
     RUN_TEST(test_idle_after_drain_only);
     RUN_TEST(test_a_restart_keeps_the_position);
     RUN_TEST(test_a_full_request_ring_rejects);
+    RUN_TEST(test_short_segments_at_full_speed_do_not_starve_the_stream);
+    RUN_TEST(test_short_segments_at_full_speed_survive_a_pass_two_milliseconds_late);
+    RUN_TEST(test_short_segments_at_full_speed_survive_a_pass_3_6_milliseconds_late);
     RUN_TEST(test_no_allocation_in_service_or_fill);
     RUN_TEST(test_pause_holds_and_resume_keeps_the_count);
     RUN_TEST(test_pause_brakes_within_the_ring_and_the_acceleration);

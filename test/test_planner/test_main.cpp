@@ -327,6 +327,41 @@ void test_a_set_position_is_where_the_next_move_starts()
     TEST_ASSERT_EQUAL_INT32(80, pb.block.k_last[1]);
 }
 
+// A block cannot last less than MIN_BLOCK_S at its nominal speed: the queue of parts holds a few
+// dozen and a late motion task has to find some left (#130, ADR 0018).
+void test_a_one_step_block_is_slowed_to_last_the_minimum()
+{
+    planner.init(config());
+    TEST_ASSERT_EQUAL(Status::Ok, add(1.0F / 80.0F, 0.0F, 0.0F, 500.0F));
+    const PlannedBlock pb = popped();
+    TEST_ASSERT_FLOAT_WITHIN(0.5F, (1.0F / 80.0F) / Planner::MIN_BLOCK_S, pb.block.nominal_v);
+    TEST_ASSERT_TRUE(pb.block.length_mm / pb.block.nominal_v >= Planner::MIN_BLOCK_S * 0.999F);
+}
+
+void test_a_block_that_lasts_long_enough_keeps_its_speed()
+{
+    planner.init(config());
+    // 0.04 mm at 500 mm/s lasts 80 us, over the minimum.
+    TEST_ASSERT_EQUAL(Status::Ok, add(0.04F, 0.0F, 0.0F, 500.0F));
+    TEST_ASSERT_FLOAT_WITHIN(0.01F, 500.0F, popped().block.nominal_v);
+}
+
+void test_no_block_of_a_path_of_short_segments_is_shorter_than_the_minimum()
+{
+    planner.init(config(100'000.0F));
+    for (int i = 1; i <= 200; ++i) {
+        const float x = static_cast<float>(i * (1 + i % 3)) / 80.0F; // one to three steps each
+        TEST_ASSERT_EQUAL(Status::Ok, add(x, 0.0F, 0.0F, 500.0F));
+    }
+    PlannedBlock pb;
+    uint32_t seen = 0;
+    while (planner.pop(pb)) {
+        TEST_ASSERT_TRUE(pb.block.length_mm / pb.block.nominal_v >= Planner::MIN_BLOCK_S * 0.999F);
+        ++seen;
+    }
+    TEST_ASSERT_TRUE(seen > 100);
+}
+
 int main()
 {
     UNITY_BEGIN();
@@ -348,5 +383,8 @@ int main()
     RUN_TEST(test_a_path_shorter_than_the_brake_ends_as_planned);
     RUN_TEST(test_discard_drops_popped_and_queued_and_keeps_the_position);
     RUN_TEST(test_a_set_position_is_where_the_next_move_starts);
+    RUN_TEST(test_a_one_step_block_is_slowed_to_last_the_minimum);
+    RUN_TEST(test_a_block_that_lasts_long_enough_keeps_its_speed);
+    RUN_TEST(test_no_block_of_a_path_of_short_segments_is_shorter_than_the_minimum);
     return UNITY_END();
 }
