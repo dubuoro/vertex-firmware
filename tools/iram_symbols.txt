@@ -5,8 +5,8 @@
 # filler calls, including libm functions it uses (`sqrtf`, `floorf`, ...). Init-time code
 # stays out; it belongs in flash.
 #
-# CanBus::onReceive is not listed: the driver function it calls reads strings in flash on its error
-# paths, which the walk cannot tell from the others (#38).
+# CanBus::onReceive calls a driver function that names strings in flash on its argument-check
+# paths; they are the exception in tools/check_iram.py (#120).
 
 # The step path.
 vertex::motion::Motion::fill
@@ -24,5 +24,6 @@ esp_task_wdt_isr_user_handler
 vertex::platform::cutOutputsNow
 
 # The CAN interrupt.
+vertex::platform::CanBus::onReceive
 vertex::platform::CanBus::onSent
 vertex::platform::CanBus::onStateChange

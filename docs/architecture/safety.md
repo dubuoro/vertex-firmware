@@ -27,7 +27,8 @@ wait for a task.
 Every path ends in the same three effects on the main board, in this order and before any frame is
 sent: the step output aborted with `STEP` forced low, `DRIVER_ENABLE` high, the latch set with the
 reason. The functions that do it run from IRAM and read no flash (`tools/iram_symbols.txt`, checked
-by `tools/check_iram.py`), because an interrupt may reach them while a flash write has the cache off.
+by `tools/check_iram.py`, the CAN receive callback among them), because an interrupt may reach them
+while a flash write has the cache off.
 
 | Path                               | Detected by                                                       | Acts                                                                                                  |
 | ---------------------------------- | ----------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
@@ -90,7 +91,6 @@ the flash claim exclude each other ([ADR 0014](../adr/0014-flash-write-gate.md))
 - **The brown-out and the power-up with the motor supply on** are not covered: they need a
   switchable supply.
 - **The watchdog of the toolhead** has no chosen timeout: it runs with the 1 s of the spikes (#26).
-- **The CAN receive callback** is not in the list that `check_iram` walks (#120).
 - **A cut of the motor supply shorter than the 300 ms between two reads of a driver** is covered
   only by a host test ([state](state.md) §3, #133).
 

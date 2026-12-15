@@ -171,6 +171,14 @@ class ReachableProblems(unittest.TestCase):
         texts = {"root": "call8 40370108 <vPortExitCritical>\n", "vPortExitCritical": self.LITERAL}
         self.assertEqual(self.run_walk(functions, texts), [])
 
+    def test_the_receive_function_of_the_can_driver_may_name_flash_strings(self):
+        functions = {"root": self.IRAM, "twai_node_receive_from_isr": self.IRAM + 8}
+        texts = {
+            "root": "call8 40370108 <twai_node_receive_from_isr>\n",
+            "twai_node_receive_from_isr": self.LITERAL,
+        }
+        self.assertEqual(self.run_walk(functions, texts), [])
+
     def test_a_root_given_by_its_bare_name_matches_its_overloads(self):
         functions = {"vertex::f(int)": self.IRAM}
         problems = self.run_walk(functions, {"vertex::f(int)": self.LITERAL}, roots=("vertex::f",))
