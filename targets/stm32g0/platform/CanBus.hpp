@@ -24,6 +24,9 @@ class CanBus final : public hal::ICanBus
     hal::CanBusState state() const override;
     [[nodiscard]] core::Status recover() override;
 
+    // Frames received into a full ring since boot, and lost (#110). An ESTOP has acted before that.
+    uint32_t droppedFrames() const { return received_.dropped(); }
+
     // Called by the FDCAN interrupt vector, and by nothing else.
     static void onInterrupt();
 
@@ -32,14 +35,16 @@ class CanBus final : public hal::ICanBus
 
     bool ready_ = false;
     core::EstopLatch* estop_latch_ = nullptr; // set before the interrupt is enabled
-    // TODO(#110): nothing reads the count of the frames a full ring drops.
     core::SpscRing<hal::CanFrame, 8> received_;
+#ifdef VERTEX_BENCH
+    friend void benchPoll();
+#endif
 };
 
 #ifdef VERTEX_BENCH
 // The bench frame of #106, taken by the interrupt and run here, from the state task's loop: an
-// assertion, or a stall of that many ms (under the 1 s of the watchdog). Does nothing when no frame
-// came.
+// assertion, a stall of that many ms (under the 1 s of the watchdog), or the answer with the count
+// of dropped frames (#110). Does nothing when no frame came.
 void benchPoll();
 #endif
 

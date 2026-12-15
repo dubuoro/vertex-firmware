@@ -5,6 +5,9 @@
 #include "StepOutput.hpp"
 #include "vertex/core/assertion.hpp"
 #include "vertex/proto/Messages.hpp"
+#ifdef VERTEX_BENCH
+#    include "vertex/proto/Bench.hpp"
+#endif
 
 namespace vertex::platform
 {
@@ -175,6 +178,13 @@ bool CanBus::onReceive(twai_node_handle_t node, const twai_rx_done_event_data_t*
         received.id = frame.header.id;
         received.dlc = static_cast<uint8_t>(frame.header.dlc);
         CanBus& bus = *static_cast<CanBus*>(context);
+#ifdef VERTEX_BENCH
+        if (proto::isBenchReply(received)) {
+            bus.bench_reply_ = proto::benchReplyValue(received);
+            bus.bench_reply_valid_ = true;
+            return false; // not a message of the link
+        }
+#endif
         if (proto::isEstop(received) && bus.estop_latch_ != nullptr) {
             bus.estop_latch_->trip(core::EstopReason::Remote);
             bus.estop_steps_->abort();
