@@ -81,6 +81,12 @@ of 0.1 mm at the rate limit; a buffer is 512 us.
 - Planner: 31 cycles for each block visit in a full pass, where 80 were assumed; 2,182 cycles for
   each add on random moves; 3,251 for each on 0.1 mm collinear blocks with a pass every 16 adds.
 
+Host: the edges on three axes against the ideal (#72). `test_motion` compares every edge of every
+axis with the ticks of the blocks set up one after the other, and the pulses are 4 ticks. Four paths
+were run: a helix of 28 points, 10 reversals of all three axes, 30 moves of 0 to 3 steps on each axis
+in a fixed pseudo-random order, and three long diagonals at 400 mm/s of feed. In each the number of
+edges of each axis was that of the ideal and none was over 1 tick from it.
+
 The three-axis planner and generator of #72 on the built main board, `-bench` images of `a0cd37d`
 (2026-12-14). STEP, DIR and `DRIVER_ENABLE` were captured with an analyser at 4 MHz, one motor on X.
 
