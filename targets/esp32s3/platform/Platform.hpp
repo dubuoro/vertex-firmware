@@ -17,6 +17,7 @@
 #include "vertex/hal/IConsole.hpp"
 #include "vertex/hal/IDriverBus.hpp"
 #include "vertex/hal/IDriverEnable.hpp"
+#include "vertex/hal/IEndStops.hpp"
 #include "vertex/hal/IFlash.hpp"
 #include "vertex/hal/ITickSource.hpp"
 #include "vertex/hal/IWatchdog.hpp"
@@ -44,6 +45,18 @@ VERTEX_RAM_CODE void disableDriversNow();
 // setAssertTargets first.
 // ISR-SAFE
 VERTEX_RAM_CODE void cutOutputsNow(core::EstopReason reason);
+
+// The switches of the machine are not read by this image, and G28 is refused. TODO(#124): the GPIO
+// interrupt that aborts the stream on an edge needs the bench.
+class NoEndStops final : public hal::IEndStops
+{
+  public:
+    bool available() const override { return false; }
+    bool pressed(uint8_t) const override { return false; }
+    void arm(uint8_t) override {}
+    void disarm() override {}
+    bool fired() const override { return false; }
+};
 
 class DriverEnable final : public hal::IDriverEnable
 {

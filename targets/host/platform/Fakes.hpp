@@ -10,6 +10,7 @@
 #include <cstring>
 
 #include "vertex/core/EstopLatch.hpp"
+#include "vertex/core/MachineConfig.hpp"
 #include "vertex/core/assertion.hpp"
 #include "vertex/hal/IBlobStore.hpp"
 #include "vertex/hal/IBoardReset.hpp"
@@ -17,9 +18,11 @@
 #include "vertex/hal/IConsole.hpp"
 #include "vertex/hal/IDriverBus.hpp"
 #include "vertex/hal/IDriverEnable.hpp"
+#include "vertex/hal/IEndStops.hpp"
 #include "vertex/hal/IStepOutput.hpp"
 #include "vertex/hal/ITickSource.hpp"
 #include "vertex/hal/IWatchdog.hpp"
+#include "vertex/motion/StepLanes.hpp"
 #include "vertex/proto/Tmc2209.hpp"
 
 namespace vertex::host
@@ -192,6 +195,16 @@ class FakeBoardReset final : public hal::IBoardReset
 // advance() stands for the DMA finishing buffers. The last buffer filled is kept for the test, and
 // the rising edges of the bits in `watch` are counted over every buffer filled, across buffer
 // boundaries: the steps of an axis.
+// Sees every byte the pins would send, in order: what the machine behind them is made of.
+class PinObserver
+{
+  public:
+    virtual void onPins(uint8_t byte) = 0;
+
+  protected:
+    ~PinObserver() = default;
+};
+
 class FakeStepOutput final : public hal::IStepOutput
 {
   public:
@@ -226,12 +239,16 @@ class FakeStepOutput final : public hal::IStepOutput
     {
         for (size_t i = 0; i < count && filler_.fn != nullptr; ++i) {
             send(fifo_);
+            if (filler_.fn == nullptr) {
+                return; // an observer aborted the output while the pins were sending
+            }
             fifo_ = ring_[oldest_];
             filler_.fn(filler_.context, ring_[oldest_].data());
             oldest_ = (oldest_ + 1) % hal::STEP_BUFFER_COUNT;
         }
     }
     void watch(uint8_t bits) { watch_ = bits; }
+    void observe(PinObserver* observer) { observer_ = observer; }
     uint32_t edges() const { return edges_; }
     // The next start() trips `latch` with Remote, as an e-stop frame from the other board does.
     // With `cancels` the start returns Rejected; without it the stop came before the output looked,
@@ -248,6 +265,12 @@ class FakeStepOutput final : public hal::IStepOutput
     void send(const Buffer& buffer)
     {
         for (const uint8_t byte : buffer) {
+            if (observer_ != nullptr) {
+                observer_->onPins(byte);
+                if (filler_.fn == nullptr) {
+                    return; // the observer aborted the output: the rest is not sent
+                }
+            }
             const uint8_t now = static_cast<uint8_t>(byte & watch_);
             edges_ +=
                 static_cast<uint32_t>(__builtin_popcount(static_cast<unsigned>(now & ~previous_)));
@@ -255,6 +278,7 @@ class FakeStepOutput final : public hal::IStepOutput
         }
     }
 
+    PinObserver* observer_ = nullptr;
     core::EstopLatch* stop_latch_ = nullptr;
     bool stop_cancels_ = false;
     hal::StepFiller filler_;
@@ -264,6 +288,78 @@ class FakeStepOutput final : public hal::IStepOutput
     uint8_t watch_ = 0;
     uint8_t previous_ = 0;
     uint32_t edges_ = 0;
+};
+
+// The minimum switches of a machine whose axes are moved by the pulses that reach the pins. Each
+// rising edge of STEP moves its axis one step in the direction of DIR (high is positive), and a
+// switch is pressed while its axis is at or below the edge, in steps. The test places the axes; the
+// firmware does not know where they are. An armed stop aborts the output `latency` ticks after the
+// edge, as an interrupt does a little after the pin changes.
+class FakeEndStops final : public hal::IEndStops, public PinObserver
+{
+  public:
+    explicit FakeEndStops(FakeStepOutput& steps) : steps_(steps) { steps.observe(this); }
+
+    // Test side.
+    void place(uint8_t axis, int64_t steps_from_edge) { at_[axis] = steps_from_edge; }
+    int64_t at(uint8_t axis) const { return at_[axis]; }
+    void wire(bool wired) { wired_ = wired; }
+    void setLatency(uint32_t ticks) { latency_ = ticks; }
+    uint32_t fires(uint8_t axis) const { return fires_[axis]; }
+
+    bool available() const override { return wired_; }
+    bool pressed(uint8_t axis) const override { return at_[axis] <= 0; }
+    void arm(uint8_t axis) override
+    {
+        armed_ = axis;
+        fired_ = false;
+        pending_ = false;
+    }
+    void disarm() override
+    {
+        armed_ = NONE;
+        pending_ = false;
+    }
+    bool fired() const override { return fired_; }
+
+    void onPins(uint8_t byte) override
+    {
+        for (uint8_t a = 0; a < core::AXIS_COUNT; ++a) {
+            const bool step = (byte & motion::stepLane(a)) != 0;
+            if (step && !step_[a]) {
+                at_[a] += (byte & motion::dirLane(a)) != 0 ? 1 : -1;
+            }
+            step_[a] = step;
+        }
+        if (armed_ == NONE) {
+            return;
+        }
+        if (!pending_ && pressed(armed_)) {
+            pending_ = true;
+            countdown_ = latency_;
+        }
+        if (pending_ && countdown_-- == 0) {
+            fired_ = true;
+            ++fires_[armed_];
+            armed_ = NONE;
+            pending_ = false;
+            steps_.abort();
+        }
+    }
+
+  private:
+    static constexpr uint8_t NONE = 0xFF;
+
+    FakeStepOutput& steps_;
+    int64_t at_[core::AXIS_COUNT] = {};
+    bool step_[core::AXIS_COUNT] = {};
+    uint32_t fires_[core::AXIS_COUNT] = {};
+    uint32_t latency_ = 0;
+    uint32_t countdown_ = 0;
+    uint8_t armed_ = NONE;
+    bool pending_ = false;
+    bool fired_ = false;
+    bool wired_ = true;
 };
 
 // Lines in, lines out, in fixed storage: the oldest output is overwritten when the sink is full,

@@ -2,6 +2,7 @@
 
 #include <cstdint>
 
+#include "vertex/app/Homing.hpp"
 #include "vertex/core/EstopLatch.hpp"
 #include "vertex/core/FlashInterlock.hpp"
 #include "vertex/core/Heartbeat.hpp"
@@ -16,6 +17,7 @@
 #include "vertex/hal/IConsole.hpp"
 #include "vertex/hal/IDriverBus.hpp"
 #include "vertex/hal/IDriverEnable.hpp"
+#include "vertex/hal/IEndStops.hpp"
 #include "vertex/hal/IStepOutput.hpp"
 #include "vertex/hal/ITickSource.hpp"
 #include "vertex/hal/IWatchdog.hpp"
@@ -38,6 +40,7 @@ struct MainBoardPorts
     core::EstopLatch& latch;
     core::FlashInterlock& interlock;
     motion::Motion& motion; // its service() runs in the context the root gives it
+    hal::IEndStops& endstops;
 };
 
 struct MainBoardSettings
@@ -81,10 +84,14 @@ class MainBoard
     void runLine(const char* line);
     [[nodiscard]] core::Status startMove(const gcode::Command& command);
     [[nodiscard]] core::Status declarePosition(const gcode::Command& command);
+    [[nodiscard]] core::Status startHoming(const gcode::Command& command);
     [[nodiscard]] core::Status resetToolhead();
     [[nodiscard]] core::Status pauseMove();
     [[nodiscard]] core::Status resumeMove();
     bool moving() const;
+    bool homing() const;
+    // A move or a homing: the stream is, or is about to be, running.
+    bool underway() const;
     [[nodiscard]] core::Status configureDrivers();
     [[nodiscard]] core::Status checkDrivers();
     void endMove();
@@ -92,6 +99,8 @@ class MainBoard
     void pollMotionBeat();
     void startStreamWhenReady();
     void finishMoveIfDone();
+    void pollHoming();
+    void advanceHoming();
     void sendPeriodic();
     void releaseMotionIfStopped();
 
@@ -103,6 +112,7 @@ class MainBoard
     MainBoardPorts ports_;
     MainBoardSettings settings_;
     core::HeartbeatWatch motion_watch_{MOTION_BEAT_LIMIT};
+    Homing homing_;
     core::TopState state_ = core::TopState::Init;
     core::Facets facets_{};
     core::LinkState link_ = core::LinkState::Down;
@@ -116,6 +126,7 @@ class MainBoard
     bool estop_sent_ = false;
     bool motion_claimed_ = false;
     bool stream_started_ = false;
+    bool leg_approach_ = false; // the leg of the homing under way ends when its switch fires
 };
 
 } // namespace vertex::app

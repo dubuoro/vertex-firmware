@@ -49,9 +49,9 @@ core::MachineConfig validConfig()
 struct Rig
 {
     explicit Rig(uint32_t tool_version = VERSION, bool with_config = true)
-        : main_dog(clock), tool_dog(clock),
+        : main_dog(clock), endstops(steps), tool_dog(clock),
           main({clock, bus.a(), main_drivers, tmc, main_dog, main_reset, steps, store, console,
-                main_latch, interlock, motion},
+                main_latch, interlock, motion, endstops},
                {VERSION, core::Ticks(2'000'000), 110}),
           tool({clock, bus.b(), extruder, tool_dog, tool_reset, tool_latch},
                {tool_version, core::Ticks(2'000'000)})
@@ -115,6 +115,7 @@ struct Rig
     host::FakeWatchdog main_dog;
     host::FakeBoardReset main_reset;
     host::FakeStepOutput steps;
+    host::FakeEndStops endstops;
     host::FakeBlobStore store;
     host::FakeConsole console;
     core::EstopLatch main_latch;
@@ -237,7 +238,7 @@ void test_lines_the_skeleton_cannot_run_are_answered_and_change_nothing()
     rig.boot();
     const char* cases[][2] = {
         {"G1 F600", "!! unsupported"}, {"G1 X1", "!! parse"},     {"G1 X500 F600", "!! travel"},
-        {"G1 X1 F0", "!! speed"},      {"G28", "!! unsupported"}, {"G1 X", "!! parse"},
+        {"G1 X1 F0", "!! speed"},      {"G29", "!! unsupported"}, {"G1 X", "!! parse"},
     };
     for (const auto& c : cases) {
         rig.console.type(c[0]);
@@ -918,6 +919,192 @@ void test_a_stop_that_lands_before_the_start_does_not_enable_the_drivers()
     TEST_ASSERT_FALSE(rig.steps.running());
 }
 
+// The legs of a homing run on a machine whose axes move by the pulses that reach the pins: each
+// axis is placed at some distance from its switch, which the firmware does not know (ADR 0017,
+// #32).
+namespace
+{
+
+constexpr int64_t MM = 80; // steps per millimetre of validConfig()
+
+// Passes until the board is IDLE again, or `limit` of them. The line typed is read in the first.
+uint32_t runUntilIdle(Rig& rig, uint32_t limit = 6000)
+{
+    rig.run(2);
+    uint32_t passes = 2;
+    while (rig.main.state() != TopState::Idle && passes < limit) {
+        rig.pass();
+        ++passes;
+    }
+    return passes;
+}
+
+} // namespace
+
+void test_g28_homes_an_axis_to_within_a_step_of_its_switch()
+{
+    Rig rig;
+    rig.boot(false);
+    rig.endstops.setLatency(200); // 100 us from the edge to the abort
+    rig.endstops.place(0, 80 * MM);
+    rig.console.type("G28 X");
+    rig.run(2);
+    TEST_ASSERT_EQUAL_STRING("ok", rig.console.lastOutput());
+    TEST_ASSERT_EQUAL(TopState::Active, rig.main.state());
+    TEST_ASSERT_EQUAL(core::Activity::Homing, rig.main.facets().activity);
+    TEST_ASSERT_EQUAL_UINT8(0, rig.main.facets().homed_mask);
+    runUntilIdle(rig);
+    TEST_ASSERT_EQUAL(TopState::Idle, rig.main.state());
+    TEST_ASSERT_EQUAL_UINT8(1, rig.main.facets().homed_mask);
+    TEST_ASSERT_EQUAL_FLOAT(0.0F, rig.main.position(0));
+    TEST_ASSERT_INT64_WITHIN(1, 0, rig.endstops.at(0));
+    TEST_ASSERT_EQUAL_UINT32(2, rig.endstops.fires(0)); // the fast pass and the slow pass
+    TEST_ASSERT_EQUAL_UINT32(0, rig.endstops.fires(1));
+    TEST_ASSERT_FALSE(rig.steps.running());
+    TEST_ASSERT_FALSE(rig.interlock.motionHeld());
+}
+
+void test_g28_alone_homes_the_three_axes_from_wherever_they_are()
+{
+    Rig rig;
+    rig.boot(false);
+    rig.endstops.setLatency(200);
+    rig.endstops.place(0, 120 * MM);
+    rig.endstops.place(1, 2 * MM);
+    rig.endstops.place(2, 200 * MM);
+    rig.console.type("G28");
+    runUntilIdle(rig);
+    TEST_ASSERT_EQUAL(TopState::Idle, rig.main.state());
+    TEST_ASSERT_EQUAL_UINT8(7, rig.main.facets().homed_mask);
+    for (uint8_t axis = 0; axis < core::AXIS_COUNT; ++axis) {
+        TEST_ASSERT_EQUAL_FLOAT(0.0F, rig.main.position(axis));
+        TEST_ASSERT_INT64_WITHIN(1, 0, rig.endstops.at(axis));
+        TEST_ASSERT_EQUAL_UINT32(2, rig.endstops.fires(axis));
+    }
+}
+
+void test_a_move_after_homing_is_true_to_a_step()
+{
+    Rig rig;
+    rig.boot(false);
+    rig.endstops.setLatency(200);
+    rig.endstops.place(0, 33 * MM);
+    rig.console.type("G28 X");
+    runUntilIdle(rig);
+    const int64_t homed = rig.endstops.at(0);
+    rig.console.type("G1 X10 F600");
+    rig.run(2);
+    runUntilIdle(rig);
+    TEST_ASSERT_EQUAL_INT64(homed + 10 * MM, rig.endstops.at(0));
+}
+
+void test_ten_homings_from_different_places_agree_within_a_step()
+{
+    Rig rig;
+    rig.boot(false);
+    rig.endstops.setLatency(200);
+    int64_t lowest = 0;
+    int64_t highest = 0;
+    for (int64_t i = 0; i < 10; ++i) {
+        rig.endstops.place(0, (7 + 19 * i) * MM + 3 * i); // not whole millimetres
+        rig.console.type("G28 X");
+        rig.run(2);
+        runUntilIdle(rig);
+        TEST_ASSERT_EQUAL_UINT8(1, rig.main.facets().homed_mask);
+        const int64_t at = rig.endstops.at(0);
+        lowest = i == 0 || at < lowest ? at : lowest;
+        highest = i == 0 || at > highest ? at : highest;
+    }
+    TEST_ASSERT_TRUE(highest - lowest <= 1);
+}
+
+void test_a_switch_pressed_at_the_start_is_backed_off_and_homed()
+{
+    Rig rig;
+    rig.boot(false);
+    rig.endstops.setLatency(200);
+    rig.endstops.place(0, -2 * MM); // past the edge, pressed
+    rig.console.type("G28 X");
+    runUntilIdle(rig);
+    TEST_ASSERT_EQUAL_UINT8(1, rig.main.facets().homed_mask);
+    TEST_ASSERT_INT64_WITHIN(1, 0, rig.endstops.at(0));
+}
+
+void test_a_switch_that_is_not_found_fails_the_homing()
+{
+    Rig rig;
+    rig.boot(false);
+    rig.endstops.place(0, 1000 * MM); // farther than the travel and the margin
+    rig.console.type("G28 X");
+    runUntilIdle(rig);
+    TEST_ASSERT_EQUAL_STRING("!! homing", rig.console.lastOutput());
+    TEST_ASSERT_EQUAL(TopState::Idle, rig.main.state());
+    TEST_ASSERT_EQUAL_UINT8(0, rig.main.facets().homed_mask);
+    TEST_ASSERT_EQUAL_UINT32(0, rig.endstops.fires(0));
+    TEST_ASSERT_FALSE(rig.interlock.motionHeld());
+}
+
+void test_an_axis_that_fails_leaves_the_ones_before_it_homed()
+{
+    Rig rig;
+    rig.boot(false);
+    rig.endstops.place(0, 50 * MM);
+    rig.endstops.place(1, 1000 * MM);
+    rig.console.type("G28 X Y");
+    runUntilIdle(rig);
+    TEST_ASSERT_EQUAL_STRING("!! homing", rig.console.lastOutput());
+    TEST_ASSERT_EQUAL_UINT8(1, rig.main.facets().homed_mask);
+}
+
+void test_an_estop_during_homing_drops_the_marks()
+{
+    Rig rig;
+    rig.boot();
+    TEST_ASSERT_EQUAL_UINT8(7, rig.main.facets().homed_mask);
+    rig.endstops.place(0, 100 * MM);
+    rig.console.type("G28 X");
+    rig.run(150);
+    TEST_ASSERT_EQUAL(core::Activity::Homing, rig.main.facets().activity);
+    rig.console.type("M112");
+    rig.run(2);
+    TEST_ASSERT_EQUAL(TopState::Estop, rig.main.state());
+    TEST_ASSERT_EQUAL_UINT8(0, rig.main.facets().homed_mask);
+    TEST_ASSERT_FALSE(rig.steps.running());
+}
+
+void test_g28_is_refused_without_switches_and_while_moving()
+{
+    Rig rig;
+    rig.boot();
+    rig.endstops.wire(false);
+    rig.console.type("G28");
+    rig.run(1);
+    TEST_ASSERT_EQUAL_STRING("!! unsupported", rig.console.lastOutput());
+    TEST_ASSERT_EQUAL(TopState::Idle, rig.main.state());
+    rig.endstops.wire(true);
+    rig.console.type("G1 X50 F300");
+    rig.run(2);
+    rig.console.type("G28");
+    rig.run(1);
+    TEST_ASSERT_EQUAL_STRING("!! rejected", rig.console.lastOutput());
+}
+
+void test_nothing_joins_or_pauses_a_homing()
+{
+    Rig rig;
+    rig.boot(false);
+    rig.endstops.place(0, 100 * MM);
+    rig.console.type("G28 X");
+    rig.run(150);
+    rig.console.type("G1 X5 F600");
+    rig.run(1);
+    TEST_ASSERT_EQUAL_STRING("!! rejected", rig.console.lastOutput()); // only from IDLE
+    rig.console.type("M25");
+    rig.run(1);
+    TEST_ASSERT_EQUAL_STRING("!! rejected", rig.console.lastOutput());
+    TEST_ASSERT_EQUAL(core::Activity::Homing, rig.main.facets().activity);
+}
+
 void test_a_position_is_declared_only_at_rest()
 {
     Rig rig;
@@ -1165,6 +1352,16 @@ int main()
     RUN_TEST(test_a_paused_move_is_dropped_when_a_driver_was_lost);
     RUN_TEST(test_a_driver_lost_inside_a_move_stops_it);
     RUN_TEST(test_a_held_move_is_dropped_when_a_driver_is_lost);
+    RUN_TEST(test_g28_homes_an_axis_to_within_a_step_of_its_switch);
+    RUN_TEST(test_g28_alone_homes_the_three_axes_from_wherever_they_are);
+    RUN_TEST(test_a_move_after_homing_is_true_to_a_step);
+    RUN_TEST(test_ten_homings_from_different_places_agree_within_a_step);
+    RUN_TEST(test_a_switch_pressed_at_the_start_is_backed_off_and_homed);
+    RUN_TEST(test_a_switch_that_is_not_found_fails_the_homing);
+    RUN_TEST(test_an_axis_that_fails_leaves_the_ones_before_it_homed);
+    RUN_TEST(test_an_estop_during_homing_drops_the_marks);
+    RUN_TEST(test_g28_is_refused_without_switches_and_while_moving);
+    RUN_TEST(test_nothing_joins_or_pauses_a_homing);
     RUN_TEST(test_a_line_too_long_for_the_planner_is_refused_and_the_board_stays_idle);
     RUN_TEST(test_a_remote_stop_that_cancels_the_start_is_not_sent_back);
     RUN_TEST(test_a_stop_that_lands_before_the_start_does_not_enable_the_drivers);
