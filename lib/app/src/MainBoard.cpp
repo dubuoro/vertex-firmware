@@ -227,6 +227,16 @@ core::Status MainBoard::startMove(const gcode::Command& command)
             return core::Status::TravelLimitsRange;
         }
     }
+    // The planner refuses a line of more blocks than it holds, even empty, and "refused" there
+    // means "try again": the line would sit at the head of the request ring for ever (#127).
+    float length2 = 0.0F;
+    for (uint8_t axis = 0; axis < core::AXIS_COUNT; ++axis) {
+        const float delta = target[axis] - position_mm_[axis];
+        length2 += delta * delta;
+    }
+    if (length2 > motion::Planner::MAX_LINE_MM * motion::Planner::MAX_LINE_MM) {
+        return core::Status::TravelLimitsRange;
+    }
     if (!queued) {
         const core::Status drivers = checkDrivers();
         if (drivers != core::Status::Ok) {
@@ -263,7 +273,16 @@ void MainBoard::startStreamWhenReady()
     if (!moving() || stream_started_ || ports_.latch.tripped() || !ports_.motion.ready()) {
         return;
     }
-    if (ports_.steps.start(ports_.motion.filler()) != core::Status::Ok) {
+    const core::Status started = ports_.steps.start(ports_.motion.filler());
+    // A stop that lands during the start cancels it, and is the stop of whoever raised it: the
+    // latch already holds its reason, and a frame back would answer the other board's own stop
+    // (#129).
+    if (ports_.latch.tripped()) {
+        ports_.steps.abort();
+        ports_.drivers.disable();
+        return;
+    }
+    if (started != core::Status::Ok) {
         estop(core::EstopReason::StepStream); // a move was accepted and cannot be put out
         return;
     }

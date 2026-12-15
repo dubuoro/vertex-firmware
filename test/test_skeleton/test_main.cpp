@@ -866,6 +866,58 @@ void test_a_position_outside_the_travel_is_not_declared()
     TEST_ASSERT_EQUAL_UINT8(0, rig.main.facets().homed_mask);
 }
 
+// The planner holds 256 blocks of 5 mm: a longer line would be refused by it even empty, and stay
+// at the head of the request ring for ever (#127).
+void test_a_line_too_long_for_the_planner_is_refused_and_the_board_stays_idle()
+{
+    core::MachineConfig c = validConfig();
+    for (core::AxisConfig& a : c.axes) {
+        a.min_mm = -2000.0F; // the widest range validate() allows
+        a.max_mm = 2000.0F;
+    }
+    Rig rig(VERSION, false);
+    const storage::BlobBytes blob = storage::writeBlob(c, 1);
+    rig.store.load(0, blob.data(), blob.size());
+    rig.boot();
+    rig.console.type("G1 X1500 F600");
+    rig.run(1);
+    TEST_ASSERT_EQUAL_STRING("!! travel", rig.console.lastOutput());
+    rig.run(5);
+    TEST_ASSERT_EQUAL(TopState::Idle, rig.main.state());
+    TEST_ASSERT_FALSE(rig.steps.running());
+    rig.console.type("G1 X10 F600"); // and the next line is not stuck behind it
+    rig.run(150);
+    TEST_ASSERT_EQUAL(TopState::Idle, rig.main.state());
+    TEST_ASSERT_EQUAL_UINT32(800, rig.steps.edges());
+}
+
+// A stop from the other board that cancels the start is that board's: nothing goes back (#129).
+void test_a_remote_stop_that_cancels_the_start_is_not_sent_back()
+{
+    Rig rig;
+    rig.boot();
+    rig.steps.stopDuringStart(rig.main_latch, true);
+    rig.console.type("G1 X10 F600");
+    rig.run(5);
+    TEST_ASSERT_EQUAL(TopState::Estop, rig.main.state());
+    TEST_ASSERT_EQUAL(EstopReason::Remote, rig.main_latch.reason());
+    TEST_ASSERT_FALSE(rig.tool_latch.tripped()); // no ESTOP frame reached the toolhead
+}
+
+// A stop that lands before the start looks at it must not leave the drivers enabled for the rest of
+// the pass (#129).
+void test_a_stop_that_lands_before_the_start_does_not_enable_the_drivers()
+{
+    Rig rig;
+    rig.boot();
+    rig.steps.stopDuringStart(rig.main_latch, false);
+    rig.console.type("G1 X10 F600");
+    rig.run(5);
+    TEST_ASSERT_EQUAL(TopState::Estop, rig.main.state());
+    TEST_ASSERT_EQUAL_UINT32(0, rig.main_drivers.enables());
+    TEST_ASSERT_FALSE(rig.steps.running());
+}
+
 void test_a_position_is_declared_only_at_rest()
 {
     Rig rig;
@@ -1113,6 +1165,9 @@ int main()
     RUN_TEST(test_a_paused_move_is_dropped_when_a_driver_was_lost);
     RUN_TEST(test_a_driver_lost_inside_a_move_stops_it);
     RUN_TEST(test_a_held_move_is_dropped_when_a_driver_is_lost);
+    RUN_TEST(test_a_line_too_long_for_the_planner_is_refused_and_the_board_stays_idle);
+    RUN_TEST(test_a_remote_stop_that_cancels_the_start_is_not_sent_back);
+    RUN_TEST(test_a_stop_that_lands_before_the_start_does_not_enable_the_drivers);
     RUN_TEST(test_two_failed_reads_are_noise_and_three_are_a_lost_driver);
     RUN_TEST(test_an_estop_during_a_read_is_not_turned_into_idle);
     return UNITY_END();

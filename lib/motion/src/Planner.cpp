@@ -12,8 +12,7 @@ namespace
 
 // The deviation of the model (ADR 0007): the speed at a corner is that of an arc this far from it.
 constexpr float JUNCTION_DEVIATION_MM = 0.05F;
-constexpr float MAX_BLOCK_MM = 5.0F; // restores the exactness of a float setup (ADR 0007)
-constexpr uint32_t PASS_EVERY = 16;  // adds between two passes of a long queue
+constexpr uint32_t PASS_EVERY = 16; // adds between two passes of a long queue
 constexpr uint32_t PASS_ALWAYS_BELOW = 32;
 // 1 mm/min. A part of more than 2^31 ticks (18 min) overflows the fixed-point times; at this speed
 // a block of MAX_BLOCK_MM takes 300 s.
@@ -77,6 +76,7 @@ core::Status Planner::addMove(const float target_mm[core::AXIS_COUNT], float fee
     // A long move is cut into equal chunks in step space, at integer points, so the sums are
     // exact. The chunks are collinear: the junction rule lets them run at full speed.
     const float chunks_f = std::ceil(std::sqrt(length2) / MAX_BLOCK_MM);
+    // Rejected here is "not now" for a line within MAX_LINE_MM; the caller refuses a longer one.
     if (chunks_f > static_cast<float>(CAPACITY - popped_ - count_)) {
         return core::Status::Rejected;
     }
