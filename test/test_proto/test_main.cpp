@@ -165,6 +165,32 @@ void test_the_bench_frame_carries_its_command_and_stall_and_is_not_a_link_messag
     TEST_ASSERT_FALSE(proto::isBenchFrame(proto::makeEstop(core::EstopReason::Console)));
 }
 
+void test_th_rx_asks_the_toolhead_for_its_count_of_dropped_frames()
+{
+    proto::BenchLine b;
+    TEST_ASSERT_EQUAL(core::Status::Ok, proto::parseBenchLine("!th rx", b));
+    TEST_ASSERT_EQUAL(proto::BenchCommand::ThRxDropped, b.command);
+    TEST_ASSERT_EQUAL(core::Status::ParseError, proto::parseBenchLine("!th rx 5", b));
+    const hal::CanFrame f = proto::makeBenchFrame(proto::BenchToolheadCommand::RxDropped, 0);
+    TEST_ASSERT_TRUE(proto::isBenchFrame(f));
+    TEST_ASSERT_EQUAL_UINT8(3, f.data[0]);
+}
+
+void test_the_reply_carries_the_count_and_is_neither_the_request_nor_a_link_message()
+{
+    const hal::CanFrame r = proto::makeBenchReply(0x01020304U);
+    TEST_ASSERT_TRUE(proto::isBenchReply(r));
+    TEST_ASSERT_EQUAL_UINT32(0x01020304U, proto::benchReplyValue(r));
+    TEST_ASSERT_FALSE(proto::isBenchFrame(r));
+    TEST_ASSERT_FALSE(
+        proto::isBenchReply(proto::makeBenchFrame(proto::BenchToolheadCommand::Stall, 5)));
+    TEST_ASSERT_EQUAL(MessageType::Unknown, proto::classify(r));
+    TEST_ASSERT_TRUE(r.id >= 0x001 && r.id <= 0x3FF);
+    hal::CanFrame short_reply = r;
+    short_reply.dlc = 3;
+    TEST_ASSERT_FALSE(proto::isBenchReply(short_reply));
+}
+
 int main()
 {
     UNITY_BEGIN();
@@ -180,5 +206,7 @@ int main()
     RUN_TEST(test_every_bench_command_parses);
     RUN_TEST(test_a_bad_bench_line_is_refused_and_a_long_stall_is_rejected);
     RUN_TEST(test_the_bench_frame_carries_its_command_and_stall_and_is_not_a_link_message);
+    RUN_TEST(test_th_rx_asks_the_toolhead_for_its_count_of_dropped_frames);
+    RUN_TEST(test_the_reply_carries_the_count_and_is_neither_the_request_nor_a_link_message);
     return UNITY_END();
 }

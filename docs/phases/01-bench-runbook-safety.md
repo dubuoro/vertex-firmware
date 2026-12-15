@@ -72,9 +72,12 @@ are the list of #106.
 | `!estop-rx <ms>` | An `ESTOP` frame into the receive interrupt, then the state task stalled  |
 | `!th assert`     | Bench frame 0x3F0: a failed assertion on the toolhead                     |
 | `!th stall <ms>` | Bench frame 0x3F0: the state task of the toolhead stalled, at most 800 ms |
+| `!th rx`         | Bench frame 0x3F0, the answer on 0x3F1: frames the toolhead ring refused  |
 | `!counters`      | Refused flash writes, and the reason of the latch (0 not tripped)         |
 
 Each prints `ok` when it has done what it does, or the status that refused it.
+
+`!th rx` prints `th rx dropped <n>`, the count since the boot of the toolhead, or `th rx no reply` after 30 ms (#110).
 
 The bench image of the main board sets the TWAI loopback, so every frame that the board sends comes
 back to its own receive interrupt. `!estop-rx` relies on it. The bench images are built by CI as

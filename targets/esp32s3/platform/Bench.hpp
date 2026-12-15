@@ -7,6 +7,7 @@
 
 #    include <cstddef>
 
+#    include "CanBus.hpp"
 #    include "StepOutput.hpp"
 #    include "vertex/core/EstopLatch.hpp"
 #    include "vertex/hal/ICanBus.hpp"
@@ -29,7 +30,7 @@ class BenchFlash final : public hal::IFlash
 
 struct BenchPorts
 {
-    hal::ICanBus& can;
+    platform::CanBus& can;
     storage::FlashGate& gate;
     core::EstopLatch& latch;
     platform::StepOutput& steps;

@@ -42,6 +42,15 @@ class CanBus final : public hal::ICanBus
     // For the halt notifier alone, from the other core, once the state task no longer sends
     // (core::HaltNotice). Once it returns Ok it is not called again: the driver keeps the frame.
     [[nodiscard]] core::Status sendAfterHalt(const hal::CanFrame& frame);
+#ifdef VERTEX_BENCH
+    // The answer of the toolhead to `!th rx` (#110), kept out of the ring by the receive interrupt.
+    void clearBenchReply() { bench_reply_valid_ = false; }
+    bool benchReply(uint32_t& value) const
+    {
+        value = bench_reply_;
+        return bench_reply_valid_;
+    }
+#endif
 
   private:
     core::EstopLatch* estop_latch_ = nullptr; // set before the interrupt can run
@@ -76,6 +85,10 @@ class CanBus final : public hal::ICanBus
     core::SpscRing<hal::CanFrame, 32> received_;
     BaseType_t core_ = 0;
     volatile bool recovering_ = false;
+#ifdef VERTEX_BENCH
+    volatile uint32_t bench_reply_ = 0;
+    volatile bool bench_reply_valid_ = false; // written after the value
+#endif
 };
 
 } // namespace vertex::platform

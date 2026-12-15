@@ -21,7 +21,8 @@ enum class BenchCommand : uint8_t {
     EraseRaw,     // through the real function, no lock
     EstopRx,      // an ESTOP into the receive interrupt, then the state task stalled `arg` ms
     ThAssert,
-    ThStall, // the toolhead's state task stalled `arg` ms
+    ThStall,     // the toolhead's state task stalled `arg` ms
+    ThRxDropped, // the frames the toolhead's receive ring refused since boot (#110)
     Counters,
     Fill,       // the cost of the step fill and of the motion task since the last one
     Pause,      // the last brake in stream time, from the buffer being written at the M25
@@ -144,6 +145,8 @@ inline core::Status parseBenchLine(const char* line, BenchLine& out)
             return core::Status::Rejected;
         }
         out = {detail::is(w[0], "dry") ? BenchCommand::Dry : BenchCommand::EstopRx, arg};
+    } else if (n == 2 && detail::is(w[0], "th") && detail::is(w[1], "rx")) {
+        out = {BenchCommand::ThRxDropped, 0};
     } else if (n == 3 && detail::is(w[0], "th") && detail::is(w[1], "stall") &&
                detail::number(w[2], arg)) {
         if (arg > BENCH_MAX_STALL_TOOLHEAD_MS) {
@@ -159,7 +162,7 @@ inline core::Status parseBenchLine(const char* line, BenchLine& out)
 // The frame to the toolhead: inside the 0x001 to 0x3FF its filter takes, and over the identifiers
 // of the link. Data: the command, then the stall in ms, little endian.
 constexpr uint32_t BENCH_FRAME_ID = 0x3F0;
-enum class BenchToolheadCommand : uint8_t { Assert = 1, Stall = 2 };
+enum class BenchToolheadCommand : uint8_t { Assert = 1, Stall = 2, RxDropped = 3 };
 
 constexpr hal::CanFrame makeBenchFrame(BenchToolheadCommand command, uint32_t stall_ms)
 {
@@ -175,6 +178,32 @@ constexpr hal::CanFrame makeBenchFrame(BenchToolheadCommand command, uint32_t st
 constexpr bool isBenchFrame(const hal::CanFrame& f)
 {
     return f.id == BENCH_FRAME_ID && f.dlc == 3;
+}
+
+// The answer of the toolhead to `RxDropped`: one number, little endian. The main board takes it in
+// its receive interrupt and keeps it out of the ring, so it is no message of the link.
+constexpr uint32_t BENCH_REPLY_ID = 0x3F1;
+
+constexpr hal::CanFrame makeBenchReply(uint32_t value)
+{
+    hal::CanFrame f;
+    f.id = BENCH_REPLY_ID;
+    f.dlc = 4;
+    for (uint8_t i = 0; i < 4; ++i) {
+        f.data[i] = static_cast<uint8_t>((value >> (8U * i)) & 0xFFU);
+    }
+    return f;
+}
+
+constexpr bool isBenchReply(const hal::CanFrame& f)
+{
+    return f.id == BENCH_REPLY_ID && f.dlc == 4;
+}
+
+constexpr uint32_t benchReplyValue(const hal::CanFrame& f)
+{
+    return static_cast<uint32_t>(f.data[0]) | (static_cast<uint32_t>(f.data[1]) << 8U) |
+           (static_cast<uint32_t>(f.data[2]) << 16U) | (static_cast<uint32_t>(f.data[3]) << 24U);
 }
 
 constexpr uint32_t benchStallMs(const hal::CanFrame& f)

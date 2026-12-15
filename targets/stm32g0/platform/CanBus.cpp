@@ -221,6 +221,9 @@ void benchPoll()
     if (command == static_cast<uint32_t>(proto::BenchToolheadCommand::Assert)) {
         volatile bool never = false; // not a constant, so the compiler keeps the check
         VERTEX_ALWAYS_ASSERT(never);
+    } else if (command == static_cast<uint32_t>(proto::BenchToolheadCommand::RxDropped)) {
+        // A full transmit FIFO loses the answer; the main board asks again.
+        (void)CanBus::instance_->send(proto::makeBenchReply(CanBus::instance_->droppedFrames()));
     } else if (command == static_cast<uint32_t>(proto::BenchToolheadCommand::Stall)) {
         const uint32_t start = HAL_GetTick();
         while (HAL_GetTick() - start < (pending & 0xFFFFU)) {
