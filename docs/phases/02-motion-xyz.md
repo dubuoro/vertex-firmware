@@ -174,6 +174,27 @@ the console; `!pause` printed the time of the brake.
 - Not run on the board: a pause before the stream starts, a second pause in one move, and `M25`
   right after `M24`. They are covered on the host only.
 
+`M112` during a move of three axes with the request marked (#26): `-bench` images of `a3dc843` on
+both boards (build ID `35dd4699`), 12 V, one motor on X, analyser at 4 MHz. The bench console raises
+GPIO 2 when the line leaves the console, before it goes on to the state task. The move was
+`G1 X100 Y100 Z60` and `M112` came at five points of it.
+
+| Point of the move             | Mark to `DRIVER_ENABLE` high | STEP edges after the mark |
+| ----------------------------- | ---------------------------- | ------------------------- |
+| Cruise, F1800, 2.5 s          | 44.8 us                      | 0                         |
+| Start of the ramp, F1800      | 44.7 us                      | 0                         |
+| End of the move, F1800, 4.9 s | 44.8 us                      | 0                         |
+| F3000, 1.5 s                  | 45.0 us                      | 0                         |
+| Ramp, F1800, 1.2 s            | 44.7 us                      | One pulse on X and on Y   |
+
+- **The last STEP edge came within 19 us of the mark in every capture**, within the 100 us of the
+  criterion, and none came after `DRIVER_ENABLE` rose. The one pulse after the mark came 19 us
+  after it, at an interval of 732 us between steps.
+- The time is that of the state task, from the line leaving the console to the output. The receipt
+  of the line on the USB and the wait for the state task to read the console are not in it.
+- The step rate reached about 3,900 steps/s on Z, the highest of the bench configuration. A higher
+  rate was not measured. Only the motor of X was present: Y and Z were seen on their STEP pins.
+
 ## Bugs found
 
 ## Architecture changes
