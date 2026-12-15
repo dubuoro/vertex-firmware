@@ -88,11 +88,12 @@ void run(Stream& s, uint32_t limit = 100'000)
 }
 
 // The ticks of the edges if each block of the moves is set up one after the other.
-std::vector<uint64_t> ideal(const std::vector<std::array<float, 3>>& path, uint8_t axis)
+std::vector<uint64_t> ideal(const std::vector<std::array<float, 3>>& path, uint8_t axis,
+                            float feed = 100.0F)
 {
     reference.init(config());
     for (const auto& p : path) {
-        TEST_ASSERT_EQUAL(Status::Ok, reference.addMove(p.data(), 100.0F));
+        TEST_ASSERT_EQUAL(Status::Ok, reference.addMove(p.data(), feed));
     }
     std::vector<uint64_t> ticks;
     uint64_t cursor = FIRST_TICK;
@@ -418,6 +419,72 @@ void test_edges_follow_the_ideal_over_a_path()
     }
 }
 
+// Every step of every axis comes out, and within 1 tick of the ideal (ADR 0007, phase 2 criterion).
+void expectEdgesFollowTheIdeal(const std::vector<std::array<float, 3>>& path, float feed)
+{
+    TEST_ASSERT_TRUE(path.size() <= Motion::REQUESTS); // none is taken before the stream runs
+    engine.init(config());
+    for (const auto& p : path) {
+        TEST_ASSERT_EQUAL(Status::Ok, engine.submit(p.data(), feed));
+    }
+    Stream s;
+    run(s);
+    TEST_ASSERT_FALSE(engine.starved());
+    TEST_ASSERT_EQUAL_UINT32(0, s.pulses_not_four_ticks);
+    for (uint8_t axis = 0; axis < core::AXIS_COUNT; ++axis) {
+        const std::vector<uint64_t> want = ideal(path, axis, feed);
+        TEST_ASSERT_EQUAL_UINT32(want.size(), s.edges[axis].size());
+        for (size_t i = 0; i < want.size(); ++i) {
+            TEST_ASSERT_UINT64_WITHIN(1, want[i], s.edges[axis][i]);
+        }
+    }
+}
+
+void test_edges_follow_the_ideal_on_a_helix()
+{
+    std::vector<std::array<float, 3>> path;
+    for (int i = 1; i <= 28; ++i) {
+        const float a = static_cast<float>(i) * 0.2243995F;
+        path.push_back(
+            {5.0F * std::sin(a), 5.0F - 5.0F * std::cos(a), 0.1F * static_cast<float>(i)});
+    }
+    expectEdgesFollowTheIdeal(path, 100.0F);
+}
+
+void test_edges_follow_the_ideal_on_reversals_of_all_three_axes()
+{
+    std::vector<std::array<float, 3>> path;
+    for (int i = 0; i < 10; ++i) {
+        path.push_back({10.0F, 5.0F, 2.5F});
+        path.push_back({0.0F, 0.0F, 0.0F});
+        path.push_back({-3.0F, 7.0F, -1.0F});
+    }
+    expectEdgesFollowTheIdeal(path, 100.0F);
+}
+
+void test_edges_follow_the_ideal_on_moves_near_one_step()
+{
+    // 0.0125 mm is one step at 80 steps/mm: moves of 0 to 3 steps on each axis, in a fixed order.
+    std::vector<std::array<float, 3>> path;
+    float at[3] = {0.0F, 0.0F, 0.0F};
+    uint32_t seed = 12345;
+    for (int i = 0; i < 30; ++i) {
+        for (float& v : at) {
+            seed = seed * 1664525U + 1013904223U;
+            v += (static_cast<float>((seed >> 16) % 7U) - 3.0F) * 0.0125F;
+        }
+        path.push_back({at[0], at[1], at[2]});
+    }
+    expectEdgesFollowTheIdeal(path, 100.0F);
+}
+
+void test_edges_follow_the_ideal_on_long_diagonals_at_speed()
+{
+    // Several 5 mm blocks each, at a feed above what the acceleration reaches in one block.
+    expectEdgesFollowTheIdeal({{150.0F, 90.0F, 40.0F}, {10.0F, 120.0F, 5.0F}, {0.0F, 0.0F, 0.0F}},
+                              400.0F);
+}
+
 void test_dir_changes_4_ticks_before_and_after()
 {
     engine.init(config());
@@ -586,6 +653,10 @@ int main()
     UNITY_BEGIN();
     RUN_TEST(test_three_axis_move_emits_every_step);
     RUN_TEST(test_edges_follow_the_ideal_over_a_path);
+    RUN_TEST(test_edges_follow_the_ideal_on_a_helix);
+    RUN_TEST(test_edges_follow_the_ideal_on_reversals_of_all_three_axes);
+    RUN_TEST(test_edges_follow_the_ideal_on_moves_near_one_step);
+    RUN_TEST(test_edges_follow_the_ideal_on_long_diagonals_at_speed);
     RUN_TEST(test_dir_changes_4_ticks_before_and_after);
     RUN_TEST(test_an_inverted_axis_drives_the_direction_line_the_other_way);
     RUN_TEST(test_several_dir_changes_in_one_buffer);

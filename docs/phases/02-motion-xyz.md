@@ -92,6 +92,12 @@ e-stop during it clears the marks. Not measured: the switch on the machine and t
 mechanics (#124); the GPIO interrupt that aborts the stream is not written, and the image refuses
 `G28` until it is.
 
+Host: the edges on three axes against the ideal (#72). `test_motion` compares every edge of every
+axis with the ticks of the blocks set up one after the other, and the pulses are 4 ticks. Four paths
+were run: a helix of 28 points, 10 reversals of all three axes, 30 moves of 0 to 3 steps on each axis
+in a fixed pseudo-random order, and three long diagonals at 400 mm/s of feed. In each the number of
+edges of each axis was that of the ideal and none was over 1 tick from it.
+
 The three-axis planner and generator of #72 on the built main board, `-bench` images of `a0cd37d`
 (2026-12-14). STEP, DIR and `DRIVER_ENABLE` were captured with an analyser at 4 MHz, one motor on X.
 
