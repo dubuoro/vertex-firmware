@@ -136,12 +136,19 @@ class VirtualCanBus
 class FakeDriverEnable final : public hal::IDriverEnable
 {
   public:
-    void enable() override { enabled_ = true; }
+    void enable() override
+    {
+        enabled_ = true;
+        ++enables_;
+    }
     void disable() override { enabled_ = false; }
     bool enabled() const override { return enabled_; }
+    // How many times the drivers were enabled, even if they were disabled again since.
+    uint32_t enables() const { return enables_; }
 
   private:
     bool enabled_ = false; // disabled from reset
+    uint32_t enables_ = 0;
 };
 
 // The watchdog counts on the fake clock; expired() is what would be a reset on hardware.
@@ -193,6 +200,14 @@ class FakeStepOutput final : public hal::IStepOutput
         if (filler_.fn != nullptr) {
             return core::Status::Rejected;
         }
+        if (stop_latch_ != nullptr) {
+            // A stop from another context lands during the start (IStepOutput contract: an abort
+            // that comes in cancels the start, which then returns Rejected).
+            stop_latch_->trip(core::EstopReason::Remote);
+            if (stop_cancels_) {
+                return core::Status::Rejected;
+            }
+        }
         filler_ = filler;
         previous_ = 0;
         oldest_ = 0;
@@ -218,6 +233,14 @@ class FakeStepOutput final : public hal::IStepOutput
     }
     void watch(uint8_t bits) { watch_ = bits; }
     uint32_t edges() const { return edges_; }
+    // The next start() trips `latch` with Remote, as an e-stop frame from the other board does.
+    // With `cancels` the start returns Rejected; without it the stop came before the output looked,
+    // and the start goes on.
+    void stopDuringStart(core::EstopLatch& latch, bool cancels)
+    {
+        stop_latch_ = &latch;
+        stop_cancels_ = cancels;
+    }
 
   private:
     using Buffer = std::array<uint8_t, hal::STEP_BUFFER_BYTES>;
@@ -232,6 +255,8 @@ class FakeStepOutput final : public hal::IStepOutput
         }
     }
 
+    core::EstopLatch* stop_latch_ = nullptr;
+    bool stop_cancels_ = false;
     hal::StepFiller filler_;
     std::array<Buffer, hal::STEP_BUFFER_COUNT> ring_{};
     Buffer fifo_{};

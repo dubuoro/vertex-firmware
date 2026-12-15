@@ -16,6 +16,12 @@ class Planner
 {
   public:
     static constexpr uint32_t CAPACITY = 256;
+    // A line is cut into blocks of at most this length, which restores the exactness of a float
+    // setup (ADR 0007).
+    static constexpr float MAX_BLOCK_MM = 5.0F;
+    // The longest line addMove can take, even into an empty queue. One block less than the
+    // capacity, so that the rounding of the length cannot tip a line at the limit over it.
+    static constexpr float MAX_LINE_MM = static_cast<float>(CAPACITY - 1U) * MAX_BLOCK_MM;
 
     // Empties the queue and takes the position as zero.
     void init(const core::MachineConfig& config);
