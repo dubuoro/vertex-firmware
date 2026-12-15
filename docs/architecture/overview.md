@@ -7,7 +7,8 @@ tests and simulation. Rules that bind every change are in `CLAUDE.md`; code conv
 their pinouts and the silicon limits are in [hardware](hardware.md); the machine configuration is
 in [configuration](configuration.md) and the global state in [state](state.md); time in [time](time.md); the
 messages between the boards in [link messages](link.md);
-the steps of the extruder in [extrusion](extrusion.md) and the update of the toolhead in [update](update.md).
+the steps of the extruder in [extrusion](extrusion.md), the update of the toolhead in [update](update.md)
+and the safe states and stop latencies in [safety](safety.md).
 
 ## 1. Images
 
