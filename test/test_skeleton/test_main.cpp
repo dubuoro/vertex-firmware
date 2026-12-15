@@ -1008,6 +1008,22 @@ void test_two_failed_reads_are_noise_and_three_are_a_lost_driver()
     TEST_ASSERT_EQUAL(TopState::Idle, rig.main.state());
 }
 
+void test_an_estop_during_a_read_is_not_turned_into_idle()
+{
+    Rig rig;
+    rig.boot();
+    rig.console.type("G1 X50 F600");
+    rig.run(5);
+    rig.tmc.silence(0);
+    rig.tmc.tripOnTransfer(rig.main_latch);
+    // The trip comes with the next transfer, the first read of the move.
+    for (int i = 0; i < 20; ++i) {
+        rig.run(1);
+        TEST_ASSERT_NOT_EQUAL(TopState::Idle, rig.main.state());
+    }
+    TEST_ASSERT_EQUAL(TopState::Estop, rig.main.state());
+}
+
 int main()
 {
     UNITY_BEGIN();
@@ -1065,5 +1081,6 @@ int main()
     RUN_TEST(test_a_driver_lost_inside_a_move_stops_it);
     RUN_TEST(test_a_held_move_is_dropped_when_a_driver_is_lost);
     RUN_TEST(test_two_failed_reads_are_noise_and_three_are_a_lost_driver);
+    RUN_TEST(test_an_estop_during_a_read_is_not_turned_into_idle);
     return UNITY_END();
 }

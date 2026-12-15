@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <cstring>
 
+#include "vertex/core/EstopLatch.hpp"
 #include "vertex/core/assertion.hpp"
 #include "vertex/hal/IBlobStore.hpp"
 #include "vertex/hal/IBoardReset.hpp"
@@ -361,6 +362,9 @@ class FakeTmc2209Bus final : public hal::IDriverBus
                           size_t reply_length) override
     {
         namespace t = proto::tmc2209;
+        if (trip_ != nullptr) {
+            trip_->trip(core::EstopReason::Remote);
+        }
         if (failing_ != 0) {
             --failing_;
             return core::Status::IoError;
@@ -424,6 +428,8 @@ class FakeTmc2209Bus final : public hal::IDriverBus
     void silence(size_t address) { silent_ = address; }
     // Line noise: the next `count` transfers fail, whoever they are for.
     void failTransfers(uint32_t count) { failing_ = count; }
+    // An e-stop that arrives from an interrupt while the caller waits for the reply.
+    void tripOnTransfer(core::EstopLatch& latch) { trip_ = &latch; }
 
   private:
     void apply(size_t address, uint8_t reg, uint32_t value)
@@ -444,6 +450,7 @@ class FakeTmc2209Bus final : public hal::IDriverBus
     std::array<uint32_t, DRIVERS> gconf_{}, chopconf_{}, ihold_irun_{}, ifcnt_{}, gstat_{};
     bool ignore_writes_ = false;
     uint32_t failing_ = 0;
+    core::EstopLatch* trip_ = nullptr;
     size_t silent_ = DRIVERS; // none
 };
 
