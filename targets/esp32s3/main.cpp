@@ -96,9 +96,10 @@ extern "C" void app_main()
     vertex::hal::IConsole& board_console = console;
 #endif
 
+    static vertex::platform::NoEndStops endstops;
     static vertex::app::MainBoard board(
         {clock, can, drivers, driver_bus, watchdog, reset, steps, store, board_console, latch,
-         interlock, motion},
+         interlock, motion, endstops},
         {vertex::core::BUILD_ID, WATCHDOG_TIMEOUT, DRIVER_SENSE_MILLIOHM});
 
     char line[96];

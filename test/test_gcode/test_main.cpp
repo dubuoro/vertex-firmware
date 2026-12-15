@@ -69,6 +69,22 @@ void test_m998_declares_the_position()
     TEST_ASSERT_EQUAL(Status::Unsupported, parseLine("M998 X1 F100", c));
 }
 
+void test_g28_homes_the_axes_named_or_all_of_them()
+{
+    Command c;
+    TEST_ASSERT_EQUAL(Status::Ok, parseLine("G28", c));
+    TEST_ASSERT_EQUAL(CommandType::Home, c.type);
+    TEST_ASSERT_EQUAL_UINT8(7, c.axis_mask);
+    TEST_ASSERT_EQUAL(Status::Ok, parseLine("g28 X Z ; two of them", c));
+    TEST_ASSERT_EQUAL(CommandType::Home, c.type);
+    TEST_ASSERT_EQUAL_UINT8(5, c.axis_mask);
+    TEST_ASSERT_EQUAL(Status::Ok, parseLine("G28 Y0", c)); // a value is accepted and ignored
+    TEST_ASSERT_EQUAL_UINT8(2, c.axis_mask);
+    TEST_ASSERT_EQUAL(Status::ParseError, parseLine("G28 X X", c));
+    TEST_ASSERT_EQUAL(Status::Unsupported, parseLine("G28 F100", c));
+    TEST_ASSERT_EQUAL(Status::Unsupported, parseLine("G28 E", c));
+}
+
 void test_m999_asks_for_the_reset_of_the_toolhead()
 {
     Command c;
@@ -90,7 +106,7 @@ void test_blank_and_comment_lines_are_nothing()
 void test_unsupported_words_are_named_as_such()
 {
     Command c;
-    TEST_ASSERT_EQUAL(Status::Unsupported, gcode::parseLine("G28", c));
+    TEST_ASSERT_EQUAL(Status::Unsupported, gcode::parseLine("G29", c));
     TEST_ASSERT_EQUAL(Status::Unsupported, gcode::parseLine("M104 S200", c));
     TEST_ASSERT_EQUAL(Status::Unsupported, gcode::parseLine("G1 E5", c));
     TEST_ASSERT_EQUAL(Status::Unsupported, gcode::parseLine("M112 X1", c));
@@ -126,6 +142,7 @@ int main()
     RUN_TEST(test_m112_is_the_emergency_stop);
     RUN_TEST(test_m25_pauses_and_m24_resumes);
     RUN_TEST(test_m998_declares_the_position);
+    RUN_TEST(test_g28_homes_the_axes_named_or_all_of_them);
     RUN_TEST(test_m999_asks_for_the_reset_of_the_toolhead);
     RUN_TEST(test_blank_and_comment_lines_are_nothing);
     RUN_TEST(test_unsupported_words_are_named_as_such);

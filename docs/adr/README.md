@@ -22,3 +22,4 @@ decision supersedes it and says so in its `Status`.
 | [0014](0014-flash-write-gate.md)       | Flash writes: a lock shared with motion, at one gate and at the ESP-IDF write functions     | Accepted |
 | [0015](0015-assertion-halt.md)         | A failed assertion halts the board with the watchdogs fed, and does not reset it            | Accepted |
 | [0016](0016-pause-brake.md)            | A pause cuts the stream a few buffers ahead and brakes at the acceleration of the move      | Accepted |
+| [0017](0017-homing-sequence.md)        | Homing is a sequence of legs run by the state task, with the reference at the trigger       | Accepted |

@@ -70,6 +70,7 @@ core::Status parseLine(const char* line, Command& out)
     bool is_pause = false;
     bool is_resume = false;
     bool is_position = false;
+    bool is_home = false;
     while (*p != '\0' && *p != ';') {
         if (isSpace(*p)) {
             ++p;
@@ -80,13 +81,17 @@ core::Status parseLine(const char* line, Command& out)
             return core::Status::ParseError;
         }
         float number = 0.0F;
-        if (!parseNumber(p, number)) {
+        // The axes of G28 are bare letters, and a value after one is accepted and ignored.
+        const bool bare = is_home && (*p == '\0' || *p == ';' || isSpace(*p));
+        if (!bare && !parseNumber(p, number)) {
             return core::Status::ParseError;
         }
         if (!seen_word) {
             seen_word = true;
             if (letter == 'G' && (number == 0.0F || number == 1.0F)) {
                 is_move = true;
+            } else if (letter == 'G' && number == 28.0F) {
+                is_home = true;
             } else if (letter == 'M' && number == 112.0F) {
                 is_estop = true;
             } else if (letter == 'M' && number == 25.0F) {
@@ -104,7 +109,7 @@ core::Status parseLine(const char* line, Command& out)
             }
             continue;
         }
-        if (!is_move && !is_position) {
+        if (!is_move && !is_position && !is_home) {
             return core::Status::Unsupported;
         }
         if (letter == 'X' || letter == 'Y' || letter == 'Z') {
@@ -124,8 +129,13 @@ core::Status parseLine(const char* line, Command& out)
     if (is_position && out.axis_mask == 0) {
         return core::Status::ParseError;
     }
+    if (is_home && out.axis_mask == 0) {
+        out.axis_mask = 7; // no axis named: all of them
+    }
     if (is_move) {
         out.type = CommandType::Move;
+    } else if (is_home) {
+        out.type = CommandType::Home;
     } else if (is_estop) {
         out.type = CommandType::EmergencyStop;
     } else if (is_reset) {

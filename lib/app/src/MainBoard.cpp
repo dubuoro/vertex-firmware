@@ -29,6 +29,8 @@ const char* errorText(core::Status status)
         return "!! travel";
     case core::Status::NotHomed:
         return "!! not homed";
+    case core::Status::HomingFailed:
+        return "!! homing";
     case core::Status::IoError:
     case core::Status::DriverReply:
     case core::Status::DriverMismatch:
@@ -192,6 +194,16 @@ bool MainBoard::moving() const
     return state_ == core::TopState::Active && facets_.activity == core::Activity::Moving;
 }
 
+bool MainBoard::homing() const
+{
+    return state_ == core::TopState::Active && facets_.activity == core::Activity::Homing;
+}
+
+bool MainBoard::underway() const
+{
+    return moving() || homing();
+}
+
 core::Status MainBoard::startMove(const gcode::Command& command)
 {
     // A move starts from IDLE, the only place of the start event (state §3); while moving, a line
@@ -270,7 +282,7 @@ core::Status MainBoard::startMove(const gcode::Command& command)
 // The stream is started once the motion task has a part for it: the drivers come on with it.
 void MainBoard::startStreamWhenReady()
 {
-    if (!moving() || stream_started_ || ports_.latch.tripped() || !ports_.motion.ready()) {
+    if (!underway() || stream_started_ || ports_.latch.tripped() || !ports_.motion.ready()) {
         return;
     }
     const core::Status started = ports_.steps.start(ports_.motion.filler());
@@ -288,6 +300,39 @@ void MainBoard::startStreamWhenReady()
     }
     ports_.drivers.enable();
     stream_started_ = true;
+}
+
+// G28, from IDLE like any move (state §3). The axes named lose their mark while they are searched.
+core::Status MainBoard::startHoming(const gcode::Command& command)
+{
+    core::TopState next = state_;
+    if (ports_.latch.tripped() ||
+        transition(state_, core::Event::Start, next) != core::Status::Ok) {
+        return core::Status::Rejected;
+    }
+    // Without switches a search would drive the axis into its stop.
+    if (!ports_.endstops.available()) {
+        return core::Status::Unsupported;
+    }
+    const core::Status drivers = checkDrivers();
+    if (drivers != core::Status::Ok) {
+        return drivers;
+    }
+    const core::Status begun = homing_.begin(config_, command.axis_mask);
+    if (begun != core::Status::Ok) {
+        return begun;
+    }
+    if (ports_.interlock.claimMotion() != core::Status::Ok) {
+        homing_.cancel();
+        return core::Status::Rejected;
+    }
+    motion_claimed_ = true;
+    facets_.homed_mask = static_cast<uint8_t>(facets_.homed_mask & ~command.axis_mask);
+    state_ = next;
+    facets_.activity = core::Activity::Homing;
+    next_driver_read_ = ports_.clock.now() + DRIVER_READ_PERIOD;
+    advanceHoming();
+    return core::Status::Ok;
 }
 
 // Only from IDLE, where nothing is queued: the travel limits hold from a position the operator
@@ -367,6 +412,8 @@ core::Status MainBoard::resumeMove()
 // The output stopped, the queue and what is held dropped, back to IDLE.
 void MainBoard::endMove()
 {
+    homing_.cancel();
+    ports_.endstops.disarm();
     ports_.steps.abort();
     ports_.motion.restart();
     stream_started_ = false;
@@ -378,7 +425,7 @@ void MainBoard::endMove()
 // stop does not brake: the position is already lost.
 void MainBoard::pollDrivers()
 {
-    if (!moving() || ports_.latch.tripped()) {
+    if (!underway() || ports_.latch.tripped()) {
         return;
     }
     const core::Tick now = ports_.clock.now();
@@ -402,7 +449,7 @@ void MainBoard::pollMotionBeat()
 {
     const core::Tick now = ports_.clock.now();
     const uint32_t passes = ports_.motion.passes();
-    if (!moving() || ports_.latch.tripped()) {
+    if (!underway() || ports_.latch.tripped()) {
         motion_watch_.rearm(now, passes); // nothing is owed while no move is under way
         return;
     }
@@ -411,14 +458,90 @@ void MainBoard::pollMotionBeat()
     }
 }
 
+// A leg of the homing ends when its switch fires, or when the move runs out. The stop of an
+// approach is expected: the output was aborted by the switch, and nothing was lost. The next leg
+// sets the position it starts from, so the abort leaves nothing to account for (ADR 0017).
+void MainBoard::pollHoming()
+{
+    const bool fired = leg_approach_ && ports_.endstops.fired();
+    if (!fired && !ports_.motion.idle()) {
+        if (stream_started_ && !ports_.steps.running()) {
+            estop(core::EstopReason::StepStream); // stopped without being told to
+        }
+        return;
+    }
+    ports_.steps.abort();
+    ports_.endstops.disarm();
+    ports_.motion.restart();
+    stream_started_ = false;
+    advanceHoming();
+}
+
+// The next leg, or the end. Several steps may pass at once: an axis done begins the next one.
+void MainBoard::advanceHoming()
+{
+    for (;;) {
+        Homing::Leg leg{};
+        const Homing::Outcome outcome = homing_.advance(ports_.endstops, leg);
+        const uint8_t axis = homing_.axis();
+        if (outcome == Homing::Outcome::AxisHomed) {
+            // The planner holds where the slow approach would have ended: the reference replaces
+            // it.
+            position_mm_[axis] = config_.axes[axis].min_mm;
+            const core::Status set =
+                ports_.motion.setPosition(position_mm_, static_cast<uint8_t>(1U << axis));
+            if (set != core::Status::Ok) {
+                endMove();
+                ports_.console.writeLine(errorText(set));
+                return;
+            }
+            facets_.homed_mask = static_cast<uint8_t>(facets_.homed_mask | (1U << axis));
+            continue;
+        }
+        if (outcome == Homing::Outcome::Finished) {
+            endMove();
+            return;
+        }
+        if (outcome == Homing::Outcome::Failed) {
+            endMove();
+            ports_.console.writeLine(errorText(core::Status::HomingFailed));
+            return;
+        }
+        float at[core::AXIS_COUNT];
+        float target[core::AXIS_COUNT];
+        for (uint8_t a = 0; a < core::AXIS_COUNT; ++a) {
+            at[a] = position_mm_[a];
+            target[a] = position_mm_[a];
+        }
+        at[axis] = leg.start_mm;
+        target[axis] = leg.target_mm;
+        core::Status status = ports_.motion.setPosition(at, (1U << core::AXIS_COUNT) - 1U);
+        if (status == core::Status::Ok) {
+            status = ports_.motion.submit(target, leg.feed_mm_s);
+        }
+        if (status != core::Status::Ok) {
+            endMove();
+            ports_.console.writeLine(errorText(status));
+            return;
+        }
+        leg_approach_ = leg.approach;
+        if (leg.approach) {
+            ports_.endstops.arm(axis);
+        }
+        return;
+    }
+}
+
 void MainBoard::finishMoveIfDone()
 {
-    if (!moving() || ports_.latch.tripped()) {
+    if (!underway() || ports_.latch.tripped()) {
         return;
     }
     if (ports_.motion.starved()) {
         // The motion task fell behind inside a move: the machine would stop without braking.
         estop(core::EstopReason::StepStream);
+    } else if (homing()) {
+        pollHoming();
     } else if (ports_.motion.idle()) {
         // Done when the last pulse has left the ring, not when it was last written. A ring that
         // drained is done even if the output stopped since: nothing was lost.
@@ -437,7 +560,7 @@ void MainBoard::finishMoveIfDone()
 // interrupt releases nothing.
 void MainBoard::releaseMotionIfStopped()
 {
-    if (motion_claimed_ && !moving() && !ports_.steps.running()) {
+    if (motion_claimed_ && !underway() && !ports_.steps.running()) {
         ports_.interlock.releaseMotion();
         motion_claimed_ = false;
     }
@@ -459,6 +582,9 @@ void MainBoard::runLine(const char* line)
             break;
         case gcode::CommandType::SetPosition:
             status = declarePosition(command);
+            break;
+        case gcode::CommandType::Home:
+            status = startHoming(command);
             break;
         case gcode::CommandType::ToolheadReset:
             status = resetToolhead();
@@ -496,6 +622,8 @@ void MainBoard::poll()
         // Whatever tripped it, the hardware is stopped before the state is written.
         ports_.steps.abort();
         ports_.drivers.disable();
+        ports_.endstops.disarm();
+        homing_.cancel();
         apply(core::Event::Estop);
         facets_.activity = core::Activity::None;
         facets_.homed_mask = 0;

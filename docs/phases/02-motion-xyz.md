@@ -81,6 +81,17 @@ of 0.1 mm at the rate limit; a buffer is 512 us.
 - Planner: 31 cycles for each block visit in a full pass, where 80 were assumed; 2,182 cycles for
   each add on random moves; 3,251 for each on 0.1 mm collinear blocks with a pass every 16 adds.
 
+Host: homing in two passes on a simulated switch (#32, ADR 0017). `test_skeleton` runs `G28` on a
+machine whose axes move by the pulses that reach the pins, with each axis placed at a distance from
+its switch that the firmware does not know and the abort 100 us after the edge, the figure of the
+decision of 2026-11-21. One axis from 80 mm, the three axes from 120, 2 and 200 mm, an axis already
+on its switch, and ten homings of X from places that are not whole millimetres: every axis ended
+within 1 step of its switch edge, and the ten agreed within 1 step. After a homing, `G1 X10` moved
+the axis 800 steps. A switch not found ends in `!! homing` with the earlier axes homed, and an
+e-stop during it clears the marks. Not measured: the switch on the machine and the dead stop on its
+mechanics (#124); the GPIO interrupt that aborts the stream is not written, and the image refuses
+`G28` until it is.
+
 Host: the edges on three axes against the ideal (#72). `test_motion` compares every edge of every
 axis with the ticks of the blocks set up one after the other, and the pulses are 4 ticks. Four paths
 were run: a helix of 28 points, 10 reversals of all three axes, 30 moves of 0 to 3 steps on each axis

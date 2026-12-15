@@ -41,6 +41,7 @@ enum class Status : uint8_t {
     IoError,         // a hardware access that failed (hal IBlobStore)
     NotHomed,        // a move of an axis whose position is not known
     DriverReset,     // a stepper driver that restarted or shut down since it was set up
+    HomingFailed,    // a homing whose switch was not found, or stayed pressed after the back-off
 };
 
 } // namespace vertex::core

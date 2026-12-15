@@ -58,9 +58,14 @@ interlock held. Both lines are rejected outside a move, and `M24` also until the
 prepared parts. A move sent meanwhile is queued behind what is held. A brake that leaves nothing to
 hold ends the pause by itself. `M112` stops as in any state.
 
-A move of an axis that is not homed is refused. `M998 X Y Z`, from `IDLE` and within the travel,
-declares where the named axes are and marks them homed, without a step: it stands in for homing,
-which is not built.
+A move of an axis that is not homed is refused. `G28`, from `IDLE`, homes the axes it names, or all
+three, one after the other in the order X, Y, Z ([ADR 0017](../adr/0017-homing-sequence.md)). It is
+answered `ok` when accepted, the board is `ACTIVE` with activity `HOMING`, and it ends in `IDLE`, or
+in `!! homing` and `IDLE` when a switch is not found. A move, a pause and another `G28` are refused
+meanwhile, a lost driver or an e-stop ends it as it ends a move, and the axes named lose their mark
+while they are searched. A board with no switches wired refuses `G28`. `M998 X Y Z`, from `IDLE` and
+within the travel, declares where the named axes are and marks them homed, without a step: it
+stands in for homing where the switches are not wired.
 
 A driver that lost its supply takes the marks of all axes with it. The three drivers are asked for
 `GSTAT` before a move from `IDLE`, when a move ends, on `M24` with the move held and on `M998`, and
