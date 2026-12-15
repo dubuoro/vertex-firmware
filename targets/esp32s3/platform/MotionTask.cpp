@@ -15,6 +15,10 @@ namespace
 constexpr uint32_t STACK_BYTES = 4096;
 constexpr BaseType_t MOTION_CORE = 1; // the core of the step interrupt (resources §1)
 
+#ifdef VERTEX_BENCH
+TaskHandle_t motion_handle = nullptr;
+#endif
+
 struct Job
 {
     motion::Motion* motion;
@@ -55,7 +59,19 @@ core::Status startMotionTask(motion::Motion& motion, StepOutput& steps)
     if (handle == nullptr) {
         return core::Status::IoError;
     }
+#ifdef VERTEX_BENCH
+    motion_handle = handle;
+#endif
     return core::Status::Ok;
 }
+
+#ifdef VERTEX_BENCH
+void suspendMotionTask()
+{
+    if (motion_handle != nullptr) {
+        vTaskSuspend(motion_handle);
+    }
+}
+#endif
 
 } // namespace vertex::platform

@@ -59,6 +59,22 @@ void setAssertTargets(core::EstopLatch& latch, StepOutput& steps)
 
 } // namespace vertex::platform
 
+// The task watchdog expired: the state task or an idle task did not run for the timeout. The
+// outputs are cut here, in its interrupt, because the panic and the reset after it leave
+// DRIVER_ENABLE floating for about 0.95 s (#26). The panic follows.
+// ISR-SAFE
+extern "C" VERTEX_RAM_CODE __attribute__((flatten)) void esp_task_wdt_isr_user_handler()
+{
+    using namespace vertex::platform;
+    disableDriversNow();
+    if (assert_latch != nullptr) {
+        assert_latch->trip(vertex::core::EstopReason::Watchdog);
+    }
+    if (assert_steps != nullptr) {
+        assert_steps->abort();
+    }
+}
+
 // No frame goes to the toolhead from here: it has its own protection (CLAUDE.md rule 3).
 // ISR-SAFE
 extern "C" VERTEX_RAM_CODE __attribute__((flatten)) [[noreturn]] void
