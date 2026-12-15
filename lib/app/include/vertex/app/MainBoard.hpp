@@ -87,6 +87,7 @@ class MainBoard
     [[nodiscard]] core::Status configureDrivers();
     [[nodiscard]] core::Status checkDrivers();
     void endMove();
+    void pollDrivers();
     void startStreamWhenReady();
     void finishMoveIfDone();
     void sendPeriodic();
@@ -101,6 +102,8 @@ class MainBoard
     bool config_ok_ = false;
     float position_mm_[core::AXIS_COUNT] = {0.0F, 0.0F, 0.0F};
     core::Tick next_send_{};
+    core::Tick next_driver_read_{}; // while moving
+    uint8_t next_driver_ = 0;
     bool estop_notify_pending_ = false;
     bool estop_sent_ = false;
     bool motion_claimed_ = false;

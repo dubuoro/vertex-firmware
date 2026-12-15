@@ -13,6 +13,8 @@ namespace
 {
 
 constexpr size_t LINE_CAPACITY = 96;
+// One driver is asked this often while moving, in turn: each one every three periods (#133).
+constexpr core::Ticks DRIVER_READ_PERIOD(200'000); // 100 ms
 
 const char* errorText(core::Status status)
 {
@@ -108,7 +110,7 @@ core::Status MainBoard::configureDrivers()
 }
 
 // A driver that lost power moves its axis by another microstep: no position is kept past it. It
-// blocks on the UART, so it is called only where no step is being written (#133).
+// blocks on the UART: the state task may, the motion path never does (#133).
 core::Status MainBoard::checkDrivers()
 {
     for (uint8_t axis = 0; axis < core::AXIS_COUNT; ++axis) {
@@ -247,6 +249,7 @@ core::Status MainBoard::startMove(const gcode::Command& command)
     if (!queued) {
         state_ = next;
         facets_.activity = core::Activity::Moving;
+        next_driver_read_ = ports_.clock.now() + DRIVER_READ_PERIOD;
     }
     for (uint8_t axis = 0; axis < core::AXIS_COUNT; ++axis) {
         position_mm_[axis] = target[axis];
@@ -352,6 +355,28 @@ void MainBoard::endMove()
     apply(core::Event::Done);
 }
 
+// A loss and return inside a move, or in a queue kept fed, is not seen by the checks around it. The
+// stop does not brake: the position is already lost.
+void MainBoard::pollDrivers()
+{
+    if (!moving() || ports_.latch.tripped()) {
+        return;
+    }
+    const core::Tick now = ports_.clock.now();
+    if (now < next_driver_read_) {
+        return;
+    }
+    next_driver_read_ = now + DRIVER_READ_PERIOD;
+    const core::Status driver = proto::tmc2209::checkPowered(ports_.driver_bus, next_driver_);
+    next_driver_ = static_cast<uint8_t>((next_driver_ + 1U) % core::AXIS_COUNT);
+    // The latch again: a stop that came during the read ends the move as ESTOP, not as IDLE.
+    if (driver != core::Status::Ok && !ports_.latch.tripped()) {
+        facets_.homed_mask = 0;
+        endMove();
+        ports_.console.writeLine(errorText(driver));
+    }
+}
+
 void MainBoard::finishMoveIfDone()
 {
     if (!moving() || ports_.latch.tripped()) {
@@ -449,6 +474,7 @@ void MainBoard::poll()
         trySendEstop();
     }
     sendPeriodic();
+    pollDrivers();
     finishMoveIfDone();
     releaseMotionIfStopped();
 }

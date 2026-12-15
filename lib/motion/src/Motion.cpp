@@ -336,14 +336,16 @@ void Motion::finishBrake()
         released_dir_[a] = plan_dir_[a];
     }
     released_v_out_ = 0.0F;
+    // Only over Braking: the state context may have dropped the move since the caller looked.
+    PauseState expected = PauseState::Braking;
     if (planner_.empty() && requests_.size() == 0) {
         planner_.resume(); // nothing left to hold
         braking_ = false;
         planning_.store(false);
-        pause_state_.store(PauseState::None);
+        pause_state_.compare_exchange_strong(expected, PauseState::None);
     } else {
         planning_.store(true);
-        pause_state_.store(PauseState::Held);
+        pause_state_.compare_exchange_strong(expected, PauseState::Held);
     }
 }
 
