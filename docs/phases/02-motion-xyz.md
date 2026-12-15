@@ -253,4 +253,10 @@ two rows and of `05eb938` for the last two, 12 V, analyser at 4 MHz. `!hang moti
 - They are also asked while moving, one every 100 ms. The time of a read and the rate of failed
   reads were not measured (#133).
 
+- A block of one step at 500 mm/s lasts 25 us, so the 56 parts the generator holds cover 1.4 ms, and a
+  pass of the motion task 2 ms late starves the stream. Reproduced on the host with 4000 such blocks
+  and a pass every 2 ms. The planner now takes a block no faster than its length over 71 us
+  ([ADR 0018](../adr/0018-minimum-block-time.md)); the same path survives a pass 3.6 ms late and starves
+  at 4.1 ms. Not run on a board (#130).
+
 ## Carried forward
