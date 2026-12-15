@@ -48,8 +48,16 @@ IRAM_HIGH = 0x403E0000
 DROM_LOW = 0x3C000000
 DROM_HIGH = 0x3E000000  # 0x3dffffff itself is a mask constant, not a pointer
 
-# IRAM functions known to name flash strings only on a path that is an assert failure (#38).
-ALLOWED_FLASH_DATA = {"vPortExitCritical", "xPortEnterCriticalTimeout"}
+# IRAM functions known to name flash strings only on a path that is an assert failure (#38), or,
+# for `twai_node_receive_from_isr`, on the three argument checks of IDF 6.0.1 (a null node or
+# frame, a buffer in PSRAM, a node not enabled), each of which only logs and returns an error. The
+# receive callback of the CAN driver (#120) passes a valid node and a buffer on the stack, so none
+# of them is taken. The exemption is by function: re-read the disassembly after an IDF upgrade.
+ALLOWED_FLASH_DATA = {
+    "vPortExitCritical",
+    "xPortEnterCriticalTimeout",
+    "twai_node_receive_from_isr",
+}
 
 SYMBOLS_FILE = Path(__file__).resolve().parent / "iram_symbols.txt"
 
