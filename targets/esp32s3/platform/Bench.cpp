@@ -21,6 +21,7 @@
 #    include "driver/gptimer.h"
 #    pragma GCC diagnostic pop
 
+#    include "../platform/MotionTask.hpp"
 #    include "../platform/Platform.hpp"
 #    include "vertex/core/assertion.hpp"
 #    include "vertex/proto/Bench.hpp"
@@ -252,6 +253,25 @@ void BenchConsole::run(const char* line)
             static_cast<unsigned>(ports_.motion.lastPauseTicks() / (motion::TICK_HZ / 1'000'000U)));
         inner_.writeLine(text);
         return;
+    case proto::BenchCommand::HangState: {
+        // The mark as for M112: from here the outputs are cut by the task watchdog alone (#26).
+        gpio_set_level(ESTOP_MARK, 1);
+        volatile uint32_t spin = 0;
+        for (;;) {
+            spin = spin + 1U;
+        }
+    }
+    case proto::BenchCommand::HangMotion:
+        gpio_set_level(ESTOP_MARK, 1);
+        platform::suspendMotionTask();
+        break;
+    case proto::BenchCommand::Beat: {
+        const platform::BeatGaps gaps = platform::beatGaps(true);
+        std::snprintf(text, sizeof text, "beat service %u us state %u us",
+                      static_cast<unsigned>(gaps.service_us), static_cast<unsigned>(gaps.state_us));
+        inner_.writeLine(text);
+        return;
+    }
     case proto::BenchCommand::Counters:
         std::snprintf(text, sizeof text, "refused %u latch %u",
                       static_cast<unsigned>(platform::flashWritesRefused()),

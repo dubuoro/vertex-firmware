@@ -544,8 +544,39 @@ void test_a_motion_task_that_falls_behind_is_an_estop()
     rig.serve = false;
     rig.run(100);
     TEST_ASSERT_EQUAL(TopState::Estop, rig.main.state());
-    TEST_ASSERT_EQUAL(EstopReason::StepStream, rig.main_latch.reason());
+    // The silent planner is seen before the ring runs dry (#26).
+    TEST_ASSERT_EQUAL(EstopReason::Watchdog, rig.main_latch.reason());
     TEST_ASSERT_FALSE(rig.main_drivers.enabled());
+}
+
+// The planner hangs: the output is cut after 20 ms without a pass of it, not when the parts it
+// prepared ahead have run out, which took 0.27 to 0.41 s on the bench (#26).
+void test_a_hung_planner_stops_the_output_in_twenty_milliseconds()
+{
+    Rig rig;
+    rig.boot();
+    rig.console.type("G1 X200 F6000");
+    rig.run(3);
+    TEST_ASSERT_TRUE(rig.steps.running());
+    rig.serve = false;
+    rig.run(1); // 10 ms since the last pass of the planner
+    TEST_ASSERT_FALSE(rig.main_latch.tripped());
+    TEST_ASSERT_TRUE(rig.steps.running());
+    rig.run(1); // 20 ms
+    TEST_ASSERT_TRUE(rig.main_latch.tripped());
+    TEST_ASSERT_EQUAL(EstopReason::Watchdog, rig.main_latch.reason());
+    TEST_ASSERT_FALSE(rig.steps.running());
+    TEST_ASSERT_FALSE(rig.main_drivers.enabled());
+}
+
+// A planner that runs is never taken for hung, with a move under way for a long time.
+void test_a_planner_that_runs_is_never_taken_for_hung()
+{
+    Rig rig;
+    rig.boot();
+    rig.console.type("G1 X200 F600");
+    rig.run(500);
+    TEST_ASSERT_FALSE(rig.main_latch.tripped());
 }
 
 void test_the_console_estop_stops_both_boards_during_a_move()
@@ -1053,6 +1084,8 @@ int main()
     RUN_TEST(test_an_estop_before_the_stream_starts_leaves_it_stopped);
     RUN_TEST(test_a_speed_over_the_axis_limit_is_limited);
     RUN_TEST(test_a_motion_task_that_falls_behind_is_an_estop);
+    RUN_TEST(test_a_hung_planner_stops_the_output_in_twenty_milliseconds);
+    RUN_TEST(test_a_planner_that_runs_is_never_taken_for_hung);
     RUN_TEST(test_the_console_estop_stops_both_boards_during_a_move);
     RUN_TEST(test_a_toolhead_estop_stops_the_main_board_without_an_echo);
     RUN_TEST(test_nothing_starts_in_estop);

@@ -377,6 +377,21 @@ void MainBoard::pollDrivers()
     }
 }
 
+// The planner is a context of its own: when it stops, the ring and the parts prepared ahead go on
+// being put out, far past what the planner would have allowed. The output is cut here at once.
+void MainBoard::pollMotionBeat()
+{
+    const core::Tick now = ports_.clock.now();
+    const uint32_t passes = ports_.motion.passes();
+    if (!moving() || ports_.latch.tripped()) {
+        motion_watch_.rearm(now, passes); // nothing is owed while no move is under way
+        return;
+    }
+    if (motion_watch_.stale(now, passes)) {
+        estop(core::EstopReason::Watchdog);
+    }
+}
+
 void MainBoard::finishMoveIfDone()
 {
     if (!moving() || ports_.latch.tripped()) {
@@ -475,6 +490,7 @@ void MainBoard::poll()
     }
     sendPeriodic();
     pollDrivers();
+    pollMotionBeat();
     finishMoveIfDone();
     releaseMotionIfStopped();
 }
