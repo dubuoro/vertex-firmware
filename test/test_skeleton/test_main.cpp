@@ -1,6 +1,7 @@
 // Host test of the walking skeleton (#30): both boards in one process on the virtual CAN bus, a
 // fake clock, the fake step output and a fake console. Boot to IDLE, the version handshake, one
 // move from a console line counted in step edges, and the e-stop in every direction it can come.
+#include <new>
 #include <unity.h>
 
 #include "../../targets/host/platform/AssertFailed.hpp"
@@ -108,6 +109,20 @@ struct Rig
         }
     }
 
+    // What a reset of the toolhead does to its RAM: a new object, a latch that is not tripped and a
+    // watchdog that is not started. The other ports, which stand for the board, stay.
+    void restartToolhead()
+    {
+        tool.~Toolhead();
+        tool_dog.~FakeWatchdog();
+        new (&tool_dog) host::FakeWatchdog(clock);
+        tool_latch.~EstopLatch();
+        new (&tool_latch) core::EstopLatch();
+        new (&tool) toolhead::Toolhead({clock, bus.b(), extruder, tool_dog, tool_reset, tool_latch},
+                                       {tool_version_, core::Ticks(2'000'000)});
+        TEST_ASSERT_EQUAL(Status::Ok, tool.init());
+    }
+
     host::FakeTickSource clock;
     host::VirtualCanBus bus;
     host::FakeDriverEnable main_drivers;
@@ -127,6 +142,7 @@ struct Rig
     core::EstopLatch tool_latch;
     app::MainBoard main;
     toolhead::Toolhead tool;
+    uint32_t tool_version_ = VERSION;
     size_t drained_ = 0;
     bool serve = true; // false: the motion task never runs
 };
@@ -355,6 +371,56 @@ void test_m999_from_idle_restarts_a_latched_toolhead()
     TEST_ASSERT_TRUE(rig.tool_reset.count() > 0);
     TEST_ASSERT_EQUAL_UINT32(0, rig.main_reset.count()); // the main board does not restart
     TEST_ASSERT_EQUAL(TopState::Idle, rig.main.state());
+}
+
+// #98: the toolhead that restarts under a main board in IDLE passes the handshake again, with no
+// restart of the main board.
+void test_a_restarted_toolhead_passes_the_handshake_again_under_a_main_board_in_idle()
+{
+    Rig rig;
+    rig.boot();
+    rig.tool_latch.trip(EstopReason::Remote);
+    rig.run(3);
+    rig.console.type("M999");
+    rig.run(2);
+    TEST_ASSERT_EQUAL_UINT32(1, rig.tool_reset.count());
+    rig.restartToolhead();
+    TEST_ASSERT_EQUAL(TopState::Init, rig.tool.state());
+    rig.run(25);
+    TEST_ASSERT_EQUAL(TopState::Idle, rig.tool.state());
+    TEST_ASSERT_EQUAL(TopState::Idle, rig.main.state());
+    TEST_ASSERT_EQUAL_UINT32(0, rig.main_reset.count());
+    TEST_ASSERT_TRUE(rig.main.toolheadKnown());
+    TEST_ASSERT_EQUAL(TopState::Idle, rig.main.toolheadState());
+}
+
+// A toolhead that answers from ESTOP is told apart from one that is ready.
+void test_the_main_board_tells_a_latched_toolhead_from_a_ready_one()
+{
+    Rig rig;
+    TEST_ASSERT_EQUAL(Status::Ok, rig.main.init());
+    TEST_ASSERT_EQUAL(Status::Ok, rig.tool.init());
+    TEST_ASSERT_FALSE(rig.main.toolheadKnown()); // nothing heard yet
+    rig.run(25);
+    TEST_ASSERT_EQUAL(TopState::Idle, rig.main.toolheadState());
+    rig.tool_latch.trip(EstopReason::Remote); // latched with the main board none the wiser
+    rig.run(25);
+    TEST_ASSERT_EQUAL(TopState::Idle, rig.main.state());
+    TEST_ASSERT_EQUAL(TopState::Estop, rig.main.toolheadState());
+}
+
+// The main board that restarts finds the toolhead in ESTOP: it still leaves INIT, so that M999 can
+// be typed, and it knows what it found.
+void test_a_main_board_that_restarts_finds_the_toolhead_latched()
+{
+    Rig rig;
+    TEST_ASSERT_EQUAL(Status::Ok, rig.main.init());
+    TEST_ASSERT_EQUAL(Status::Ok, rig.tool.init());
+    rig.tool_latch.trip(EstopReason::Remote);
+    rig.run(25);
+    TEST_ASSERT_EQUAL(TopState::Idle, rig.main.state());
+    TEST_ASSERT_EQUAL(TopState::Estop, rig.tool.state());
+    TEST_ASSERT_EQUAL(TopState::Estop, rig.main.toolheadState());
 }
 
 // Only from its own IDLE (state §5).
@@ -1312,6 +1378,9 @@ int main()
     RUN_TEST(test_a_move_queued_behind_an_estop_is_rejected);
     RUN_TEST(test_the_toolhead_reads_its_clock_at_every_pass_with_no_main_board);
     RUN_TEST(test_m999_from_idle_restarts_a_latched_toolhead);
+    RUN_TEST(test_a_restarted_toolhead_passes_the_handshake_again_under_a_main_board_in_idle);
+    RUN_TEST(test_the_main_board_tells_a_latched_toolhead_from_a_ready_one);
+    RUN_TEST(test_a_main_board_that_restarts_finds_the_toolhead_latched);
     RUN_TEST(test_m999_is_rejected_out_of_idle_and_sends_nothing);
     RUN_TEST(test_m999_that_cannot_be_sent_is_answered_with_an_error);
     RUN_TEST(test_motion_holds_the_flash_lock_from_the_start_to_the_stop_of_the_stream);

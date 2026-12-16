@@ -10,13 +10,13 @@ Classic CAN 2.0B frames with 11-bit identifiers ([hardware](hardware.md) §1.3).
 each message and each direction, in order of arbitration priority: a lower value wins the bus. A
 frame whose identifier is known but whose length is not the message's is ignored.
 
-| Identifier | Message          | From     | Length | Payload                                   |
-| ---------- | ---------------- | -------- | ------ | ----------------------------------------- |
-| `0x001`    | `ESTOP`          | either   | 1      | The reason, one byte of `EstopReason`     |
-| `0x002`    | `RESET`          | main     | 0      | None                                      |
-| `0x003`    | `SYNC`           | main     | 4      | Low 32 bits of the main board time, ticks |
-| `0x010`    | `HELLO_MAIN`     | main     | 4      | The identifier of the firmware build      |
-| `0x011`    | `HELLO_TOOLHEAD` | toolhead | 4      | The identifier of the firmware build      |
+| Identifier | Message          | From     | Length | Payload                                                                                  |
+| ---------- | ---------------- | -------- | ------ | ---------------------------------------------------------------------------------------- |
+| `0x001`    | `ESTOP`          | either   | 1      | The reason, one byte of `EstopReason`                                                    |
+| `0x002`    | `RESET`          | main     | 0      | None                                                                                     |
+| `0x003`    | `SYNC`           | main     | 4      | Low 32 bits of the main board time, ticks                                                |
+| `0x010`    | `HELLO_MAIN`     | main     | 4      | The identifier of the firmware build                                                     |
+| `0x011`    | `HELLO_TOOLHEAD` | toolhead | 5      | The identifier of the firmware build, the state of the toolhead (one byte of `TopState`) |
 
 `0x3F0` carries the bench commands to the toolhead and is used by the bench images alone
 ([conventions](conventions.md) §9).
@@ -32,12 +32,17 @@ equal in the two images of one checkout; it does not change with a document, a t
 ([ADR 0013](../adr/0013-link-messages.md)).
 
 - The main board, in `INIT` with a valid configuration, sends `HELLO_MAIN` every `SYNC` period
-  (100 ms) until the toolhead answers.
+  (100 ms) until the toolhead answers. In `IDLE` and `ACTIVE` it sends one after each `SYNC`, at the
+  same period, with no retry ([ADR 0019](../adr/0019-toolhead-hello-carries-its-state.md)).
 - The toolhead answers every `HELLO_MAIN` with `HELLO_TOOLHEAD` carrying its own identifier, equal
-  or not, so that the main board can tell a mismatch from silence. In `INIT` it compares: equal
-  identifiers are `init_ok`, different ones `init_fail`.
+  or not, so that the main board can tell a mismatch from silence, and its state once the hello is
+  handled. In `INIT` it compares: equal identifiers are `init_ok`, different ones `init_fail`. A
+  toolhead that restarted under a main board in `IDLE` takes the next `HELLO_MAIN` as its own
+  handshake.
 - The main board compares the identifier in the answer in the same way. Equal: `init_ok` and the
-  link is `UP`. Different: `init_fail`, and the board leaves for `ERROR`.
+  link is `UP`, whatever state the toolhead reports. Different: `init_fail`, and the board leaves
+  for `ERROR`. It keeps the last state reported by a toolhead of its own build; it does not act on
+  it.
 - A mismatch leaves both boards in `ERROR`: neither moves nor heats. The other states ignore a
   `HELLO` apart from the toolhead's answer.
 - The values of the toolhead configuration ([configuration](configuration.md) §5) travel in the same
@@ -71,14 +76,13 @@ last one and the link facet: `UP` on receipt, `DOWN` when 300 ms (three periods)
   take it. A frame the controller took is retransmitted until a node acknowledges it, so with the bus
   broken the `RESET` may arrive when the cable is back, whatever the state of the main board by then.
   It still acts only on a toolhead in `ESTOP`, which restarts in `INIT`.
-- The restarted toolhead is in `INIT`, and the main board sends no `HELLO_MAIN` outside its own
-  `INIT`: the handshake is passed again when the main board restarts (§5).
+- The restarted toolhead is in `INIT` and passes the handshake again with the next `HELLO_MAIN`
+  (§2).
 
 ## 5. Not decided
 
 - The identifiers of the extruder stream and of the configuration page of the toolhead.
 - Whether a main board whose toolhead never answers gives up: it stays in `INIT` and asks again.
-- How the handshake is repeated for a toolhead that restarted under a main board in `IDLE`, and what
-  the main board is told of the state of the toolhead (#98).
+- What the main board refuses while the toolhead reports `ESTOP` or `ERROR`.
 - The periodic frame of the toolhead towards the main board, which the main board's link facet
   would need to go `DOWN`.

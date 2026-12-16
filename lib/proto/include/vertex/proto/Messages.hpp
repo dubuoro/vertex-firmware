@@ -3,6 +3,7 @@
 #include <cstdint>
 
 #include "vertex/core/EstopLatch.hpp"
+#include "vertex/core/State.hpp"
 #include "vertex/core/Tick.hpp"
 #include "vertex/hal/ICanBus.hpp"
 
@@ -61,7 +62,7 @@ constexpr hal::CanFrame makeSync(core::Tick main_time)
 }
 
 // The version handshake (link §2): each board sends the identifier of its firmware build, and
-// only equal identifiers go on.
+// only equal identifiers go on. This is the form of the main board's hello.
 constexpr hal::CanFrame makeHello(MessageId id, uint32_t firmware_version)
 {
     hal::CanFrame f;
@@ -70,6 +71,16 @@ constexpr hal::CanFrame makeHello(MessageId id, uint32_t firmware_version)
     for (uint8_t i = 0; i < 4; ++i) {
         f.data[i] = static_cast<uint8_t>((firmware_version >> (8U * i)) & 0xFFU);
     }
+    return f;
+}
+
+// The answer of the toolhead: the same four bytes and the top-level state of the toolhead (link
+// §2), so that the main board tells a toolhead in ESTOP from one that is ready (#98).
+constexpr hal::CanFrame makeHelloToolhead(uint32_t firmware_version, core::TopState state)
+{
+    hal::CanFrame f = makeHello(MessageId::HelloToolhead, firmware_version);
+    f.dlc = 5;
+    f.data[4] = static_cast<uint8_t>(state);
     return f;
 }
 
@@ -94,10 +105,18 @@ constexpr MessageType classify(const hal::CanFrame& f)
     case static_cast<uint32_t>(MessageId::HelloMain):
         return f.dlc == 4 ? MessageType::HelloMain : MessageType::Unknown;
     case static_cast<uint32_t>(MessageId::HelloToolhead):
-        return f.dlc == 4 ? MessageType::HelloToolhead : MessageType::Unknown;
+        return f.dlc == 5 && f.data[4] <= static_cast<uint8_t>(core::TopState::Estop)
+                   ? MessageType::HelloToolhead
+                   : MessageType::Unknown;
     default:
         return MessageType::Unknown;
     }
+}
+
+// Of a frame that classify() took for a toolhead hello.
+constexpr core::TopState helloState(const hal::CanFrame& f)
+{
+    return static_cast<core::TopState>(f.data[4]);
 }
 
 constexpr uint32_t helloVersion(const hal::CanFrame& f)

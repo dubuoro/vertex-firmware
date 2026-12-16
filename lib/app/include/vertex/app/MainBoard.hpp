@@ -73,6 +73,10 @@ class MainBoard
     core::TopState state() const { return state_; }
     const core::Facets& facets() const { return facets_; }
     core::LinkState link() const { return link_; }
+    // The state the toolhead last reported in its hello, which answers every one the main board
+    // sends (link §2). Not known until the first answer, and not cleared by a silence.
+    bool toolheadKnown() const { return toolhead_known_; }
+    core::TopState toolheadState() const { return toolhead_state_; }
     const core::MachineConfig& config() const { return config_; }
     // Where the last accepted line ends.
     float position(uint8_t axis) const { return position_mm_[axis]; }
@@ -116,6 +120,8 @@ class MainBoard
     core::TopState state_ = core::TopState::Init;
     core::Facets facets_{};
     core::LinkState link_ = core::LinkState::Down;
+    bool toolhead_known_ = false;
+    core::TopState toolhead_state_ = core::TopState::Init;
     core::MachineConfig config_{};
     bool config_ok_ = false;
     float position_mm_[core::AXIS_COUNT] = {0.0F, 0.0F, 0.0F};
