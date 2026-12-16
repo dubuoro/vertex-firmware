@@ -177,6 +177,8 @@ family (placement new passes; a line that may allocate at startup carries `// he
 `test/heap_trap.hpp`, arms it once the composition root has finished and asserts that no
 allocation went through the global `operator new` (a direct `malloc` and over-aligned new are
 not seen).
+`tools/check_toolhead_flash.py` reads the sources of the toolhead for the HAL calls that write
+or erase the flash and for writes to the flash controller registers ([update](update.md) §4).
 The identifier of the build that the boards compare at the handshake is a header that
 `tools/pio_build_id.py` writes under `.pio/generated/` from `tools/build_id.py`; `core/BuildId.hpp`
 includes it ([link messages](link.md)).

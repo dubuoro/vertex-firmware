@@ -49,6 +49,12 @@ frames of 8 bytes, a block of 64 bytes).
 - The stub is the last write, so that an update that stops before it leaves the toolhead in the bootloader,
   where it can be updated again.
 - A flash write is made while the machine is stopped.
+- The application of the toolhead writes no flash: a write or erase suspends its only core, and with
+  it the step interrupt of the extruder, the heater loop and the receipt of an `ESTOP`.
+  `tools/check_toolhead_flash.py` fails on a HAL write call or a write to the flash controller
+  registers in the sources of the toolhead. The first writer, the page of the configuration (§6),
+  comes with a gate that refuses the write while the extruder runs or the heater is on, and with the
+  interrupts that must run during it placed in RAM (#118).
 
 ## 5. Recovery
 
