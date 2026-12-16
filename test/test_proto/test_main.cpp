@@ -29,7 +29,7 @@ void test_every_message_classifies_as_itself()
     TEST_ASSERT_EQUAL(MessageType::HelloMain,
                       proto::classify(proto::makeHello(MessageId::HelloMain, 7)));
     TEST_ASSERT_EQUAL(MessageType::HelloToolhead,
-                      proto::classify(proto::makeHello(MessageId::HelloToolhead, 7)));
+                      proto::classify(proto::makeHelloToolhead(7, core::TopState::Idle)));
 }
 
 // The receive interrupts of both boards trip the latch on this alone (state §4, #87).
@@ -71,6 +71,28 @@ void test_hello_carries_the_version_little_endian()
     TEST_ASSERT_EQUAL_UINT8(0x04, f.data[0]);
     TEST_ASSERT_EQUAL_UINT8(0x01, f.data[3]);
     TEST_ASSERT_EQUAL_UINT32(0x0102'0304U, proto::helloVersion(f));
+}
+
+void test_the_toolhead_hello_carries_its_state_after_the_version()
+{
+    const hal::CanFrame f = proto::makeHelloToolhead(0x0102'0304U, core::TopState::Estop);
+    TEST_ASSERT_EQUAL_UINT8(5, f.dlc);
+    TEST_ASSERT_EQUAL_UINT32(0x0102'0304U, proto::helloVersion(f));
+    TEST_ASSERT_EQUAL(core::TopState::Estop, proto::helloState(f));
+    TEST_ASSERT_EQUAL(MessageType::HelloToolhead, proto::classify(f));
+}
+
+void test_a_toolhead_hello_without_a_state_or_with_an_unknown_one_is_ignored()
+{
+    hal::CanFrame f = proto::makeHelloToolhead(1, core::TopState::Idle);
+    f.dlc = 4; // the form before the state was added
+    TEST_ASSERT_EQUAL(MessageType::Unknown, proto::classify(f));
+    f = proto::makeHelloToolhead(1, core::TopState::Idle);
+    f.data[4] = static_cast<uint8_t>(core::TopState::Estop) + 1U;
+    TEST_ASSERT_EQUAL(MessageType::Unknown, proto::classify(f));
+    // The hello of the main board stays four bytes.
+    TEST_ASSERT_EQUAL(MessageType::HelloMain,
+                      proto::classify(proto::makeHello(MessageId::HelloMain, 1)));
 }
 
 void test_sync_carries_the_low_32_bits_of_the_time()
@@ -200,6 +222,8 @@ int main()
     RUN_TEST(test_a_frame_of_the_wrong_length_is_unknown);
     RUN_TEST(test_an_unrelated_identifier_is_unknown);
     RUN_TEST(test_hello_carries_the_version_little_endian);
+    RUN_TEST(test_the_toolhead_hello_carries_its_state_after_the_version);
+    RUN_TEST(test_a_toolhead_hello_without_a_state_or_with_an_unknown_one_is_ignored);
     RUN_TEST(test_sync_carries_the_low_32_bits_of_the_time);
     RUN_TEST(test_estop_carries_its_reason);
     RUN_TEST(test_the_latch_keeps_the_first_reason_and_never_clears);

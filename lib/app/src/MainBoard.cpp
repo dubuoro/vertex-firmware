@@ -154,6 +154,11 @@ void MainBoard::handleFrame(const hal::CanFrame& frame)
         ports_.drivers.disable();
         break;
     case proto::MessageType::HelloToolhead:
+        // Whatever the state of this board; another build is no state to report.
+        if (proto::helloVersion(frame) == settings_.firmware_version) {
+            toolhead_known_ = true;
+            toolhead_state_ = proto::helloState(frame);
+        }
         if (state_ == core::TopState::Init && config_ok_) {
             if (proto::helloVersion(frame) == settings_.firmware_version) {
                 apply(core::Event::InitOk);
@@ -184,8 +189,16 @@ void MainBoard::sendPeriodic()
     } else {
         return;
     }
-    if (ports_.can.send(frame) == core::Status::Ok) {
-        next_send_ = now + proto::SYNC_PERIOD;
+    if (ports_.can.send(frame) != core::Status::Ok) {
+        return;
+    }
+    next_send_ = now + proto::SYNC_PERIOD;
+    if (state_ != core::TopState::Init) {
+        // The answer to this is how the toolhead is seen after the handshake: one that restarted
+        // is in INIT and takes it as its own, one that is latched says so (#98). Best effort: a
+        // full queue loses one, the next period asks again.
+        (void)ports_.can.send(
+            proto::makeHello(proto::MessageId::HelloMain, settings_.firmware_version));
     }
 }
 
@@ -377,7 +390,6 @@ core::Status MainBoard::resetToolhead()
     if (ports_.latch.tripped() || state_ != core::TopState::Idle) {
         return core::Status::Rejected;
     }
-    // TODO(#98): the restarted toolhead waits in INIT until the main board restarts too.
     return ports_.can.send(proto::makeReset());
 }
 

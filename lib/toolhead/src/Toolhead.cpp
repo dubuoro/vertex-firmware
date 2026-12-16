@@ -62,14 +62,13 @@ void Toolhead::handleFrame(const hal::CanFrame& frame)
         link_ = core::LinkState::Up;
         break;
     case proto::MessageType::HelloMain: {
-        // The answer carries this build's identifier whether or not it matches, so the main board
-        // can tell a mismatch from silence.
-        (void)ports_.can.send(
-            proto::makeHello(proto::MessageId::HelloToolhead, settings_.firmware_version));
         if (state_ == core::TopState::Init) {
             const bool same = proto::helloVersion(frame) == settings_.firmware_version;
             apply(same ? core::Event::InitOk : core::Event::InitFail);
         }
+        // The answer carries this build's identifier whether or not it matches, so the main board
+        // can tell a mismatch from silence, and the state the hello has just left it in (#98).
+        (void)ports_.can.send(proto::makeHelloToolhead(settings_.firmware_version, state_));
         break;
     }
     default:
