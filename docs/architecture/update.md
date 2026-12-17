@@ -23,8 +23,11 @@ nor 0xFFFFFFFF, and jumps through the two words. The configuration page of the t
 - It sets `SCB->VTOR` to the start of its own vector table in `main`, before anything is enabled.
 - Its stack ends below the 8-byte slot at the top of the RAM that Katapult reads: the slot is at the
   address in the first word of Katapult's vector table.
-- To enter the bootloader it writes the request code `0x5984E3FA6CA1589B` in that slot and resets.
-  The main board asks for it with an admin frame (0x3F0, command 0x02).
+- To enter the bootloader it disables the extruder driver, writes the request code
+  `0x5984E3FA6CA1589B` in that slot and resets. The main board asks for it with an admin frame
+  (0x3F0, one byte, command 0x02, with no UUID). The toolhead takes it in every state except
+  `ACTIVE`, where the reset would lose the run. In the production images nothing sends it yet (§6);
+  the bench command `!th boot` does.
 
 ## 3. The order of an update
 

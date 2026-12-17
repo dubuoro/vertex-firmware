@@ -184,6 +184,11 @@ bool CanBus::onReceive(twai_node_handle_t node, const twai_rx_done_event_data_t*
             bus.bench_reply_valid_ = true;
             return false; // not a message of the link
         }
+        if (proto::isBootloaderReply(received)) {
+            bus.boot_uuid_ = proto::bootloaderUuid(received);
+            bus.boot_reply_valid_ = true;
+            return false;
+        }
 #endif
         if (proto::isEstop(received) && bus.estop_latch_ != nullptr) {
             bus.estop_latch_->trip(core::EstopReason::Remote);

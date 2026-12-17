@@ -18,6 +18,7 @@ enum class MessageId : uint16_t {
     Sync = 0x003,
     HelloMain = 0x010,
     HelloToolhead = 0x011,
+    BootRequest = 0x3F0, // the admin identifier of Katapult (update section 2)
 };
 
 enum class MessageType : uint8_t {
@@ -27,6 +28,7 @@ enum class MessageType : uint8_t {
     Sync,
     HelloMain,
     HelloToolhead,
+    BootRequest,
 };
 
 // The SYNC period: also the heartbeat of the link (state §5).
@@ -45,6 +47,18 @@ constexpr hal::CanFrame makeReset()
 {
     hal::CanFrame f;
     f.id = static_cast<uint32_t>(MessageId::Reset);
+    return f;
+}
+
+// The "reboot" of the admin frames of Katapult, with no UUID: there is one toolhead.
+constexpr uint8_t BOOT_REQUEST_COMMAND = 0x02;
+
+constexpr hal::CanFrame makeBootRequest()
+{
+    hal::CanFrame f;
+    f.id = static_cast<uint32_t>(MessageId::BootRequest);
+    f.dlc = 1;
+    f.data[0] = BOOT_REQUEST_COMMAND;
     return f;
 }
 
@@ -108,6 +122,9 @@ constexpr MessageType classify(const hal::CanFrame& f)
         return f.dlc == 5 && f.data[4] <= static_cast<uint8_t>(core::TopState::Estop)
                    ? MessageType::HelloToolhead
                    : MessageType::Unknown;
+    case static_cast<uint32_t>(MessageId::BootRequest):
+        return f.dlc == 1 && f.data[0] == BOOT_REQUEST_COMMAND ? MessageType::BootRequest
+                                                               : MessageType::Unknown;
     default:
         return MessageType::Unknown;
     }

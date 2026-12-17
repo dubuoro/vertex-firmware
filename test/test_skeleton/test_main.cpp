@@ -54,7 +54,7 @@ struct Rig
           main({clock, bus.a(), main_drivers, tmc, main_dog, main_reset, steps, store, console,
                 main_latch, interlock, motion, endstops},
                {VERSION, core::Ticks(2'000'000), 110}),
-          tool({clock, bus.b(), extruder, tool_dog, tool_reset, tool_latch},
+          tool({clock, bus.b(), extruder, tool_dog, tool_reset, tool_boot, tool_latch},
                {tool_version, core::Ticks(2'000'000)})
     {
         if (with_config) {
@@ -118,8 +118,9 @@ struct Rig
         new (&tool_dog) host::FakeWatchdog(clock);
         tool_latch.~EstopLatch();
         new (&tool_latch) core::EstopLatch();
-        new (&tool) toolhead::Toolhead({clock, bus.b(), extruder, tool_dog, tool_reset, tool_latch},
-                                       {tool_version_, core::Ticks(2'000'000)});
+        new (&tool) toolhead::Toolhead(
+            {clock, bus.b(), extruder, tool_dog, tool_reset, tool_boot, tool_latch},
+            {tool_version_, core::Ticks(2'000'000)});
         TEST_ASSERT_EQUAL(Status::Ok, tool.init());
     }
 
@@ -139,6 +140,7 @@ struct Rig
     host::FakeDriverEnable extruder;
     host::FakeWatchdog tool_dog;
     host::FakeBoardReset tool_reset;
+    host::FakeBootloader tool_boot;
     core::EstopLatch tool_latch;
     app::MainBoard main;
     toolhead::Toolhead tool;
@@ -340,8 +342,9 @@ void test_the_toolhead_reads_its_clock_at_every_pass_with_no_main_board()
     host::FakeDriverEnable extruder;
     host::FakeWatchdog watchdog(watchdog_clock);
     host::FakeBoardReset reset;
+    host::FakeBootloader boot;
     core::EstopLatch latch;
-    toolhead::Toolhead tool({clock, bus.b(), extruder, watchdog, reset, latch},
+    toolhead::Toolhead tool({clock, bus.b(), extruder, watchdog, reset, boot, latch},
                             {VERSION, core::Ticks(2'000'000)});
     TEST_ASSERT_EQUAL(Status::Ok, tool.init());
     for (uint32_t pass = 0; pass < 3; ++pass) {
@@ -371,6 +374,19 @@ void test_m999_from_idle_restarts_a_latched_toolhead()
     TEST_ASSERT_TRUE(rig.tool_reset.count() > 0);
     TEST_ASSERT_EQUAL_UINT32(0, rig.main_reset.count()); // the main board does not restart
     TEST_ASSERT_EQUAL(TopState::Idle, rig.main.state());
+}
+
+// #95: the request of the main board takes the toolhead to the bootloader, the driver off first.
+void test_a_boot_request_takes_the_toolhead_to_the_bootloader()
+{
+    Rig rig;
+    rig.boot();
+    rig.extruder.enable();
+    TEST_ASSERT_EQUAL(Status::Ok, rig.bus.a().send(proto::makeBootRequest()));
+    rig.run(2);
+    TEST_ASSERT_EQUAL_UINT32(1, rig.tool_boot.count());
+    TEST_ASSERT_FALSE(rig.extruder.enabled());
+    TEST_ASSERT_EQUAL_UINT32(0, rig.tool_reset.count());
 }
 
 // #98: the toolhead that restarts under a main board in IDLE passes the handshake again, with no
@@ -1365,6 +1381,7 @@ int main()
     UNITY_BEGIN();
     RUN_TEST(test_both_boards_boot_to_idle_through_the_handshake);
     RUN_TEST(test_without_a_toolhead_the_main_board_stays_in_init);
+    RUN_TEST(test_a_boot_request_takes_the_toolhead_to_the_bootloader);
     RUN_TEST(test_a_version_mismatch_leaves_both_boards_in_error);
     RUN_TEST(test_an_invalid_configuration_leaves_the_main_board_in_error);
     RUN_TEST(test_init_puts_the_three_drivers_in_1_16_before_anything_moves);

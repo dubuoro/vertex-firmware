@@ -54,6 +54,12 @@ constexpr Cell TABLE[core::TOP_STATE_COUNT][core::EVENT_COUNT] = {
     return core::Status::Ok;
 }
 
+// Entering the bootloader resets the board: not during a run, which it would lose (#95).
+constexpr bool mayEnterBootloader(core::TopState state)
+{
+    return state != core::TopState::Active;
+}
+
 // Three SYNC periods of 100 ms, 2 MHz ticks. Without a run the SYNC is the only periodic frame, so
 // the timeout is a multiple of it (state §5, #26).
 inline constexpr core::Ticks HEATER_LINK_TIMEOUT(600'000);

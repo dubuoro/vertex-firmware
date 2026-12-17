@@ -213,6 +213,50 @@ void test_the_reply_carries_the_count_and_is_neither_the_request_nor_a_link_mess
     TEST_ASSERT_FALSE(proto::isBenchReply(short_reply));
 }
 
+// #95: one byte on the admin identifier of Katapult; the bench frame on it has three.
+void test_the_boot_request_is_one_byte_and_is_not_a_bench_frame()
+{
+    const hal::CanFrame f = proto::makeBootRequest();
+    TEST_ASSERT_EQUAL_UINT32(0x3F0, f.id);
+    TEST_ASSERT_EQUAL_UINT8(1, f.dlc);
+    TEST_ASSERT_EQUAL_UINT8(0x02, f.data[0]);
+    TEST_ASSERT_EQUAL(MessageType::BootRequest, proto::classify(f));
+    TEST_ASSERT_FALSE(proto::isBenchFrame(f));
+    TEST_ASSERT_EQUAL(MessageType::Unknown, proto::classify(proto::makeBenchFrame(
+                                                proto::BenchToolheadCommand::Stall, 5)));
+    hal::CanFrame other = f;
+    other.data[0] = 0x00;
+    TEST_ASSERT_EQUAL(MessageType::Unknown, proto::classify(other));
+    other = f;
+    other.dlc = 7; // the reboot of flashtool.py, with a UUID
+    TEST_ASSERT_EQUAL(MessageType::Unknown, proto::classify(other));
+}
+
+void test_th_boot_and_th_query_ask_for_the_bootloader_and_for_its_answer()
+{
+    proto::BenchLine b;
+    TEST_ASSERT_EQUAL(core::Status::Ok, proto::parseBenchLine("!th boot", b));
+    TEST_ASSERT_EQUAL(proto::BenchCommand::ThBoot, b.command);
+    TEST_ASSERT_EQUAL(core::Status::Ok, proto::parseBenchLine("!th query", b));
+    TEST_ASSERT_EQUAL(proto::BenchCommand::ThQuery, b.command);
+    TEST_ASSERT_EQUAL(core::Status::ParseError, proto::parseBenchLine("!th boot 1", b));
+
+    const hal::CanFrame q = proto::makeBootloaderQuery();
+    TEST_ASSERT_EQUAL_UINT32(0x3F0, q.id);
+    TEST_ASSERT_EQUAL_UINT8(1, q.dlc);
+    TEST_ASSERT_EQUAL_UINT8(0x00, q.data[0]);
+    TEST_ASSERT_EQUAL(MessageType::Unknown, proto::classify(q));
+
+    hal::CanFrame r;
+    r.id = 0x3F1;
+    r.dlc = 8;
+    r.data = {0x20, 0x42, 0x9E, 0x34, 0x9A, 0x71, 0x1A, 0x11};
+    TEST_ASSERT_TRUE(proto::isBootloaderReply(r));
+    TEST_ASSERT_FALSE(proto::isBenchReply(r));
+    TEST_ASSERT_TRUE(proto::bootloaderUuid(r) == 0x429E349A711AULL);
+    TEST_ASSERT_FALSE(proto::isBootloaderReply(proto::makeBenchReply(1)));
+}
+
 int main()
 {
     UNITY_BEGIN();
@@ -232,5 +276,7 @@ int main()
     RUN_TEST(test_the_bench_frame_carries_its_command_and_stall_and_is_not_a_link_message);
     RUN_TEST(test_th_rx_asks_the_toolhead_for_its_count_of_dropped_frames);
     RUN_TEST(test_the_reply_carries_the_count_and_is_neither_the_request_nor_a_link_message);
+    RUN_TEST(test_the_boot_request_is_one_byte_and_is_not_a_bench_frame);
+    RUN_TEST(test_th_boot_and_th_query_ask_for_the_bootloader_and_for_its_answer);
     return UNITY_END();
 }

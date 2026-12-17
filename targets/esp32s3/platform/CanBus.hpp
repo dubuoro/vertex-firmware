@@ -50,6 +50,13 @@ class CanBus final : public hal::ICanBus
         value = bench_reply_;
         return bench_reply_valid_;
     }
+    void clearBootReply() { boot_reply_valid_ = false; }
+    bool bootReply(uint64_t& uuid) const
+    {
+        const bool valid = boot_reply_valid_; // read first: written after the value
+        uuid = boot_uuid_;
+        return valid;
+    }
 #endif
 
   private:
@@ -88,6 +95,8 @@ class CanBus final : public hal::ICanBus
 #ifdef VERTEX_BENCH
     volatile uint32_t bench_reply_ = 0;
     volatile bool bench_reply_valid_ = false; // written after the value
+    volatile uint64_t boot_uuid_ = 0;
+    volatile bool boot_reply_valid_ = false; // written after the value
 #endif
 };
 

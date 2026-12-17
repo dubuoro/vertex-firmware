@@ -17,9 +17,10 @@ frame whose identifier is known but whose length is not the message's is ignored
 | `0x003`    | `SYNC`           | main     | 4      | Low 32 bits of the main board time, ticks                                                |
 | `0x010`    | `HELLO_MAIN`     | main     | 4      | The identifier of the firmware build                                                     |
 | `0x011`    | `HELLO_TOOLHEAD` | toolhead | 5      | The identifier of the firmware build, the state of the toolhead (one byte of `TopState`) |
+| `0x3F0`    | `BOOT_REQUEST`   | main     | 1      | The byte `0x02`: enter the bootloader ([update](update.md) §2)                           |
 
-`0x3F0` carries the bench commands to the toolhead and is used by the bench images alone
-([conventions](conventions.md) §9).
+`0x3F0` is also the admin identifier of Katapult and carries, in the bench images alone, the bench
+commands to the toolhead, three bytes long ([conventions](conventions.md) §9).
 
 Integers are little-endian. The extruder stream has identifiers of its own, below `SYNC`
 ([extrusion](extrusion.md) §2).

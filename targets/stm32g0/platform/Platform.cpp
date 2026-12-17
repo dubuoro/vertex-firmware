@@ -193,6 +193,18 @@ void BoardReset::reset()
     NVIC_SystemReset();
 }
 
+// Katapult's own contract (its bootentry.c): the first word of its vector table, at the start of
+// the flash, is the address of an 8-byte slot above this image's stack (app.ld); this code there
+// keeps it in the bootloader after the reset. Run on the board by the phase 0 spike.
+void Bootloader::enter()
+{
+    constexpr uint64_t REQUEST_CANBOOT = 0x5984E3FA6CA1589BULL;
+    __disable_irq();
+    const uint32_t* vectors = reinterpret_cast<const uint32_t*>(FLASH_BASE);
+    *reinterpret_cast<volatile uint64_t*>(vectors[0]) = REQUEST_CANBOOT;
+    NVIC_SystemReset();
+}
+
 } // namespace vertex::platform
 
 // The timeouts of the HAL need its 1 ms tick.
