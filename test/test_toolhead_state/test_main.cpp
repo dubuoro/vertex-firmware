@@ -104,6 +104,14 @@ void test_a_heater_that_is_off_is_not_cut_by_the_link()
                                               Ticks(0xFFFF'FFFFU), toolhead::HEATER_LINK_TIMEOUT));
 }
 
+// #95: a reset into the bootloader during an extruder run would lose it.
+void test_the_bootloader_is_entered_from_every_state_but_active()
+{
+    for (const TopState state : STATES) {
+        TEST_ASSERT_EQUAL(state != TopState::Active, toolhead::mayEnterBootloader(state));
+    }
+}
+
 int main()
 {
     UNITY_BEGIN();
@@ -112,5 +120,6 @@ int main()
     RUN_TEST(test_a_fault_does_not_leave_estop_and_a_clear_does_not_leave_it_either);
     RUN_TEST(test_the_heater_is_cut_when_the_link_is_down_for_the_timeout);
     RUN_TEST(test_a_heater_that_is_off_is_not_cut_by_the_link);
+    RUN_TEST(test_the_bootloader_is_entered_from_every_state_but_active);
     return UNITY_END();
 }

@@ -18,7 +18,6 @@ constexpr vertex::core::Ticks WATCHDOG_TIMEOUT(2'000'000);
 
 } // namespace
 
-// TODO(#95): the admin frame that asks for the bootloader is not read (update §2).
 int main()
 {
     namespace platform = vertex::platform;
@@ -41,9 +40,11 @@ int main()
     VERTEX_ALWAYS_ASSERT(can.init() == Status::Ok);
     static platform::Watchdog watchdog;
     static platform::BoardReset reset;
+    static platform::Bootloader bootloader;
 
-    static vertex::toolhead::Toolhead tool({clock, can, extruder, watchdog, reset, latch},
-                                           {vertex::core::BUILD_ID, WATCHDOG_TIMEOUT});
+    static vertex::toolhead::Toolhead tool(
+        {clock, can, extruder, watchdog, reset, bootloader, latch},
+        {vertex::core::BUILD_ID, WATCHDOG_TIMEOUT});
     VERTEX_ALWAYS_ASSERT(tool.init() == Status::Ok);
     for (;;) {
         tool.poll();

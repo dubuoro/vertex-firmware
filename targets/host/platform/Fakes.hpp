@@ -14,6 +14,7 @@
 #include "vertex/core/assertion.hpp"
 #include "vertex/hal/IBlobStore.hpp"
 #include "vertex/hal/IBoardReset.hpp"
+#include "vertex/hal/IBootloader.hpp"
 #include "vertex/hal/ICanBus.hpp"
 #include "vertex/hal/IConsole.hpp"
 #include "vertex/hal/IDriverBus.hpp"
@@ -186,6 +187,16 @@ class FakeBoardReset final : public hal::IBoardReset
 {
   public:
     void reset() override { ++count_; }
+    uint32_t count() const { return count_; }
+
+  private:
+    uint32_t count_ = 0;
+};
+
+class FakeBootloader final : public hal::IBootloader
+{
+  public:
+    void enter() override { ++count_; }
     uint32_t count() const { return count_; }
 
   private:

@@ -256,6 +256,29 @@ void BenchConsole::run(const char* line)
         }
         break;
     }
+    case proto::BenchCommand::ThBoot:
+        status = ports_.can.send(proto::makeBootRequest());
+        break;
+    case proto::BenchCommand::ThQuery: {
+        // Waited for as in ThRxDropped. A toolhead that runs its application does not answer.
+        ports_.can.clearBootReply();
+        status = ports_.can.send(proto::makeBootloaderQuery());
+        uint64_t uuid = 0;
+        for (uint32_t waited = 0; status == core::Status::Ok && waited < 30; ++waited) {
+            if (ports_.can.bootReply(uuid)) {
+                std::snprintf(text, sizeof text, "th uuid %04x%08x",
+                              static_cast<unsigned>(uuid >> 32U), static_cast<unsigned>(uuid));
+                inner_.writeLine(text);
+                return;
+            }
+            vTaskDelay(1);
+        }
+        if (status == core::Status::Ok) {
+            inner_.writeLine("th query no reply");
+            return;
+        }
+        break;
+    }
     case proto::BenchCommand::Fill: {
         const platform::StepOutput::FillStats stats = ports_.steps.fillStats();
         ports_.steps.resetFillStats();

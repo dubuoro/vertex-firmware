@@ -7,6 +7,7 @@
 #include "vertex/core/Status.hpp"
 #include "vertex/core/Tick.hpp"
 #include "vertex/hal/IBoardReset.hpp"
+#include "vertex/hal/IBootloader.hpp"
 #include "vertex/hal/ICanBus.hpp"
 #include "vertex/hal/IDriverEnable.hpp"
 #include "vertex/hal/ITickSource.hpp"
@@ -22,6 +23,7 @@ struct ToolheadPorts
     hal::IDriverEnable& extruder;
     hal::IWatchdog& watchdog;
     hal::IBoardReset& reset;
+    hal::IBootloader& bootloader;
     core::EstopLatch& latch;
 };
 

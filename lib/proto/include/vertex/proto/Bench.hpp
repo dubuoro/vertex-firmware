@@ -23,6 +23,8 @@ enum class BenchCommand : uint8_t {
     ThAssert,
     ThStall,     // the toolhead's state task stalled `arg` ms
     ThRxDropped, // the frames the toolhead's receive ring refused since boot (#110)
+    ThBoot,      // the toolhead asked to enter its bootloader (#95)
+    ThQuery,     // the bootloader of the toolhead asked for its UUID
     Counters,
     Fill,       // the cost of the step fill and of the motion task since the last one
     Pause,      // the last brake in stream time, from the buffer being written at the M25
@@ -147,6 +149,10 @@ inline core::Status parseBenchLine(const char* line, BenchLine& out)
         out = {detail::is(w[0], "dry") ? BenchCommand::Dry : BenchCommand::EstopRx, arg};
     } else if (n == 2 && detail::is(w[0], "th") && detail::is(w[1], "rx")) {
         out = {BenchCommand::ThRxDropped, 0};
+    } else if (n == 2 && detail::is(w[0], "th") && detail::is(w[1], "boot")) {
+        out = {BenchCommand::ThBoot, 0};
+    } else if (n == 2 && detail::is(w[0], "th") && detail::is(w[1], "query")) {
+        out = {BenchCommand::ThQuery, 0};
     } else if (n == 3 && detail::is(w[0], "th") && detail::is(w[1], "stall") &&
                detail::number(w[2], arg)) {
         if (arg > BENCH_MAX_STALL_TOOLHEAD_MS) {
@@ -204,6 +210,32 @@ constexpr uint32_t benchReplyValue(const hal::CanFrame& f)
 {
     return static_cast<uint32_t>(f.data[0]) | (static_cast<uint32_t>(f.data[1]) << 8U) |
            (static_cast<uint32_t>(f.data[2]) << 16U) | (static_cast<uint32_t>(f.data[3]) << 24U);
+}
+
+// The admin query of Katapult for a bootloader with no node id, and its answer on the reply
+// identifier: 0x20, the UUID in six bytes, the application byte (update section 3). The toolhead
+// application answers neither.
+constexpr hal::CanFrame makeBootloaderQuery()
+{
+    hal::CanFrame f;
+    f.id = BENCH_FRAME_ID;
+    f.dlc = 1;
+    f.data[0] = 0x00;
+    return f;
+}
+
+constexpr bool isBootloaderReply(const hal::CanFrame& f)
+{
+    return f.id == BENCH_REPLY_ID && f.dlc == 8 && f.data[0] == 0x20;
+}
+
+constexpr uint64_t bootloaderUuid(const hal::CanFrame& f)
+{
+    uint64_t uuid = 0;
+    for (uint8_t i = 1; i <= 6; ++i) {
+        uuid = (uuid << 8U) | f.data[i];
+    }
+    return uuid;
 }
 
 constexpr uint32_t benchStallMs(const hal::CanFrame& f)

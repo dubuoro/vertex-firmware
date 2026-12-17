@@ -57,6 +57,12 @@ void Toolhead::handleFrame(const hal::CanFrame& frame)
             ports_.reset.reset();
         }
         break;
+    case proto::MessageType::BootRequest:
+        if (mayEnterBootloader(state_)) {
+            ports_.extruder.disable();
+            ports_.bootloader.enter();
+        }
+        break;
     case proto::MessageType::Sync:
         last_sync_ = ports_.clock.now();
         link_ = core::LinkState::Up;

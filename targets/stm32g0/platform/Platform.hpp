@@ -6,6 +6,7 @@
 
 #include "vertex/core/TickExtender.hpp"
 #include "vertex/hal/IBoardReset.hpp"
+#include "vertex/hal/IBootloader.hpp"
 #include "vertex/hal/IDriverEnable.hpp"
 #include "vertex/hal/ITickSource.hpp"
 #include "vertex/hal/IWatchdog.hpp"
@@ -86,6 +87,12 @@ class BoardReset final : public hal::IBoardReset
 {
   public:
     void reset() override;
+};
+
+class Bootloader final : public hal::IBootloader
+{
+  public:
+    void enter() override;
 };
 
 // What the last failed assertion left in the RAM that the startup does not clear: it survives a
