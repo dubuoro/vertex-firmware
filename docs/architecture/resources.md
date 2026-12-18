@@ -28,6 +28,7 @@ measurements are in [ADR 0008](../adr/0008-main-board-resources.md) and the
 | 1    | `DMA_OUT_CH0` (the ring), PCNT, GPTimer (halt notifier)    | 1     |
 | 1    | The e-stop interrupt (GPTimer, allocated cache-safe)       | 2     |
 | 0    | TWAI, SPI2 (SD), UART1 (TMC), RMT, AES, system timers, WDT | 1     |
+| 0    | GPIO (the end stops, allocated cache-safe)                 | 1     |
 
 The e-stop interrupt is one level above the fill, so that its delay does not follow the length of
 the fill. At level 1 on core 1 the delay is up to the length of the fill; at level 2 or 3 the

@@ -298,6 +298,11 @@ void MainBoard::startStreamWhenReady()
     if (!underway() || stream_started_ || ports_.latch.tripped() || !ports_.motion.ready()) {
         return;
     }
+    // A switch that has fired ends its leg in pollHoming: its abort found no stream to stop, so
+    // one must not be started toward it, nor left running if the edge came during the start.
+    if (approachFired()) {
+        return;
+    }
     const core::Status started = ports_.steps.start(ports_.motion.filler());
     // A stop that lands during the start cancels it, and is the stop of whoever raised it: the
     // latch already holds its reason, and a frame back would answer the other board's own stop
@@ -305,6 +310,10 @@ void MainBoard::startStreamWhenReady()
     if (ports_.latch.tripped()) {
         ports_.steps.abort();
         ports_.drivers.disable();
+        return;
+    }
+    if (approachFired()) {
+        ports_.steps.abort();
         return;
     }
     if (started != core::Status::Ok) {
@@ -470,14 +479,21 @@ void MainBoard::pollMotionBeat()
     }
 }
 
+bool MainBoard::approachFired() const
+{
+    return homing() && leg_approach_ && ports_.endstops.fired();
+}
+
 // A leg of the homing ends when its switch fires, or when the move runs out. The stop of an
 // approach is expected: the output was aborted by the switch, and nothing was lost. The next leg
 // sets the position it starts from, so the abort leaves nothing to account for (ADR 0017).
 void MainBoard::pollHoming()
 {
-    const bool fired = leg_approach_ && ports_.endstops.fired();
-    if (!fired && !ports_.motion.idle()) {
-        if (stream_started_ && !ports_.steps.running()) {
+    // The output is read before the switch: its interrupt may land between the two, and it marks
+    // the switch fired before it aborts.
+    const bool stopped = stream_started_ && !ports_.steps.running();
+    if (!approachFired() && !ports_.motion.idle()) {
+        if (stopped) {
             estop(core::EstopReason::StepStream); // stopped without being told to
         }
         return;

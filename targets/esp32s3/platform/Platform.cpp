@@ -5,10 +5,12 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
+#include "StepOutput.hpp"
 #include "driver/gpio.h"
 #include "driver/uart.h"
 #include "driver/usb_serial_jtag.h"
 #include "soc/gpio_reg.h"
+#include "vertex/core/MachineConfig.hpp"
 #include "vertex/core/assertion.hpp"
 
 namespace vertex::platform
@@ -69,6 +71,68 @@ void DriverEnable::disable()
 {
     disableDriversNow();
     enabled_.store(false, std::memory_order_relaxed);
+}
+
+namespace
+{
+
+// hardware §1.1, in the order of the axes. All in the first input register.
+constexpr gpio_num_t END_STOP_PINS[core::AXIS_COUNT] = {GPIO_NUM_11, GPIO_NUM_12, GPIO_NUM_13};
+
+} // namespace
+
+core::Status EndStops::init(StepOutput& steps)
+{
+    steps_ = &steps;
+    // Through a flash operation, as the abort it calls (ADR 0017).
+    if (gpio_install_isr_service(ESP_INTR_FLAG_IRAM) != ESP_OK) {
+        return core::Status::IoError;
+    }
+    for (const gpio_num_t pin : END_STOP_PINS) {
+        gpio_config_t config{};
+        config.pin_bit_mask = 1ULL << pin;
+        config.mode = GPIO_MODE_INPUT;
+        config.pull_up_en = GPIO_PULLUP_ENABLE;
+        if (gpio_config(&config) != ESP_OK ||
+            gpio_set_intr_type(pin, GPIO_INTR_POSEDGE) != ESP_OK ||
+            gpio_isr_handler_add(pin, onEdge, this) != ESP_OK || gpio_intr_disable(pin) != ESP_OK) {
+            return core::Status::IoError;
+        }
+    }
+    return core::Status::Ok;
+}
+
+bool EndStops::pressed(uint8_t axis) const
+{
+    return gpio_get_level(END_STOP_PINS[axis]) != 0;
+}
+
+void EndStops::arm(uint8_t axis)
+{
+    disarm();
+    fired_.store(false, std::memory_order_release);
+    armed_mask_.store(1U << END_STOP_PINS[axis], std::memory_order_release);
+    VERTEX_ALWAYS_ASSERT(gpio_intr_enable(END_STOP_PINS[axis]) == ESP_OK);
+    onEdge(this); // already pressed: no edge will come
+}
+
+void EndStops::disarm()
+{
+    for (const gpio_num_t pin : END_STOP_PINS) {
+        (void)gpio_intr_disable(pin);
+    }
+    armed_mask_.store(0, std::memory_order_release);
+}
+
+// The level is read again, so that a spike shorter than the interrupt latency, or an edge latched
+// before the arming, does not set a false reference.
+void EndStops::onEdge(void* context)
+{
+    EndStops& stops = *static_cast<EndStops*>(context);
+    if ((REG_READ(GPIO_IN_REG) & stops.armed_mask_.load(std::memory_order_acquire)) != 0) {
+        stops.fired_.store(true, std::memory_order_release);
+        stops.steps_->abort();
+    }
 }
 
 core::Status DriverBus::init()

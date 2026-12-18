@@ -103,6 +103,7 @@ class MainBoard
     void pollMotionBeat();
     void startStreamWhenReady();
     void finishMoveIfDone();
+    bool approachFired() const;
     void pollHoming();
     void advanceHoming();
     void sendPeriodic();

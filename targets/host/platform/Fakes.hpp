@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <functional>
 
 #include "vertex/core/EstopLatch.hpp"
 #include "vertex/core/MachineConfig.hpp"
@@ -232,6 +233,9 @@ class FakeStepOutput final : public hal::IStepOutput
                 return core::Status::Rejected;
             }
         }
+        if (during_start && during_start()) {
+            return core::Status::Rejected; // an abort came in during the start
+        }
         filler_ = filler;
         previous_ = 0;
         oldest_ = 0;
@@ -242,7 +246,17 @@ class FakeStepOutput final : public hal::IStepOutput
         return core::Status::Ok;
     }
     void abort() override { filler_ = {}; }
-    bool running() const override { return filler_.fn != nullptr; }
+    bool running() const override
+    {
+        if (during_running && filler_.fn != nullptr) {
+            during_running();
+        }
+        return filler_.fn != nullptr;
+    }
+    // Test side: an interrupt that lands inside start() or running(). during_start returns whether
+    // it aborted the output.
+    std::function<bool()> during_start;
+    std::function<void()> during_running;
 
     // The DMA finishes `count` buffers and each is refilled. The pins run a buffer behind it, as
     // behind the FIFO of the hardware, and what they have not sent when the output stops is lost.
@@ -316,6 +330,20 @@ class FakeEndStops final : public hal::IEndStops, public PinObserver
     int64_t at(uint8_t axis) const { return at_[axis]; }
     void wire(bool wired) { wired_ = wired; }
     void setLatency(uint32_t ticks) { latency_ = ticks; }
+    // The edge of the armed switch, at a moment the test chooses. False when nothing is armed.
+    bool fire()
+    {
+        if (armed_ == NONE) {
+            return false;
+        }
+        fired_ = true;
+        ++fires_[armed_];
+        armed_ = NONE;
+        pending_ = false;
+        steps_.abort();
+        return true;
+    }
+    bool fire_at_arm = false; // as the board does for a switch already pressed
     uint32_t fires(uint8_t axis) const { return fires_[axis]; }
 
     bool available() const override { return wired_; }
@@ -325,6 +353,10 @@ class FakeEndStops final : public hal::IEndStops, public PinObserver
         armed_ = axis;
         fired_ = false;
         pending_ = false;
+        if (fire_at_arm) {
+            fire_at_arm = false;
+            (void)fire();
+        }
     }
     void disarm() override
     {

@@ -1046,6 +1046,65 @@ void test_g28_homes_an_axis_to_within_a_step_of_its_switch()
     TEST_ASSERT_FALSE(rig.interlock.motionHeld());
 }
 
+// A switch that fires before the stream starts: the start would drive the axis into it. The slow
+// approach, armed by the state task between two passes, is the leg where that can happen.
+void test_a_switch_that_fires_before_the_start_puts_no_stream_out()
+{
+    Rig rig;
+    rig.boot(false);
+    rig.endstops.place(0, 80 * MM);
+    rig.endstops.fire_at_arm = true; // the fast approach
+    rig.console.type("G28 X");
+    rig.run(20);
+    TEST_ASSERT_TRUE(rig.steps.running()); // the retract
+    uint32_t starts = 0;
+    rig.steps.during_start = [&] {
+        ++starts;
+        return false;
+    };
+    rig.endstops.fire_at_arm = true; // the slow approach
+    runUntilIdle(rig);
+    TEST_ASSERT_EQUAL_UINT32(0, starts);
+    TEST_ASSERT_EQUAL(TopState::Idle, rig.main.state());
+}
+
+// The interrupt of the switch preempts the state task between its two reads.
+void test_a_trigger_between_the_reads_of_the_state_task_is_no_estop()
+{
+    Rig rig;
+    rig.boot(false);
+    rig.endstops.place(0, 80 * MM);
+    rig.console.type("G28 X");
+    rig.run(20);
+    TEST_ASSERT_TRUE(rig.steps.running());
+    rig.steps.during_running = [&] {
+        if (rig.endstops.fire()) {
+            rig.steps.during_running = nullptr;
+        }
+    };
+    rig.run(2);
+    TEST_ASSERT_NOT_EQUAL(TopState::Estop, rig.main.state());
+}
+
+void test_a_trigger_during_the_start_is_no_estop()
+{
+    Rig rig;
+    rig.boot(false);
+    rig.endstops.place(0, 80 * MM);
+    bool cancelled = false;
+    rig.steps.during_start = [&] {
+        if (cancelled) {
+            return false;
+        }
+        cancelled = rig.endstops.fire();
+        return cancelled;
+    };
+    rig.console.type("G28 X");
+    rig.run(20);
+    TEST_ASSERT_TRUE(cancelled);
+    TEST_ASSERT_NOT_EQUAL(TopState::Estop, rig.main.state());
+}
+
 void test_g28_alone_homes_the_three_axes_from_wherever_they_are()
 {
     Rig rig;
@@ -1439,6 +1498,9 @@ int main()
     RUN_TEST(test_a_driver_lost_inside_a_move_stops_it);
     RUN_TEST(test_a_held_move_is_dropped_when_a_driver_is_lost);
     RUN_TEST(test_g28_homes_an_axis_to_within_a_step_of_its_switch);
+    RUN_TEST(test_a_switch_that_fires_before_the_start_puts_no_stream_out);
+    RUN_TEST(test_a_trigger_between_the_reads_of_the_state_task_is_no_estop);
+    RUN_TEST(test_a_trigger_during_the_start_is_no_estop);
     RUN_TEST(test_g28_alone_homes_the_three_axes_from_wherever_they_are);
     RUN_TEST(test_a_move_after_homing_is_true_to_a_step);
     RUN_TEST(test_ten_homings_from_different_places_agree_within_a_step);

@@ -96,7 +96,8 @@ extern "C" void app_main()
     vertex::hal::IConsole& board_console = console;
 #endif
 
-    static vertex::platform::NoEndStops endstops;
+    static platform::EndStops endstops;
+    VERTEX_ALWAYS_ASSERT(endstops.init(steps) == Status::Ok);
     static vertex::app::MainBoard board(
         {clock, can, drivers, driver_bus, watchdog, reset, steps, store, board_console, latch,
          interlock, motion, endstops},

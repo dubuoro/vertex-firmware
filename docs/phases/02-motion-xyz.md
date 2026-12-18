@@ -259,4 +259,8 @@ two rows and of `05eb938` for the last two, 12 V, analyser at 4 MHz. `!hang moti
   ([ADR 0018](../adr/0018-minimum-block-time.md)); the same path survives a pass 3.6 ms late and starves
   at 4.1 ms. Not run on a board (#130).
 
+- The main board reads X_MIN, Y_MIN and Z_MIN and aborts the step output from their interrupt
+  (ADR 0017), and a switch still pressed after the retract fails the homing. Not run on a board
+  (#124).
+
 ## Carried forward
