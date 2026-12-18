@@ -247,8 +247,8 @@ analyser at 4 MHz.
   stall of 600 ms took it from 1 to 5 (#110). With the toolhead in `ESTOP` and the main board reset
   alone, `M999` restarted it and it left `INIT` without a restart of the main board: the count went
   from 5 to 2 and the LED ended dark (#98). `!th boot` and `!th query` gave the UUID `429e349a711a`,
-  and the application started after a power cycle (#95). PD2 was not measured in Katapult; it was
-  reported to have a pull-up, which leaves the extruder driver disabled.
+  and the application started after a power cycle (#95). PD2 has a pull-up and was reported to stay at
+  3.3 V, which leaves the extruder driver disabled.
 - End stops (#124), with a normally closed switch: unconnected, `G28 X` moved 320 pulses away from
   the minimum and ended `!! homing`. With presses, the fast and the slow approach each stopped with no
   STEP edge after the switch edge; a switch held gave the retract and `!! homing`; `M112` in the
@@ -270,7 +270,7 @@ analyser at 4 MHz.
 - At power-down, in seven cases STEP X showed 2 to 34 rising edges with `DRIVER_ENABLE` low, 3 to
   7 ms after it fell; Y showed some later.
 - Whether the driver counts any of those edges was not determined: the supplies were not measured,
-  and the capture is of a logic analyser.
+  and the capture is of a logic analyser. The shaft of the motor on X was not seen to move.
 
 ## Bugs found
 
