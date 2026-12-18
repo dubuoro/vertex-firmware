@@ -40,8 +40,9 @@ while a flash write has the cache off.
 | The stream lost                    | The state task: the ring starved, or the output stopped by itself | `estop(StepStream)`                                                                                   |
 | A failed assertion                 | The assertion handler                                             | Drivers, latch, abort, then a halt with the watchdogs fed ([ADR 0015](../adr/0015-assertion-halt.md)) |
 
-A lost driver is not an e-stop: the move is stopped without braking and dropped, the axes lose their
-mark, and `DRIVER_ENABLE` is left as it is ([state](state.md) §3). There is no physical e-stop input
+A lost driver is not an e-stop: the move, if there is one, is stopped without braking and dropped,
+the axes lose their mark, and `DRIVER_ENABLE` goes high until a move is taken after `M998`
+([state](state.md) §3). There is no physical e-stop input
 on the built board ([hardware](hardware.md)).
 
 The toolhead acts on its own, without asking ([CLAUDE.md](../../CLAUDE.md) rule 3): the `ESTOP` frame
@@ -91,8 +92,9 @@ the flash claim exclude each other ([ADR 0014](../adr/0014-flash-write-gate.md))
 - **The brown-out and the power-up with the motor supply on** are not covered: they need a
   switchable supply.
 - **The watchdog of the toolhead** has no chosen timeout: it runs with the 1 s of the spikes (#26).
-- **A cut of the motor supply shorter than the 300 ms between two reads of a driver** is covered
-  only by a host test ([state](state.md) §3, #133).
+- **A driver back from a cut of the motor supply stays enabled at its reset current until it is
+  asked**, up to 300 ms. Neither this nor the disabling that follows was run on the board
+  ([state](state.md) §3, #133, #155).
 
 ## 5. How it is checked
 

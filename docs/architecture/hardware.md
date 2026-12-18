@@ -65,8 +65,12 @@ and are free for another purpose if one is needed.
   over the UART at `INIT`, before the enable line is ever driven low, and the steps per millimetre of
   the configuration are those of 1/16 ([configuration](configuration.md) §1). A driver that does not
   answer or does not take the setup leaves the board in `ERROR`. The setup ends by clearing `GSTAT`,
-  which the firmware reads afterwards to know that a driver lost it ([state](state.md) §3). The sense resistors of the drivers of both boards are 0.11 ohm (the usual value, as stated
-  for the built boards and not measured), which is what the conversion of the current into `IRUN` assumes.
+  which the firmware reads afterwards to know that a driver lost it ([state](state.md) §3). The
+  setup also selects the internal current reference (`GCONF.i_scale_analog` cleared), so the VREF
+  potentiometer of a module does not scale the current. The sense resistors of the drivers of both
+  boards are 0.11 ohm (the usual value, as stated for the built boards and not measured), which is
+  what the conversion of the current into `IRUN` assumes. The internal reference was not run with
+  this firmware on the board (#155).
 - Direction polarity is per axis because reversed coils reverse the axis: X is inverted, Y and Z
   are not (Previous codebase).
 - End stops are normally closed with the internal pull-up on, so a cut wire reads as pressed.
