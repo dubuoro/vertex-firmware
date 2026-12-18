@@ -91,6 +91,10 @@ Homing::Outcome Homing::advance(const hal::IEndStops& stops, Leg& leg)
                    false);
     }
     case Phase::Retract: {
+        // A pressed switch gives no edge: the slow approach would run into the stop.
+        if (stops.pressed(axis_)) {
+            return fail();
+        }
         const core::AxisConfig& a = config_->axes[axis_];
         return run(leg, Phase::Slow, a.min_mm + a.homing_retract_mm, a.min_mm - MARGIN_MM,
                    a.homing_slow_mm_s, true);

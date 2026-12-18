@@ -46,16 +46,27 @@ VERTEX_RAM_CODE void disableDriversNow();
 // ISR-SAFE
 VERTEX_RAM_CODE void cutOutputsNow(core::EstopReason reason);
 
-// The switches of the machine are not read by this image, and G28 is refused. TODO(#124): the GPIO
-// interrupt that aborts the stream on an edge needs the bench.
-class NoEndStops final : public hal::IEndStops
+// X_MIN, Y_MIN and Z_MIN with the internal pull-up, so an open or unwired input reads as pressed
+// (hardware §1.2). The rising edge of the armed one aborts the step output from its interrupt.
+// TODO(#124): no real switch has been read; bounce and line noise are not measured.
+class EndStops final : public hal::IEndStops
 {
   public:
-    bool available() const override { return false; }
-    bool pressed(uint8_t) const override { return false; }
-    void arm(uint8_t) override {}
-    void disarm() override {}
-    bool fired() const override { return false; }
+    // Called once, from the state task, whose core takes the interrupt.
+    [[nodiscard]] core::Status init(StepOutput& steps);
+    bool available() const override { return true; }
+    bool pressed(uint8_t axis) const override;
+    void arm(uint8_t axis) override;
+    void disarm() override;
+    bool fired() const override { return fired_.load(std::memory_order_acquire); }
+
+  private:
+    // ISR-SAFE
+    VERTEX_RAM_CODE static void onEdge(void* context);
+
+    StepOutput* steps_ = nullptr;
+    std::atomic<uint32_t> armed_mask_{0}; // the input of the armed switch in GPIO_IN, 0 for none
+    std::atomic<bool> fired_{false};
 };
 
 class DriverEnable final : public hal::IDriverEnable

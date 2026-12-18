@@ -30,7 +30,7 @@ is known. Homing is not built: `M998` stands in for it.
    1. if the switch is pressed, a back-off of `homing_retract_mm`, and a failure if it is still pressed;
    2. the fast approach, from a presumed position at `max_mm`, to a margin past `min_mm`, at
       `homing_fast_mm_s` capped by `max_speed_mm_s`; a failure if it ends without firing;
-   3. a retract of `homing_retract_mm`;
+   3. a retract of `homing_retract_mm`, and a failure if the switch is still pressed;
    4. the slow approach at `homing_slow_mm_s`, over the retract and the margin; a failure if it ends
       without firing.
 5. **The axes are homed in the order X, Y, Z**, those named by `G28` or all of them. An axis is
@@ -52,7 +52,7 @@ is known. Homing is not built: `M998` stands in for it.
 - The dead stop, with no deceleration, is the one decided on 2026-11-21. Its effect on the mechanics
   is checked on the machine (#124); if it is too hard, a leg stops through the cut of
   [ADR 0016](0016-pause-brake.md).
-- The platform implementation of `IEndStops` for the ESP32-S3 (the GPIO interrupt, in IRAM) is the
-  work of #124, which needs the bench. Until then the composition root passes one that is not
-  available.
+- On the ESP32-S3 the switches are read with the internal pull-up and their interrupt is in IRAM, so
+  an unwired input reads as pressed: a homing backs off `homing_retract_mm` and fails, without
+  moving toward the minimum. Not run on a board (#124).
 - The probe on Z, and the probe on the toolhead over CAN, are not part of this decision.

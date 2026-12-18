@@ -149,6 +149,21 @@ void test_a_switch_still_pressed_after_the_back_off_fails()
     TEST_ASSERT_EQUAL_UINT8(0, h.axis()); // the axis that failed
 }
 
+// A pressed switch gives no edge, so the slow approach would run into the stop of the axis.
+void test_a_switch_still_pressed_after_the_retract_fails()
+{
+    const core::MachineConfig c = config();
+    Homing h;
+    StubStops stops;
+    TEST_ASSERT_EQUAL(core::Status::Ok, h.begin(c, 1));
+    Homing::Leg leg{};
+    (void)next(h, stops, false, leg);
+    (void)next(h, stops, true, leg); // the fast pass fired
+    stops.pressed_now = true;        // the retract did not release it
+    TEST_ASSERT_EQUAL(Homing::Outcome::Failed, next(h, stops, false, leg));
+    TEST_ASSERT_FALSE(h.active());
+}
+
 void test_an_approach_that_runs_out_without_the_switch_fails()
 {
     const core::MachineConfig c = config();
@@ -209,6 +224,7 @@ int main()
     RUN_TEST(test_only_the_axes_named_are_homed);
     RUN_TEST(test_a_switch_pressed_at_the_start_is_backed_off_first);
     RUN_TEST(test_a_switch_still_pressed_after_the_back_off_fails);
+    RUN_TEST(test_a_switch_still_pressed_after_the_retract_fails);
     RUN_TEST(test_an_approach_that_runs_out_without_the_switch_fails);
     RUN_TEST(test_the_fast_speed_is_capped_by_the_speed_of_the_axis);
     RUN_TEST(test_a_search_longer_than_the_planner_takes_is_refused);
