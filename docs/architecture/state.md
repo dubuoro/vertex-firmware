@@ -68,14 +68,15 @@ within the travel, declares where the named axes are and marks them homed, witho
 stands in for homing where the switches are not wired.
 
 A driver that lost its supply takes the marks of all axes with it and disables the drivers. The
-three drivers are asked for `GSTAT` before a move from `IDLE`, when a move ends, on `M24` with the
-move held and on `M998`, and one every 100 ms in turn whenever they are set up and the latch is not
-set, at rest or moving. One that restarted or shut itself down is lost at once, one that does not
+three drivers are asked for `GSTAT` before a move from `IDLE`, when a `G1` move ends, on `M24` with
+the move held and on `M998`, and one every 100 ms in turn whenever they are set up and the latch is
+not set, at rest or moving. One that restarted or shut itself down is lost at once, one that does not
 answer after three reads in a row. It is reported with `!! driver`: a move from rest is refused, and
 a move under way or held is stopped without braking and dropped, with no e-stop. Nothing is asked
-again until `M998` configures the drivers, and the next move enables them. A driver back from a lost
-supply starts at its reset current, and gets it until it is asked, up to 300 ms; a loss and return
-shorter than that also moves its axis at a coarser microstep.
+again until `M998` configures the drivers, and the next move enables them. A loss first found by
+`M998` is not reported: the line sets the drivers up again, and the axes it does not name lose their
+marks. A driver back from a lost supply starts at its reset current, and gets it until it is asked,
+up to 300 ms; a loss and return shorter than that also moves its axis at a coarser microstep.
 
 ## 4. Owner and snapshot
 

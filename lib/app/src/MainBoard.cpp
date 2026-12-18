@@ -13,7 +13,7 @@ namespace
 {
 
 constexpr size_t LINE_CAPACITY = 96;
-// One driver is asked this often while moving, in turn: each one every three periods (#133).
+// One driver is asked this often, at rest or moving, in turn: each one every three periods (#133).
 constexpr core::Ticks DRIVER_READ_PERIOD(200'000); // 100 ms
 
 const char* errorText(core::Status status)
