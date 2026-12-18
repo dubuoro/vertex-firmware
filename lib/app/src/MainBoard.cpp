@@ -105,10 +105,21 @@ core::Status MainBoard::configureDrivers()
             ports_.driver_bus, axis, config_.axes[axis].run_current_ma,
             config_.axes[axis].hold_current_ma, settings_.driver_sense_milliohm);
         if (status != core::Status::Ok) {
+            driverLost(); // half set up is not set up
             return status;
         }
     }
+    driver_lost_ = false;
     return core::Status::Ok;
+}
+
+// A driver back from a lost supply holds its motor at its reset current, up to full scale: none
+// stays energised until all are set up again (#155).
+void MainBoard::driverLost()
+{
+    ports_.drivers.disable();
+    facets_.homed_mask = 0;
+    driver_lost_ = true;
 }
 
 // A driver that lost power moves its axis by another microstep: no position is kept past it. It
@@ -118,7 +129,7 @@ core::Status MainBoard::checkDrivers()
     for (uint8_t axis = 0; axis < core::AXIS_COUNT; ++axis) {
         const core::Status status = proto::tmc2209::checkPowered(ports_.driver_bus, axis);
         if (status != core::Status::Ok) {
-            facets_.homed_mask = 0;
+            driverLost();
             return status;
         }
     }
@@ -442,11 +453,12 @@ void MainBoard::endMove()
     apply(core::Event::Done);
 }
 
-// A loss and return inside a move, or in a queue kept fed, is not seen by the checks around it. The
-// stop does not brake: the position is already lost.
+// A loss and return inside a move, or in a queue kept fed, is not seen by the checks around it, and
+// one at rest only by the next move. The stop does not brake: the position is already lost. After a
+// loss nothing is asked until the drivers are set up again: a silent one holds the task 60 ms.
 void MainBoard::pollDrivers()
 {
-    if (!underway() || ports_.latch.tripped()) {
+    if (!config_ok_ || driver_lost_ || ports_.latch.tripped()) {
         return;
     }
     const core::Tick now = ports_.clock.now();
@@ -458,8 +470,10 @@ void MainBoard::pollDrivers()
     next_driver_ = static_cast<uint8_t>((next_driver_ + 1U) % core::AXIS_COUNT);
     // The latch again: a stop that came during the read ends the move as ESTOP, not as IDLE.
     if (driver != core::Status::Ok && !ports_.latch.tripped()) {
-        facets_.homed_mask = 0;
-        endMove();
+        driverLost();
+        if (underway()) {
+            endMove();
+        }
         ports_.console.writeLine(errorText(driver));
     }
 }
