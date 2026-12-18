@@ -241,6 +241,20 @@ two rows and of `05eb938` for the last two, 12 V, analyser at 4 MHz. `!hang moti
 
 ## Bugs found
 
+- A pause at the edges of a move lost the step count or the lead of the stream (#122, `ffd9f74`).
+- The fill wrote DIR bytes more than once, and the motion task started before `Motion::init`
+  (#72, #128, `69ae288`).
+- A feed below 1 mm/min overflowed the step times (#72, `ff0cb82`).
+- `check_iram` followed a call into the middle of a function (`dfbf48f`), and did not cover the CAN
+  receive callback (#120, `cf6bb6a`).
+- A loss of the motor supply left the axes homed and the drivers unconfigured (#133).
+- A move longer than 1,280 mm was answered `ok`, never ran and left the board `ACTIVE` (#127,
+  `b86f910`).
+- A CAN e-stop during the start of the stream was answered with an `ESTOP` frame (#129, `b86f910`).
+- Blocks of one step at high speed starved the step stream (#130, `80b578d`).
+- A review of the end stops found, before any run on a board, that a trigger could latch an e-stop,
+  and that a stream could start toward a switch that had fired (#124, `1dc30f4`).
+
 ## Architecture changes
 
 - A pause brakes at the acceleration of each block and cuts the stream ahead of the writing
@@ -264,3 +278,12 @@ two rows and of `05eb938` for the last two, 12 V, analyser at 4 MHz. `!hang moti
   (#124).
 
 ## Carried forward
+
+- Not run on a board: the refusal of a move outside the travel (#126), the drivers asked while
+  moving (#133), the minimum block time (#130) and the end stops (#124).
+- The machine criteria: the axis configuration (#123), homing on the switches (#124), the speed and
+  acceleration limits at 24 V (#125) and the refusal of a move outside the travel (#126).
+- Issue #26: the STEP pulse after a reset, and the safe states with the motor supply on.
+- Issue #22: the soak with the network and the SD card; ADR 0008 stays proposed until then.
+- Issue #150: probing on Z and on the toolhead, left open by #32.
+- Issue #151: the cost of a shaper and of pressure advance in the fill, left open by #20.
