@@ -126,6 +126,10 @@ void MainBoard::driverLost()
 // blocks on the UART: the state task may, the motion path never does (#133).
 core::Status MainBoard::checkDrivers()
 {
+    // A loss with GSTAT clear, noise or a failed setup, stays a loss until M998 sets them up.
+    if (driver_lost_) {
+        return core::Status::DriverReset;
+    }
     for (uint8_t axis = 0; axis < core::AXIS_COUNT; ++axis) {
         const core::Status status = proto::tmc2209::checkPowered(ports_.driver_bus, axis);
         if (status != core::Status::Ok) {

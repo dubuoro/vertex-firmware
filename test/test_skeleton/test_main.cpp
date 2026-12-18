@@ -1339,10 +1339,25 @@ void test_a_failed_configuration_leaves_the_drivers_disabled()
     rig.boot();
     rig.console.type("G1 X1 F600");
     rig.run(100);
-    rig.tmc.silence(2);
+    rig.tmc.ignoreWrites(true); // the reads pass: only the setup fails
     rig.console.type("M998 X0");
     rig.run(1);
+    TEST_ASSERT_EQUAL_UINT8(0, rig.main.facets().homed_mask);
+    TEST_ASSERT_FALSE(rig.main_drivers.enabled());
+}
+
+// No power was lost, so GSTAT is clear: only M998 may bring the drivers back (#155).
+void test_g28_is_refused_until_a_lost_driver_is_set_up_again()
+{
+    Rig rig;
+    rig.boot();
+    rig.tmc.failTransfers(3);
+    rig.run(31);
     TEST_ASSERT_EQUAL_STRING("!! driver", rig.console.lastOutput());
+    rig.console.type("G28 X");
+    rig.run(5);
+    TEST_ASSERT_EQUAL_STRING("!! driver", rig.console.lastOutput());
+    TEST_ASSERT_EQUAL(TopState::Idle, rig.main.state());
     TEST_ASSERT_FALSE(rig.main_drivers.enabled());
 }
 
@@ -1557,6 +1572,7 @@ int main()
     RUN_TEST(test_m998_and_a_move_enable_a_lost_driver_again);
     RUN_TEST(test_a_failed_configuration_leaves_the_drivers_disabled);
     RUN_TEST(test_noise_at_rest_is_not_a_lost_driver);
+    RUN_TEST(test_g28_is_refused_until_a_lost_driver_is_set_up_again);
     RUN_TEST(test_m998_configures_a_driver_that_lost_power);
     RUN_TEST(test_m998_marks_nothing_while_a_driver_is_silent);
     RUN_TEST(test_a_driver_lost_during_a_move_is_reported_at_its_end);
