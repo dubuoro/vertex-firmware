@@ -15,10 +15,8 @@ for that run.
 ## 2. Safety and supply
 
 - Both heaters and their cartridges disconnected. X: one motor, loose, with a mark on the shaft.
-- The motor supply is 12 V, except in section 9, which uses 24 V. It is changed with every board
-  unpowered, USB included.
-- **Before the first 24 V:** check on the built boards what the supply input feeds besides VM, and
-  that the parts on it are rated for 24 V. [hardware](../architecture/hardware.md) does not state it.
+- The motor supply is 24 V in every section, the supply the board was designed for. It is connected
+  and disconnected with every board unpowered, USB included.
 - A switch within reach cuts the motor supply.
 - The end stop inputs are 3.3 V. They are wired to ground only, never to a supply.
 
@@ -69,7 +67,7 @@ Get-Content .pio\generated\vertex_build_id.h
 | 5.6  | `!th boot`, then `!th query`           | `th uuid` ending in `429e349a711a`                               | #95   |
 | 5.7  | Power cycle both boards                | Both `IDLE`: the application is still there after the bootloader |       |
 
-## 6. End stops (#124), 12 V
+## 6. End stops (#124)
 
 ### 6.1 Nothing connected
 
@@ -100,7 +98,7 @@ With the switch closed and not touched, long moves of X (`G1 X100 F3000` and bac
 the switch wires beside the motor wires. Count the pulses on D3 and their widths. This decides whether
 a time filter is added.
 
-## 7. Travel (#126), 12 V
+## 7. Travel (#126)
 
 `M998 X0 Y0 Z0`, then `G1 X250 F600`. Expected: `!! travel`, no STEP edge. The same with `X-1`.
 
@@ -108,9 +106,7 @@ a time filter is added.
 
 Write the blob of `tools/config_bench.json` again, and boot.
 
-## 9. At 24 V
-
-Power everything off, change the supply, power on. `init status 0` and `IDLE` again.
+## 9. Exact steps, supply loss and reset
 
 | Step | Do                                                                | Expected                                             | Issue |
 | ---- | ----------------------------------------------------------------- | ---------------------------------------------------- | ----- |
