@@ -298,7 +298,7 @@ bool findBootloader(can_node::RxFrame* reply)
         if (i == 5 && !asked_reboot) {
             std::printf("KAT no bootloader in 3 s: asking the application to reboot into it\n");
             const uint8_t reboot[7] = {CMD_APP_REBOOT, 0, 0, 0, 0, 0, 0};
-            submitWait(ID_ADMIN, reboot, sizeof reboot);
+            submitWait(ID_ADMIN, reboot, 1);  // the application takes the request only with one byte
             asked_reboot = true;
         }
     }
