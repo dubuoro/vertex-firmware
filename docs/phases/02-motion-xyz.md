@@ -239,6 +239,39 @@ two rows and of `05eb938` for the last two, 12 V, analyser at 4 MHz. `!hang moti
   capture. Whether the line is expected to stay low after `!! driver` was not checked. The instant
   of the cut was not measured.
 
+The [bench runbook](02-bench-runbook.md) was run on 2026-12-18: `-bench` images of `ee18dad` on both
+boards (build ID `c5c9a9de`, printed as `45c9a9de` by a bench image), 24 V, one loose motor,
+analyser at 4 MHz.
+
+- Toolhead: `th rx dropped` read 0 after a power cycle of both boards and 1 after two other boots. A
+  stall of 600 ms took it from 1 to 5 (#110). With the toolhead in `ESTOP` and the main board reset
+  alone, `M999` restarted it and it left `INIT` without a restart of the main board: the count went
+  from 5 to 2 and the LED ended dark (#98). `!th boot` and `!th query` gave the UUID `429e349a711a`,
+  and the application started after a power cycle (#95). PD2 has a pull-up and was reported to stay at
+  3.3 V, which leaves the extruder driver disabled.
+- End stops (#124), with a normally closed switch: unconnected, `G28 X` moved 320 pulses away from
+  the minimum and ended `!! homing`. With presses, the fast and the slow approach each stopped with no
+  STEP edge after the switch edge; a switch held gave the retract and `!! homing`; `M112` in the
+  approach raised `DRIVER_ENABLE` 12 us after the last STEP edge; five homings in a row ended in
+  `IDLE`. `G28 Y` and `G28 Z` passed with the motor moved to each socket.
+- Noise (#124): 20 legs of 100 mm at F3000 on X (160,000 pulses), the switch wires beside the motor
+  wires, gave no edge on X_MIN. The bounces of a press and a release were seen.
+- Travel (#126): `G1 X250` and `G1 X-1` gave `!! travel` with no STEP edge. `G1 X10` and back gave 800
+  pulses each way and the mark returned.
+- Motor supply (#133): after a cut at rest, `G1` gave `!! driver` with no STEP edge, and after `M998`
+  the counts were exact. A cut during `G1 X100 F1800` stopped it at 3,602 of 8,000 pulses with
+  `!! driver` and `IDLE`, `DRIVER_ENABLE` staying low. The shortest possible cut was not run: no
+  switch fast enough.
+- Ten resets of the main board (#26): STEP X, Y and Z were high for 136.9 to 137.4 ms after each, with
+  `DRIVER_ENABLE` high, and no other edge was seen.
+- Power-up with the motor supply (#26), the ESP32-S3 fed by the main board and its USB unplugged, the
+  24 V switched by hand, nine power-ups in 90 s: STEP X, Y and Z rose 25 to 95 us before
+  `DRIVER_ENABLE` read high, in every one, and stayed high for about 133 to 139 ms.
+- At power-down, in seven cases STEP X showed 2 to 34 rising edges with `DRIVER_ENABLE` low, 3 to
+  7 ms after it fell; Y showed some later.
+- Whether the driver counts any of those edges was not determined: the supplies were not measured,
+  and the capture is of a logic analyser. The shaft of the motor on X was not seen to move.
+
 ## Bugs found
 
 - A pause at the edges of a move lost the step count or the lead of the stream (#122, `ffd9f74`).
@@ -261,9 +294,9 @@ two rows and of `05eb938` for the last two, 12 V, analyser at 4 MHz. `!hang moti
   ([ADR 0016](../adr/0016-pause-brake.md)), in place of the `pause_decel` of ADR 0007 (#122).
 
 - A move of an axis that is not homed is refused, on every image; `M998` declares the position until
-  homing (#124) exists (#126). Not run on a board.
+  homing (#124) exists (#126).
 - The drivers are asked before and after each move whether they lost power, and `M998` configures
-  them again (#133). Not run on a board.
+  them again (#133).
 - They are also asked while moving, one every 100 ms. The time of a read and the rate of failed
   reads were not measured (#133).
 
@@ -274,16 +307,15 @@ two rows and of `05eb938` for the last two, 12 V, analyser at 4 MHz. `!hang moti
   at 4.1 ms. Not run on a board (#130).
 
 - The main board reads X_MIN, Y_MIN and Z_MIN and aborts the step output from their interrupt
-  (ADR 0017), and a switch still pressed after the retract fails the homing. Not run on a board
-  (#124).
+  (ADR 0017), and a switch still pressed after the retract fails the homing (#124).
 
 ## Carried forward
 
-- Not run on a board: the refusal of a move outside the travel (#126), the drivers asked while
-  moving (#133), the minimum block time (#130) and the end stops (#124).
+- Not run on a board: the minimum block time (#130) and the shortest cut of the motor supply (#133).
 - The machine criteria: the axis configuration (#123), homing on the switches (#124), the speed and
   acceleration limits at 24 V (#125) and the refusal of a move outside the travel (#126).
-- Issue #26: the STEP pulse after a reset, and the safe states with the motor supply on.
+- Issue #26: the STEP pulse after a reset, the edges on STEP at power-up and power-down, and the safe
+  states with the motor supply on.
 - Issue #22: the soak with the network and the SD card; ADR 0008 stays proposed until then.
 - Issue #150: probing on Z and on the toolhead, left open by #32.
 - Issue #151: the cost of a shaper and of pressure advance in the fill, left open by #20.

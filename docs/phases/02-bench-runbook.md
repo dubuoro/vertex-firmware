@@ -1,8 +1,8 @@
 # Phase 2 bench runbook: what is merged and not run on a board
 
 The checks of #95, #98, #110, #124, #126, #133 and #26 on the bench, with one motor loose on X and no
-assembled machine. Nothing here was tried yet. Each step that flashes, powers or moves needs approval
-for that run.
+assembled machine. It was run on 2026-12-18; the results are in [02-motion-xyz](02-motion-xyz.md).
+Each step that flashes, powers or moves needs approval for that run.
 
 ## 1. What this run cannot show
 
@@ -59,10 +59,10 @@ Get-Content .pio\generated\vertex_build_id.h
 
 | Step | Do                                     | Expected                                                         | Issue |
 | ---- | -------------------------------------- | ---------------------------------------------------------------- | ----- |
-| 5.1  | `!th rx dropped`                       | `th rx dropped 0`                                                | #110  |
-| 5.2  | `!th stall 600`, then `!th rx dropped` | A count above 0. Note the states of both boards                  | #110  |
-| 5.3  | `M999`, wait 2 s, `M999`               | `ok` twice; the toolhead LED blinks and goes dark each time      | #98   |
-| 5.4  | `M112`, then reset the main board only | Main board `IDLE`, toolhead LED still lit                        | #98   |
+| 5.1  | `!th rx`                               | `th rx dropped 0`                                                | #110  |
+| 5.2  | `!th stall 600`, then `!th rx`         | A count above 0. Note the states of both boards                  | #110  |
+| 5.3  | `M112`, then reset the main board only | Main board `IDLE`, toolhead LED still lit                        | #98   |
+| 5.4  | `M999`, wait 2 s, `!th rx`             | `ok`; the toolhead LED goes dark and the count starts again      | #98   |
 | 5.5  | Power cycle both boards                | Both `IDLE`                                                      |       |
 | 5.6  | `!th boot`, then `!th query`           | `th uuid` ending in `429e349a711a`                               | #95   |
 | 5.7  | Power cycle both boards                | Both `IDLE`: the application is still there after the bootloader |       |
