@@ -35,6 +35,18 @@ core::Status writeRegister(hal::IDriverBus& bus, uint8_t address, uint8_t reg, u
     return ((after - before) & 0xFFU) == 1U ? core::Status::Ok : core::Status::DriverMismatch;
 }
 
+core::Status readCurrentScale(hal::IDriverBus& bus, uint8_t address, uint8_t& scale,
+                              bool& standstill)
+{
+    uint32_t status_word = 0;
+    const core::Status status = readRegister(bus, address, REG_DRV_STATUS, status_word);
+    if (status == core::Status::Ok) {
+        scale = static_cast<uint8_t>((status_word >> 16U) & 0x1FU);
+        standstill = (status_word >> 31U) != 0;
+    }
+    return status;
+}
+
 core::Status checkPowered(hal::IDriverBus& bus, uint8_t address)
 {
     uint32_t gstat = 0;

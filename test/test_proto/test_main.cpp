@@ -193,6 +193,8 @@ void test_th_rx_asks_the_toolhead_for_its_count_of_dropped_frames()
     TEST_ASSERT_EQUAL(core::Status::Ok, proto::parseBenchLine("!th rx", b));
     TEST_ASSERT_EQUAL(proto::BenchCommand::ThRxDropped, b.command);
     TEST_ASSERT_EQUAL(core::Status::ParseError, proto::parseBenchLine("!th rx 5", b));
+    TEST_ASSERT_EQUAL(core::Status::Ok, proto::parseBenchLine("!tmc", b));
+    TEST_ASSERT_EQUAL(proto::BenchCommand::Tmc, b.command);
     const hal::CanFrame f = proto::makeBenchFrame(proto::BenchToolheadCommand::RxDropped, 0);
     TEST_ASSERT_TRUE(proto::isBenchFrame(f));
     TEST_ASSERT_EQUAL_UINT8(3, f.data[0]);

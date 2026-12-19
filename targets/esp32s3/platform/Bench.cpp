@@ -26,6 +26,7 @@
 #    include "vertex/core/assertion.hpp"
 #    include "vertex/proto/Bench.hpp"
 #    include "vertex/proto/Messages.hpp"
+#    include "vertex/proto/Tmc2209.hpp"
 
 extern "C" esp_err_t __real_esp_flash_erase_region(esp_flash_t*, uint32_t, uint32_t);
 extern "C" esp_err_t __real_esp_flash_write(esp_flash_t*, const void*, uint32_t, uint32_t);
@@ -256,6 +257,21 @@ void BenchConsole::run(const char* line)
         }
         break;
     }
+    case proto::BenchCommand::Tmc:
+        // One try each: a silent driver holds the state task 20 ms, within its watch (#26).
+        for (uint8_t axis = 0; axis < 3; ++axis) {
+            uint8_t scale = 0;
+            bool standstill = false;
+            if (proto::tmc2209::readCurrentScale(ports_.drivers, axis, scale, standstill) ==
+                core::Status::Ok) {
+                std::snprintf(text, sizeof text, "tmc %c cs=%u stst=%u", "xyz"[axis],
+                              static_cast<unsigned>(scale), static_cast<unsigned>(standstill));
+            } else {
+                std::snprintf(text, sizeof text, "tmc %c no reply", "xyz"[axis]);
+            }
+            inner_.writeLine(text);
+        }
+        return;
     case proto::BenchCommand::ThBoot:
         status = ports_.can.send(proto::makeBootRequest());
         break;

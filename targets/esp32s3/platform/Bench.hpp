@@ -12,6 +12,7 @@
 #    include "vertex/core/EstopLatch.hpp"
 #    include "vertex/hal/ICanBus.hpp"
 #    include "vertex/hal/IConsole.hpp"
+#    include "vertex/hal/IDriverBus.hpp"
 #    include "vertex/hal/IFlash.hpp"
 #    include "vertex/motion/Motion.hpp"
 #    include "vertex/storage/FlashGate.hpp"
@@ -35,6 +36,7 @@ struct BenchPorts
     core::EstopLatch& latch;
     platform::StepOutput& steps;
     const motion::Motion& motion;
+    hal::IDriverBus& drivers; // used from the state task only, which is where the lines are read
 };
 
 // Takes the lines that start with `!` and passes the others on, so MainBoard is unchanged.

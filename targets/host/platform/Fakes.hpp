@@ -519,6 +519,7 @@ class FakeTmc2209Bus final : public hal::IDriverBus
         ifcnt_[address] = 0;
         gstat_[address] = 1;
     }
+    void setDrvStatus(size_t address, uint32_t value) { drv_status_[address] = value; }
     // GSTAT.drv_err: the driver shut itself down.
     void fault(size_t address) { gstat_[address] |= 2U; }
 
@@ -552,6 +553,9 @@ class FakeTmc2209Bus final : public hal::IDriverBus
                 break;
             case t::REG_IFCNT:
                 value = ifcnt_[address];
+                break;
+            case t::REG_DRV_STATUS:
+                value = drv_status_[address];
                 break;
             default:
                 break; // IHOLD_IRUN is write-only
@@ -611,7 +615,8 @@ class FakeTmc2209Bus final : public hal::IDriverBus
         ifcnt_[address] = (ifcnt_[address] + 1U) & 0xFFU;
     }
 
-    std::array<uint32_t, DRIVERS> gconf_{}, chopconf_{}, ihold_irun_{}, ifcnt_{}, gstat_{};
+    std::array<uint32_t, DRIVERS> gconf_{}, chopconf_{}, ihold_irun_{}, ifcnt_{}, gstat_{},
+        drv_status_{};
     bool ignore_writes_ = false;
     uint32_t failing_ = 0;
     core::EstopLatch* trip_ = nullptr;
