@@ -272,6 +272,18 @@ void BenchConsole::run(const char* line)
             inner_.writeLine(text);
         }
         return;
+    case proto::BenchCommand::ChopSpread:
+    case proto::BenchCommand::ChopStealth: {
+        const bool spread = parsed.command == proto::BenchCommand::ChopSpread;
+        for (uint8_t axis = 0; axis < 3; ++axis) {
+            const bool ok =
+                proto::tmc2209::setSpreadCycle(ports_.drivers, axis, spread) == core::Status::Ok;
+            std::snprintf(text, sizeof text, "chop %c %s", "xyz"[axis],
+                          !ok ? "failed" : (spread ? "spread" : "stealth"));
+            inner_.writeLine(text);
+        }
+        return;
+    }
     case proto::BenchCommand::ThBoot:
         status = ports_.can.send(proto::makeBootRequest());
         break;

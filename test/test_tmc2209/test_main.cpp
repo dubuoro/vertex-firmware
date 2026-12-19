@@ -92,6 +92,16 @@ void test_the_current_scale_is_read_from_drv_status()
     TEST_ASSERT_FALSE(standstill);
 }
 
+void test_the_chopper_mode_changes_one_bit_of_gconf()
+{
+    host::FakeTmc2209Bus bus;
+    const uint32_t before = bus.gconf(2);
+    TEST_ASSERT_EQUAL(Status::Ok, t::setSpreadCycle(bus, 2, true));
+    TEST_ASSERT_EQUAL_UINT32(before | t::GCONF_EN_SPREADCYCLE, bus.gconf(2));
+    TEST_ASSERT_EQUAL(Status::Ok, t::setSpreadCycle(bus, 2, false));
+    TEST_ASSERT_EQUAL_UINT32(before, bus.gconf(2));
+}
+
 void test_irun_follows_the_current_with_a_110_milliohm_sense_resistor()
 {
     TEST_ASSERT_EQUAL_UINT8(15,
@@ -175,6 +185,7 @@ int main()
     RUN_TEST(test_the_three_drivers_start_in_the_microstep_their_pins_give);
     RUN_TEST(test_configure_sets_1_16_and_the_current_and_keeps_the_other_bits);
     RUN_TEST(test_the_current_scale_is_read_from_drv_status);
+    RUN_TEST(test_the_chopper_mode_changes_one_bit_of_gconf);
     RUN_TEST(test_the_hold_current_has_a_setting_of_its_own);
     RUN_TEST(test_a_current_the_driver_cannot_reach_is_refused_before_any_write);
     RUN_TEST(test_a_driver_that_does_not_answer_is_an_io_error);

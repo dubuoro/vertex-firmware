@@ -81,6 +81,17 @@ core::Status writeVerified(hal::IDriverBus& bus, uint8_t address, uint8_t reg, u
 
 } // namespace
 
+core::Status setSpreadCycle(hal::IDriverBus& bus, uint8_t address, bool spread)
+{
+    uint32_t gconf = 0;
+    const core::Status status = readRegister(bus, address, REG_GCONF, gconf);
+    if (status != core::Status::Ok) {
+        return status;
+    }
+    return writeVerified(bus, address, REG_GCONF,
+                         spread ? gconf | GCONF_EN_SPREADCYCLE : gconf & ~GCONF_EN_SPREADCYCLE);
+}
+
 core::Status configure(hal::IDriverBus& bus, uint8_t address, uint16_t run_current_ma,
                        uint16_t hold_current_ma, uint16_t sense_milliohm)
 {
