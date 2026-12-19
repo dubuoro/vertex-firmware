@@ -48,7 +48,7 @@ VERTEX_RAM_CODE void cutOutputsNow(core::EstopReason reason);
 
 // X_MIN, Y_MIN and Z_MIN with the internal pull-up, so an open or unwired input reads as pressed
 // (hardware §1.2). The rising edge of the armed one aborts the step output from its interrupt.
-// TODO(#124): no real switch has been read; bounce and line noise are not measured.
+// TODO(#159): bounce and line noise are not measured.
 class EndStops final : public hal::IEndStops
 {
   public:
