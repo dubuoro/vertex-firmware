@@ -125,7 +125,7 @@ steps/s per axis.
 
 | Machine criterion                                                                                   | Issue |
 | --------------------------------------------------------------------------------------------------- | ----- |
-| Direction, steps per millimetre, travel and driver currents of each axis verified and in the blob   | #123  |
+| Direction, steps per mm, travel and currents (by TMC2209 registers) verified and in the blob        | #123  |
 | `G28` homes X, Y and Z on their switches; ten homings in a row end without failure                  | #124  |
 | The dead stop at the homing speeds leaves no damage                                                 | #124  |
 | Speed and acceleration limits found at 24 V: after long moves, homing again finds the same position | #125  |
