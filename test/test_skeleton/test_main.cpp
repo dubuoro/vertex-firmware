@@ -1,6 +1,7 @@
 // Host test of the walking skeleton (#30): both boards in one process on the virtual CAN bus, a
 // fake clock, the fake step output and a fake console. Boot to IDLE, the version handshake, one
 // move from a console line counted in step edges, and the e-stop in every direction it can come.
+#include <cstring>
 #include <new>
 #include <unity.h>
 
@@ -1297,6 +1298,78 @@ void test_a_lost_driver_refuses_the_move_and_drops_the_marks()
     }
 }
 
+// A driver that lost power and came back holds its motor at its reset current (#155).
+void test_a_driver_lost_at_rest_is_disabled_and_reported_once()
+{
+    Rig rig;
+    rig.boot();
+    rig.console.type("G1 X1 F600");
+    rig.run(100);
+    TEST_ASSERT_EQUAL(TopState::Idle, rig.main.state());
+    TEST_ASSERT_TRUE(rig.main_drivers.enabled());
+    rig.tmc.powerCycle(0);
+    rig.run(31);
+    TEST_ASSERT_FALSE(rig.main_drivers.enabled());
+    TEST_ASSERT_EQUAL_UINT8(0, rig.main.facets().homed_mask);
+    TEST_ASSERT_EQUAL_STRING("!! driver", rig.console.lastOutput());
+    rig.console.type("M105");
+    rig.run(100);
+    TEST_ASSERT_TRUE(std::strcmp("!! driver", rig.console.lastOutput()) != 0);
+    TEST_ASSERT_FALSE(rig.main_drivers.enabled());
+}
+
+void test_m998_and_a_move_enable_a_lost_driver_again()
+{
+    Rig rig;
+    rig.boot();
+    rig.tmc.powerCycle(0);
+    rig.run(31);
+    rig.console.type("M998 X0");
+    rig.run(2);
+    TEST_ASSERT_EQUAL_STRING("ok", rig.console.lastOutput());
+    TEST_ASSERT_FALSE(rig.main_drivers.enabled());
+    rig.console.type("G1 X10 F600");
+    rig.run(5);
+    TEST_ASSERT_TRUE(rig.main_drivers.enabled());
+}
+
+void test_a_failed_configuration_leaves_the_drivers_disabled()
+{
+    Rig rig;
+    rig.boot();
+    rig.console.type("G1 X1 F600");
+    rig.run(100);
+    rig.tmc.ignoreWrites(true); // the reads pass: only the setup fails
+    rig.console.type("M998 X0");
+    rig.run(1);
+    TEST_ASSERT_EQUAL_UINT8(0, rig.main.facets().homed_mask);
+    TEST_ASSERT_FALSE(rig.main_drivers.enabled());
+}
+
+// No power was lost, so GSTAT is clear: only M998 may bring the drivers back (#155).
+void test_g28_is_refused_until_a_lost_driver_is_set_up_again()
+{
+    Rig rig;
+    rig.boot();
+    rig.tmc.failTransfers(3);
+    rig.run(31);
+    TEST_ASSERT_EQUAL_STRING("!! driver", rig.console.lastOutput());
+    rig.console.type("G28 X");
+    rig.run(5);
+    TEST_ASSERT_EQUAL_STRING("!! driver", rig.console.lastOutput());
+    TEST_ASSERT_EQUAL(TopState::Idle, rig.main.state());
+    TEST_ASSERT_FALSE(rig.main_drivers.enabled());
+}
+
+void test_noise_at_rest_is_not_a_lost_driver()
+{
+    Rig rig;
+    rig.boot();
+    rig.tmc.failTransfers(2);
+    rig.run(40);
+    TEST_ASSERT_EQUAL_UINT8(7, rig.main.facets().homed_mask);
+}
+
 void test_m998_configures_a_driver_that_lost_power()
 {
     Rig rig;
@@ -1332,6 +1405,7 @@ void test_a_driver_lost_during_a_move_is_reported_at_its_end()
     rig.run(2);
     rig.tmc.powerCycle(0);
     rig.run(60);
+    TEST_ASSERT_FALSE(rig.main_drivers.enabled());
     TEST_ASSERT_EQUAL_STRING("!! driver", rig.console.lastOutput());
     TEST_ASSERT_EQUAL(TopState::Idle, rig.main.state());
     TEST_ASSERT_EQUAL_UINT8(0, rig.main.facets().homed_mask);
@@ -1349,6 +1423,7 @@ void test_a_paused_move_is_dropped_when_a_driver_was_lost()
     rig.tmc.powerCycle(0);
     rig.console.type("M24");
     rig.run(100);
+    TEST_ASSERT_FALSE(rig.main_drivers.enabled());
     TEST_ASSERT_EQUAL_STRING("!! driver", rig.console.lastOutput());
     TEST_ASSERT_EQUAL(TopState::Idle, rig.main.state());
     TEST_ASSERT_EQUAL_UINT8(0, rig.main.facets().homed_mask);
@@ -1377,6 +1452,7 @@ void test_a_driver_lost_inside_a_move_stops_it()
             rig.tmc.silence(2);
         }
         rig.run(31);
+        TEST_ASSERT_FALSE(rig.main_drivers.enabled());
         TEST_ASSERT_EQUAL_STRING("!! driver", rig.console.lastOutput());
         TEST_ASSERT_EQUAL(TopState::Idle, rig.main.state());
         TEST_ASSERT_EQUAL_UINT8(0, rig.main.facets().homed_mask);
@@ -1397,6 +1473,7 @@ void test_a_held_move_is_dropped_when_a_driver_is_lost()
     rig.run(30);
     rig.tmc.powerCycle(0);
     rig.run(31);
+    TEST_ASSERT_FALSE(rig.main_drivers.enabled());
     TEST_ASSERT_EQUAL_STRING("!! driver", rig.console.lastOutput());
     TEST_ASSERT_EQUAL(TopState::Idle, rig.main.state());
 }
@@ -1491,6 +1568,11 @@ int main()
     RUN_TEST(test_a_position_is_declared_only_at_rest);
     RUN_TEST(test_an_estop_loses_the_marks);
     RUN_TEST(test_a_lost_driver_refuses_the_move_and_drops_the_marks);
+    RUN_TEST(test_a_driver_lost_at_rest_is_disabled_and_reported_once);
+    RUN_TEST(test_m998_and_a_move_enable_a_lost_driver_again);
+    RUN_TEST(test_a_failed_configuration_leaves_the_drivers_disabled);
+    RUN_TEST(test_noise_at_rest_is_not_a_lost_driver);
+    RUN_TEST(test_g28_is_refused_until_a_lost_driver_is_set_up_again);
     RUN_TEST(test_m998_configures_a_driver_that_lost_power);
     RUN_TEST(test_m998_marks_nothing_while_a_driver_is_silent);
     RUN_TEST(test_a_driver_lost_during_a_move_is_reported_at_its_end);

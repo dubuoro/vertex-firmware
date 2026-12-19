@@ -100,7 +100,9 @@ void test_configure_sets_1_16_and_the_current_and_keeps_the_other_bits()
     const uint32_t chop_before = bus.chopconf(1);
     TEST_ASSERT_EQUAL(Status::Ok, t::configure(bus, 1, 880, 440, 110));
     TEST_ASSERT_EQUAL_UINT32(t::MRES_16, bus.mres(1));
-    TEST_ASSERT_EQUAL_UINT32(gconf_before | t::GCONF_PDN_DISABLE | t::GCONF_MSTEP_REG_SELECT,
+    TEST_ASSERT_TRUE((gconf_before & t::GCONF_I_SCALE_ANALOG) != 0); // the reset value
+    TEST_ASSERT_EQUAL_UINT32((gconf_before & ~t::GCONF_I_SCALE_ANALOG) | t::GCONF_PDN_DISABLE |
+                                 t::GCONF_MSTEP_REG_SELECT,
                              bus.gconf(1));
     TEST_ASSERT_EQUAL_UINT32(chop_before & ~t::CHOPCONF_MRES_MASK,
                              bus.chopconf(1) & ~t::CHOPCONF_MRES_MASK);

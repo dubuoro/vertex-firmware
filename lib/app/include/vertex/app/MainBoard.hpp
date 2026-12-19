@@ -100,6 +100,7 @@ class MainBoard
     [[nodiscard]] core::Status checkDrivers();
     void endMove();
     void pollDrivers();
+    void driverLost();
     void pollMotionBeat();
     void startStreamWhenReady();
     void finishMoveIfDone();
@@ -127,7 +128,8 @@ class MainBoard
     bool config_ok_ = false;
     float position_mm_[core::AXIS_COUNT] = {0.0F, 0.0F, 0.0F};
     core::Tick next_send_{};
-    core::Tick next_driver_read_{}; // while moving
+    core::Tick next_driver_read_{};
+    bool driver_lost_ = false; // until the drivers are set up again
     uint8_t next_driver_ = 0;
     bool estop_notify_pending_ = false;
     bool estop_sent_ = false;

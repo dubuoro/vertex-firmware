@@ -26,6 +26,7 @@ constexpr uint32_t GSTAT_DRV_ERR = 1U << 1;
 constexpr uint32_t GSTAT_CLEAR = 7U; // those two and uv_cp
 // Reads of GSTAT in a row without a good reply before a driver is taken as lost: line noise is not.
 constexpr uint32_t GSTAT_TRIES = 3;
+constexpr uint32_t GCONF_I_SCALE_ANALOG = 1U << 0;   // the current is also scaled by VREF
 constexpr uint32_t GCONF_PDN_DISABLE = 1U << 6;      // the PDN_UART pin is the UART, not power down
 constexpr uint32_t GCONF_MSTEP_REG_SELECT = 1U << 7; // microsteps from CHOPCONF, not from MS1/MS2
 constexpr uint32_t CHOPCONF_MRES_SHIFT = 24;

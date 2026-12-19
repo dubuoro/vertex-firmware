@@ -81,8 +81,11 @@ core::Status configure(hal::IDriverBus& bus, uint8_t address, uint16_t run_curre
     if (status != core::Status::Ok) {
         return status;
     }
+    // The reference is internal: with VREF the current would be the milliamps asked for scaled by
+    // the potentiometer of the module (#155).
     status =
-        writeVerified(bus, address, REG_GCONF, gconf | GCONF_PDN_DISABLE | GCONF_MSTEP_REG_SELECT);
+        writeVerified(bus, address, REG_GCONF,
+                      (gconf & ~GCONF_I_SCALE_ANALOG) | GCONF_PDN_DISABLE | GCONF_MSTEP_REG_SELECT);
     if (status != core::Status::Ok) {
         return status;
     }
