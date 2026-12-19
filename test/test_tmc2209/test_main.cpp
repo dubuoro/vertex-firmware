@@ -76,6 +76,22 @@ void test_a_reply_is_checked_for_sync_register_and_crc()
     TEST_ASSERT_EQUAL(Status::DriverReply, t::parseReply(bad, t::REG_GCONF, value));
 }
 
+// DRV_STATUS holds the current scale in bits 16 to 20 and the standstill flag in bit 31.
+void test_the_current_scale_is_read_from_drv_status()
+{
+    host::FakeTmc2209Bus bus;
+    bus.setDrvStatus(1, (1UL << 31U) | (7UL << 16U) | 0xE00U);
+    uint8_t scale = 0;
+    bool standstill = false;
+    TEST_ASSERT_EQUAL(Status::Ok, t::readCurrentScale(bus, 1, scale, standstill));
+    TEST_ASSERT_EQUAL_UINT8(7, scale);
+    TEST_ASSERT_TRUE(standstill);
+    bus.setDrvStatus(1, 15UL << 16U);
+    TEST_ASSERT_EQUAL(Status::Ok, t::readCurrentScale(bus, 1, scale, standstill));
+    TEST_ASSERT_EQUAL_UINT8(15, scale);
+    TEST_ASSERT_FALSE(standstill);
+}
+
 void test_irun_follows_the_current_with_a_110_milliohm_sense_resistor()
 {
     TEST_ASSERT_EQUAL_UINT8(15,
@@ -158,6 +174,7 @@ int main()
     RUN_TEST(test_irun_follows_the_current_with_a_110_milliohm_sense_resistor);
     RUN_TEST(test_the_three_drivers_start_in_the_microstep_their_pins_give);
     RUN_TEST(test_configure_sets_1_16_and_the_current_and_keeps_the_other_bits);
+    RUN_TEST(test_the_current_scale_is_read_from_drv_status);
     RUN_TEST(test_the_hold_current_has_a_setting_of_its_own);
     RUN_TEST(test_a_current_the_driver_cannot_reach_is_refused_before_any_write);
     RUN_TEST(test_a_driver_that_does_not_answer_is_an_io_error);

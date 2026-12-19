@@ -19,6 +19,7 @@ constexpr uint8_t REG_GSTAT = 0x01;
 constexpr uint8_t REG_IFCNT = 0x02;
 constexpr uint8_t REG_IHOLD_IRUN = 0x10;
 constexpr uint8_t REG_CHOPCONF = 0x6C;
+constexpr uint8_t REG_DRV_STATUS = 0x6F;
 
 // GSTAT, latched until written back with a one: a power-on, and a shutdown of the driver.
 constexpr uint32_t GSTAT_RESET = 1U << 0;
@@ -95,6 +96,11 @@ inline ReadRequest makeRead(uint8_t address, uint8_t reg)
 
 [[nodiscard]] core::Status readRegister(hal::IDriverBus& bus, uint8_t address, uint8_t reg,
                                         uint32_t& value);
+
+// CS_ACTUAL, the current scale the driver applies now, 0 to 31, and whether it is at standstill.
+// IHOLD_IRUN is write-only: this is how the current setup is seen from outside.
+[[nodiscard]] core::Status readCurrentScale(hal::IDriverBus& bus, uint8_t address, uint8_t& scale,
+                                            bool& standstill);
 
 // Writes and proves the driver took it: its IFCNT counts the accepted writes, so a datagram with a
 // bad CRC or for another address leaves it where it was.
