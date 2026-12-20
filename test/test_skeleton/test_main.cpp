@@ -1625,6 +1625,26 @@ void test_m84_turns_the_drivers_off_after_the_moves_and_drops_the_marks()
     TEST_ASSERT_EQUAL_STRING("ok", rig.console.lastOutput());
 }
 
+void test_the_job_limits_apply_from_their_line_on_and_report_the_ceiling()
+{
+    Rig rig;
+    rig.boot();
+    rig.console.type("SET_VELOCITY_LIMIT VELOCITY=5");
+    rig.console.type("G1 X10 F600");
+    rig.run(150); // at 10 mm/s this move takes about 1 s; at 5 mm/s, 2 s
+    TEST_ASSERT_EQUAL(TopState::Active, rig.main.state());
+    rig.run(100);
+    TEST_ASSERT_EQUAL(TopState::Idle, rig.main.state());
+    TEST_ASSERT_FALSE(rig.console.wrote("// limited"));
+    rig.console.type("M204 S99999");
+    rig.run(1);
+    TEST_ASSERT_TRUE(rig.console.wrote("// limited: ACCEL"));
+    TEST_ASSERT_EQUAL_STRING("ok", rig.console.lastOutput());
+    rig.console.type("SET_VELOCITY_LIMIT VELOCITY=9999");
+    rig.run(1);
+    TEST_ASSERT_TRUE(rig.console.wrote("// limited: VELOCITY"));
+}
+
 int main()
 {
     UNITY_BEGIN();
@@ -1716,5 +1736,6 @@ int main()
     RUN_TEST(test_the_modes_and_the_offset_move_the_machine_to_the_right_place);
     RUN_TEST(test_ignored_and_report_lines_are_answered);
     RUN_TEST(test_m84_turns_the_drivers_off_after_the_moves_and_drops_the_marks);
+    RUN_TEST(test_the_job_limits_apply_from_their_line_on_and_report_the_ceiling);
     return UNITY_END();
 }

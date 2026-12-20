@@ -38,6 +38,8 @@ void Planner::init(const core::MachineConfig& config)
     pending_ = 0;
     have_last_ = false;
     front_lock_v2_ = 0.0F;
+    job_velocity_ = 0.0F;
+    job_accel_ = 0.0F;
     for (uint8_t a = 0; a < core::AXIS_COUNT; ++a) {
         const core::AxisConfig& axis = config.axes[a];
         position_[a] = 0;
@@ -55,6 +57,12 @@ void Planner::setPosition(const float mm[core::AXIS_COUNT], uint8_t mask)
             position_[a] = static_cast<int32_t>(std::lround(mm[a] * steps_per_mm_[a]));
         }
     }
+}
+
+void Planner::setLimits(float velocity_mm_s, float accel_mm_s2)
+{
+    job_velocity_ = velocity_mm_s > 0.0F ? velocity_mm_s : job_velocity_;
+    job_accel_ = accel_mm_s2 > 0.0F ? accel_mm_s2 : job_accel_;
 }
 
 core::Status Planner::addMove(const float target_mm[core::AXIS_COUNT], float feed_mm_s)
@@ -125,6 +133,12 @@ void Planner::push(const int32_t delta[core::AXIS_COUNT], float feed_mm_s)
             b.nominal_v = speed < b.nominal_v ? speed : b.nominal_v;
             b.accel = b.accel == 0.0F || accel < b.accel ? accel : b.accel;
         }
+    }
+    if (job_velocity_ > 0.0F && job_velocity_ < b.nominal_v) {
+        b.nominal_v = job_velocity_;
+    }
+    if (job_accel_ > 0.0F && job_accel_ < b.accel) {
+        b.accel = job_accel_;
     }
     // A segment shorter than the speed would cross in MIN_BLOCK_S is taken slower, so that the
     // parts prepared ahead last long enough for a late pass of the motion task (#130).

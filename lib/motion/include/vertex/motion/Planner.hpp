@@ -33,6 +33,9 @@ class Planner
     // Appends a move to an absolute position. The position is kept in steps, so short moves do not
     // drift. Ok with nothing queued for a move under one step; Rejected, and nothing queued, when
     // the move, split in blocks, does not fit.
+    // The limits of the job for the moves added after; zero leaves one as it is. They only lower
+    // what the configuration allows (configuration §4).
+    void setLimits(float velocity_mm_s, float accel_mm_s2);
     [[nodiscard]] core::Status addMove(const float target_mm[core::AXIS_COUNT], float feed_mm_s);
 
     // The next block with its speeds fixed. The one after it keeps the entry speed it was given.
@@ -78,6 +81,8 @@ class Planner
     float steps_per_mm_[core::AXIS_COUNT] = {};
     float max_speed_[core::AXIS_COUNT] = {}; // the lower of the axis limit and the step rate
     float max_accel_[core::AXIS_COUNT] = {};
+    float job_velocity_ = 0.0F; // none until a line sets one
+    float job_accel_ = 0.0F;
     float last_unit_[core::AXIS_COUNT] = {};
     float last_nominal_ = 0.0F;
     bool have_last_ = false;

@@ -652,6 +652,8 @@ bool MainBoard::mustWait(const gcode::Command& command) const
         return false;
     case gcode::CommandType::Move:
         return homing() || (moving() && ports_.motion.full());
+    case gcode::CommandType::Limits:
+        return homing() || ports_.motion.full(); // queued with the moves it applies after
     case gcode::CommandType::Finish:
     case gcode::CommandType::Dwell:
     case gcode::CommandType::MotorsOff:
@@ -733,7 +735,7 @@ void MainBoard::perform(gcode::Command command)
         reportIgnored(command.name);
         break;
     case gcode::CommandType::Limits:
-        status = core::Status::Unsupported;
+        status = setLimits(command);
         break;
     case gcode::CommandType::ToolheadReset:
         status = resetToolhead();
@@ -791,6 +793,27 @@ void MainBoard::reportE(const gcode::Command& command)
         reportIgnored("E"); // once: a sliced file has one on almost every line
         e_reported_ = true;
     }
+}
+
+// The planner holds each axis at its configured limit whatever is asked; a request above the higher
+// of X and Y, the axes these lines are written for, is reported (ADR 0012).
+core::Status MainBoard::setLimits(const gcode::Command& command)
+{
+    if (ports_.latch.tripped()) {
+        return core::Status::Rejected;
+    }
+    const core::AxisConfig& x = config_.axes[0];
+    const core::AxisConfig& y = config_.axes[1];
+    const float speed = x.max_speed_mm_s > y.max_speed_mm_s ? x.max_speed_mm_s : y.max_speed_mm_s;
+    const float accel =
+        x.max_accel_mm_s2 > y.max_accel_mm_s2 ? x.max_accel_mm_s2 : y.max_accel_mm_s2;
+    if (command.velocity_mm_s > speed) {
+        ports_.console.writeLine("// limited: VELOCITY");
+    }
+    if (command.accel_mm_s2 > accel) {
+        ports_.console.writeLine("// limited: ACCEL");
+    }
+    return ports_.motion.setLimits(command.velocity_mm_s, command.accel_mm_s2);
 }
 
 // X, Y and Z as the file reads them, where the last accepted line ends.

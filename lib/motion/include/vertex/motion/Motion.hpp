@@ -39,6 +39,8 @@ class Motion
 
     // State context. A move to an absolute position, mm. Rejected when the queue is full.
     [[nodiscard]] core::Status submit(const float target_mm[core::AXIS_COUNT], float feed_mm_s);
+    // State context. The job limits, for the moves submitted after; zero leaves one as it is.
+    [[nodiscard]] core::Status setLimits(float velocity_mm_s, float accel_mm_s2);
     // State context, with the output stopped only. The axes of `mask` are at these positions, mm,
     // for the moves submitted after. No step is put out.
     [[nodiscard]] core::Status setPosition(const float mm[core::AXIS_COUNT], uint8_t mask);
@@ -79,6 +81,9 @@ class Motion
         float feed_mm_s;
         bool restart;
         uint8_t set_mask; // not 0: target_mm is where these axes are, and there is no move
+        bool limits;      // the job limits, and no move
+        float velocity_mm_s;
+        float accel_mm_s2;
     };
     // The part itself from the motion context; the cursors are the interrupt's once published.
     struct Prepared

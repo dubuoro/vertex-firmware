@@ -96,6 +96,7 @@ class MainBoard
     void reportIgnored(const char* word);
     void reportPosition();
     void reportInfo();
+    [[nodiscard]] core::Status setLimits(const gcode::Command& command);
     void reportE(const gcode::Command& command);
     [[nodiscard]] core::Status startMove(const gcode::Command& command);
     [[nodiscard]] core::Status declarePosition(const gcode::Command& command);
