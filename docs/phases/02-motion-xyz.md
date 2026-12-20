@@ -324,6 +324,22 @@ Long run at the highest values that held, one axis at a time, homing checked aft
 - Not measured: the three axes moving together at these limits, a longer run, the motor temperature
   and the machine under load.
 
+End stops with the motors on (#159), 2026-12-20, images printed `24e65788`, limits of `4508f5f`,
+24 V. X_MIN, Y_MIN and Z_MIN captured at 4 MHz with the STEP of the axis under test.
+
+- No line changed level while one axis at a time made long moves at its configured speed.
+- 20 homings of each axis:
+
+| Axis | On the trigger             | On the release | Stopped after an ignored pulse |
+| ---- | -------------------------- | -------------- | ------------------------------ |
+| X    | 6 to 47 edges, up to 14 ms | bounces        | once, 22 steps late            |
+| Y    | one edge                   | up to 10 ms    | twice, 6 and 7 steps late      |
+| Z    | one edge                   | about 1 ms     | none                           |
+
+- A late stop is a first pulse too short for the second read of the level in the interrupt.
+- It was decided to add no filter: no noise was seen, the release bounce ends long before the slow
+  approach, and a time filter would delay the stop.
+
 ## Bugs found
 
 - A pause at the edges of a move lost the step count or the lead of the stream (#122, `ffd9f74`).
@@ -340,8 +356,9 @@ Long run at the highest values that held, one axis at a time, homing checked aft
 - A review of the end stops found, before any run on a board, that a trigger could latch an e-stop,
   and that a stream could start toward a switch that had fired (#124, `1dc30f4`).
 - On the machine the slow approach of a homing ended early, once on Y (6 steps for 320) and once on Z
-  (190 for 1,600), and the axis was taken as homed 3.5 to 4 mm from its switch. Bounce or noise on the
-  switch line is suspected and was not measured (#159).
+  (190 for 1,600), and the axis was taken as homed 3.5 to 4 mm from its switch. It did not
+  repeat in the 60 homings captured for #159, and the cause is not known. An intermittent contact on
+  the normally closed line is one possibility, not tested (#159).
 - X loses position at 500 mm/s (#162).
 
 ## Architecture changes
@@ -368,7 +385,7 @@ Long run at the highest values that held, one axis at a time, homing checked aft
 ## Carried forward
 
 - Not run on a board: the minimum block time (#130) and the shortest cut of the motor supply (#133).
-- Issue #159: bounce and line noise of the end stops with the motors on.
+- Issue #159: the cause of the early end of a slow approach.
 - Issue #162: the cause of the loss at 500 mm/s on X.
 - Issue #26: the STEP pulse after a reset, the edges on STEP at power-up and power-down, and the safe
   states with the motor supply on.
