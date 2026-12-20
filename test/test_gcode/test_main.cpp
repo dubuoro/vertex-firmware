@@ -1,6 +1,7 @@
 // Host test of the G-code subset of phase 1 (gcode/Parser.hpp).
 #include <unity.h>
 
+#include "vertex/gcode/Interpreter.hpp"
 #include "vertex/gcode/Parser.hpp"
 
 using namespace vertex;
@@ -107,8 +108,8 @@ void test_unsupported_words_are_named_as_such()
 {
     Command c;
     TEST_ASSERT_EQUAL(Status::Unsupported, gcode::parseLine("G29", c));
-    TEST_ASSERT_EQUAL(Status::Unsupported, gcode::parseLine("M104 S200", c));
-    TEST_ASSERT_EQUAL(Status::Unsupported, gcode::parseLine("G1 E5", c));
+    TEST_ASSERT_EQUAL(Status::Unsupported, gcode::parseLine("M900 K0.04", c));
+    TEST_ASSERT_EQUAL(Status::Unsupported, gcode::parseLine("BED_MESH_CALIBRATE", c));
     TEST_ASSERT_EQUAL(Status::Unsupported, gcode::parseLine("M112 X1", c));
 }
 
@@ -119,8 +120,10 @@ void test_malformed_lines_are_parse_errors()
     TEST_ASSERT_EQUAL(Status::ParseError, gcode::parseLine("G1 X1 X2", c));
     TEST_ASSERT_EQUAL(Status::ParseError, gcode::parseLine("X10", c));
     TEST_ASSERT_EQUAL(Status::ParseError, gcode::parseLine("G1 X1.2.3", c));
-    // "1e3" is X1 and an E word, not an exponent: well formed and outside the subset.
-    TEST_ASSERT_EQUAL(Status::Unsupported, gcode::parseLine("G1 X1e3", c));
+    // "1e3" is X1 and an E word, not an exponent.
+    TEST_ASSERT_EQUAL(Status::Ok, gcode::parseLine("G1 X1e3", c));
+    TEST_ASSERT_TRUE(c.has_e);
+    TEST_ASSERT_EQUAL_FLOAT(1.0F, c.value_mm[0]);
     TEST_ASSERT_EQUAL(Status::ParseError, gcode::parseLine("G1 X1234567890", c));
     TEST_ASSERT_EQUAL(Status::ParseError, gcode::parseLine("G", c));
 }
@@ -131,6 +134,139 @@ void test_a_failed_parse_leaves_no_command_behind()
     TEST_ASSERT_EQUAL(Status::Ok, gcode::parseLine("G1 X5 F60", c));
     TEST_ASSERT_EQUAL(Status::ParseError, gcode::parseLine("G1 X", c));
     TEST_ASSERT_EQUAL(CommandType::None, c.type);
+}
+
+void test_e_is_read_and_dropped()
+{
+    Command c;
+    TEST_ASSERT_EQUAL(Status::Ok, parseLine("G1 X1 E.03341", c));
+    TEST_ASSERT_TRUE(c.has_e);
+    TEST_ASSERT_EQUAL(Status::Ok, parseLine("G1 E-.8 F2100", c));
+    TEST_ASSERT_EQUAL_UINT8(0, c.axis_mask);
+    TEST_ASSERT_EQUAL(Status::Ok, parseLine("G92 E0", c));
+    TEST_ASSERT_EQUAL(CommandType::SetOffset, c.type);
+    TEST_ASSERT_EQUAL_UINT8(0, c.axis_mask);
+}
+
+void test_the_modes_the_waits_and_the_reports()
+{
+    const struct
+    {
+        const char* line;
+        CommandType type;
+    } cases[] = {
+        {"G90", CommandType::Absolute},        {"G91", CommandType::Relative},
+        {"G21", CommandType::Accepted},        {"M82", CommandType::Accepted},
+        {"M83", CommandType::Accepted},        {"M400", CommandType::Finish},
+        {"M84", CommandType::MotorsOff},       {"M18 X Y E", CommandType::MotorsOff},
+        {"M114", CommandType::ReportPosition}, {"M115", CommandType::ReportInfo},
+    };
+    Command c;
+    for (const auto& one : cases) {
+        TEST_ASSERT_EQUAL_MESSAGE(Status::Ok, parseLine(one.line, c), one.line);
+        TEST_ASSERT_EQUAL_MESSAGE(one.type, c.type, one.line);
+    }
+    TEST_ASSERT_EQUAL(Status::Unsupported, parseLine("G90 X1", c));
+}
+
+void test_g4_waits_p_milliseconds_or_s_seconds()
+{
+    Command c;
+    TEST_ASSERT_EQUAL(Status::Ok, parseLine("G4 P250", c));
+    TEST_ASSERT_EQUAL(CommandType::Dwell, c.type);
+    TEST_ASSERT_EQUAL_FLOAT(250.0F, c.dwell_ms);
+    TEST_ASSERT_EQUAL(Status::Ok, parseLine("G4 S2", c));
+    TEST_ASSERT_EQUAL_FLOAT(2000.0F, c.dwell_ms);
+    TEST_ASSERT_EQUAL(Status::ParseError, parseLine("G4 P-1", c));
+    TEST_ASSERT_EQUAL(Status::ParseError, parseLine("G4 S100000", c));
+}
+
+void test_job_limits_and_the_speed_factor()
+{
+    Command c;
+    TEST_ASSERT_EQUAL(Status::Ok, parseLine("M204 S3000", c));
+    TEST_ASSERT_EQUAL(CommandType::Limits, c.type);
+    TEST_ASSERT_EQUAL_FLOAT(3000.0F, c.accel_mm_s2);
+    TEST_ASSERT_EQUAL_FLOAT(0.0F, c.velocity_mm_s);
+    TEST_ASSERT_EQUAL(Status::Ok, parseLine("M204 P1500 T3000", c));
+    TEST_ASSERT_EQUAL_FLOAT(1500.0F, c.accel_mm_s2);
+    TEST_ASSERT_EQUAL(
+        Status::Ok,
+        parseLine("set_velocity_limit VELOCITY=80 ACCEL=900 SQUARE_CORNER_VELOCITY=5", c));
+    TEST_ASSERT_EQUAL(CommandType::Limits, c.type);
+    TEST_ASSERT_EQUAL_FLOAT(80.0F, c.velocity_mm_s);
+    TEST_ASSERT_EQUAL_FLOAT(900.0F, c.accel_mm_s2);
+    TEST_ASSERT_EQUAL(Status::ParseError, parseLine("SET_VELOCITY_LIMIT ACCEL=0", c));
+    TEST_ASSERT_EQUAL(Status::ParseError, parseLine("SET_VELOCITY_LIMIT ACCEL", c));
+    TEST_ASSERT_EQUAL(Status::ParseError, parseLine("M204", c));
+    TEST_ASSERT_EQUAL(Status::Ok, parseLine("M220 S50", c));
+    TEST_ASSERT_EQUAL(CommandType::SpeedFactor, c.type);
+    TEST_ASSERT_EQUAL_FLOAT(50.0F, c.percent);
+    TEST_ASSERT_EQUAL(Status::ParseError, parseLine("M220 S0", c));
+}
+
+void test_temperature_fan_and_slicer_lines_are_ignored_by_name()
+{
+    const char* const lines[] = {
+        "M104 S200",
+        "M105",
+        "M106 S255",
+        "M107",
+        "M109 S200",
+        "M140 S60",
+        "M190 S60",
+        "M73 P1",
+        "SET_PRESSURE_ADVANCE ADVANCE=0.04",
+        "EXCLUDE_OBJECT_START NAME=cube_1",
+    };
+    Command c;
+    for (const char* line : lines) {
+        TEST_ASSERT_EQUAL_MESSAGE(Status::Ok, parseLine(line, c), line);
+        TEST_ASSERT_EQUAL_MESSAGE(CommandType::Ignored, c.type, line);
+    }
+    TEST_ASSERT_EQUAL(Status::Ok, parseLine("M104 S200 ; heat", c));
+    TEST_ASSERT_EQUAL_STRING("M104", c.name);
+}
+
+Command run(gcode::Interpreter& interpreter, const char* line, const float (&at)[3])
+{
+    Command c;
+    TEST_ASSERT_EQUAL_MESSAGE(Status::Ok, parseLine(line, c), line);
+    interpreter.apply(c, at);
+    return c;
+}
+
+void test_the_feed_is_modal_and_scaled_by_the_speed_factor()
+{
+    gcode::Interpreter in;
+    const float at[3] = {0.0F, 0.0F, 0.0F};
+    TEST_ASSERT_FALSE(run(in, "G1 X1", at).has_feed);
+    (void)run(in, "G1 F1200", at);
+    Command c = run(in, "G1 X1", at);
+    TEST_ASSERT_TRUE(c.has_feed);
+    TEST_ASSERT_EQUAL_FLOAT(1200.0F, c.feed_mm_min);
+    (void)run(in, "M220 S50", at);
+    TEST_ASSERT_EQUAL_FLOAT(600.0F, run(in, "G1 X1", at).feed_mm_min);
+    TEST_ASSERT_EQUAL_FLOAT(300.0F, run(in, "G1 X1 F600", at).feed_mm_min);
+}
+
+void test_relative_mode_and_the_offset_give_machine_targets()
+{
+    gcode::Interpreter in;
+    const float at[3] = {10.0F, 20.0F, 1.0F};
+    (void)run(in, "G92 X0 Y0", at); // here reads as 0, 0
+    Command c = run(in, "G1 X5 Z2", at);
+    TEST_ASSERT_EQUAL_FLOAT(15.0F, c.value_mm[0]);
+    TEST_ASSERT_EQUAL_FLOAT(2.0F, c.value_mm[2]);
+    TEST_ASSERT_EQUAL_FLOAT(10.0F, in.offset(0));
+    (void)run(in, "G91", at);
+    c = run(in, "G1 X-1 Y1", at);
+    TEST_ASSERT_EQUAL_FLOAT(9.0F, c.value_mm[0]);
+    TEST_ASSERT_EQUAL_FLOAT(21.0F, c.value_mm[1]);
+    (void)run(in, "G90", at);
+    in.clearOffset(1U); // X homed again
+    TEST_ASSERT_EQUAL_FLOAT(5.0F, run(in, "G1 X5", at).value_mm[0]);
+    TEST_ASSERT_EQUAL_FLOAT(25.0F, run(in, "G1 Y5", at).value_mm[1]);
 }
 
 int main()
@@ -148,5 +284,12 @@ int main()
     RUN_TEST(test_unsupported_words_are_named_as_such);
     RUN_TEST(test_malformed_lines_are_parse_errors);
     RUN_TEST(test_a_failed_parse_leaves_no_command_behind);
+    RUN_TEST(test_e_is_read_and_dropped);
+    RUN_TEST(test_the_modes_the_waits_and_the_reports);
+    RUN_TEST(test_g4_waits_p_milliseconds_or_s_seconds);
+    RUN_TEST(test_job_limits_and_the_speed_factor);
+    RUN_TEST(test_temperature_fan_and_slicer_lines_are_ignored_by_name);
+    RUN_TEST(test_the_feed_is_modal_and_scaled_by_the_speed_factor);
+    RUN_TEST(test_relative_mode_and_the_offset_give_machine_targets);
     return UNITY_END();
 }

@@ -48,6 +48,8 @@ class Motion
     // A part is prepared and no pause is waiting to be carried out: the output can be started.
     bool ready() const;
     // State context. Brakes along the path and holds the rest; nothing when braking or held.
+    // State context. Whether submit() would be refused for want of room.
+    bool full() const;
     void pause();
     // State context. Plays what is held, from rest. Rejected unless the state is Held.
     [[nodiscard]] core::Status resume();

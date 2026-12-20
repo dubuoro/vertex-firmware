@@ -15,7 +15,7 @@ meets real G-code before the web interface and the job storage are built on it.
 - A sliced file is accepted line by line without editing.
 - No line is lost when the queue is full or a command has to wait.
 - `M112` and `M25` act at once, also while another line waits.
-- #130 is closed: short segments do not starve the step stream.
+- Short segments (#130) do not starve the step stream.
 
 ## Not goals
 
@@ -34,21 +34,21 @@ meets real G-code before the web interface and the job storage are built on it.
 
 ## Commands
 
-| Command                                  | Behaviour                                                      |
-| ---------------------------------------- | -------------------------------------------------------------- |
-| `G0`, `G1`                               | `F` is modal; a line with `F` alone is valid; `E` is ignored   |
-| `G28`                                    | As now, after the moves before it end; clears the `G92` offset |
-| `G90`, `G91`                             | Absolute or relative X, Y, Z                                   |
-| `G92`                                    | Offset of X, Y, Z; `E` is ignored. Limits stay in machine mm   |
-| `G21`, `M82`, `M83`                      | `ok`, no effect                                                |
-| `G4`                                     | Waits for the moves to end, then `P` ms or `S` s               |
-| `M400`                                   | `ok` when the moves have ended                                 |
-| `M84`, `M18`                             | After the moves: drivers off, homed marks cleared              |
-| `M114`, `M115`                           | Position in file coordinates; firmware name and build ID       |
-| `M204`, `SET_VELOCITY_LIMIT`, `M220`     | Job limits and speed factor, held at the configured ceiling    |
-| `M104`, `M105`, `M106`, `M107`           | Ignored, reported                                              |
-| `M109`, `M140`, `M190`                   | Ignored, reported                                              |
-| `M24`, `M25`, `M112`, `M998`, `M999`     | As now                                                         |
+| Command                              | Behaviour                                                      |
+| ------------------------------------ | -------------------------------------------------------------- |
+| `G0`, `G1`                           | `F` is modal; a line with `F` alone is valid; `E` is ignored   |
+| `G28`                                | As now, after the moves before it end; clears the `G92` offset |
+| `G90`, `G91`                         | Absolute or relative X, Y, Z                                   |
+| `G92`                                | Offset of X, Y, Z; `E` is ignored. Limits stay in machine mm   |
+| `G21`, `M82`, `M83`                  | `ok`, no effect                                                |
+| `G4`                                 | Waits for the moves to end, then `P` ms or `S` s               |
+| `M400`                               | `ok` when the moves have ended                                 |
+| `M84`, `M18`                         | After the moves: drivers off, homed marks cleared              |
+| `M114`, `M115`                       | Position in file coordinates; firmware name and build ID       |
+| `M204`, `SET_VELOCITY_LIMIT`, `M220` | Job limits and speed factor, held at the configured ceiling    |
+| `M104`, `M105`, `M106`, `M107`       | Ignored, reported                                              |
+| `M109`, `M140`, `M190`               | Ignored, reported                                              |
+| `M24`, `M25`, `M112`, `M998`, `M999` | As now                                                         |
 
 - Any other command is refused.
 - An ignored line is answered with `// ignored: <word>` and then `ok`. An ignored `E` is reported

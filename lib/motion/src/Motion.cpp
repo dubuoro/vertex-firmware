@@ -106,6 +106,11 @@ void Motion::restart()
     }
 }
 
+bool Motion::full() const
+{
+    return requests_.size() >= REQUESTS;
+}
+
 void Motion::pause()
 {
     if (pause_state_.load() != PauseState::None) {

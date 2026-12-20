@@ -452,6 +452,17 @@ class FakeConsole final : public hal::IConsole
         return out_count_ == 0 ? "" : out_[(out_head_ + out_count_ - 1) % LINES].data();
     }
 
+    // Whether any of the lines still held contains `text`.
+    bool wrote(const char* text) const
+    {
+        for (size_t i = 0; i < out_count_; ++i) {
+            if (std::strstr(out_[(out_head_ + i) % LINES].data(), text) != nullptr) {
+                return true;
+            }
+        }
+        return false;
+    }
+
   private:
     std::array<std::array<char, LINE>, LINES> in_{};
     std::array<std::array<char, LINE>, LINES> out_{};

@@ -150,6 +150,17 @@ struct Rig
     bool serve = true; // false: the motion task never runs
 };
 
+// Lines enough to fill the request ring, with the motion task not run.
+void fillQueue(Rig& rig)
+{
+    const char* lines[2] = {"G1 X1 F600", "G1 X0 F600"};
+    for (uint32_t i = 0; i < motion::Motion::REQUESTS; ++i) {
+        rig.console.type(lines[i % 2]);
+        rig.main.poll();
+        TEST_ASSERT_EQUAL_STRING("ok", rig.console.lastOutput());
+    }
+}
+
 } // namespace
 
 void test_both_boards_boot_to_idle_through_the_handshake()
@@ -256,8 +267,8 @@ void test_lines_the_skeleton_cannot_run_are_answered_and_change_nothing()
     Rig rig;
     rig.boot();
     const char* cases[][2] = {
-        {"G1 F600", "!! unsupported"}, {"G1 X1", "!! parse"},     {"G1 X500 F600", "!! travel"},
-        {"G1 X1 F0", "!! speed"},      {"G29", "!! unsupported"}, {"G1 X", "!! parse"},
+        {"G1 F0", "ok"},          {"G1 X1", "!! parse"},     {"G1 X500 F600", "!! travel"},
+        {"G1 X1 F0", "!! speed"}, {"G29", "!! unsupported"}, {"G1 X", "!! parse"},
     };
     for (const auto& c : cases) {
         rig.console.type(c[0]);
@@ -570,24 +581,24 @@ void test_a_line_while_the_ring_drains_is_put_out_too()
     TEST_ASSERT_FALSE(rig.main_latch.tripped());
 }
 
-void test_a_full_queue_rejects_a_line_and_takes_it_later()
+void test_a_full_queue_holds_a_line_and_takes_it_later()
 {
     Rig rig;
     rig.boot();
-    const char* lines[2] = {"G1 X1 F600", "G1 X0 F600"};
-    for (uint32_t i = 0; i < motion::Motion::REQUESTS; ++i) {
-        rig.console.type(lines[i % 2]);
-        rig.main.poll(); // the motion task has not run
-        TEST_ASSERT_EQUAL_STRING("ok", rig.console.lastOutput());
-    }
+    fillQueue(rig);
+    const size_t said = rig.console.outputCount();
+    const char* last = rig.console.lastOutput();
     rig.console.type("G1 X2 F600");
     rig.main.poll();
-    TEST_ASSERT_EQUAL_STRING("!! rejected", rig.console.lastOutput());
-    TEST_ASSERT_EQUAL_FLOAT(0.0F, rig.main.position(0)); // the refused line moved nothing
-    rig.run(1);
-    rig.console.type("G1 X2 F600");
+    TEST_ASSERT_EQUAL(said, rig.console.outputCount()); // no answer yet
+    TEST_ASSERT_EQUAL_PTR(last, rig.console.lastOutput());
+    TEST_ASSERT_EQUAL_FLOAT(0.0F, rig.main.position(0));
+    rig.console.type("G1 X3");
+    rig.main.poll();
+    TEST_ASSERT_EQUAL_STRING("!! busy", rig.console.lastOutput()); // one line at a time
     rig.run(1);
     TEST_ASSERT_EQUAL_STRING("ok", rig.console.lastOutput());
+    TEST_ASSERT_EQUAL_FLOAT(2.0F, rig.main.position(0));
 }
 
 void test_an_estop_before_the_stream_starts_leaves_it_stopped()
@@ -1214,7 +1225,7 @@ void test_an_estop_during_homing_drops_the_marks()
     TEST_ASSERT_FALSE(rig.steps.running());
 }
 
-void test_g28_is_refused_without_switches_and_while_moving()
+void test_g28_is_refused_without_switches_and_waits_for_a_move()
 {
     Rig rig;
     rig.boot();
@@ -1224,11 +1235,15 @@ void test_g28_is_refused_without_switches_and_while_moving()
     TEST_ASSERT_EQUAL_STRING("!! unsupported", rig.console.lastOutput());
     TEST_ASSERT_EQUAL(TopState::Idle, rig.main.state());
     rig.endstops.wire(true);
-    rig.console.type("G1 X50 F300");
+    rig.endstops.place(0, 100 * MM);
+    rig.console.type("G1 X5 F600");
     rig.run(2);
-    rig.console.type("G28");
+    rig.console.type("G28 X");
     rig.run(1);
-    TEST_ASSERT_EQUAL_STRING("!! rejected", rig.console.lastOutput());
+    TEST_ASSERT_EQUAL(core::Activity::Moving, rig.main.facets().activity);
+    rig.run(100);
+    TEST_ASSERT_EQUAL(core::Activity::Homing, rig.main.facets().activity);
+    TEST_ASSERT_EQUAL_STRING("ok", rig.console.lastOutput());
 }
 
 void test_nothing_joins_or_pauses_a_homing()
@@ -1238,12 +1253,13 @@ void test_nothing_joins_or_pauses_a_homing()
     rig.endstops.place(0, 100 * MM);
     rig.console.type("G28 X");
     rig.run(150);
-    rig.console.type("G1 X5 F600");
-    rig.run(1);
-    TEST_ASSERT_EQUAL_STRING("!! rejected", rig.console.lastOutput()); // only from IDLE
     rig.console.type("M25");
     rig.run(1);
     TEST_ASSERT_EQUAL_STRING("!! rejected", rig.console.lastOutput());
+    TEST_ASSERT_EQUAL(core::Activity::Homing, rig.main.facets().activity);
+    rig.console.type("G1 X5 F600"); // held until the homing ends
+    rig.run(1);
+    TEST_ASSERT_EQUAL_STRING("!! rejected", rig.console.lastOutput()); // still the M25 answer
     TEST_ASSERT_EQUAL(core::Activity::Homing, rig.main.facets().activity);
 }
 
@@ -1512,6 +1528,103 @@ void test_an_estop_during_a_read_is_not_turned_into_idle()
     TEST_ASSERT_EQUAL(TopState::Estop, rig.main.state());
 }
 
+void test_m400_is_answered_when_the_moves_have_ended()
+{
+    Rig rig;
+    rig.boot();
+    rig.console.type("G1 X10 F600");
+    rig.run(2);
+    const size_t said = rig.console.outputCount();
+    rig.console.type("M400");
+    rig.run(20);
+    TEST_ASSERT_EQUAL(said, rig.console.outputCount());
+    rig.run(150);
+    TEST_ASSERT_EQUAL(TopState::Idle, rig.main.state());
+    TEST_ASSERT_EQUAL_STRING("ok", rig.console.lastOutput());
+}
+
+void test_g4_is_answered_after_its_time_at_rest()
+{
+    Rig rig;
+    rig.boot();
+    rig.console.type("G4 P100");
+    const size_t said = rig.console.outputCount();
+    rig.run(9);
+    TEST_ASSERT_EQUAL(said, rig.console.outputCount());
+    rig.run(3);
+    TEST_ASSERT_EQUAL(said + 1, rig.console.outputCount());
+    TEST_ASSERT_EQUAL_STRING("ok", rig.console.lastOutput());
+}
+
+void test_m112_and_m25_act_while_a_line_is_held()
+{
+    Rig rig;
+    rig.boot();
+    rig.console.type("G1 X10 F600");
+    rig.run(10);
+    rig.console.type("M400");
+    rig.run(1);
+    rig.console.type("M25");
+    rig.run(1);
+    TEST_ASSERT_EQUAL_STRING("ok", rig.console.lastOutput());
+    rig.run(50);
+    TEST_ASSERT_EQUAL(motion::PauseState::Held, rig.motion.pauseState());
+    rig.console.type("M112");
+    rig.run(1);
+    TEST_ASSERT_EQUAL(TopState::Estop, rig.main.state());
+    TEST_ASSERT_FALSE(rig.steps.running());
+    TEST_ASSERT_EQUAL_STRING("!! estop", rig.console.lastOutput()); // the held M400 is dropped
+}
+
+void test_the_modes_and_the_offset_move_the_machine_to_the_right_place()
+{
+    Rig rig;
+    rig.boot();
+    rig.console.type("G1 F600");
+    rig.console.type("G1 X10");
+    rig.console.type("G92 X0"); // X 10 reads as 0
+    rig.console.type("G1 X5");
+    rig.console.type("G91");
+    rig.console.type("G1 X1 E0.2");
+    rig.run(1);
+    TEST_ASSERT_EQUAL_FLOAT(16.0F, rig.main.position(0));
+    rig.run(300);
+    rig.console.type("M114");
+    rig.run(1);
+    TEST_ASSERT_EQUAL_STRING("ok", rig.console.lastOutput());
+    TEST_ASSERT_TRUE(rig.console.wrote("X:6.000 Y:0.000 Z:0.000"));
+    TEST_ASSERT_TRUE(rig.console.wrote("// ignored: E"));
+    TEST_ASSERT_EQUAL_UINT32(1280, rig.steps.edges());
+}
+
+void test_ignored_and_report_lines_are_answered()
+{
+    Rig rig;
+    rig.boot();
+    rig.console.type("M109 S200");
+    rig.run(1);
+    TEST_ASSERT_TRUE(rig.console.wrote("// ignored: M109"));
+    TEST_ASSERT_EQUAL_STRING("ok", rig.console.lastOutput());
+    rig.console.type("M115");
+    rig.run(1);
+    TEST_ASSERT_TRUE(rig.console.wrote("FIRMWARE_NAME:Vertex FIRMWARE_VERSION:"));
+    TEST_ASSERT_EQUAL(TopState::Idle, rig.main.state());
+}
+
+void test_m84_turns_the_drivers_off_after_the_moves_and_drops_the_marks()
+{
+    Rig rig;
+    rig.boot();
+    rig.console.type("G1 X1 F600");
+    rig.run(1);
+    rig.console.type("M84");
+    rig.run(100);
+    TEST_ASSERT_FALSE(rig.main_drivers.enabled());
+    TEST_ASSERT_EQUAL_UINT8(0, rig.main.facets().homed_mask);
+    TEST_ASSERT_EQUAL_UINT32(80, rig.steps.edges());
+    TEST_ASSERT_EQUAL_STRING("ok", rig.console.lastOutput());
+}
+
 int main()
 {
     UNITY_BEGIN();
@@ -1541,7 +1654,7 @@ int main()
     RUN_TEST(test_one_line_moves_the_three_axes);
     RUN_TEST(test_a_second_move_while_moving_joins_the_queue);
     RUN_TEST(test_a_line_while_the_ring_drains_is_put_out_too);
-    RUN_TEST(test_a_full_queue_rejects_a_line_and_takes_it_later);
+    RUN_TEST(test_a_full_queue_holds_a_line_and_takes_it_later);
     RUN_TEST(test_an_estop_before_the_stream_starts_leaves_it_stopped);
     RUN_TEST(test_a_speed_over_the_axis_limit_is_limited);
     RUN_TEST(test_a_motion_task_that_falls_behind_is_an_estop);
@@ -1590,12 +1703,18 @@ int main()
     RUN_TEST(test_a_switch_that_is_not_found_fails_the_homing);
     RUN_TEST(test_an_axis_that_fails_leaves_the_ones_before_it_homed);
     RUN_TEST(test_an_estop_during_homing_drops_the_marks);
-    RUN_TEST(test_g28_is_refused_without_switches_and_while_moving);
+    RUN_TEST(test_g28_is_refused_without_switches_and_waits_for_a_move);
     RUN_TEST(test_nothing_joins_or_pauses_a_homing);
     RUN_TEST(test_a_line_too_long_for_the_planner_is_refused_and_the_board_stays_idle);
     RUN_TEST(test_a_remote_stop_that_cancels_the_start_is_not_sent_back);
     RUN_TEST(test_a_stop_that_lands_before_the_start_does_not_enable_the_drivers);
     RUN_TEST(test_two_failed_reads_are_noise_and_three_are_a_lost_driver);
     RUN_TEST(test_an_estop_during_a_read_is_not_turned_into_idle);
+    RUN_TEST(test_m400_is_answered_when_the_moves_have_ended);
+    RUN_TEST(test_g4_is_answered_after_its_time_at_rest);
+    RUN_TEST(test_m112_and_m25_act_while_a_line_is_held);
+    RUN_TEST(test_the_modes_and_the_offset_move_the_machine_to_the_right_place);
+    RUN_TEST(test_ignored_and_report_lines_are_answered);
+    RUN_TEST(test_m84_turns_the_drivers_off_after_the_moves_and_drops_the_marks);
     return UNITY_END();
 }

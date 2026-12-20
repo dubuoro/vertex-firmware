@@ -57,20 +57,117 @@ bool parseNumber(const char*& p, float& out)
     return true;
 }
 
-} // namespace
+constexpr float MAX_DWELL_MS = 600'000.0F; // ten minutes: far above any file, far below a tick wrap
 
-core::Status parseLine(const char* line, Command& out)
+bool endsWord(char c)
 {
-    out = Command{};
-    const char* p = line;
-    bool seen_word = false;
-    bool is_move = false;
-    bool is_estop = false;
-    bool is_reset = false;
-    bool is_pause = false;
-    bool is_resume = false;
-    bool is_position = false;
-    bool is_home = false;
+    return c == '\0' || c == ';' || isSpace(c);
+}
+
+bool same(const char* a, const char* b)
+{
+    while (*a != '\0' && *a == *b) {
+        ++a;
+        ++b;
+    }
+    return *a == *b;
+}
+
+struct Code
+{
+    const char* name;
+    CommandType type;
+};
+
+constexpr Code CODES[] = {
+    {"G0", CommandType::Move},
+    {"G1", CommandType::Move},
+    {"G4", CommandType::Dwell},
+    {"G21", CommandType::Accepted},
+    {"G28", CommandType::Home},
+    {"G90", CommandType::Absolute},
+    {"G91", CommandType::Relative},
+    {"G92", CommandType::SetOffset},
+    {"M18", CommandType::MotorsOff},
+    {"M24", CommandType::Resume},
+    {"M25", CommandType::Pause},
+    {"M73", CommandType::Ignored},
+    {"M82", CommandType::Accepted},
+    {"M83", CommandType::Accepted},
+    {"M84", CommandType::MotorsOff},
+    {"M104", CommandType::Ignored},
+    {"M105", CommandType::Ignored},
+    {"M106", CommandType::Ignored},
+    {"M107", CommandType::Ignored},
+    {"M109", CommandType::Ignored},
+    {"M112", CommandType::EmergencyStop},
+    {"M114", CommandType::ReportPosition},
+    {"M115", CommandType::ReportInfo},
+    {"M140", CommandType::Ignored},
+    {"M190", CommandType::Ignored},
+    {"M204", CommandType::Limits},
+    {"M220", CommandType::SpeedFactor},
+    {"M400", CommandType::Finish},
+    {"M998", CommandType::SetPosition},
+    {"M999", CommandType::ToolheadReset},
+    {"SET_VELOCITY_LIMIT", CommandType::Limits},
+    {"SET_PRESSURE_ADVANCE", CommandType::Ignored},
+    {"EXCLUDE_OBJECT_DEFINE", CommandType::Ignored},
+    {"EXCLUDE_OBJECT_START", CommandType::Ignored},
+    {"EXCLUDE_OBJECT_END", CommandType::Ignored},
+};
+
+// The first word of the line, upper case, into `name`. A word too long to fit is nothing known.
+bool readName(const char*& p, char (&name)[NAME_CAPACITY])
+{
+    uint8_t length = 0;
+    while (!endsWord(*p)) {
+        if (length + 1U >= NAME_CAPACITY) {
+            return false;
+        }
+        name[length++] = upper(*p++);
+    }
+    name[length] = '\0';
+    return true;
+}
+
+// KEY=VALUE words. Only VELOCITY and ACCEL are used; the other limits of Klipper have no
+// counterpart in the planner.
+core::Status parseVelocityLimit(const char* p, Command& out)
+{
+    while (*p != '\0' && *p != ';') {
+        if (isSpace(*p)) {
+            ++p;
+            continue;
+        }
+        char key[NAME_CAPACITY] = {};
+        uint8_t length = 0;
+        while (!endsWord(*p) && *p != '=' && length + 1U < NAME_CAPACITY) {
+            key[length++] = upper(*p++);
+        }
+        float number = 0.0F;
+        if (*p++ != '=' || !parseNumber(p, number) || !endsWord(*p)) {
+            return core::Status::ParseError;
+        }
+        const bool velocity = same(key, "VELOCITY");
+        if (velocity || same(key, "ACCEL")) {
+            if (!(number > 0.0F)) {
+                return core::Status::ParseError;
+            }
+            (velocity ? out.velocity_mm_s : out.accel_mm_s2) = number;
+        }
+    }
+    return core::Status::Ok;
+}
+
+// The words of a G or M code.
+core::Status parseWords(const char* p, Command& out)
+{
+    const CommandType type = out.type;
+    const bool axes = type == CommandType::Move || type == CommandType::Home ||
+                      type == CommandType::SetOffset || type == CommandType::SetPosition;
+    bool has_value = false; // G4, M204 or M220 got one
+    float accel = 0.0F;
     while (*p != '\0' && *p != ';') {
         if (isSpace(*p)) {
             ++p;
@@ -81,73 +178,106 @@ core::Status parseLine(const char* line, Command& out)
             return core::Status::ParseError;
         }
         float number = 0.0F;
-        // The axes of G28 are bare letters, and a value after one is accepted and ignored.
-        const bool bare = is_home && (*p == '\0' || *p == ';' || isSpace(*p));
+        // The axes of G28 and M84 are bare letters; a value after one is accepted and ignored.
+        const bool bare =
+            (type == CommandType::Home || type == CommandType::MotorsOff) && endsWord(*p);
         if (!bare && !parseNumber(p, number)) {
             return core::Status::ParseError;
         }
-        if (!seen_word) {
-            seen_word = true;
-            if (letter == 'G' && (number == 0.0F || number == 1.0F)) {
-                is_move = true;
-            } else if (letter == 'G' && number == 28.0F) {
-                is_home = true;
-            } else if (letter == 'M' && number == 112.0F) {
-                is_estop = true;
-            } else if (letter == 'M' && number == 25.0F) {
-                is_pause = true;
-            } else if (letter == 'M' && number == 24.0F) {
-                is_resume = true;
-            } else if (letter == 'M' && number == 998.0F) {
-                is_position = true;
-            } else if (letter == 'M' && number == 999.0F) {
-                is_reset = true;
-            } else if (letter == 'G' || letter == 'M') {
-                return core::Status::Unsupported;
-            } else {
-                return core::Status::ParseError;
-            }
-            continue;
+        if (type == CommandType::MotorsOff) {
+            continue; // all drivers go off, whatever is named
         }
-        if (!is_move && !is_position && !is_home) {
-            return core::Status::Unsupported;
-        }
-        if (letter == 'X' || letter == 'Y' || letter == 'Z') {
+        if (axes && letter >= 'X' && letter <= 'Z') {
             const uint8_t axis = static_cast<uint8_t>(letter - 'X');
             if ((out.axis_mask & (1U << axis)) != 0) {
                 return core::Status::ParseError; // the same axis twice
             }
             out.axis_mask = static_cast<uint8_t>(out.axis_mask | (1U << axis));
             out.value_mm[axis] = number;
-        } else if (letter == 'F' && is_move) {
+        } else if (letter == 'E' && (type == CommandType::Move || type == CommandType::SetOffset)) {
+            out.has_e = true;
+        } else if (letter == 'F' && type == CommandType::Move) {
             out.has_feed = true;
             out.feed_mm_min = number;
+        } else if (type == CommandType::Dwell && (letter == 'P' || letter == 'S')) {
+            out.dwell_ms = letter == 'P' ? number : number * 1000.0F;
+            if (!(out.dwell_ms >= 0.0F && out.dwell_ms <= MAX_DWELL_MS)) {
+                return core::Status::ParseError;
+            }
+        } else if (type == CommandType::Limits &&
+                   (letter == 'S' || letter == 'P' || letter == 'T' || letter == 'R')) {
+            if (!(number > 0.0F)) {
+                return core::Status::ParseError;
+            }
+            // The retract acceleration has nothing to act on; of print and travel, the lesser.
+            if (letter != 'R') {
+                accel = accel == 0.0F || number < accel ? number : accel;
+                has_value = true;
+            }
+        } else if (type == CommandType::SpeedFactor && letter == 'S') {
+            out.percent = number;
+            has_value = number > 0.0F;
         } else {
             return core::Status::Unsupported;
         }
     }
-    if (is_position && out.axis_mask == 0) {
+    if (type == CommandType::Limits) {
+        out.accel_mm_s2 = accel;
+    }
+    if ((type == CommandType::Limits || type == CommandType::SpeedFactor) && !has_value) {
         return core::Status::ParseError;
     }
-    if (is_home && out.axis_mask == 0) {
+    if (type == CommandType::SetPosition && out.axis_mask == 0) {
+        return core::Status::ParseError;
+    }
+    if (type == CommandType::SetOffset && out.axis_mask == 0 && !out.has_e) {
+        return core::Status::ParseError;
+    }
+    if (type == CommandType::Home && out.axis_mask == 0) {
         out.axis_mask = 7; // no axis named: all of them
     }
-    if (is_move) {
-        out.type = CommandType::Move;
-    } else if (is_home) {
-        out.type = CommandType::Home;
-    } else if (is_estop) {
-        out.type = CommandType::EmergencyStop;
-    } else if (is_reset) {
-        out.type = CommandType::ToolheadReset;
-    } else if (is_pause) {
-        out.type = CommandType::Pause;
-    } else if (is_resume) {
-        out.type = CommandType::Resume;
-    } else if (is_position) {
-        out.type = CommandType::SetPosition;
-    }
     return core::Status::Ok;
+}
+
+core::Status parse(const char* p, Command& out)
+{
+    while (isSpace(*p)) {
+        ++p;
+    }
+    if (*p == '\0' || *p == ';') {
+        return core::Status::Ok;
+    }
+    if (!readName(p, out.name)) {
+        return core::Status::Unsupported;
+    }
+    for (const Code& code : CODES) {
+        if (same(out.name, code.name)) {
+            out.type = code.type;
+            if (code.type == CommandType::Ignored) {
+                return core::Status::Ok;
+            }
+            return same(code.name, "SET_VELOCITY_LIMIT") ? parseVelocityLimit(p, out)
+                                                         : parseWords(p, out);
+        }
+    }
+    const bool code = (out.name[0] == 'G' || out.name[0] == 'M') && isDigit(out.name[1]);
+    bool extended = false;
+    for (const char* c = out.name; *c != '\0'; ++c) {
+        extended = extended || *c == '_';
+    }
+    return code || extended ? core::Status::Unsupported : core::Status::ParseError;
+}
+
+} // namespace
+
+core::Status parseLine(const char* line, Command& out)
+{
+    out = Command{};
+    const core::Status status = parse(line, out);
+    if (status != core::Status::Ok) {
+        out = Command{};
+    }
+    return status;
 }
 
 } // namespace vertex::gcode
