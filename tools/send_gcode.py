@@ -32,6 +32,26 @@ def prepare(lines):
     return out
 
 
+def read_line(read_part):
+    """One line of the board. `read_part` returns what came within its timeout, maybe nothing."""
+    data = b""
+    while not data.endswith(b"\n"):
+        data += read_part()
+    return data.decode("ascii", errors="replace").strip()
+
+
+def stop(write, read, say):
+    """Ask the board to brake, and say whether it did."""
+    write("M25")
+    reply = read()
+    while reply != "ok" and not reply.startswith("!!"):
+        reply = read()
+    if reply == "ok":
+        say("stopped: the move is held and a line may wait; M112 or a reset drops them")
+    else:
+        say(f"M25 refused ({reply}): the machine may still move, send M112 or cut the power")
+
+
 def send(lines, write, read, say):
     """`read` returns the next line of the board; an error reply raises SendError."""
     for number, line in enumerate(lines, 1):
@@ -59,22 +79,23 @@ def main(argv):
     # DTR and RTS low: opening the port must not reset the board.
     port.dtr = False
     port.rts = False
+    # Short, so Ctrl-C is seen: a blocked read on Windows is not interrupted.
+    port.timeout = 0.1
     port.open()
 
     def write(line):
         port.write((line + "\n").encode("ascii", errors="replace"))
 
     def read():
-        # No timeout: homing and M400 answer when the machine is done.
-        return port.readline().decode("ascii", errors="replace").strip()
+        # No limit on the whole line: homing and M400 answer when the machine is done.
+        return read_line(port.readline)
 
     start = time.monotonic()
     try:
         port.reset_input_buffer()
         send(lines, write, read, print)
     except KeyboardInterrupt:
-        write("M25")
-        print("stopped: M25 sent")
+        stop(write, read, print)
         return 1
     except SendError as error:
         print(error)

@@ -1,6 +1,6 @@
 import unittest
 
-from tools.send_gcode import SendError, prepare, send
+from tools.send_gcode import SendError, prepare, read_line, send, stop
 
 
 class FakeBoard:
@@ -42,6 +42,21 @@ class SendTest(unittest.TestCase):
         with self.assertRaisesRegex(SendError, "line 1.*G1 X999.*!! travel"):
             send(["G1 X999", "M400"], board.write, board.read, print)
         self.assertEqual(board.written, ["G1 X999"])
+
+
+class ReadTest(unittest.TestCase):
+    def test_a_line_is_gathered_across_timed_out_reads(self):
+        parts = iter([b"", b"o", b"", b"k\r\n"])
+        self.assertEqual(read_line(lambda: next(parts)), "ok")
+
+
+class StopTest(unittest.TestCase):
+    def test_ctrl_c_says_when_the_brake_was_refused(self):
+        board = FakeBoard(["status noise", "!! rejected"])
+        said = []
+        stop(board.write, board.read, said.append)
+        self.assertEqual(board.written, ["M25"])
+        self.assertIn("M112", said[-1])
 
 
 if __name__ == "__main__":

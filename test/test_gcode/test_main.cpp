@@ -269,6 +269,19 @@ void test_relative_mode_and_the_offset_give_machine_targets()
     TEST_ASSERT_EQUAL_FLOAT(25.0F, run(in, "G1 Y5", at).value_mm[1]);
 }
 
+void test_a_code_needs_no_space_and_may_have_leading_zeros()
+{
+    Command c;
+    TEST_ASSERT_EQUAL(Status::Ok, parseLine("G1X10F600", c));
+    TEST_ASSERT_EQUAL_FLOAT(10.0F, c.value_mm[0]);
+    TEST_ASSERT_EQUAL(Status::Ok, parseLine("g01 X1", c));
+    TEST_ASSERT_EQUAL(CommandType::Move, c.type);
+    TEST_ASSERT_EQUAL(Status::Ok, parseLine("G00 X1", c));
+    TEST_ASSERT_EQUAL(CommandType::Move, c.type);
+    TEST_ASSERT_EQUAL(Status::Ok, parseLine("M0112", c));
+    TEST_ASSERT_EQUAL(CommandType::EmergencyStop, c.type);
+}
+
 int main()
 {
     UNITY_BEGIN();
@@ -291,5 +304,6 @@ int main()
     RUN_TEST(test_temperature_fan_and_slicer_lines_are_ignored_by_name);
     RUN_TEST(test_the_feed_is_modal_and_scaled_by_the_speed_factor);
     RUN_TEST(test_relative_mode_and_the_offset_give_machine_targets);
+    RUN_TEST(test_a_code_needs_no_space_and_may_have_leading_zeros);
     return UNITY_END();
 }

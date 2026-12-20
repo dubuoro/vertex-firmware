@@ -569,6 +569,7 @@ void MainBoard::advanceHoming()
             status = ports_.motion.submit(target, leg.feed_mm_s);
         }
         if (status != core::Status::Ok) {
+            dropHeld();
             endMove();
             ports_.console.writeLine(errorText(status));
             return;
@@ -671,7 +672,10 @@ void MainBoard::perform(gcode::Command command)
     switch (command.type) {
     case gcode::CommandType::None:
     case gcode::CommandType::Accepted:
+        break;
     case gcode::CommandType::Finish:
+        // "The moves have ended" is not true of a board that stopped them.
+        status = ports_.latch.tripped() ? core::Status::Rejected : core::Status::Ok;
         break;
     case gcode::CommandType::EmergencyStop:
         estop(core::EstopReason::Console);
@@ -823,7 +827,9 @@ void MainBoard::reportPosition()
     char* at = text;
     for (uint8_t axis = 0; axis < core::AXIS_COUNT; ++axis) {
         const float mm = position_mm_[axis] - interpreter_.offset(axis);
-        const float magnitude = mm < 0.0F ? -mm : mm;
+        // Clamped: a G92 may name any number, and the cast below must hold it.
+        float magnitude = mm < 0.0F ? -mm : mm;
+        magnitude = magnitude < 1.0e6F ? magnitude : 1.0e6F;
         const uint32_t thousandths = static_cast<uint32_t>(magnitude * 1000.0F + 0.5F);
         if (axis != 0) {
             *at++ = ' ';

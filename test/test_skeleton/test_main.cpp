@@ -1645,6 +1645,17 @@ void test_the_job_limits_apply_from_their_line_on_and_report_the_ceiling()
     TEST_ASSERT_TRUE(rig.console.wrote("// limited: VELOCITY"));
 }
 
+void test_m400_is_not_ok_on_a_stopped_board()
+{
+    Rig rig;
+    rig.boot();
+    rig.console.type("M112");
+    rig.run(2);
+    rig.console.type("M400");
+    rig.run(1);
+    TEST_ASSERT_EQUAL_STRING("!! rejected", rig.console.lastOutput());
+}
+
 int main()
 {
     UNITY_BEGIN();
@@ -1737,5 +1748,6 @@ int main()
     RUN_TEST(test_ignored_and_report_lines_are_answered);
     RUN_TEST(test_m84_turns_the_drivers_off_after_the_moves_and_drops_the_marks);
     RUN_TEST(test_the_job_limits_apply_from_their_line_on_and_report_the_ceiling);
+    RUN_TEST(test_m400_is_not_ok_on_a_stopped_board);
     return UNITY_END();
 }

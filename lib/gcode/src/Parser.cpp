@@ -117,10 +117,25 @@ constexpr Code CODES[] = {
     {"EXCLUDE_OBJECT_END", CommandType::Ignored},
 };
 
-// The first word of the line, upper case, into `name`. A word too long to fit is nothing known.
+// The first word of the line, upper case, into `name`. A G or M code ends with its number, so it
+// needs no space before the next word, and its leading zeros are dropped. A word too long to fit is
+// nothing known.
 bool readName(const char*& p, char (&name)[NAME_CAPACITY])
 {
     uint8_t length = 0;
+    const char first = upper(*p);
+    if ((first == 'G' || first == 'M') && isDigit(p[1])) {
+        name[length++] = first;
+        ++p;
+        while (*p == '0' && isDigit(p[1])) {
+            ++p;
+        }
+        while (isDigit(*p) && length + 1U < NAME_CAPACITY) {
+            name[length++] = *p++;
+        }
+        name[length] = '\0';
+        return !isDigit(*p);
+    }
     while (!endsWord(*p)) {
         if (length + 1U >= NAME_CAPACITY) {
             return false;
