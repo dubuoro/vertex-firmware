@@ -54,13 +54,13 @@ at or beside `web`, converts to `MachineConfig`, validates, and writes the blob.
 - The blob changes only while the machine is stopped, behind the single flash-write gate
   (non-negotiable 2, #35). A change replaces the whole blob, never a field.
 - A new configuration takes effect at the next `init()`. Modules never see it change.
-- G-code that sets limits for a job (`M201`, `M203`, `M204`) does not touch the blob. Its values are
+- G-code that sets limits for a job (`M204`, `SET_VELOCITY_LIMIT`) does not touch the blob. Its values are
   job state, never persisted, set to the configured values at job start and at reset, and held at
   `min(requested, configured)`. They reach the planner in the ordered command stream with the
   moves, so the motion path takes no lock and no second channel.
 - A job may set acceleration, speed, jerk and pressure advance. Steps per millimetre, polarity, current
   and the travel limits are in the blob only. A request above the configured value is limited to it and
-  reported: the setter returns a status that `web` shows, and the job goes on
+  reported: the console answers `// limited:`, and the job goes on
   ([ADR 0012](../adr/0012-host-policies.md)).
 
 ## 5. Toolhead
@@ -74,7 +74,5 @@ toolhead and the handshake cannot relax them (non-negotiable 3).
 
 ## 6. Not decided
 
-- Where the job state lives: the state task owns the job facet ([state](state.md) §2); the values
-  a job may set are held with the planner (#20).
 - Where the toolhead keeps its safe defaults and the layout of its flash (#24).
 - The message that carries the toolhead values in `proto`.
