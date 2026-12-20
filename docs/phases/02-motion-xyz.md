@@ -272,6 +272,58 @@ analyser at 4 MHz.
 - Whether the driver counts any of those edges was not determined: the supplies were not measured,
   and the capture is of a logic analyser. The shaft of the motor on X was not seen to move.
 
+The machine assembled, 2026-12-19: three axes, a switch on each, 24 V, heaters disconnected, 880 mA run
+and 440 mA hold current, `-bench` images.
+
+- Direction, steps per millimetre and travel needed no change: 50 mm commanded measured 50 mm by hand,
+  and the real travel was reported as 200 mm on X, Y and Z (#123).
+- `!tmc` read `CS_ACTUAL` 7 at rest and 15 in a move on the three drivers, the steps of the configured
+  currents with 0.11 ohm sense resistors (#123). The current in the motor was not measured.
+- `G28` passed on each axis and on the three together, and ten homings in a row ended in `IDLE`
+  (#124). No damage to switch, bracket or mechanics was reported after the dead stops. `G28 Z` ended
+  `!! homing` several times on a loose wire of Z_MIN, and passed once it was fixed.
+- A move before homing gave `!! not homed`, and moves to 250 and to -1 mm on each axis gave
+  `!! travel`, with nothing seen to move (#126).
+
+Speed and acceleration limits (#125, #162), images printed `24e65788`. Each cycle was a move from a
+point near the switch to a far one and back at the feed under test, then `G28`, with STEP and DIR on an
+analyser. The position kept is the fast approach less the retract plus the slow approach, against the
+steps from the near point. A cycle 64 steps or more off counted as lost.
+
+| Axis | Acceleration (mm/s^2) | Held (mm/s)    | Lost (mm/s)                      |
+| ---- | --------------------- | -------------- | -------------------------------- |
+| X    | 4000                  | 300, 400       | 500, after one pass in each mode |
+| X    | 8000                  | 400            | 500                              |
+| Y    | 4000                  | 150, 200, 250  | 300                              |
+| Z    | 500                   | 20, 30, 40, 50 | none up to 50                    |
+
+- On X the two chopper modes behaved alike, and at 500 mm/s it also lost position at 4500, 5000 and
+  6000 mm/s^2. The loss was 155 to 168 steps, about 2 mm, at every acceleration. The cause is not known
+  (#162): the belt was reported tight, no click was heard, and both legs of the moves were emitted in
+  full.
+- Y and Z were run in stealthChop only. The 150 mm/s cycle of Y is judged by its fast approach, as
+  its slow one failed. The first of four cycles of Z at 20 mm/s was 69 steps short and did not repeat.
+- Two captures of Z were discarded: STEP came in pieces, and it was whole once the wires of the
+  analyser were reseated.
+- It was reported that one driver was suspected after trouble on Z and was exchanged with that of X.
+  The time of the exchange was not recorded. With that driver on X, 50 mm/s and 400 mm/s at
+  8000 mm/s^2 held.
+
+Long run at the highest values that held, one axis at a time, homing checked after each block:
+
+| Axis | Speed (mm/s) | Acceleration (mm/s^2) | Stroke (mm) | Round trips | Largest error (steps) |
+| ---- | ------------ | --------------------- | ----------- | ----------- | --------------------- |
+| X    | 400          | 8000                  | 90          | 200         | 24                    |
+| Y    | 250          | 4000                  | 90          | 200         | 26                    |
+| Z    | 50           | 500                   | 80          | 50          | 7                     |
+
+- No slow approach failed in the long run, and the motors were reported cold.
+- These values are the limits of `tools/config_bench.json` since `4508f5f`. It was decided that they
+  are maxima, not operating values, and that they are provisional with the mechanics. The blob was
+  written to the main board, which booted to `IDLE`.
+- Not measured: the three axes moving together at these limits, a longer run, the motor temperature
+  and the machine under load.
+
 ## Bugs found
 
 - A pause at the edges of a move lost the step count or the lead of the stream (#122, `ffd9f74`).
@@ -287,6 +339,10 @@ analyser at 4 MHz.
 - Blocks of one step at high speed starved the step stream (#130, `80b578d`).
 - A review of the end stops found, before any run on a board, that a trigger could latch an e-stop,
   and that a stream could start toward a switch that had fired (#124, `1dc30f4`).
+- On the machine the slow approach of a homing ended early, once on Y (6 steps for 320) and once on Z
+  (190 for 1,600), and the axis was taken as homed 3.5 to 4 mm from its switch. Bounce or noise on the
+  switch line is suspected and was not measured (#159).
+- X loses position at 500 mm/s (#162).
 
 ## Architecture changes
 
@@ -312,8 +368,8 @@ analyser at 4 MHz.
 ## Carried forward
 
 - Not run on a board: the minimum block time (#130) and the shortest cut of the motor supply (#133).
-- The machine criteria: the axis configuration (#123), homing on the switches (#124), the speed and
-  acceleration limits at 24 V (#125) and the refusal of a move outside the travel (#126).
+- Issue #159: bounce and line noise of the end stops with the motors on.
+- Issue #162: the cause of the loss at 500 mm/s on X.
 - Issue #26: the STEP pulse after a reset, the edges on STEP at power-up and power-down, and the safe
   states with the motor supply on.
 - Issue #22: the soak with the network and the SD card; ADR 0008 stays proposed until then.
