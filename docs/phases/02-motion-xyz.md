@@ -28,7 +28,7 @@ Out of scope:
 - The toolhead and the CAN link: no change. A probe on Z, on either board, is not part of it.
 - Heaters, which stay disconnected.
 - The soak with the network and the SD card (#22): ADR 0008 stays proposed until both exist.
-- Brown-out and power-up with the motor supply on (#26), which need a switchable supply.
+- Brown-out (#166), which needs a switchable supply.
 
 A move outside the travel of an axis is refused. A move of an axis that is not homed is refused on
 the machine; how the bench drives such an axis is left to the implementation.
@@ -340,6 +340,16 @@ End stops with the motors on (#159), 2026-12-20, images printed `24e65788`, limi
 - It was decided to add no filter: no noise was seen, the release bounce ends long before the slow
   approach, and a time filter would delay the stop.
 
+Reset of the main board in the middle of a three-axis move (#26), images printed `24e65788`, 24 V,
+analyser at 4 MHz on `STEP` of the three axes and `DRIVER_ENABLE`.
+
+- Ten resets over USB: `DRIVER_ENABLE` read high 2 to 4 us before `STEP` of X, Y and Z rose, `STEP`
+  stayed high for 137.1 to 137.5 ms, and no edge followed in 2.4 s. The pulse of 1 us that the phase 0
+  spike saw on X 22.8 ms after a reset did not appear; at that instant `STEP` is high.
+- Watchdog and `abort()` resets were not repeated.
+- The e-stop, the hung planner and the latencies are in `safety.md`. #26 was closed with the brown-out
+  (#166), the watchdog of the toolhead (#167) and the gate of the bed heater (#168) left open.
+
 ## Bugs found
 
 - A pause at the edges of a move lost the step count or the lead of the stream (#122, `ffd9f74`).
@@ -387,8 +397,8 @@ End stops with the motors on (#159), 2026-12-20, images printed `24e65788`, limi
 - Not run on a board: the minimum block time (#130) and the shortest cut of the motor supply (#133).
 - Issue #159: the cause of the early end of a slow approach.
 - Issue #162: the cause of the loss at 500 mm/s on X.
-- Issue #26: the STEP pulse after a reset, the edges on STEP at power-up and power-down, and the safe
-  states with the motor supply on.
+- Issues #166, #167 and #168: the brown-out, the watchdog of the toolhead and the gate of the bed
+  heater.
 - Issue #22: the soak with the network and the SD card; ADR 0008 stays proposed until then.
 - Issue #150: probing on Z and on the toolhead, left open by #32.
 - Issue #151: the cost of a shaper and of pressure advance in the fill, left open by #20.

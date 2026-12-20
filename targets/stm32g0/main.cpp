@@ -12,7 +12,7 @@ namespace
 
 using vertex::core::Status;
 
-// TODO(#26): the timeout is not chosen; this is the second that the phase 0 spikes ran with, in
+// TODO(#167): the timeout is not chosen; this is the second that the phase 0 spikes ran with, in
 // ticks.
 constexpr vertex::core::Ticks WATCHDOG_TIMEOUT(2'000'000);
 

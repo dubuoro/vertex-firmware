@@ -77,21 +77,28 @@ the flash claim exclude each other ([ADR 0014](../adr/0014-flash-write-gate.md))
 
 ## 4. Limits that are known
 
-- **`DRIVER_ENABLE` has no pull resistor and reads low, drivers armed, for about 0.95 s after any
-  reset.** The watchdog interrupt drives it high at the expiry, and the reset that follows lets it
-  float. The 0.95 s is from the phase 0 spike and was not repeated on the production image. It was
-  decided that no resistor is added for now.
-- **One `STEP` pulse of 1 us on X was seen about 22.8 ms after a reset**, in 5 of 7 runs of the
-  spike, and not in others. The cause is not isolated and a TMC2209 accepts a pulse of 1 us, so the X
-  motor may take one microstep after a reset. It was not looked for on the production image (#26).
+- **`STEP` of the three axes reads high for 137 ms after a reset**, until the firmware configures the
+  pins: 137.1 to 137.5 ms in ten resets over USB in the middle of a move, with no edge after it in the
+  2.4 s watched. `DRIVER_ENABLE` has no pull resistor and read high, drivers off, from 2 to 4 us before
+  `STEP` rose. That both pins float in that time, and that the analyser reads a floating input as high,
+  is inferred; the voltage was not measured. An axis loses its mark at a reset, so a step taken then
+  does not move a position that is in use.
+- **`DRIVER_ENABLE` can read low, drivers armed, after a reset.** In the phase 0 spike, with the motor
+  supply off, it read low for about 0.95 s after a watchdog reset. A watchdog reset was not repeated
+  with the supply on. The watchdog interrupt drives the line high at the expiry, and the reset that
+  follows lets it float. It was decided that no resistor is added for now.
+- **At power-up with the motor supply on**, `STEP` rose 25 to 95 us before `DRIVER_ENABLE` read high
+  and stayed high for 133 to 139 ms, in nine power-ups. **At power-down**, `STEP` of X showed 2 to 34
+  rising edges with `DRIVER_ENABLE` low, 3 to 7 ms after it fell, in seven cases; Y showed some later.
+  Whether a driver counts any of these edges was not determined, and the shaft on X was not seen to
+  move.
 - **The heater gate floats high after a reset, and a hardware PWM on it survives the reset.** The
   heaters are disconnected until phase 7, where the gate is designed: it has to be in a defined state
-  at reset and no PWM may survive one.
+  at reset and no PWM may survive one (#168).
 - **A hang of both tasks with the interrupts running** plays what was prepared and leaves the
   drivers armed until the watchdog at 5 s. It was not measured.
-- **The brown-out and the power-up with the motor supply on** are not covered: they need a
-  switchable supply.
-- **The watchdog of the toolhead** has no chosen timeout: it runs with the 1 s of the spikes (#26).
+- **The brown-out** is not covered: it needs a switchable supply (#166).
+- **The watchdog of the toolhead** has no chosen timeout: it runs with the 1 s of the spikes (#167).
 - **A driver back from a cut of the motor supply stays enabled at its reset current until it is
   asked**, up to 300 ms. Neither this nor the disabling that follows was run on the board
   ([state](state.md) §3, #133, #155).
