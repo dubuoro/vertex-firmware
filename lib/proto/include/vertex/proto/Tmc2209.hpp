@@ -27,6 +27,7 @@ constexpr uint32_t GSTAT_DRV_ERR = 1U << 1;
 constexpr uint32_t GSTAT_CLEAR = 7U; // those two and uv_cp
 // Reads of GSTAT in a row without a good reply before a driver is taken as lost: line noise is not.
 constexpr uint32_t GSTAT_TRIES = 3;
+constexpr uint32_t GCONF_EN_SPREADCYCLE = 1U << 2;   // spreadCycle instead of stealthChop
 constexpr uint32_t GCONF_I_SCALE_ANALOG = 1U << 0;   // the current is also scaled by VREF
 constexpr uint32_t GCONF_PDN_DISABLE = 1U << 6;      // the PDN_UART pin is the UART, not power down
 constexpr uint32_t GCONF_MSTEP_REG_SELECT = 1U << 7; // microsteps from CHOPCONF, not from MS1/MS2
@@ -101,6 +102,9 @@ inline ReadRequest makeRead(uint8_t address, uint8_t reg)
 // IHOLD_IRUN is write-only: this is how the current setup is seen from outside.
 [[nodiscard]] core::Status readCurrentScale(hal::IDriverBus& bus, uint8_t address, uint8_t& scale,
                                             bool& standstill);
+
+// The chopper of one driver: spreadCycle, or stealthChop, the reset value. Read back.
+[[nodiscard]] core::Status setSpreadCycle(hal::IDriverBus& bus, uint8_t address, bool spread);
 
 // Writes and proves the driver took it: its IFCNT counts the accepted writes, so a datagram with a
 // bad CRC or for another address leaves it where it was.
