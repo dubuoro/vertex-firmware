@@ -21,7 +21,7 @@ for it.
 | 0     | Spikes                  | Retire the largest risks with measured experiments                                            | Done     |
 | 1     | Foundations and CI      | `core` types, `Status`, assertions, `hal` seams, host build, green CI, walking skeleton (#30) | Done     |
 | 2     | Motion XYZ              | Planner, lookahead, pause and resume, homing, e-stop and watchdog                             | Done     |
-| 3     | G-code and commands     | Parser for G-code and Klipper-style extended commands, serial console                         | Proposed |
+| 3     | G-code and commands     | Parser for G-code and Klipper-style extended commands, serial console                         | Open     |
 | 4     | Web interface           | HTTP and WebSocket: status, jog, command console, with motion running                         | Proposed |
 | 5     | CAN and toolhead        | `proto`, TWAI to EBB42 link, toolhead image, its watchdog and e-stop                          | Proposed |
 | 6     | Extrusion               | Extruder steps over CAN, synchronised with XYZ, pressure advance                              | Proposed |
@@ -130,6 +130,20 @@ steps/s per axis.
 | The dead stop at the homing speeds leaves no damage                                                 | #124  |
 | Speed and acceleration limits found at 24 V: after long moves, homing again finds the same position | #125  |
 | A move outside the travel is refused                                                                | #126  |
+
+### Phase 3 exit criteria
+
+Phase 3 is DONE when each row below holds and is written in `03-gcode.md`.
+
+| Criterion                                                                                          | Where | Issue |
+| -------------------------------------------------------------------------------------------------- | ----- | ----- |
+| Every command of the phase has a test, including its refusals                                      | host  | #172  |
+| A real sliced file runs to the end: exact final position and step count, no refused line           | host  | #172  |
+| Job limits reach the planner in order with the moves, held at the configured ceiling               | host  | #174  |
+| With the queue full and during a wait, no line is lost, and `M112` and `M25` act in the same pass  | host  | #173  |
+| Short segments do not starve the step stream                                                       | host  | #130  |
+| The same file is sent by `tools/send_gcode.py` and ends; homing afterwards finds the same position | bench | #173  |
+| Lines per second reached over USB are measured and compared with what the file asks for            | bench | #173  |
 
 ## Report skeleton
 

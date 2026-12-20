@@ -55,6 +55,32 @@ void test_collinear_blocks_keep_the_speed()
     TEST_ASSERT_FLOAT_WITHIN(0.1F, 0.0F, popped().v_out);
 }
 
+void test_job_limits_lower_the_speed_and_the_acceleration_and_never_raise_them()
+{
+    planner.init(config());
+    planner.setLimits(40.0F, 200.0F);
+    (void)add(20.0F, 0.0F, 0.0F, 100.0F);
+    PlannedBlock pb = popped();
+    TEST_ASSERT_EQUAL_FLOAT(40.0F, pb.block.nominal_v);
+    TEST_ASSERT_EQUAL_FLOAT(200.0F, pb.block.accel);
+
+    planner.init(config()); // a reset forgets them
+    planner.setLimits(9000.0F, 90000.0F);
+    planner.setLimits(0.0F, 0.0F); // and zero leaves a limit as it is
+    (void)add(5.0F, 0.0F, 0.0F, 9000.0F);
+    pb = popped();
+    TEST_ASSERT_EQUAL_FLOAT(500.0F, pb.block.nominal_v);
+    TEST_ASSERT_EQUAL_FLOAT(1000.0F, pb.block.accel);
+}
+
+void test_a_job_acceleration_near_zero_is_held_at_the_floor()
+{
+    planner.init(config());
+    planner.setLimits(0.0F, 0.000001F);
+    (void)add(5.0F, 0.0F, 0.0F);
+    TEST_ASSERT_EQUAL_FLOAT(Planner::MIN_JOB_ACCEL_MM_S2, popped().block.accel);
+}
+
 void test_reversal_stops()
 {
     planner.init(config());
@@ -386,5 +412,7 @@ int main()
     RUN_TEST(test_a_one_step_block_is_slowed_to_last_the_minimum);
     RUN_TEST(test_a_block_that_lasts_long_enough_keeps_its_speed);
     RUN_TEST(test_no_block_of_a_path_of_short_segments_is_shorter_than_the_minimum);
+    RUN_TEST(test_job_limits_lower_the_speed_and_the_acceleration_and_never_raise_them);
+    RUN_TEST(test_a_job_acceleration_near_zero_is_held_at_the_floor);
     return UNITY_END();
 }

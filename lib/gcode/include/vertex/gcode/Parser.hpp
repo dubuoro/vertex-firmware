@@ -8,17 +8,30 @@ namespace vertex::gcode
 {
 
 enum class CommandType : uint8_t {
-    None,          // a blank line or a comment
-    Move,          // G0 or G1: a straight move of the axes named by axis_mask
-    EmergencyStop, // M112
-    ToolheadReset, // M999: restart a toolhead that is latched in ESTOP
-    Pause,         // M25: brake the move under way and hold the rest
-    Resume,        // M24: play what is held
-    SetPosition,   // M998: the axes named by axis_mask are at these positions
-    Home,          // G28: home the axes named by axis_mask, all of them when none is named
+    None,           // a blank line or a comment
+    Move,           // G0 or G1: a straight move of the axes named by axis_mask
+    EmergencyStop,  // M112
+    ToolheadReset,  // M999: restart a toolhead that is latched in ESTOP
+    Pause,          // M25: brake the move under way and hold the rest
+    Resume,         // M24: play what is held
+    SetPosition,    // M998: the axes named by axis_mask are at these positions
+    Home,           // G28: home the axes named by axis_mask, all of them when none is named
+    Absolute,       // G90
+    Relative,       // G91
+    SetOffset,      // G92: the position of the axes named by axis_mask is read as these
+    Accepted,       // G21, M82, M83: nothing to do
+    Dwell,          // G4: wait dwell_ms after the moves end
+    Finish,         // M400: answered when the moves have ended
+    MotorsOff,      // M84, M18
+    ReportPosition, // M114
+    ReportInfo,     // M115
+    Limits,         // M204, SET_VELOCITY_LIMIT: a zero field leaves that limit as it is
+    SpeedFactor,    // M220
+    Ignored,        // temperature, fan and slicer lines; `name` says which
 };
 
 constexpr uint8_t AXES = 3;
+constexpr uint8_t NAME_CAPACITY = 32;
 
 struct Command
 {
@@ -27,13 +40,18 @@ struct Command
     float value_mm[AXES] = {0.0F, 0.0F, 0.0F};
     bool has_feed = false;
     float feed_mm_min = 0.0F;
+    bool has_e = false; // an E word was read and dropped
+    float dwell_ms = 0.0F;
+    float velocity_mm_s = 0.0F;
+    float accel_mm_s2 = 0.0F;
+    float percent = 0.0F;
+    char name[NAME_CAPACITY] = {}; // the first word, upper case
 };
 
-// The subset so far: `G0`/`G1` with X, Y, Z and F, `M24`, `M25`, `M112`, `G28`, `M998` and `M999`.
-// `M998` takes at least one of X, Y and Z, `G28` takes any number of them with no value. Letters
-// may be either case and `;` starts a comment. A number is a sign, digits and an optional fraction:
-// no exponent. Returns ParseError for a malformed line and Unsupported for a well formed word
-// outside the subset. The full parser is the work of phase 3.
+// The subset of the phase 3 design. Letters may be either case and `;` starts a comment. A number
+// is a sign, digits and an optional fraction: no exponent. Returns ParseError for a malformed line
+// and Unsupported for a well formed word outside the subset. The words of an ignored line are not
+// read.
 [[nodiscard]] core::Status parseLine(const char* line, Command& out);
 
 } // namespace vertex::gcode

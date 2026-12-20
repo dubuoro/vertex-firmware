@@ -10,6 +10,7 @@
 #include "vertex/core/State.hpp"
 #include "vertex/core/Status.hpp"
 #include "vertex/core/Tick.hpp"
+#include "vertex/gcode/Interpreter.hpp"
 #include "vertex/gcode/Parser.hpp"
 #include "vertex/hal/IBlobStore.hpp"
 #include "vertex/hal/IBoardReset.hpp"
@@ -86,6 +87,17 @@ class MainBoard
     void handleFrame(const hal::CanFrame& frame);
     void trySendEstop();
     void runLine(const char* line);
+    // Whether the line has to wait, for room in the queue or for the moves to end.
+    bool mustWait(const gcode::Command& command) const;
+    // Runs a line that does not have to wait, and answers it; a G4 is held and answered later.
+    void perform(gcode::Command command);
+    void retryHeld();
+    void dropHeld();
+    void reportIgnored(const char* word);
+    void reportPosition();
+    void reportInfo();
+    [[nodiscard]] core::Status setLimits(const gcode::Command& command);
+    void reportE(const gcode::Command& command);
     [[nodiscard]] core::Status startMove(const gcode::Command& command);
     [[nodiscard]] core::Status declarePosition(const gcode::Command& command);
     [[nodiscard]] core::Status startHoming(const gcode::Command& command);
@@ -119,6 +131,13 @@ class MainBoard
     MainBoardSettings settings_;
     core::HeartbeatWatch motion_watch_{MOTION_BEAT_LIMIT};
     Homing homing_;
+    gcode::Interpreter interpreter_;
+    // The one line that waits (the host sends the next when it is answered).
+    gcode::Command held_{};
+    bool holding_ = false;
+    bool dwelling_ = false; // held_ is a G4 whose time is running
+    core::Tick dwell_end_{};
+    bool e_reported_ = false;
     core::TopState state_ = core::TopState::Init;
     core::Facets facets_{};
     core::LinkState link_ = core::LinkState::Down;

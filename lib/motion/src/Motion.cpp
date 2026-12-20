@@ -79,6 +79,18 @@ core::Status Motion::submit(const float target_mm[core::AXIS_COUNT], float feed_
     return requests_.push(r) ? core::Status::Ok : core::Status::Rejected;
 }
 
+core::Status Motion::setLimits(float velocity_mm_s, float accel_mm_s2)
+{
+    if (full()) {
+        return core::Status::Rejected;
+    }
+    Request r{};
+    r.limits = true;
+    r.velocity_mm_s = velocity_mm_s;
+    r.accel_mm_s2 = accel_mm_s2;
+    return requests_.push(r) ? core::Status::Ok : core::Status::Rejected;
+}
+
 core::Status Motion::setPosition(const float mm[core::AXIS_COUNT], uint8_t mask)
 {
     if (requests_.size() >= REQUESTS) {
@@ -104,6 +116,11 @@ void Motion::restart()
     if (!requests_.push(r)) {
         restarts_.fetch_sub(1); // a restart is already waiting behind the full queue
     }
+}
+
+bool Motion::full() const
+{
+    return requests_.size() >= REQUESTS;
 }
 
 void Motion::pause()
@@ -160,6 +177,8 @@ void Motion::takeRequests()
         if (r->restart) {
             resetStream();
             restarts_.fetch_sub(1);
+        } else if (r->limits) {
+            planner_.setLimits(r->velocity_mm_s, r->accel_mm_s2);
         } else if (r->set_mask != 0) {
             planner_.setPosition(r->target_mm, r->set_mask);
         } else if (planner_.addMove(r->target_mm, r->feed_mm_s) != core::Status::Ok) {

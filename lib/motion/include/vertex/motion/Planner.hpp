@@ -25,6 +25,8 @@ class Planner
     // A block does not last less than this at its nominal speed. A block is a part of the stream,
     // the interrupt holds 56 of them, and the motion task may be 2 ms late (the longest gap seen on
     // the bench): 4 ms over 56 parts is 71 us (ADR 0018).
+    // A job acceleration below this is raised to it: near zero, a block would last past any use.
+    static constexpr float MIN_JOB_ACCEL_MM_S2 = 50.0F;
     static constexpr float MIN_BLOCK_S = 71.0e-6F;
 
     // Empties the queue and takes the position as zero.
@@ -33,6 +35,9 @@ class Planner
     // Appends a move to an absolute position. The position is kept in steps, so short moves do not
     // drift. Ok with nothing queued for a move under one step; Rejected, and nothing queued, when
     // the move, split in blocks, does not fit.
+    // The limits of the job for the moves added after; zero leaves one as it is. They only lower
+    // what the configuration allows (configuration §4).
+    void setLimits(float velocity_mm_s, float accel_mm_s2);
     [[nodiscard]] core::Status addMove(const float target_mm[core::AXIS_COUNT], float feed_mm_s);
 
     // The next block with its speeds fixed. The one after it keeps the entry speed it was given.
@@ -78,6 +83,8 @@ class Planner
     float steps_per_mm_[core::AXIS_COUNT] = {};
     float max_speed_[core::AXIS_COUNT] = {}; // the lower of the axis limit and the step rate
     float max_accel_[core::AXIS_COUNT] = {};
+    float job_velocity_ = 0.0F; // none until a line sets one
+    float job_accel_ = 0.0F;
     float last_unit_[core::AXIS_COUNT] = {};
     float last_nominal_ = 0.0F;
     bool have_last_ = false;

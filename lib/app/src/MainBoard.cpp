@@ -117,6 +117,7 @@ core::Status MainBoard::configureDrivers()
 // stays energised until all are set up again (#155).
 void MainBoard::driverLost()
 {
+    dropHeld();
     ports_.drivers.disable();
     facets_.homed_mask = 0;
     driver_lost_ = true;
@@ -437,8 +438,12 @@ core::Status MainBoard::resumeMove()
     if (ports_.motion.pauseState() != motion::PauseState::Held) {
         return core::Status::Rejected;
     }
+    const bool waiting = holding_;
     const core::Status drivers = checkDrivers();
     if (drivers != core::Status::Ok) {
+        if (waiting) {
+            ports_.console.writeLine(errorText(drivers)); // the dropped line is owed an answer too
+        }
         endMove(); // the held move would run from a position that is no longer true
         return drivers;
     }
@@ -537,6 +542,7 @@ void MainBoard::advanceHoming()
             const core::Status set =
                 ports_.motion.setPosition(position_mm_, static_cast<uint8_t>(1U << axis));
             if (set != core::Status::Ok) {
+                dropHeld();
                 endMove();
                 ports_.console.writeLine(errorText(set));
                 return;
@@ -549,6 +555,7 @@ void MainBoard::advanceHoming()
             return;
         }
         if (outcome == Homing::Outcome::Failed) {
+            dropHeld();
             endMove();
             ports_.console.writeLine(errorText(core::Status::HomingFailed));
             return;
@@ -566,6 +573,7 @@ void MainBoard::advanceHoming()
             status = ports_.motion.submit(target, leg.feed_mm_s);
         }
         if (status != core::Status::Ok) {
+            dropHeld();
             endMove();
             ports_.console.writeLine(errorText(status));
             return;
@@ -615,35 +623,253 @@ void MainBoard::releaseMotionIfStopped()
 void MainBoard::runLine(const char* line)
 {
     gcode::Command command;
-    core::Status status = gcode::parseLine(line, command);
-    if (status == core::Status::Ok) {
-        switch (command.type) {
-        case gcode::CommandType::None:
-            return;
-        case gcode::CommandType::EmergencyStop:
-            estop(core::EstopReason::Console);
-            break;
-        case gcode::CommandType::Move:
+    const core::Status parsed = gcode::parseLine(line, command);
+    if (parsed != core::Status::Ok) {
+        ports_.console.writeLine(errorText(parsed));
+        return;
+    }
+    if (command.type == gcode::CommandType::None) {
+        return;
+    }
+    // While a line waits, only what stops or restarts the motion passes it.
+    if (holding_ && command.type != gcode::CommandType::EmergencyStop &&
+        command.type != gcode::CommandType::Pause && command.type != gcode::CommandType::Resume) {
+        ports_.console.writeLine("!! busy");
+        return;
+    }
+    if (!holding_ && mustWait(command)) {
+        held_ = command;
+        holding_ = true;
+        return;
+    }
+    perform(command);
+}
+
+bool MainBoard::mustWait(const gcode::Command& command) const
+{
+    if (ports_.latch.tripped()) {
+        return false; // refused at once, not held
+    }
+    switch (command.type) {
+    case gcode::CommandType::EmergencyStop:
+    case gcode::CommandType::Pause:
+    case gcode::CommandType::Resume:
+        return false;
+    case gcode::CommandType::Move:
+        return homing() || (moving() && ports_.motion.full());
+    case gcode::CommandType::Limits:
+        return homing() || ports_.motion.full(); // queued with the moves it applies after
+    case gcode::CommandType::Finish:
+    case gcode::CommandType::Dwell:
+    case gcode::CommandType::MotorsOff:
+    case gcode::CommandType::Home:
+        return underway();
+    default:
+        // Nothing else joins a homing, which sets the positions itself.
+        return homing();
+    }
+}
+
+void MainBoard::perform(gcode::Command command)
+{
+    core::Status status = core::Status::Ok;
+    switch (command.type) {
+    case gcode::CommandType::None:
+    case gcode::CommandType::Accepted:
+        break;
+    case gcode::CommandType::Finish:
+        // "The moves have ended" is not true of a board that stopped them.
+        status = ports_.latch.tripped() ? core::Status::Rejected : core::Status::Ok;
+        break;
+    case gcode::CommandType::EmergencyStop:
+        estop(core::EstopReason::Console);
+        break;
+    case gcode::CommandType::Move:
+        reportE(command);
+        interpreter_.apply(command, position_mm_);
+        // A line of F or E alone moves nothing.
+        if (command.axis_mask != 0) {
             status = startMove(command);
-            break;
-        case gcode::CommandType::SetPosition:
-            status = declarePosition(command);
-            break;
-        case gcode::CommandType::Home:
-            status = startHoming(command);
-            break;
-        case gcode::CommandType::ToolheadReset:
-            status = resetToolhead();
-            break;
-        case gcode::CommandType::Pause:
-            status = pauseMove();
-            break;
-        case gcode::CommandType::Resume:
-            status = resumeMove();
+        }
+        break;
+    case gcode::CommandType::Absolute:
+    case gcode::CommandType::Relative:
+    case gcode::CommandType::SpeedFactor:
+        interpreter_.apply(command, position_mm_);
+        break;
+    case gcode::CommandType::SetOffset:
+        reportE(command);
+        interpreter_.apply(command, position_mm_);
+        break;
+    case gcode::CommandType::SetPosition:
+        status = declarePosition(command);
+        if (status == core::Status::Ok) {
+            interpreter_.clearOffset(command.axis_mask);
+        }
+        break;
+    case gcode::CommandType::Home:
+        status = startHoming(command);
+        if (status == core::Status::Ok) {
+            interpreter_.clearOffset(command.axis_mask);
+        }
+        break;
+    case gcode::CommandType::Dwell:
+        if (ports_.latch.tripped()) {
+            status = core::Status::Rejected;
             break;
         }
+        held_ = command;
+        holding_ = true;
+        dwelling_ = true;
+        // 2000 ticks of 0.5 us in a millisecond.
+        dwell_end_ =
+            ports_.clock.now() + core::Ticks(static_cast<uint32_t>(command.dwell_ms * 2000.0F));
+        return;
+    case gcode::CommandType::MotorsOff:
+        if (ports_.latch.tripped()) {
+            status = core::Status::Rejected;
+            break;
+        }
+        ports_.drivers.disable();
+        facets_.homed_mask = 0; // an axis with no current may be moved by hand
+        break;
+    case gcode::CommandType::ReportPosition:
+        reportPosition();
+        break;
+    case gcode::CommandType::ReportInfo:
+        reportInfo();
+        break;
+    case gcode::CommandType::Ignored:
+        reportIgnored(command.name);
+        break;
+    case gcode::CommandType::Limits:
+        status = setLimits(command);
+        break;
+    case gcode::CommandType::ToolheadReset:
+        status = resetToolhead();
+        break;
+    case gcode::CommandType::Pause:
+        status = pauseMove();
+        break;
+    case gcode::CommandType::Resume:
+        status = resumeMove();
+        break;
     }
     ports_.console.writeLine(status == core::Status::Ok ? "ok" : errorText(status));
+}
+
+void MainBoard::retryHeld()
+{
+    if (!holding_) {
+        return;
+    }
+    if (dwelling_) {
+        if (!(ports_.clock.now() < dwell_end_)) {
+            dropHeld();
+            ports_.console.writeLine("ok");
+        }
+        return;
+    }
+    if (mustWait(held_)) {
+        return;
+    }
+    holding_ = false;
+    perform(held_);
+}
+
+// The line that waits is forgotten: what ended the wait was reported, and stops the sender.
+void MainBoard::dropHeld()
+{
+    holding_ = false;
+    dwelling_ = false;
+}
+
+void MainBoard::reportIgnored(const char* word)
+{
+    char text[sizeof "// ignored: " + gcode::NAME_CAPACITY] = "// ignored: ";
+    char* at = text + sizeof "// ignored: " - 1;
+    while (*word != '\0') {
+        *at++ = *word++;
+    }
+    *at = '\0';
+    ports_.console.writeLine(text);
+}
+
+void MainBoard::reportE(const gcode::Command& command)
+{
+    if (command.has_e && !e_reported_) {
+        reportIgnored("E"); // once: a sliced file has one on almost every line
+        e_reported_ = true;
+    }
+}
+
+// The planner holds each axis at its configured limit whatever is asked; a request above the higher
+// of X and Y, the axes these lines are written for, is reported (ADR 0012).
+core::Status MainBoard::setLimits(const gcode::Command& command)
+{
+    if (ports_.latch.tripped()) {
+        return core::Status::Rejected;
+    }
+    const core::AxisConfig& x = config_.axes[0];
+    const core::AxisConfig& y = config_.axes[1];
+    const float speed = x.max_speed_mm_s > y.max_speed_mm_s ? x.max_speed_mm_s : y.max_speed_mm_s;
+    const float accel =
+        x.max_accel_mm_s2 > y.max_accel_mm_s2 ? x.max_accel_mm_s2 : y.max_accel_mm_s2;
+    if (command.velocity_mm_s > speed) {
+        ports_.console.writeLine("// limited: VELOCITY");
+    }
+    const bool under =
+        command.accel_mm_s2 > 0.0F && command.accel_mm_s2 < motion::Planner::MIN_JOB_ACCEL_MM_S2;
+    if (command.accel_mm_s2 > accel || under) {
+        ports_.console.writeLine("// limited: ACCEL");
+    }
+    return ports_.motion.setLimits(command.velocity_mm_s, command.accel_mm_s2);
+}
+
+// X, Y and Z as the file reads them, where the last accepted line ends.
+void MainBoard::reportPosition()
+{
+    char text[64];
+    char* at = text;
+    for (uint8_t axis = 0; axis < core::AXIS_COUNT; ++axis) {
+        const float mm = position_mm_[axis] - interpreter_.offset(axis);
+        // Clamped: a G92 may name any number, and the cast below must hold it.
+        float magnitude = mm < 0.0F ? -mm : mm;
+        magnitude = magnitude < 1.0e6F ? magnitude : 1.0e6F;
+        const uint32_t thousandths = static_cast<uint32_t>(magnitude * 1000.0F + 0.5F);
+        if (axis != 0) {
+            *at++ = ' ';
+        }
+        *at++ = static_cast<char>('X' + axis);
+        *at++ = ':';
+        if (mm < 0.0F && thousandths != 0) {
+            *at++ = '-';
+        }
+        char digits[10];
+        uint8_t count = 0;
+        // At least one digit before the point.
+        for (uint32_t rest = thousandths; count < 4 || rest != 0; rest /= 10) {
+            digits[count++] = static_cast<char>('0' + rest % 10);
+        }
+        while (count > 0) {
+            if (count == 3) {
+                *at++ = '.';
+            }
+            *at++ = digits[--count];
+        }
+    }
+    *at = '\0';
+    ports_.console.writeLine(text);
+}
+
+void MainBoard::reportInfo()
+{
+    char text[] = "FIRMWARE_NAME:Vertex FIRMWARE_VERSION:00000000";
+    char* at = text + sizeof text - 1;
+    for (uint32_t rest = settings_.firmware_version, i = 0; i < 8; ++i, rest >>= 4U) {
+        *--at = "0123456789abcdef"[rest & 0xFU];
+    }
+    ports_.console.writeLine(text);
 }
 
 void MainBoard::poll()
@@ -671,6 +897,10 @@ void MainBoard::poll()
         ports_.endstops.disarm();
         homing_.cancel();
         apply(core::Event::Estop);
+        if (holding_) {
+            dropHeld();
+            ports_.console.writeLine("!! estop");
+        }
         facets_.activity = core::Activity::None;
         facets_.homed_mask = 0;
         facets_.job = core::JobState::None;
@@ -686,6 +916,7 @@ void MainBoard::poll()
     pollMotionBeat();
     finishMoveIfDone();
     releaseMotionIfStopped();
+    retryHeld(); // last: the answer goes in the pass that makes the room or ends the moves
 }
 
 } // namespace vertex::app

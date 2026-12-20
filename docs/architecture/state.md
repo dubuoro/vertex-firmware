@@ -61,8 +61,8 @@ hold ends the pause by itself. `M112` stops as in any state.
 A move of an axis that is not homed is refused. `G28`, from `IDLE`, homes the axes it names, or all
 three, one after the other in the order X, Y, Z ([ADR 0017](../adr/0017-homing-sequence.md)). It is
 answered `ok` when accepted, the board is `ACTIVE` with activity `HOMING`, and it ends in `IDLE`, or
-in `!! homing` and `IDLE` when a switch is not found. A move, a pause and another `G28` are refused
-meanwhile, a lost driver or an e-stop ends it as it ends a move, and the axes named lose their mark
+in `!! homing` and `IDLE` when a switch is not found. A pause is refused meanwhile, any other line
+waits for the end, a lost driver or an e-stop ends it as it ends a move, and the axes named lose their mark
 while they are searched. A board with no switches wired refuses `G28`. `M998 X Y Z`, from `IDLE` and
 within the travel, declares where the named axes are and marks them homed, without a step: it
 stands in for homing where the switches are not wired.
@@ -77,6 +77,13 @@ again until `M998` configures the drivers, and the next move enables them. A los
 `M998` is not reported: the line sets the drivers up again, and the axes it does not name lose their
 marks. A driver back from a lost supply starts at its reset current, and gets it until it is asked,
 up to 300 ms; a loss and return shorter than that also moves its axis at a coarser microstep.
+
+The console answers a line with `ok` when it is taken. One line at a time waits
+([ADR 0020](../adr/0020-console-flow-control.md)): a move for room in the queue, `M400`, `G4`,
+`M84` and `G28` for the moves to end. Meanwhile `M112`, `M25` and `M24` act at once and any other
+line is answered `!! busy`. An e-stop, a lost driver or a failed homing drops the line that waits.
+`M84` and `M18` turn the drivers off and drop the homed marks. `E`, temperature, fan and slicer
+lines move nothing and are answered `// ignored:` and `ok`.
 
 ## 4. Owner and snapshot
 
