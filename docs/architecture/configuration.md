@@ -60,7 +60,8 @@ at or beside `web`, converts to `MachineConfig`, validates, and writes the blob.
   moves, so the motion path takes no lock and no second channel.
 - A job may set acceleration, speed, jerk and pressure advance. Steps per millimetre, polarity, current
   and the travel limits are in the blob only. A request above the configured value is limited to it and
-  reported: the console answers `// limited:`, and the job goes on
+  reported: the console answers `// limited:`, and the job goes on. A job acceleration under
+  50 mm/s² is raised to it and reported too
   ([ADR 0012](../adr/0012-host-policies.md)).
 
 ## 5. Toolhead

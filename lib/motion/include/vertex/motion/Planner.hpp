@@ -25,6 +25,8 @@ class Planner
     // A block does not last less than this at its nominal speed. A block is a part of the stream,
     // the interrupt holds 56 of them, and the motion task may be 2 ms late (the longest gap seen on
     // the bench): 4 ms over 56 parts is 71 us (ADR 0018).
+    // A job acceleration below this is raised to it: near zero, a block would last past any use.
+    static constexpr float MIN_JOB_ACCEL_MM_S2 = 50.0F;
     static constexpr float MIN_BLOCK_S = 71.0e-6F;
 
     // Empties the queue and takes the position as zero.

@@ -1656,6 +1656,33 @@ void test_m400_is_not_ok_on_a_stopped_board()
     TEST_ASSERT_EQUAL_STRING("!! rejected", rig.console.lastOutput());
 }
 
+void test_m24_that_finds_a_lost_driver_answers_the_held_line_too()
+{
+    Rig rig;
+    rig.boot();
+    rig.console.type("G1 X50 F600");
+    rig.run(30);
+    rig.console.type("M25");
+    rig.run(30);
+    rig.console.type("M400");
+    rig.run(1);
+    const size_t said = rig.console.outputCount();
+    rig.tmc.powerCycle(0);
+    rig.console.type("M24");
+    rig.main.poll();
+    TEST_ASSERT_EQUAL(said + 2, rig.console.outputCount());
+    TEST_ASSERT_EQUAL_STRING("!! driver", rig.console.lastOutput());
+}
+
+void test_an_acceleration_under_the_floor_is_reported()
+{
+    Rig rig;
+    rig.boot();
+    rig.console.type("M204 S0.001");
+    rig.run(1);
+    TEST_ASSERT_TRUE(rig.console.wrote("// limited: ACCEL"));
+}
+
 int main()
 {
     UNITY_BEGIN();
@@ -1749,5 +1776,7 @@ int main()
     RUN_TEST(test_m84_turns_the_drivers_off_after_the_moves_and_drops_the_marks);
     RUN_TEST(test_the_job_limits_apply_from_their_line_on_and_report_the_ceiling);
     RUN_TEST(test_m400_is_not_ok_on_a_stopped_board);
+    RUN_TEST(test_m24_that_finds_a_lost_driver_answers_the_held_line_too);
+    RUN_TEST(test_an_acceleration_under_the_floor_is_reported);
     return UNITY_END();
 }

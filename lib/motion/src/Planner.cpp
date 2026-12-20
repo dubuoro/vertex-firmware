@@ -62,7 +62,9 @@ void Planner::setPosition(const float mm[core::AXIS_COUNT], uint8_t mask)
 void Planner::setLimits(float velocity_mm_s, float accel_mm_s2)
 {
     job_velocity_ = velocity_mm_s > 0.0F ? velocity_mm_s : job_velocity_;
-    job_accel_ = accel_mm_s2 > 0.0F ? accel_mm_s2 : job_accel_;
+    if (accel_mm_s2 > 0.0F) {
+        job_accel_ = accel_mm_s2 < MIN_JOB_ACCEL_MM_S2 ? MIN_JOB_ACCEL_MM_S2 : accel_mm_s2;
+    }
 }
 
 core::Status Planner::addMove(const float target_mm[core::AXIS_COUNT], float feed_mm_s)

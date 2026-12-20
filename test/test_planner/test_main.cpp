@@ -73,6 +73,14 @@ void test_job_limits_lower_the_speed_and_the_acceleration_and_never_raise_them()
     TEST_ASSERT_EQUAL_FLOAT(1000.0F, pb.block.accel);
 }
 
+void test_a_job_acceleration_near_zero_is_held_at_the_floor()
+{
+    planner.init(config());
+    planner.setLimits(0.0F, 0.000001F);
+    (void)add(5.0F, 0.0F, 0.0F);
+    TEST_ASSERT_EQUAL_FLOAT(Planner::MIN_JOB_ACCEL_MM_S2, popped().block.accel);
+}
+
 void test_reversal_stops()
 {
     planner.init(config());
@@ -405,5 +413,6 @@ int main()
     RUN_TEST(test_a_block_that_lasts_long_enough_keeps_its_speed);
     RUN_TEST(test_no_block_of_a_path_of_short_segments_is_shorter_than_the_minimum);
     RUN_TEST(test_job_limits_lower_the_speed_and_the_acceleration_and_never_raise_them);
+    RUN_TEST(test_a_job_acceleration_near_zero_is_held_at_the_floor);
     return UNITY_END();
 }

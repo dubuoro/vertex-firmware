@@ -44,6 +44,14 @@ class SendTest(unittest.TestCase):
         self.assertEqual(board.written, ["G1 X999"])
 
 
+class ResetTest(unittest.TestCase):
+    def test_a_board_that_restarted_stops_the_file(self):
+        for banner in ("vertex 1a2b3c4d bench", "init status 0"):
+            board = FakeBoard([banner])
+            with self.assertRaisesRegex(SendError, "restarted"):
+                send(["M400"], board.write, board.read, print)
+
+
 class ReadTest(unittest.TestCase):
     def test_a_line_is_gathered_across_timed_out_reads(self):
         parts = iter([b"", b"o", b"", b"k\r\n"])

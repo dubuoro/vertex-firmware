@@ -438,8 +438,12 @@ core::Status MainBoard::resumeMove()
     if (ports_.motion.pauseState() != motion::PauseState::Held) {
         return core::Status::Rejected;
     }
+    const bool waiting = holding_;
     const core::Status drivers = checkDrivers();
     if (drivers != core::Status::Ok) {
+        if (waiting) {
+            ports_.console.writeLine(errorText(drivers)); // the dropped line is owed an answer too
+        }
         endMove(); // the held move would run from a position that is no longer true
         return drivers;
     }
@@ -814,7 +818,9 @@ core::Status MainBoard::setLimits(const gcode::Command& command)
     if (command.velocity_mm_s > speed) {
         ports_.console.writeLine("// limited: VELOCITY");
     }
-    if (command.accel_mm_s2 > accel) {
+    const bool under =
+        command.accel_mm_s2 > 0.0F && command.accel_mm_s2 < motion::Planner::MIN_JOB_ACCEL_MM_S2;
+    if (command.accel_mm_s2 > accel || under) {
         ports_.console.writeLine("// limited: ACCEL");
     }
     return ports_.motion.setLimits(command.velocity_mm_s, command.accel_mm_s2);

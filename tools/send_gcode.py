@@ -60,6 +60,9 @@ def send(lines, write, read, say):
             reply = read()
             if reply == "ok":
                 break
+            # The boot banner: the line in flight and the queue are gone with the reset.
+            if reply.startswith(("vertex ", "init status ")):
+                raise SendError(f"line {number} ({line}): the board restarted: {reply}")
             if reply.startswith("!!"):
                 raise SendError(f"line {number} ({line}): {reply}")
             if reply.startswith("//") or reply.startswith(("X:", "FIRMWARE_NAME:")):
