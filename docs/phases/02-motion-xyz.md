@@ -1,6 +1,6 @@
 # Phase 2: Motion XYZ
 
-Status: IN PROGRESS
+Status: DONE
 
 ## Scope
 
@@ -27,7 +27,7 @@ Out of scope:
   ADR 0007 leaves room for them.
 - The toolhead and the CAN link: no change. A probe on Z, on either board, is not part of it.
 - Heaters, which stay disconnected.
-- The soak with the network and the SD card (#22): ADR 0008 stays proposed until both exist.
+- The soak with the network and the SD card (#170): ADR 0008 stays proposed until both exist.
 - Brown-out (#166), which needs a switchable supply.
 
 A move outside the travel of an axis is refused. A move of an axis that is not homed is refused on
@@ -48,6 +48,16 @@ The order is: the measurement and the choice of fill; the generator and then the
 the host; pause, homing, e-stop and watchdog on the bench; the machine.
 
 ## Built
+
+- The planner queue with junctions and lookahead, and the three-axis step generator of ADR 0007 (#72).
+- Pause and resume (#122, ADR 0016), homing in two passes on the switches (#124, ADR 0017) and travel
+  limits (#126).
+- The e-stop and the watches of the planner and state tasks (#26).
+- The axis limits of `tools/config_bench.json`, verified on the machine.
+
+Every exit criterion of `README.md` holds. It was decided to close the phase with these not covered:
+the planner on short blocks was not measured on the production code, the limits of the task watches
+were measured with no network load, and the motion limits hold for the provisional mechanics.
 
 ## Measurements
 
@@ -399,6 +409,6 @@ analyser at 4 MHz on `STEP` of the three axes and `DRIVER_ENABLE`.
 - Issue #162: the cause of the loss at 500 mm/s on X.
 - Issues #166, #167 and #168: the brown-out, the watchdog of the toolhead and the gate of the bed
   heater.
-- Issue #22: the soak with the network and the SD card; ADR 0008 stays proposed until then.
+- Issue #170: the soak with the network and the SD card; ADR 0008 stays proposed until then.
 - Issue #150: probing on Z and on the toolhead, left open by #32.
 - Issue #151: the cost of a shaper and of pressure advance in the fill, left open by #20.
