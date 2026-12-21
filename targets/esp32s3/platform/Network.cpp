@@ -6,12 +6,15 @@
 #    include <cstdio>
 #    include <cstring>
 
+#    include "esp_attr.h"
 #    include "esp_event.h"
+#    include "esp_log.h"
 #    include "esp_netif.h"
 #    include "esp_wifi.h"
 
 #    include "net_secrets.hpp"
 #    include "nvs_flash.h"
+#    include "vertex/core/BootGuard.hpp"
 
 namespace vertex::platform
 {
@@ -21,6 +24,10 @@ namespace
 // Written by the event task, read and cleared by the state task.
 std::atomic<uint32_t> joined_address{0};
 std::atomic<bool> lost{false};
+// Written by startNetwork() and read by the same task.
+bool storage_failed = false;
+// Kept by a reset: set while the radio starts.
+RTC_NOINIT_ATTR uint32_t start_mark;
 
 // TODO(#190): one attempt to join and none after a loss.
 void onEvent(void*, esp_event_base_t base, int32_t id, void* data)
@@ -73,13 +80,25 @@ bool startStation()
 
 core::Status startNetwork()
 {
+    if (!core::enterGuarded(start_mark)) {
+        return core::Status::Rejected;
+    }
+    // The logs share the port of the console, and a line of theirs can cut an answer in two.
+    esp_log_level_set("*", ESP_LOG_ERROR);
     // A storage that failed is not fatal: the radio then calibrates in full and stores nothing.
-    (void)startStorage();
-    return startStation() ? core::Status::Ok : core::Status::IoError;
+    storage_failed = startStorage() != ESP_OK;
+    const bool started = startStation();
+    core::leaveGuarded(start_mark);
+    return started ? core::Status::Ok : core::Status::IoError;
 }
 
 bool networkNotice(char* line, size_t size)
 {
+    if (storage_failed) {
+        storage_failed = false;
+        std::snprintf(line, size, "net storage failed");
+        return true;
+    }
     const uint32_t address = joined_address.exchange(0, std::memory_order_relaxed);
     if (address != 0) {
         // In memory order, which is the order of the dotted form.

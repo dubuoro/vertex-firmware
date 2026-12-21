@@ -122,8 +122,9 @@ extern "C" void app_main()
     }
     // Before the console takes a command: the radio may store its calibration (ADR 0014). A failure
     // leaves the board to the serial console.
-    if (platform::startNetwork() != Status::Ok) {
-        console.writeLine("net failed");
+    const Status network = platform::startNetwork();
+    if (network != Status::Ok) {
+        console.writeLine(network == Status::Rejected ? "net skipped after a reset" : "net failed");
     }
     const Status status = board.init();
     // After the board: its init() initializes `motion`, which nothing else may touch meanwhile.
