@@ -16,7 +16,8 @@ measurements are in [ADR 0008](../adr/0008-main-board-resources.md) and the
   only. The planner and
   the prepared parts take 45,920 B of internal RAM, from the linker map.
 - **Core 0 runs the network and the rest**: WiFi, lwIP, the HTTP and WebSocket server, the upload,
-  and the CAN node (TWAI).
+  and the CAN node (TWAI). WiFi and lwIP allocate from the heap while they run; rule 5 of
+  `CLAUDE.md` holds for the code of the project, not for theirs.
 - The fill takes 9.8% of core 1 over moves of 800 mm at 40,000 steps/s on three axes, and at most
   97 us for a 512 us buffer. The tasks on core 1 take about 37% under the load of experiment 8, so
   the whole core is about 47%, an estimate: the run-time statistics do not separate interrupt time.

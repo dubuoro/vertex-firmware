@@ -10,9 +10,9 @@ not a loss of power.
 
 | Partition  | Size  | Holds                                                      |
 | ---------- | ----- | ---------------------------------------------------------- |
-| `nvs`      | 32 KB | Small settings                                             |
+| `nvs`      | 32 KB | The radio calibration                                      |
 | `otadata`  | 8 KB  | Which OTA slot boots and its state                         |
-| `phy_init` | 4 KB  | The radio calibration data                                 |
+| `phy_init` | 4 KB  | Radio init data, not used: the image carries its own       |
 | `coredump` | 64 KB | The core dump of a crash                                   |
 | `config`   | 8 KB  | The two copies of the machine configuration, a sector each |
 | `resume`   | 64 KB | The log of the print state                                 |
@@ -54,6 +54,13 @@ with the machine stopped, at a pause or a change of layer. Every write of the fi
 a write that ESP-IDF makes on its own is refused during motion; the wrap reaches neither the ROM
 functions nor a call made inside the object file that defines the function
 ([ADR 0014](../adr/0014-flash-write-gate.md)).
+
+With the network on, the one write that ESP-IDF makes on its own is the radio calibration into
+`nvs`: at the first start of the radio of a boot, when none is stored or the stored one is invalid,
+and before the console takes a command. An `nvs` of another format is erased at that moment. The
+Wi-Fi settings and the DHCP address are not stored, and `tools/check_sdkconfig.py` fails if either
+is turned on. The periodic tracking of the radio is in a closed library; a write by it during motion
+would be refused and counted.
 
 ## 6. Not decided
 
