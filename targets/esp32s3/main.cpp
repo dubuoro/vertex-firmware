@@ -145,7 +145,7 @@ extern "C" void app_main()
             std::snprintf(line, sizeof line, "can rx dropped %u", static_cast<unsigned>(dropped));
             console.writeLine(line);
         }
-        if (platform::networkNotice(line, sizeof line)) {
+        if (platform::networkNotice(clock.now(), line, sizeof line)) {
             console.writeLine(line);
         }
         if (board.state() != shown) {

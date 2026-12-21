@@ -15,6 +15,7 @@
 #    include "net_secrets.hpp"
 #    include "nvs_flash.h"
 #    include "vertex/core/BootGuard.hpp"
+#    include "vertex/core/Rejoin.hpp"
 
 namespace vertex::platform
 {
@@ -24,18 +25,22 @@ namespace
 // Written by the event task, read and cleared by the state task.
 std::atomic<uint32_t> joined_address{0};
 std::atomic<bool> lost{false};
+std::atomic<uint8_t> lost_reason{0}; // wifi_err_reason_t of the last failure
+// The state task alone.
+core::Rejoin rejoin;
 // Written by startNetwork() and read by the same task.
 bool storage_failed = false;
 // Kept by a reset: set while the radio starts.
 RTC_NOINIT_ATTR uint32_t start_mark;
 
-// TODO(#190): one attempt to join and none after a loss.
 void onEvent(void*, esp_event_base_t base, int32_t id, void* data)
 {
     if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
         const auto& event = *static_cast<const ip_event_got_ip_t*>(data);
         joined_address.store(event.ip_info.ip.addr, std::memory_order_relaxed);
     } else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
+        const auto& event = *static_cast<const wifi_event_sta_disconnected_t*>(data);
+        lost_reason.store(event.reason, std::memory_order_relaxed);
         lost.store(true, std::memory_order_relaxed);
     }
 }
@@ -92,7 +97,7 @@ core::Status startNetwork()
     return started ? core::Status::Ok : core::Status::IoError;
 }
 
-bool networkNotice(char* line, size_t size)
+bool networkNotice(core::Tick now, char* line, size_t size)
 {
     if (storage_failed) {
         storage_failed = false;
@@ -101,6 +106,7 @@ bool networkNotice(char* line, size_t size)
     }
     const uint32_t address = joined_address.exchange(0, std::memory_order_relaxed);
     if (address != 0) {
+        rejoin.joined();
         // In memory order, which is the order of the dotted form.
         uint8_t part[4];
         std::memcpy(part, &address, sizeof part);
@@ -108,8 +114,17 @@ bool networkNotice(char* line, size_t size)
         return true;
     }
     if (lost.exchange(false, std::memory_order_relaxed)) {
-        std::snprintf(line, size, "net lost");
-        return true;
+        const core::LinkNotice notice = rejoin.failed(now);
+        if (notice != core::LinkNotice::None) {
+            std::snprintf(line, size, "%s, reason %u",
+                          notice == core::LinkNotice::Lost ? "net lost" : "net join failed",
+                          static_cast<unsigned>(lost_reason.load(std::memory_order_relaxed)));
+            return true;
+        }
+    }
+    // The call only hands the request to the Wi-Fi task. A refusal is tried again with the next.
+    if (rejoin.due(now)) {
+        (void)esp_wifi_connect();
     }
     return false;
 }
@@ -126,7 +141,7 @@ core::Status startNetwork()
     return core::Status::Ok;
 }
 
-bool networkNotice(char*, size_t)
+bool networkNotice(core::Tick, char*, size_t)
 {
     return false;
 }

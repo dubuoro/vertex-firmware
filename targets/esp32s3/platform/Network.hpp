@@ -5,6 +5,7 @@
 #include <cstddef>
 
 #include "vertex/core/Status.hpp"
+#include "vertex/core/Tick.hpp"
 
 namespace vertex::platform
 {
@@ -15,8 +16,9 @@ namespace vertex::platform
 // boot after one that was reset in here.
 [[nodiscard]] core::Status startNetwork();
 
-// Writes into `line` what changed on the network since the last call, for the console: the address
-// joined, or the loss of the network. Returns false when nothing changed.
-bool networkNotice(char* line, size_t size);
+// Called by the state task at each pass. Asks for the network again after a failure, and writes
+// into `line` what changed since the last call, for the console: the address joined, the network
+// lost or a join that failed. Returns false when there is nothing to say.
+bool networkNotice(core::Tick now, char* line, size_t size);
 
 } // namespace vertex::platform
