@@ -3,11 +3,12 @@
 Phases are ordered by the risk they retire, not by how visible the output is. A report is
 append-only history: what was built, measured, and broke, and which architecture text changed.
 
-| Phase | Name               | Goal                                                 | Report                              |
-| ----- | ------------------ | ---------------------------------------------------- | ----------------------------------- |
-| 0     | Spikes             | Retire the largest risks with measured experiments   | [00-spikes](00-spikes.md)           |
-| 1     | Foundations and CI | The base every later phase builds on, and its checks | [01-foundations](01-foundations.md) |
-| 2     | Motion XYZ         | Coordinated, pausable, homed motion on the machine   | [02-motion-xyz](02-motion-xyz.md)   |
+| Phase | Name                | Goal                                                 | Report                              |
+| ----- | ------------------- | ---------------------------------------------------- | ----------------------------------- |
+| 0     | Spikes              | Retire the largest risks with measured experiments   | [00-spikes](00-spikes.md)           |
+| 1     | Foundations and CI  | The base every later phase builds on, and its checks | [01-foundations](01-foundations.md) |
+| 2     | Motion XYZ          | Coordinated, pausable, homed motion on the machine   | [02-motion-xyz](02-motion-xyz.md)   |
+| 3     | G-code and commands | Sliced files run from the serial console             | [03-gcode](03-gcode.md)             |
 
 ## Plan
 
