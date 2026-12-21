@@ -107,7 +107,9 @@ constexpr Code CODES[] = {
     {"M190", CommandType::Ignored},
     {"M204", CommandType::Limits},
     {"M220", CommandType::SpeedFactor},
+    {"M221", CommandType::Ignored}, // the extruder is not in this phase
     {"M400", CommandType::Finish},
+    {"M900", CommandType::Ignored},
     {"M998", CommandType::SetPosition},
     {"M999", CommandType::ToolheadReset},
     {"SET_VELOCITY_LIMIT", CommandType::Limits},

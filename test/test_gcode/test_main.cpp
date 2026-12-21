@@ -108,7 +108,7 @@ void test_unsupported_words_are_named_as_such()
 {
     Command c;
     TEST_ASSERT_EQUAL(Status::Unsupported, gcode::parseLine("G29", c));
-    TEST_ASSERT_EQUAL(Status::Unsupported, gcode::parseLine("M900 K0.04", c));
+    TEST_ASSERT_EQUAL(Status::Unsupported, gcode::parseLine("M600", c));
     TEST_ASSERT_EQUAL(Status::Unsupported, gcode::parseLine("BED_MESH_CALIBRATE", c));
     TEST_ASSERT_EQUAL(Status::Unsupported, gcode::parseLine("M112 X1", c));
 }
@@ -216,6 +216,8 @@ void test_temperature_fan_and_slicer_lines_are_ignored_by_name()
         "M140 S60",
         "M190 S60",
         "M73 P1",
+        "M221 S95", // the flow of the extruder and the linear advance, of a sliced file
+        "M900 K0",
         "SET_PRESSURE_ADVANCE ADVANCE=0.04",
         "EXCLUDE_OBJECT_START NAME=cube_1",
     };

@@ -211,22 +211,31 @@ size_t referenceText(const StepCounter& counter, char* out, size_t capacity)
 
 // Sends the file as tools/send_gcode.py does: one line, then the wait for its answer. The machine
 // of the bench: 80 steps/mm on X and Y, 400 on Z (1/16 microstep), X inverted.
-void runFile(const char* name, Rig& rig, StepCounter& counter)
+void runFile(const char* path, Rig& rig, StepCounter& counter)
 {
-    char path[96];
-    std::snprintf(path, sizeof path, "test/data/%s.gcode", name);
     std::FILE* file = std::fopen(path, "r");
     TEST_ASSERT_NOT_NULL_MESSAGE(file, path);
     rig.steps.observe(&counter);
     char line[96];
     while (std::fgets(line, sizeof line, file) != nullptr) {
+        // A line longer than the buffer comes in pieces: the rest of a comment is dropped, and a
+        // command that long is what the sender refuses.
+        const bool whole = std::strchr(line, '\n') != nullptr || std::feof(file) != 0;
         line[std::strcspn(line, ";\r\n")] = '\0'; // as the sender: no comment, no blank line
+        if (!whole) {
+            TEST_ASSERT_EQUAL_MESSAGE('\0', line[0], "a command line is over 95 characters");
+            for (int c = std::fgetc(file); c != '\n' && c != EOF; c = std::fgetc(file)) {
+            }
+        }
         if (line[0] == '\0') {
             continue;
         }
         const size_t before = rig.console.answers();
         rig.console.type(line);
-        for (uint32_t i = 0; i < 20'000 && rig.console.answers() == before; ++i) {
+        // An ignored line is reported with a `//` line before its `ok`.
+        for (uint32_t i = 0; i < 20'000 && (rig.console.answers() == before ||
+                                            std::strncmp(rig.console.lastOutput(), "//", 2) == 0);
+             ++i) {
             rig.run(1);
         }
         TEST_ASSERT_TRUE_MESSAGE(rig.console.answers() > before, "a line was never answered");
@@ -268,9 +277,17 @@ void checkReference(const char* name, const StepCounter& counter)
 
 core::MachineConfig benchConfig()
 {
+    // The axes of tools/config_bench.json: steps, polarity, travel, speed and acceleration.
     core::MachineConfig c = validConfig();
     c.axes[0].invert_direction = true;
     c.axes[2].steps_per_mm = 400.0F;
+    const float speed[3] = {400.0F, 250.0F, 50.0F};
+    const float accel[3] = {8000.0F, 4000.0F, 500.0F};
+    for (uint8_t a = 0; a < core::AXIS_COUNT; ++a) {
+        c.axes[a].max_mm = 200.0F;
+        c.axes[a].max_speed_mm_s = speed[a];
+        c.axes[a].max_accel_mm_s2 = accel[a];
+    }
     return c;
 }
 
@@ -282,7 +299,7 @@ void test_a_short_segment_file_puts_out_exactly_its_steps()
     rig.store.load(0, blob.data(), blob.size());
     rig.boot();
     StepCounter counter(config);
-    runFile("short_segments", rig, counter);
+    runFile("test/data/short_segments.gcode", rig, counter);
     // Up 800 steps on X and Y, then 400 back on Y: the end is X 10 mm, Y 5 mm.
     TEST_ASSERT_EQUAL_UINT32(800, counter.forward(0));
     TEST_ASSERT_EQUAL_UINT32(0, counter.reverse(0));
@@ -302,7 +319,7 @@ void test_a_circle_file_returns_to_where_it_started_and_puts_out_its_steps()
     rig.store.load(0, blob.data(), blob.size());
     rig.boot();
     StepCounter counter(config);
-    runFile("circle", rig, counter);
+    runFile("test/data/circle.gcode", rig, counter);
     for (uint8_t a = 0; a < core::AXIS_COUNT; ++a) {
         TEST_ASSERT_EQUAL_UINT32(counter.forward(a),
                                  counter.reverse(a)); // net zero: back at the origin
@@ -311,6 +328,37 @@ void test_a_circle_file_returns_to_where_it_started_and_puts_out_its_steps()
     }
     TEST_ASSERT_EQUAL_UINT32(80, counter.forward(2)); // 0.2 mm of Z at 400 steps/mm
     checkReference("circle", counter);
+}
+
+// A sliced file, which is not in the repository: VERTEX_SLICED_FILE names it and
+// VERTEX_SLICED_REFERENCE, if set, is where the counts are written for `vertex-bench compare`. The
+// file has no G28: the homing of a run on the bench is not in the count, it is made before.
+void test_a_sliced_file_runs_to_its_end_and_puts_out_its_steps()
+{
+    const char* const path = std::getenv("VERTEX_SLICED_FILE");
+    if (path == nullptr) {
+        TEST_IGNORE_MESSAGE("set VERTEX_SLICED_FILE to run it");
+    }
+    const core::MachineConfig config = benchConfig();
+    Rig rig(VERSION, false);
+    const storage::BlobBytes blob = storage::writeBlob(config, 1);
+    rig.store.load(0, blob.data(), blob.size());
+    rig.boot();
+    StepCounter counter(config);
+    runFile(path, rig, counter);
+    char text[256];
+    const size_t size = referenceText(counter, text, sizeof text);
+    std::printf("steps %s", text);
+    std::printf("position um %ld %ld %ld\n", std::lround(rig.main.position(0) * 1000.0F),
+                std::lround(rig.main.position(1) * 1000.0F),
+                std::lround(rig.main.position(2) * 1000.0F));
+    const char* const out = std::getenv("VERTEX_SLICED_REFERENCE");
+    if (out != nullptr) {
+        std::FILE* file = std::fopen(out, "wb");
+        TEST_ASSERT_NOT_NULL_MESSAGE(file, out);
+        std::fwrite(text, 1, size, file);
+        std::fclose(file);
+    }
 }
 
 } // namespace
@@ -1932,5 +1980,6 @@ int main()
     RUN_TEST(test_an_acceleration_under_the_floor_is_reported);
     RUN_TEST(test_a_short_segment_file_puts_out_exactly_its_steps);
     RUN_TEST(test_a_circle_file_returns_to_where_it_started_and_puts_out_its_steps);
+    RUN_TEST(test_a_sliced_file_runs_to_its_end_and_puts_out_its_steps);
     return UNITY_END();
 }
