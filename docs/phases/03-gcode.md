@@ -1,6 +1,6 @@
 # Phase 3: G-code and commands
 
-Status: IN PROGRESS
+Status: DONE
 
 ## Scope
 
@@ -197,18 +197,20 @@ or 40 ms (Y, Z) that fits in the ramp:
 
 ## Architecture changes
 
-None yet.
+None. No architecture document describes the command set; it is in the design spec of the phase.
 
 ## Carried forward
 
 - The cause of the deviation of the homing after a file is not separated between loss of steps and
   backlash, and the mechanics of the bench are provisional (#162).
-- A glitch in one capture of twelve, cause not known.
+- A glitch in one capture of twelve, cause not known (#179).
 - The acceleration measured from the steps has a bias of up to about 20% at the start of a move;
   a violation of a few tens of percent is not excluded. The host step stream through the same
   estimator would settle it.
 - The sliced file of the host test is not in the repository.
 - The margin of 4 ms of [ADR 0018](../adr/0018-minimum-block-time.md) with the network and a
-  streamed job: the image of this run starts no network (#130, #170).
+  streamed job: the image of this run starts no network (#176, phase 4; related #170).
 - `M115` was not sent, so the build identifier printed by the board and the `bench` suffix were not
-  read back after the flash.
+  read back after the flash (#180).
+- `tools/send_gcode.py` ends with a `ZeroDivisionError` when the elapsed time is zero (#177).
+- A toolhead reset while the main board runs another build goes to `ERROR` (#178).

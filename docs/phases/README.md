@@ -22,7 +22,7 @@ for it.
 | 0     | Spikes                  | Retire the largest risks with measured experiments                                            | Done     |
 | 1     | Foundations and CI      | `core` types, `Status`, assertions, `hal` seams, host build, green CI, walking skeleton (#30) | Done     |
 | 2     | Motion XYZ              | Planner, lookahead, pause and resume, homing, e-stop and watchdog                             | Done     |
-| 3     | G-code and commands     | Parser for G-code and Klipper-style extended commands, serial console                         | Open     |
+| 3     | G-code and commands     | Parser for G-code and Klipper-style extended commands, serial console                         | Done     |
 | 4     | Web interface           | HTTP and WebSocket: status, jog, command console, with motion running                         | Proposed |
 | 5     | CAN and toolhead        | `proto`, TWAI to EBB42 link, toolhead image, its watchdog and e-stop                          | Proposed |
 | 6     | Extrusion               | Extruder steps over CAN, synchronised with XYZ, pressure advance                              | Proposed |
