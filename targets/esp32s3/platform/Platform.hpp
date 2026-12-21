@@ -157,8 +157,9 @@ class Flash final : public hal::IFlash
 };
 
 // The wrap of the ESP-IDF write functions (FlashWrap.cpp) takes this lock from the call on; before
-// it, writes pass. A write it refuses is counted.
+// it, writes pass. The writes and erases it lets through, and those it refuses, are counted.
 void setFlashInterlock(core::FlashInterlock& lock);
+uint32_t flashWritesPassed();
 uint32_t flashWritesRefused();
 
 // What the last failed assertion left in RTC memory, which a reset keeps and a power cycle does

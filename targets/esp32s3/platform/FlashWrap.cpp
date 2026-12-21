@@ -25,6 +25,7 @@ namespace
 // Null until the composition root hands the lock over: a write at boot passes.
 std::atomic<core::FlashInterlock*> interlock{nullptr};
 std::atomic<uint32_t> refused{0};
+std::atomic<uint32_t> passed{0};
 
 // Claims the lock, runs `op`, releases. Refused during motion: counted, an error to the caller, and
 // a development-build assertion, since a write that bypasses the gate is a bug.
@@ -33,6 +34,7 @@ esp_err_t guarded(Op op)
 {
     core::FlashInterlock* lock = interlock.load(std::memory_order_acquire);
     if (lock == nullptr) {
+        passed.fetch_add(1, std::memory_order_relaxed);
         return op();
     }
     if (lock->claimFlash() != core::Status::Ok) {
@@ -40,6 +42,7 @@ esp_err_t guarded(Op op)
         VERTEX_ASSERT(false);
         return ESP_ERR_NOT_ALLOWED;
     }
+    passed.fetch_add(1, std::memory_order_relaxed);
     const esp_err_t result = op();
     lock->releaseFlash();
     return result;
@@ -50,6 +53,11 @@ esp_err_t guarded(Op op)
 void setFlashInterlock(core::FlashInterlock& lock)
 {
     interlock.store(&lock, std::memory_order_release);
+}
+
+uint32_t flashWritesPassed()
+{
+    return passed.load(std::memory_order_relaxed);
 }
 
 uint32_t flashWritesRefused()
