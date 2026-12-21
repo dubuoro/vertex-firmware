@@ -51,7 +51,7 @@ void motionTask(void* context)
 #endif
     for (;;) {
         // A tick is far inside the 32 ms the parts are prepared ahead, unless 64 parts last less
-        // (TODO(#130)). A wake from the step interrupt would put FreeRTOS code, and its strings
+        // (TODO(#176)). A wake from the step interrupt would put FreeRTOS code, and its strings
         // in flash, on the step path.
         vTaskDelay(1);
 #ifdef VERTEX_BENCH

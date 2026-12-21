@@ -430,6 +430,7 @@ class FakeConsole final : public hal::IConsole
     }
     void writeLine(const char* text) override
     {
+        ++answers_;
         std::strncpy(out_[(out_head_ + out_count_) % LINES].data(), text, LINE - 1);
         out_[(out_head_ + out_count_) % LINES][LINE - 1] = '\0';
         if (out_count_ < LINES) {
@@ -446,6 +447,8 @@ class FakeConsole final : public hal::IConsole
         ++in_count_;
     }
     size_t outputCount() const { return out_count_; }
+    // Every line ever written, which the ring of eight does not keep counting.
+    size_t answers() const { return answers_; }
     // The newest line written, or "" if none.
     const char* lastOutput() const
     {
@@ -466,7 +469,7 @@ class FakeConsole final : public hal::IConsole
   private:
     std::array<std::array<char, LINE>, LINES> in_{};
     std::array<std::array<char, LINE>, LINES> out_{};
-    size_t in_head_ = 0, in_count_ = 0, out_head_ = 0, out_count_ = 0;
+    size_t in_head_ = 0, in_count_ = 0, out_head_ = 0, out_count_ = 0, answers_ = 0;
 };
 
 class FakeBlobStore final : public hal::IBlobStore
