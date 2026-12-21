@@ -30,15 +30,15 @@ and checksums, macros and arcs.
 
 ## Status of the exit criteria
 
-| Criterion                                             | Where | State                                             |
-| ----------------------------------------------------- | ----- | ------------------------------------------------- |
-| Every command of the phase has a test, with refusals  | host  | holds (#172)                                      |
-| A real sliced file runs to the end, exact position    | host  | not shown with a sliced file                      |
-| Job limits reach the planner in order, held at cap    | host  | holds (#174)                                      |
-| No line lost with a full queue; `M112`, `M25` at once | host  | holds (#173)                                      |
-| Short segments do not starve the step stream          | host  | holds (`80b578d`); also run on the bench          |
-| The file is sent and ends; homing finds the position  | bench | the file ends; the homing depends on acceleration |
-| Lines per second over USB, against what a file asks   | bench | measured; the rate asked is not computed          |
+| Criterion                                             | Where | State                                                             |
+| ----------------------------------------------------- | ----- | ----------------------------------------------------------------- |
+| Every command of the phase has a test, with refusals  | host  | holds (#172)                                                      |
+| A real sliced file runs to the end, exact position    | host  | not shown with a sliced file                                      |
+| Job limits reach the planner in order, held at cap    | host  | holds (#174)                                                      |
+| No line lost with a full queue; `M112`, `M25` at once | host  | holds (#173)                                                      |
+| Short segments do not starve the step stream          | host  | holds (`80b578d`); also run on the bench                          |
+| The file is sent and ends; homing finds the position  | bench | the file ends; the spread of the homing is accepted for the phase |
+| Lines per second over USB, against what a file asks   | bench | measured; the rate asked is not computed                          |
 
 ## Measurements
 
@@ -108,7 +108,10 @@ firmware holds after the file. X and Y at 80 steps/mm, Z at 400.
   fall with it points to a loss of steps or a compliance at high acceleration, and what remains at
   500 mm/s^2 may be backlash. The two are not separated by these data.
 - The acceleration of the configuration is that of `tools/config_bench.json` (X 8000, Y 4000
-  mm/s^2). The values held by the board were not read.
+  mm/s^2). The limit of X, 8000 mm/s^2, was confirmed on the machine; that of Y was not read.
+- It was decided that this spread passes for the phase: the mechanics of the bench are
+  provisional and are taken as the likely source of the deviation. That is not confirmed by these
+  data.
 - The `M204` limit stays in force until the board restarts or another `M204` is sent.
 
 ## Bugs found
@@ -127,8 +130,8 @@ None yet.
 
 ## Carried forward
 
-- The homing after a file depends on the acceleration: the spread that the criterion accepts is
-  not decided, and the cause is not separated between loss of steps and backlash (#162).
+- The cause of the deviation of the homing after a file is not separated between loss of steps and
+  backlash, and the mechanics of the bench are provisional (#162).
 - A glitch in one capture of twelve, cause not known.
 - The rate of lines that a sliced file asks for, to compare with the rates above.
 - A run of a real sliced file for the host criterion of the exact final position and step count.
