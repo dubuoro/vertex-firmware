@@ -38,6 +38,7 @@ struct MainBoardPorts
     hal::IStepOutput& steps;
     hal::IBlobStore& store;
     hal::IConsole& console;
+    hal::IConsole& web_console; // the second source of command lines
     core::EstopLatch& latch;
     core::FlashInterlock& interlock;
     motion::Motion& motion; // its service() runs in the context the root gives it
@@ -86,7 +87,11 @@ class MainBoard
     void apply(core::Event event);
     void handleFrame(const hal::CanFrame& frame);
     void trySendEstop();
-    void runLine(const char* line);
+    void runLine(const char* line, hal::IConsole& from);
+    // Answers the line being run, on the console it came from.
+    void reply(const char* text) { reply_->writeLine(text); }
+    // A line that answers no command goes to every console.
+    void notify(const char* text);
     // Whether the line has to wait, for room in the queue or for the moves to end.
     bool mustWait(const gcode::Command& command) const;
     // Runs a line that does not have to wait, and answers it; a G4 is held and answered later.
@@ -134,6 +139,8 @@ class MainBoard
     gcode::Interpreter interpreter_;
     // The one line that waits (the host sends the next when it is answered).
     gcode::Command held_{};
+    hal::IConsole* reply_;
+    hal::IConsole* held_by_; // who is owed the answer of held_
     bool holding_ = false;
     bool dwelling_ = false; // held_ is a G4 whose time is running
     core::Tick dwell_end_{};

@@ -78,6 +78,9 @@ again until `M998` configures the drivers, and the next move enables them. A los
 marks. A driver back from a lost supply starts at its reset current, and gets it until it is asked,
 up to 300 ms; a loss and return shorter than that also moves its axis at a coarser microstep.
 
+Lines come from two consoles, the serial one and the one of the web, and each is answered on the
+console it came from; a line that answers no command, such as a failed homing, goes to both.
+
 The console answers a line with `ok` when it is taken. One line at a time waits
 ([ADR 0020](../adr/0020-console-flow-control.md)): a move for room in the queue, `M400`, `G4`,
 `M84` and `G28` for the moves to end. Meanwhile `M112`, `M25` and `M24` act at once and any other

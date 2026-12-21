@@ -54,7 +54,7 @@ struct Rig
 {
     explicit Rig(uint32_t tool_version = VERSION, bool with_config = true)
         : main_dog(clock), endstops(steps), tool_dog(clock),
-          main({clock, bus.a(), main_drivers, tmc, main_dog, main_reset, steps, store, console,
+          main({clock, bus.a(), main_drivers, tmc, main_dog, main_reset, steps, store, console, web,
                 main_latch, interlock, motion, endstops},
                {VERSION, core::Ticks(2'000'000), 110}),
           tool({clock, bus.b(), extruder, tool_dog, tool_reset, tool_boot, tool_latch},
@@ -137,6 +137,7 @@ struct Rig
     host::FakeEndStops endstops;
     host::FakeBlobStore store;
     host::FakeConsole console;
+    host::FakeConsole web;
     core::EstopLatch main_latch;
     core::FlashInterlock interlock;
     motion::Motion motion;
@@ -542,6 +543,72 @@ void test_a_move_queued_behind_an_estop_is_rejected()
     TEST_ASSERT_EQUAL(TopState::Estop, rig.main.state());
     TEST_ASSERT_FALSE(rig.steps.running());
     TEST_ASSERT_FALSE(rig.main_drivers.enabled());
+}
+
+// Two sources of commands: the serial console and the web (#182).
+void test_each_answer_goes_to_the_console_that_asked()
+{
+    Rig rig;
+    rig.boot();
+    const size_t serial = rig.console.answers();
+    rig.web.type("M998 X0 Y0 Z0");
+    rig.run(1);
+    TEST_ASSERT_EQUAL_STRING("ok", rig.web.lastOutput());
+    TEST_ASSERT_EQUAL(serial, rig.console.answers());
+    const size_t web = rig.web.answers();
+    rig.console.type("BOGUS");
+    rig.run(1);
+    TEST_ASSERT_EQUAL(web, rig.web.answers());
+    TEST_ASSERT_TRUE(rig.console.answers() > serial);
+}
+
+void test_a_line_that_waits_answers_its_own_console_and_the_other_is_busy()
+{
+    Rig rig;
+    rig.boot();
+    rig.console.type("M998 X0 Y0 Z0");
+    rig.console.type("G1 X10 F600");
+    rig.web.type("M400"); // waits for the move
+    rig.run(1);
+    const size_t web = rig.web.answers();
+    rig.console.type("G1 X0 F600");
+    rig.run(1);
+    TEST_ASSERT_EQUAL_STRING("!! busy", rig.console.lastOutput());
+    TEST_ASSERT_EQUAL(web, rig.web.answers());
+    const size_t serial = rig.console.answers();
+    rig.run(20'000);
+    TEST_ASSERT_EQUAL_STRING("ok", rig.web.lastOutput());
+    TEST_ASSERT_EQUAL(serial, rig.console.answers());
+}
+
+void test_a_stop_from_either_console_passes_a_waiting_line()
+{
+    Rig rig;
+    rig.boot();
+    rig.console.type("M998 X0 Y0 Z0");
+    rig.console.type("G1 X10 F600");
+    rig.console.type("M400");
+    rig.run(1);
+    rig.web.type("M112");
+    rig.run(1);
+    TEST_ASSERT_EQUAL(TopState::Estop, rig.main.state());
+    TEST_ASSERT_EQUAL_STRING("ok", rig.web.lastOutput());
+    TEST_ASSERT_EQUAL_STRING("!! estop", rig.console.lastOutput()); // the held line's answer
+}
+
+void test_a_line_that_answers_no_command_goes_to_both_consoles()
+{
+    Rig rig;
+    rig.boot();
+    rig.console.type("M998 X0 Y0 Z0");
+    rig.console.type("G1 X10 F600");
+    rig.run(1);
+    for (uint8_t a = 0; a < core::AXIS_COUNT; ++a) {
+        rig.tmc.powerCycle(a);
+    }
+    rig.run(20'000);
+    TEST_ASSERT_EQUAL_STRING_LEN("!!", rig.web.lastOutput(), 2);
+    TEST_ASSERT_EQUAL_STRING(rig.console.lastOutput(), rig.web.lastOutput());
 }
 
 // A clock that extends a narrow counter loses a wrap that nobody read (core::TickExtender).
@@ -1900,6 +1967,10 @@ int main()
     RUN_TEST(test_a_stream_that_stops_after_the_move_has_drained_completes_it);
     RUN_TEST(test_a_step_stream_that_stops_by_itself_is_an_estop);
     RUN_TEST(test_a_move_queued_behind_an_estop_is_rejected);
+    RUN_TEST(test_each_answer_goes_to_the_console_that_asked);
+    RUN_TEST(test_a_line_that_waits_answers_its_own_console_and_the_other_is_busy);
+    RUN_TEST(test_a_stop_from_either_console_passes_a_waiting_line);
+    RUN_TEST(test_a_line_that_answers_no_command_goes_to_both_consoles);
     RUN_TEST(test_the_toolhead_reads_its_clock_at_every_pass_with_no_main_board);
     RUN_TEST(test_m999_from_idle_restarts_a_latched_toolhead);
     RUN_TEST(test_a_restarted_toolhead_passes_the_handshake_again_under_a_main_board_in_idle);
