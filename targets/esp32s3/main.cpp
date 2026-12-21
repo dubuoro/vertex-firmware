@@ -7,6 +7,7 @@
 #include "platform/CanBus.hpp"
 #include "platform/HaltNotifier.hpp"
 #include "platform/MotionTask.hpp"
+#include "platform/Network.hpp"
 #include "platform/Platform.hpp"
 #include "platform/StepOutput.hpp"
 #include "vertex/app/MainBoard.hpp"
@@ -119,6 +120,11 @@ extern "C" void app_main()
         console.writeLine(line);
         platform::assert_record.magic = 0;
     }
+    // Before the console takes a command: the radio may store its calibration (ADR 0014). A failure
+    // leaves the board to the serial console.
+    if (platform::startNetwork() != Status::Ok) {
+        console.writeLine("net failed");
+    }
     const Status status = board.init();
     // After the board: its init() initializes `motion`, which nothing else may touch meanwhile.
     VERTEX_ALWAYS_ASSERT(platform::startMotionTask(motion, steps, clock, passes) == Status::Ok);
@@ -136,6 +142,9 @@ extern "C" void app_main()
             dropped_at = clock.now();
             dropped = can.droppedFrames();
             std::snprintf(line, sizeof line, "can rx dropped %u", static_cast<unsigned>(dropped));
+            console.writeLine(line);
+        }
+        if (platform::networkNotice(line, sizeof line)) {
             console.writeLine(line);
         }
         if (board.state() != shown) {
