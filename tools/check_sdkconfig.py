@@ -57,6 +57,16 @@ def disagreements(wanted: dict, have: dict):
         yield key, actual if actual is not None else "absent", value
 
 
+# Components of ESP-IDF that write to the flash on their own once the network runs (ADR 0014).
+# Both default to on, so each has to be written as off.
+MUST_BE_OFF = ("CONFIG_ESP_WIFI_NVS_ENABLED", "CONFIG_LWIP_DHCP_RESTORE_LAST_IP")
+
+
+def forbidden(have: dict) -> list:
+    """(key, actual) for every writer of MUST_BE_OFF that `have` does not switch off."""
+    return [(key, have.get(key, "absent")) for key in MUST_BE_OFF if have.get(key) != "n"]
+
+
 def main() -> int:
     # No defaults file means this repository has no ESP-IDF image yet; nothing to compare.
     if not DEFAULTS.exists():
@@ -64,7 +74,10 @@ def main() -> int:
         return 0
 
     wanted = settings(DEFAULTS)
-    problems = []
+    problems = [
+        f"  {DEFAULTS.name}: {key} is {actual}, it writes to the flash and has to be n"
+        for key, actual in forbidden(wanted)
+    ]
     checked = 0
 
     for path in sorted(ROOT.glob("sdkconfig.*")):
@@ -77,7 +90,7 @@ def main() -> int:
             problems.append(f"  {path.name}: {key} is {actual}, defaults say {value}")
 
     if problems:
-        print(f"sdkconfig: {len(problems)} disagreement(s) with sdkconfig.defaults")
+        print(f"sdkconfig: {len(problems)} problem(s)")
         for problem in problems:
             print(problem)
         print("  delete the generated sdkconfig.<env> and rebuild")
