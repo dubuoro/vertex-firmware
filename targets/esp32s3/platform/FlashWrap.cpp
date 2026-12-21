@@ -5,6 +5,7 @@
 #include <atomic>
 
 #include "esp_flash.h"
+#include "esp_timer.h"
 
 #include "Platform.hpp"
 #include "vertex/core/FlashInterlock.hpp"
@@ -26,6 +27,15 @@ namespace
 std::atomic<core::FlashInterlock*> interlock{nullptr};
 std::atomic<uint32_t> refused{0};
 std::atomic<uint32_t> passed{0};
+std::atomic<uint32_t> passed_at_ms{0};
+
+// When a write is let through, to tell one of the boot from one made since.
+void countPassed()
+{
+    passed.fetch_add(1, std::memory_order_relaxed);
+    passed_at_ms.store(static_cast<uint32_t>(esp_timer_get_time() / 1000),
+                       std::memory_order_relaxed);
+}
 
 // Claims the lock, runs `op`, releases. Refused during motion: counted, an error to the caller, and
 // a development-build assertion, since a write that bypasses the gate is a bug.
@@ -34,7 +44,7 @@ esp_err_t guarded(Op op)
 {
     core::FlashInterlock* lock = interlock.load(std::memory_order_acquire);
     if (lock == nullptr) {
-        passed.fetch_add(1, std::memory_order_relaxed);
+        countPassed();
         return op();
     }
     if (lock->claimFlash() != core::Status::Ok) {
@@ -42,7 +52,7 @@ esp_err_t guarded(Op op)
         VERTEX_ASSERT(false);
         return ESP_ERR_NOT_ALLOWED;
     }
-    passed.fetch_add(1, std::memory_order_relaxed);
+    countPassed();
     const esp_err_t result = op();
     lock->releaseFlash();
     return result;
@@ -58,6 +68,11 @@ void setFlashInterlock(core::FlashInterlock& lock)
 uint32_t flashWritesPassed()
 {
     return passed.load(std::memory_order_relaxed);
+}
+
+uint32_t flashLastWriteMs()
+{
+    return passed_at_ms.load(std::memory_order_relaxed);
 }
 
 uint32_t flashWritesRefused()
