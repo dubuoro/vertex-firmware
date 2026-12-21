@@ -1,6 +1,6 @@
 import unittest
 
-from tools.send_gcode import SendError, prepare, read_line, send, stop
+from tools.send_gcode import SendError, prepare, read_line, send, stop, summary
 
 
 class FakeBoard:
@@ -65,6 +65,14 @@ class StopTest(unittest.TestCase):
         stop(board.write, board.read, said.append)
         self.assertEqual(board.written, ["M25"])
         self.assertIn("M112", said[-1])
+
+
+class SummaryTest(unittest.TestCase):
+    def test_no_rate_when_no_time_was_measured(self):
+        self.assertEqual(summary(1, 0.0), "1 lines in 0.0 s")
+
+    def test_rate_of_the_lines(self):
+        self.assertEqual(summary(30, 2.0), "30 lines in 2.0 s, 15 lines/s")
 
 
 if __name__ == "__main__":

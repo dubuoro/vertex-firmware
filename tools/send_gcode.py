@@ -69,6 +69,12 @@ def send(lines, write, read, say):
                 say(reply)
 
 
+def summary(count, seconds):
+    """The last line of a run. A short file can end within one tick of the clock."""
+    rate = f", {count / seconds:.0f} lines/s" if seconds > 0 else ""
+    return f"{count} lines in {seconds:.1f} s{rate}"
+
+
 def main(argv):
     if len(argv) != 3:
         print(__doc__)
@@ -106,7 +112,7 @@ def main(argv):
     finally:
         port.close()
     seconds = time.monotonic() - start
-    print(f"{len(lines)} lines in {seconds:.1f} s, {len(lines) / seconds:.0f} lines/s")
+    print(summary(len(lines), seconds))
     return 0
 
 
