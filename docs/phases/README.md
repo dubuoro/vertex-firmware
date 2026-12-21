@@ -146,6 +146,22 @@ Phase 3 is DONE when each row below holds and is written in `03-gcode.md`.
 | The same file is sent by `tools/send_gcode.py` and ends; homing afterwards finds the same position | bench | #173  |
 | Lines per second reached over USB are measured and compared with what the file asks for            | bench | #173  |
 
+### Phase 4 exit criteria
+
+Phase 4 is DONE when each row below holds and is written in `04-web.md`. Running a file from
+the browser is not part of the phase.
+
+| Criterion                                                                                      | Where          | Issue |
+| ---------------------------------------------------------------------------------------------- | -------------- | ----- |
+| No flash write during motion with the network up                                               | bench          | #117  |
+| Every API call of the phase has a test, including its refusals                                 | host           | #182  |
+| Wi-Fi joins with credentials kept out of the repository; no login, trusted local network       | bench          | #183  |
+| Mainsail, served by the board, connects and shows the state and position                       | bench          | #184  |
+| Home, jog and console work from the browser, with the refusals of the serial console           | host and bench | #185  |
+| E-stop from the browser stops within a limit written before measuring, also during a page load | bench          | #186  |
+| Loss of Wi-Fi or a closed browser neither stops a move nor blocks the board                    | bench          | #187  |
+| The margin of 4 ms of ADR 0018 holds with the network up and a job streamed over serial        | bench          | #176  |
+
 ## Report skeleton
 
 ```none
