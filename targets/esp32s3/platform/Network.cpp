@@ -22,7 +22,7 @@ namespace
 std::atomic<uint32_t> joined_address{0};
 std::atomic<bool> lost{false};
 
-// shortcut: one attempt to join and none after a loss, add the reconnection with the HTTP server.
+// TODO(#190): one attempt to join and none after a loss.
 void onEvent(void*, esp_event_base_t base, int32_t id, void* data)
 {
     if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
