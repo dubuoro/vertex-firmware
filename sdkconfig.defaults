@@ -26,6 +26,13 @@ CONFIG_ESP_MAIN_TASK_STACK_SIZE=8192
 CONFIG_GDMA_ISR_HANDLER_IN_IRAM=y
 CONFIG_GDMA_CTRL_FUNC_IN_IRAM=y
 
+# Neither the Wi-Fi driver nor DHCP writes to the flash on its own (ADR 0014, #117).
+CONFIG_ESP_WIFI_NVS_ENABLED=n
+CONFIG_LWIP_DHCP_RESTORE_LAST_IP=n
+
+# The network runs on core 0 (resources 1).
+CONFIG_LWIP_TCPIP_TASK_AFFINITY_CPU0=y
+
 # 16 MB flash (hardware.md 1) and the layout of storage 1.
 CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
 CONFIG_PARTITION_TABLE_CUSTOM=y

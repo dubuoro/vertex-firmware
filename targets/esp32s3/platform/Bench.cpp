@@ -345,7 +345,9 @@ void BenchConsole::run(const char* line)
         return;
     }
     case proto::BenchCommand::Counters:
-        std::snprintf(text, sizeof text, "refused %u latch %u",
+        std::snprintf(text, sizeof text, "writes %u last %u ms refused %u latch %u",
+                      static_cast<unsigned>(platform::flashWritesPassed()),
+                      static_cast<unsigned>(platform::flashLastWriteMs()),
                       static_cast<unsigned>(platform::flashWritesRefused()),
                       static_cast<unsigned>(ports_.latch.reason()));
         inner_.writeLine(text);

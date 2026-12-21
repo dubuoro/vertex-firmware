@@ -7,6 +7,7 @@ Run from the repository root as
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import check_sdkconfig as sdkconfig
 
@@ -47,6 +48,35 @@ class Disagreements(unittest.TestCase):
 
     def test_a_disabled_option_the_generated_file_omits_agrees(self):
         self.assertEqual(list(sdkconfig.disagreements({"A": "n"}, {})), [])
+
+
+OFF = {"CONFIG_ESP_WIFI_NVS_ENABLED": "n", "CONFIG_LWIP_DHCP_RESTORE_LAST_IP": "n"}
+
+
+class Forbidden(unittest.TestCase):
+    def test_both_writers_off_reports_nothing(self):
+        self.assertEqual(sdkconfig.forbidden(OFF), [])
+
+    def test_a_writer_that_is_on_is_reported(self):
+        have = {**OFF, "CONFIG_ESP_WIFI_NVS_ENABLED": "y"}
+        self.assertEqual(sdkconfig.forbidden(have), [("CONFIG_ESP_WIFI_NVS_ENABLED", "y")])
+
+    def test_an_absent_key_is_reported_since_the_idf_default_may_be_on(self):
+        self.assertEqual(
+            sdkconfig.forbidden({}),
+            [(key, "absent") for key in OFF],
+        )
+
+
+class Main(unittest.TestCase):
+    def test_fails_when_the_defaults_leave_a_writer_on(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "sdkconfig.defaults").write_text("CONFIG_A=y\n", encoding="utf-8")
+            with mock.patch.multiple(
+                sdkconfig, ROOT=root, DEFAULTS=root / "sdkconfig.defaults"
+            ), mock.patch("builtins.print"):
+                self.assertEqual(sdkconfig.main(), 1)
 
 
 if __name__ == "__main__":
