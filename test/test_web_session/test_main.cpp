@@ -424,7 +424,7 @@ void test_pause_and_resume_pass_a_script_under_way()
 void test_a_long_comment_does_not_refuse_the_script()
 {
     Rig rig;
-    static char text[200];
+    static char text[101];
     std::memset(text, 'x', 100);
     static char script[256];
     std::snprintf(script, sizeof script, "; %s\\nG28 ; %s", text, text);
