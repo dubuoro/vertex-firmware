@@ -200,6 +200,10 @@ void test_th_rx_asks_the_toolhead_for_its_count_of_dropped_frames()
     TEST_ASSERT_EQUAL(core::Status::Ok, proto::parseBenchLine("!chop stealth", b));
     TEST_ASSERT_EQUAL(proto::BenchCommand::ChopStealth, b.command);
     TEST_ASSERT_EQUAL(core::Status::ParseError, proto::parseBenchLine("!chop", b));
+    TEST_ASSERT_EQUAL(core::Status::Ok, proto::parseBenchLine("!wifi drop", b));
+    TEST_ASSERT_EQUAL(proto::BenchCommand::WifiDrop, b.command);
+    TEST_ASSERT_EQUAL(core::Status::ParseError, proto::parseBenchLine("!wifi", b));
+    TEST_ASSERT_EQUAL(core::Status::ParseError, proto::parseBenchLine("!wifi drop 5", b));
     const hal::CanFrame f = proto::makeBenchFrame(proto::BenchToolheadCommand::RxDropped, 0);
     TEST_ASSERT_TRUE(proto::isBenchFrame(f));
     TEST_ASSERT_EQUAL_UINT8(3, f.data[0]);
