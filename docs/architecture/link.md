@@ -45,7 +45,7 @@ equal in the two images of one checkout; it does not change with a document, a t
 - The main board compares the identifier in the answer in the same way. Equal: `init_ok` and the
   link is `UP`, whatever state the toolhead reports. Different: `init_fail`, and the board leaves
   for `ERROR`. It keeps the last state reported by a toolhead of its own build while the link is `UP`
-  (§3); it does not act on it.
+  and acts on it (§3).
 - A mismatch leaves both boards in `ERROR`: neither moves nor heats. The other states ignore a
   `HELLO` apart from the toolhead's answer.
 - The values of the toolhead configuration ([configuration](configuration.md) §5) travel in the same
@@ -61,8 +61,19 @@ The link facet of the main board follows the answers to its hello: `UP` while a 
 its own build arrived in the last 300 ms, `DOWN` after that, with the state the toolhead had reported
 forgotten. An unpowered or hung toolhead and a cut cable look the same. In `IDLE` and `ACTIVE` both
 consoles say `toolhead link lost`, and `toolhead link up` when the answers return. In the other
-states no hello is sent, and the link falls without a line, as during an update of the toolhead. A
-lost link refuses and stops nothing.
+states no hello is sent, and the link falls without a line, as during an update of the toolhead.
+
+The toolhead is unavailable with the link `DOWN` or with `ESTOP` or `ERROR` as its last reported
+state ([ADR 0023](../adr/0023-a-move-needs-the-toolhead.md)):
+
+- With a move, a paused move or a homing, the main board stops with an e-stop. A fallen link gives
+  the reason `LinkLost` and sends `ESTOP` (§4). A reported state gives `Remote`, sends no frame and
+  is said on both consoles: `toolhead in estop` or `toolhead in error`.
+- At rest nothing is latched. `G0`, `G1` and `G28` are refused with `!! toolhead link down`,
+  `!! toolhead in estop` or `!! toolhead in error`. `M998`, `M999` and `UPDATE_TOOLHEAD` are not.
+
+A toolhead that resets and answers again within 300 ms is not seen: it takes the next hello as its
+handshake and answers `IDLE`.
 
 ## 4. ESTOP and RESET
 
@@ -93,4 +104,3 @@ lost link refuses and stops nothing.
 
 - The identifiers of the extruder stream and of the configuration page of the toolhead.
 - Whether a main board whose toolhead never answers gives up: it stays in `INIT` and asks again.
-- What the main board refuses while the toolhead reports `ESTOP` or `ERROR`.

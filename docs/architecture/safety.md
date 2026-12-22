@@ -39,6 +39,7 @@ while a flash write has the cache off.
 | The planner not running            | The state task: no pass of the planner for 20 ms                  | `estop(Watchdog)` with a move under way                                                               |
 | The state task not running         | The planner task: no pass of it for 100 ms                        | The same, from the planner task                                                                       |
 | The stream lost                    | The state task: the ring starved, or the output stopped by itself | `estop(StepStream)`                                                                                   |
+| The toolhead gone or stopped       | The state task: link `DOWN`, or `ESTOP` or `ERROR` reported       | With a move or a homing: `estop(LinkLost)`, or `estop(Remote)` for a reported state                   |
 | A failed assertion                 | The assertion handler                                             | Drivers, latch, abort, then a halt with the watchdogs fed ([ADR 0015](../adr/0015-assertion-halt.md)) |
 
 A lost driver is not an e-stop: the move, if there is one, is stopped without braking and dropped,
@@ -65,6 +66,7 @@ the flash claim exclude each other ([ADR 0014](../adr/0014-flash-write-gate.md))
 | State task hung to the last `STEP` edge                       | 99.3 ms, `DRIVER_ENABLE` high at 99.4 ms      | Phase 2                |
 | State task hung to `DRIVER_ENABLE` high, by the watchdog only | 5.0008 s                                      | Phase 2                |
 | Silence on the link to the heater cut                         | 300.1 ms                                      | Phase 0 spike          |
+| Toolhead loop stalled to the main board seeing the loss       | 240 to 250 ms                                 | Phase 5                |
 
 - The path of the browser does not wait for the queue of lines. A message under way to a client
   that does not take it holds it up to 100 ms for each part, after which that client is closed. A

@@ -28,3 +28,4 @@ decision supersedes it and says so in its `Status`.
 | [0020](0020-console-flow-control.md)             | The console takes one line at a time and answers when it is taken                           | Accepted |
 | [0021](0021-state-task-priority.md)              | The state task runs above the tasks of the network                                          | Accepted |
 | [0022](0022-toolhead-image-in-the-main-image.md) | The main image carries the toolhead image and writes it, for a console command              | Accepted |
+| [0023](0023-a-move-needs-the-toolhead.md)        | A move needs the toolhead: stopped with it gone, refused at rest                            | Accepted |
