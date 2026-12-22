@@ -26,6 +26,9 @@ running. Running a file from the browser is not part of the phase. The exit crit
 - The main-board image serves it on a WebSocket, port 7125, to two clients that share the console
   of the web; `web::Bridge` crosses to the state task (#185).
 - `tools/web_client.py` commands the board over that socket from the PC.
+- The board serves Mainsail on port 80 from the `www` partition, whose image `tools/pack_www.py`
+  makes from the release zip (#184). The v2.20.0 release is 190 files and an image of 3,195,519
+  bytes, 76% of the partition. Not yet run on the board.
 
 ## Measurements
 
@@ -118,8 +121,8 @@ left.
 
 ## Carried forward
 
-- Not run on a board: an e-stop during a page load, a lost network, a browser and the heap the
-  server takes (#185, #186, #187).
+- Not run on a board: the files of port 80, an e-stop during a page load, a lost network, a browser
+  and the heap the servers take (#184, #185, #186, #187).
 - The time of a request, about 55 ms on the local network, is not explained. The answer is sent as
   a header and a payload, and the delayed acknowledgement of TCP is a suspect, not measured.
 - A third client takes the place of the oldest, so three views that reconnect by themselves keep

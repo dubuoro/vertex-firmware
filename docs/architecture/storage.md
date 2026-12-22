@@ -24,6 +24,14 @@ The offsets are in `partitions.csv`; 5.75 MB are unassigned. There is no factory
 image of 1.26 MB takes 40% of a slot. The `config` partition is a proposal (§6). The files of `www` are
 read through the cache and written only while the machine is stopped ([ADR 0011](../adr/0011-web-interface-files.md)).
 
+The image of `www` is a header of 16 bytes (`VWWW`, version 1, number of files, start of the data),
+an index of 128 bytes a file (path 84, content type 28, offset, size, raw size, CRC-32) and the
+gzipped files, aligned to 4; it is little-endian. `tools/pack_www.py` makes it from a release of
+Mainsail, v2.20.0, and points the interface at port 7125 of the address that served it. It is
+written from a PC, apart from the firmware, with `esptool write_flash 0x640000 <image>`. An erased
+partition, or one whose index does not fit it, is served as empty. The CRC of a file is not checked
+on the board.
+
 ## 2. Update and rollback
 
 A new image is written to the other OTA slot, checked, and made the boot slot. It must confirm itself
