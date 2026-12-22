@@ -403,6 +403,19 @@ void test_a_move_and_a_homing_are_refused_with_the_link_down()
     TEST_ASSERT_EQUAL_STRING("ok", rig.console.lastOutput());
 }
 
+// The limit is passed by the time the line is read: refused at rest, not taken and then stopped.
+void test_a_move_read_in_the_pass_that_loses_the_link_is_refused()
+{
+    Rig rig;
+    rig.boot();
+    silence(rig, 150);
+    rig.clock.advance(core::Ticks(400'000)); // 200 ms
+    rig.console.type("G1 X10 F600");
+    rig.main.poll();
+    TEST_ASSERT_EQUAL_STRING("!! toolhead link down", rig.console.lastOutput());
+    TEST_ASSERT_FALSE(rig.main_latch.tripped());
+}
+
 void test_a_move_and_a_homing_are_refused_with_the_toolhead_stopped()
 {
     Rig rig;
@@ -2559,6 +2572,7 @@ int main()
     RUN_TEST(test_the_hello_of_another_build_does_not_keep_the_link);
     RUN_TEST(test_the_loss_is_not_said_after_an_estop);
     RUN_TEST(test_a_move_and_a_homing_are_refused_with_the_link_down);
+    RUN_TEST(test_a_move_read_in_the_pass_that_loses_the_link_is_refused);
     RUN_TEST(test_a_move_and_a_homing_are_refused_with_the_toolhead_stopped);
     RUN_TEST(test_the_ways_out_are_not_refused_with_an_unavailable_toolhead);
     RUN_TEST(test_a_lost_link_stops_a_move);

@@ -1,6 +1,6 @@
 # 0019. The toolhead hello carries its state, and the main board repeats its hello
 
-Status: Accepted
+Status: Accepted; point 4 superseded by [0023](0023-a-move-needs-the-toolhead.md)
 Date: 2026-12-15
 Related: #98, [ADR 0012](0012-host-policies.md), [ADR 0013](0013-link-messages.md),
 [link messages](../architecture/link.md)

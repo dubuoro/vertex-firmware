@@ -1082,6 +1082,7 @@ void MainBoard::poll()
     while (ports_.can.receive(frame)) {
         handleFrame(frame);
     }
+    watchLink(); // after the frames, so that a waiting answer counts; before a line is judged
     char line[LINE_CAPACITY];
     while (ports_.console.readLine(line, sizeof line)) {
         runLine(line, ports_.console);
@@ -1111,7 +1112,6 @@ void MainBoard::poll()
     if (estop_notify_pending_) {
         trySendEstop();
     }
-    watchLink(); // after the frames are read, so that an answer waiting in the ring counts
     stopForToolhead();
     sendPeriodic();
     pollUpdate();
