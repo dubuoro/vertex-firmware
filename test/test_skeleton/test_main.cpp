@@ -209,6 +209,7 @@ void test_update_toolhead_in_idle_sends_no_periodic_frame_and_takes_no_move()
         updatePasses(rig, boot, 1);
     }
     TEST_ASSERT_EQUAL(before, boot.periodic);
+    TEST_ASSERT_FALSE(rig.console.wrote("toolhead link lost"));
     TEST_ASSERT_TRUE(boot.completed);
     TEST_ASSERT_EQUAL(1, rig.main_reset.count());
 }
@@ -287,6 +288,72 @@ void test_update_toolhead_that_fails_says_why_and_can_be_typed_again()
     rig.console.type("UPDATE_TOOLHEAD");
     updatePasses(rig, boot, 1'000);
     expectUpdated(rig, boot);
+}
+
+// An unpowered toolhead: the main board alone, and what it sends is read by nobody.
+void silence(Rig& rig, uint32_t ms)
+{
+    hal::CanFrame frame;
+    for (uint32_t i = 0; i < ms; ++i) {
+        rig.clock.advance(core::Ticks(2'000)); // 1 ms
+        rig.main.poll();
+        while (rig.bus.b().receive(frame)) {
+        }
+    }
+}
+
+void test_a_silent_toolhead_is_lost_at_300_ms_and_found_again()
+{
+    static Rig rig;
+    rig.boot();
+    TEST_ASSERT_FALSE(rig.console.wrote("toolhead link")); // the handshake says nothing
+    silence(rig, 150);
+    TEST_ASSERT_EQUAL(core::LinkState::Up, rig.main.link());
+    TEST_ASSERT_TRUE(rig.main.toolheadKnown());
+    silence(rig, 200);
+    TEST_ASSERT_EQUAL(core::LinkState::Down, rig.main.link());
+    TEST_ASSERT_FALSE(rig.main.toolheadKnown());
+    TEST_ASSERT_TRUE(rig.console.wrote("toolhead link lost"));
+    TEST_ASSERT_TRUE(rig.web.wrote("toolhead link lost"));
+    rig.run(150);
+    TEST_ASSERT_EQUAL(core::LinkState::Up, rig.main.link());
+    TEST_ASSERT_TRUE(rig.main.toolheadKnown());
+    TEST_ASSERT_TRUE(rig.console.wrote("toolhead link up"));
+}
+
+void test_a_late_main_board_reads_the_answer_before_the_limit()
+{
+    static Rig rig;
+    rig.boot();
+    rig.clock.advance(proto::SYNC_PERIOD);
+    rig.main.poll(); // a hello out
+    rig.tool.poll(); // and its answer waiting in the ring
+    rig.clock.advance(core::Ticks(1'000'000));
+    rig.main.poll();
+    TEST_ASSERT_FALSE(rig.console.wrote("toolhead link lost"));
+}
+
+void test_the_hello_of_another_build_does_not_keep_the_link()
+{
+    static Rig rig;
+    rig.boot();
+    for (uint32_t i = 0; i < 4; ++i) {
+        silence(rig, 90);
+        TEST_ASSERT_EQUAL(Status::Ok,
+                          rig.bus.b().send(proto::makeHelloToolhead(VERSION ^ 1U, TopState::Idle)));
+    }
+    silence(rig, 1);
+    TEST_ASSERT_EQUAL(core::LinkState::Down, rig.main.link());
+}
+
+void test_the_loss_is_not_said_after_an_estop()
+{
+    static Rig rig;
+    rig.boot();
+    rig.console.type("M112");
+    silence(rig, 500);
+    TEST_ASSERT_EQUAL(core::LinkState::Down, rig.main.link());
+    TEST_ASSERT_FALSE(rig.console.wrote("toolhead link lost"));
 }
 
 // Lines enough to fill the request ring, with the motion task not run.
@@ -2339,6 +2406,10 @@ int main()
     RUN_TEST(test_m400_is_not_ok_on_a_stopped_board);
     RUN_TEST(test_m24_that_finds_a_lost_driver_answers_the_held_line_too);
     RUN_TEST(test_an_acceleration_under_the_floor_is_reported);
+    RUN_TEST(test_a_silent_toolhead_is_lost_at_300_ms_and_found_again);
+    RUN_TEST(test_a_late_main_board_reads_the_answer_before_the_limit);
+    RUN_TEST(test_the_hello_of_another_build_does_not_keep_the_link);
+    RUN_TEST(test_the_loss_is_not_said_after_an_estop);
     RUN_TEST(test_update_toolhead_leaves_a_version_mismatch);
     RUN_TEST(test_update_toolhead_in_idle_sends_no_periodic_frame_and_takes_no_move);
     RUN_TEST(test_update_toolhead_in_init_with_the_toolhead_in_its_bootloader);

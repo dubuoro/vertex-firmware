@@ -135,6 +135,7 @@ class MainBoard
     void pollHoming();
     void advanceHoming();
     void sendPeriodic();
+    void watchLink();
     void releaseMotionIfStopped();
 
     // A planner that has not run for this long, with a move under way, is hung: the stream it
@@ -164,6 +165,8 @@ class MainBoard
     core::Facets facets_{};
     core::LinkState link_ = core::LinkState::Down;
     bool toolhead_known_ = false;
+    core::Tick heard_{};     // the last hello of a toolhead of this build
+    bool lost_said_ = false; // "toolhead link up" follows a loss that was said, alone
     core::TopState toolhead_state_ = core::TopState::Init;
     core::MachineConfig config_{};
     bool config_ok_ = false;

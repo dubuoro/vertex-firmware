@@ -204,6 +204,14 @@ void MainBoard::handleFrame(const hal::CanFrame& frame)
         if (proto::helloVersion(frame) == settings_.firmware_version) {
             toolhead_known_ = true;
             toolhead_state_ = proto::helloState(frame);
+            heard_ = ports_.clock.now();
+            if (link_ == core::LinkState::Down && state_ != core::TopState::Init) {
+                link_ = core::LinkState::Up;
+                if (lost_said_) {
+                    lost_said_ = false;
+                    notify("toolhead link up");
+                }
+            }
         }
         if (state_ == core::TopState::Init && config_ok_) {
             if (proto::helloVersion(frame) == settings_.firmware_version) {
@@ -217,6 +225,21 @@ void MainBoard::handleFrame(const hal::CanFrame& frame)
         break;
     default:
         break;
+    }
+}
+
+// The toolhead answers each hello, so its silence is the loss of the cable, of its power or of its
+// loop. Said only where the hello is sent: elsewhere nothing was asked.
+void MainBoard::watchLink()
+{
+    if (link_ != core::LinkState::Up || ports_.clock.now() - heard_ < proto::LINK_TIMEOUT) {
+        return;
+    }
+    link_ = core::LinkState::Down;
+    toolhead_known_ = false; // what it last said is no state to act on
+    if ((state_ == core::TopState::Idle || state_ == core::TopState::Active) && !updating()) {
+        lost_said_ = true;
+        notify("toolhead link lost");
     }
 }
 
@@ -1046,6 +1069,7 @@ void MainBoard::poll()
     if (estop_notify_pending_) {
         trySendEstop();
     }
+    watchLink(); // after the frames are read, so that an answer waiting in the ring counts
     sendPeriodic();
     pollUpdate();
     pollDrivers();

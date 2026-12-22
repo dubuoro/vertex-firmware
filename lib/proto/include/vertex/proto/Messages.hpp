@@ -33,6 +33,8 @@ enum class MessageType : uint8_t {
 
 // The SYNC period: also the heartbeat of the link (state §5).
 inline constexpr core::Ticks SYNC_PERIOD(200'000); // 100 ms
+// Three periods without the other board's frame: the link is down (link section 3).
+inline constexpr core::Ticks LINK_TIMEOUT(600'000);
 
 constexpr hal::CanFrame makeEstop(core::EstopReason reason)
 {
