@@ -145,6 +145,24 @@ The page and `M114` of the serial console gave the same position before and afte
 on X and on Y, after a homing from the page: 0, 0, 0 and then 10, 10, 0, on both boards at
 `072a821`, 2026-12-22. The page showed `Standby` and the console `IDLE` (#184).
 
+### A move past a limit, and a move during a load
+
+Both boards on `-bench` images of `072a821`, 2026-12-22. A jog of -10 mm on X from the page, at
+zero, was refused: the console showed `travel` and the position stayed (#185).
+
+A move to X150 Y150 Z60 at 30 mm/s, with the page reloaded and the files of port 80 fetched by the
+PC, was stopped by the board, latch reason `Watchdog`: see the bug below. The lowest free internal
+heap was 59,360 B, against the 56 KB of resources §3.
+
+### A page load during motion, with the state task above the network
+
+Both boards on `-bench` images of `283103f`, 2026-12-22, with Mainsail open in a browser. Five
+round trips between X10 Y10 Z10 and X150 Y150 Z60 at 30 mm/s, while the PC fetched 2,850 files of
+port 80: every move reached its target and the latch stayed clear (#200). An e-stop sent over the
+WebSocket during a further move and load was answered in 126 ms, the connection included, and the
+page showed the shutdown. The stop at the pins was not measured. The lowest free internal heap was
+60,536 B.
+
 ## Bugs found
 
 - After a reset the first join fails with reason 208, the access point asking to come back later.
@@ -159,6 +177,10 @@ on X and on Y, after a homing from the page: 0, 0, 0 and then 10, 10, 0, on both
 - The page was not told of a shutdown: its panels changed only when loaded again. The board now
   sends `notify_klippy_shutdown` and `notify_klippy_ready` (#196). On both boards at `072a821` the
   shutdown panel showed without loading the page again, after a stop at rest.
+- A page load during a move stopped it: the 100 ms watchdog over the state task (#200). The tasks
+  of the network, above it on core 0, delayed its passes by up to 110 ms with the machine at rest
+  (61% of the late passes in `tcpip`, 37% in `wifi`). The state task now runs above them
+  ([ADR 0021](../adr/0021-state-task-priority.md)), and the same load no longer stops a move.
 
 ## Architecture changes (deltas applied to docs/architecture/)
 

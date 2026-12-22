@@ -35,6 +35,10 @@ void setAssertTargets(core::EstopLatch& latch, StepOutput& steps);
 // which the watchdog also watches, gets to run.
 void sleepOneTick();
 
+// The calling task, the state task, above every other of its core, so that the network does not
+// delay it (ADR 0021). Tasks that take the priority of their creator are started before.
+void raiseStateTask();
+
 // Drives DRIVER_ENABLE to its disabled level, with no object and no flash: the e-stop and a
 // failed assertion use it. The pin has to be an output already (DriverEnable::init).
 // ISR-SAFE

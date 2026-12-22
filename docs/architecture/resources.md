@@ -18,7 +18,10 @@ measurements are in [ADR 0008](../adr/0008-main-board-resources.md) and the
 - **Core 0 runs the network and the rest**: WiFi, lwIP, the HTTP and WebSocket server, the upload,
   and the CAN node (TWAI). WiFi and lwIP allocate from the heap while they run; rule 5 of
   `CLAUDE.md` holds for the code of the project, not for theirs.
-- The WebSocket server is `esp_http_server`: one task on core 0, at the priority of the state task,
+- The state task runs at priority `configMAX_PRIORITIES - 1`, above the tasks of WiFi and lwIP, so
+  that traffic does not delay it past the 100 ms after which the motion task cuts the outputs
+  ([ADR 0021](../adr/0021-state-task-priority.md)).
+- The WebSocket server is `esp_http_server`: one task on core 0, at priority 1,
   with a stack of 8,192 B and three sockets, woken every 20 ms to carry the session on. A client
   that does not take a message within 100 ms is closed. It
   allocates from the heap while it runs, as WiFi and lwIP do.

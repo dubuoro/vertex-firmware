@@ -45,6 +45,11 @@ void sleepOneTick()
     vTaskDelay(1);
 }
 
+void raiseStateTask()
+{
+    vTaskPrioritySet(nullptr, configMAX_PRIORITIES - 1);
+}
+
 // A register write, so nothing here is read through the flash cache. High is disabled.
 void disableDriversNow()
 {

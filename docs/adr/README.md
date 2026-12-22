@@ -26,3 +26,4 @@ decision supersedes it and says so in its `Status`.
 | [0018](0018-minimum-block-time.md)               | A block lasts at least 71 us at its nominal speed, so the parts ahead outlast a late pass   | Accepted |
 | [0019](0019-toolhead-hello-carries-its-state.md) | The toolhead hello carries its state, and the main board repeats its hello                  | Accepted |
 | [0020](0020-console-flow-control.md)             | The console takes one line at a time and answers when it is taken                           | Accepted |
+| [0021](0021-state-task-priority.md)              | The state task runs above the tasks of the network                                          | Accepted |

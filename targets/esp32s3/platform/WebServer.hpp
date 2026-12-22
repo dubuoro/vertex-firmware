@@ -9,7 +9,7 @@ namespace vertex::platform
 {
 
 // Once, with the network started. The server task is the only one that reads `machine`; it takes
-// the priority of the caller, so that a long answer does not preempt the state task.
+// the priority of the caller, which is still below the network: raiseStateTask comes after.
 [[nodiscard]] core::Status startWebServer(web::IMachine& machine, const hal::ITickSource& clock);
 
 } // namespace vertex::platform
