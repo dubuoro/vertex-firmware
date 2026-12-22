@@ -44,8 +44,8 @@ equal in the two images of one checkout; it does not change with a document, a t
   handshake.
 - The main board compares the identifier in the answer in the same way. Equal: `init_ok` and the
   link is `UP`, whatever state the toolhead reports. Different: `init_fail`, and the board leaves
-  for `ERROR`. It keeps the last state reported by a toolhead of its own build; it does not act on
-  it.
+  for `ERROR`. It keeps the last state reported by a toolhead of its own build while the link is `UP`
+  (§3); it does not act on it.
 - A mismatch leaves both boards in `ERROR`: neither moves nor heats. The other states ignore a
   `HELLO` apart from the toolhead's answer.
 - The values of the toolhead configuration ([configuration](configuration.md) §5) travel in the same
@@ -56,6 +56,13 @@ equal in the two images of one checkout; it does not change with a document, a t
 The main board sends `SYNC` every 100 ms in `IDLE` and `ACTIVE`. The toolhead keeps the time of the
 last one and the link facet: `UP` on receipt, `DOWN` when 300 ms (three periods) pass without one
 ([state](state.md) §5). The map of [time](time.md) §3 is estimated from the pairs of timestamps.
+
+The link facet of the main board follows the answers to its hello: `UP` while a `HELLO_TOOLHEAD` of
+its own build arrived in the last 300 ms, `DOWN` after that, with the state the toolhead had reported
+forgotten. An unpowered or hung toolhead and a cut cable look the same. In `IDLE` and `ACTIVE` both
+consoles say `toolhead link lost`, and `toolhead link up` when the answers return. In the other
+states no hello is sent, and the link falls without a line, as during an update of the toolhead. A
+lost link refuses and stops nothing.
 
 ## 4. ESTOP and RESET
 
@@ -87,5 +94,3 @@ last one and the link facet: `UP` on receipt, `DOWN` when 300 ms (three periods)
 - The identifiers of the extruder stream and of the configuration page of the toolhead.
 - Whether a main board whose toolhead never answers gives up: it stays in `INIT` and asks again.
 - What the main board refuses while the toolhead reports `ESTOP` or `ERROR`.
-- The periodic frame of the toolhead towards the main board, which the main board's link facet
-  would need to go `DOWN`.
