@@ -19,6 +19,10 @@ running. Running a file from the browser is not part of the phase. The exit crit
 - A boot reset while the radio starts is followed by one that starts no network.
 - `!counters` of the bench image prints the flash writes that pass, with the time of the last one,
   beside the refused ones.
+- The main board takes command lines from two consoles, the serial one and the one of the web, each
+  with its own distance mode and feed (#182).
+- `lib/web` answers the Moonraker subset of Mainsail over those lines, tested on the host and not
+  yet in an image: it has no socket (#182). JSON is read with `jsmn`.
 
 ## Measurements
 
@@ -54,6 +58,13 @@ The boot of the soak made 26 writes, ended by 113 ms. Nothing was written after 
 
 ## Carried forward
 
+- The board's side of `web::IMachine` has to call `poll()` also with no client, send the answer of a
+  restart before the chip resets, and not lose an answer of the web console: a lost `ok` leaves a
+  script waiting (#185).
+- An `id` of 24 characters or more is answered as `null`, and a script with one is not answered; a
+  message of more than 128 JSON values is refused. What Mainsail sends is not measured (#184).
+- An error that answers no line, such as a lost driver, can leave the answer of the line under way
+  to be taken for one of the next script.
 - Which component writes on the boots that show writes is not confirmed.
 - The soak had little network traffic after its first 80 s, and no step count at the pins. Traffic
   of HTTP during motion, short segments and a job from storage are left to #176.

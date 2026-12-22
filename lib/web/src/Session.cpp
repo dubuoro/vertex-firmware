@@ -85,22 +85,62 @@ void writeOk(Writer& out, const char* id)
     out.raw(",\"result\":\"ok\"}");
 }
 
-// The next line of `text` from `at` that is not empty, into `line`; 0 when there is none, 2 when it
-// does not fit.
+// The next line of `text` from `at` that the board answers, into `line`: blank and comment lines
+// are passed over, since nothing answers them. 0 when there is none, 2 when the line does not fit,
+// which leaves its start in `line`.
 int nextLine(const char* text, size_t& at, char (&line)[Session::LINE])
 {
-    while (text[at] == '\n') {
-        ++at;
-    }
-    size_t length = 0;
-    for (; text[at] != '\0' && text[at] != '\n'; ++at) {
-        if (length + 1 >= Session::LINE) {
+    while (text[at] != '\0') {
+        size_t length = 0;
+        bool fits = true;
+        for (; text[at] != '\0' && text[at] != '\n'; ++at) {
+            if (length + 1 < Session::LINE) {
+                line[length++] = text[at];
+            } else {
+                fits = false;
+            }
+        }
+        line[length] = '\0';
+        if (text[at] == '\n') {
+            ++at;
+        }
+        if (!fits) {
             return 2;
         }
-        line[length++] = text[at];
+        gcode::Command command;
+        if (gcode::parseLine(line, command) != core::Status::Ok ||
+            command.type != gcode::CommandType::None) {
+            return 1;
+        }
     }
-    line[length] = '\0';
-    return length == 0 ? 0 : 1;
+    return 0;
+}
+
+bool isStop(const char* line)
+{
+    gcode::Command command;
+    return gcode::parseLine(line, command) == core::Status::Ok &&
+           command.type == gcode::CommandType::EmergencyStop;
+}
+
+// M112 at the start of a line of a string as JSON writes it, for a script too long to be read.
+bool rawMentionsStop(const char* text, size_t length)
+{
+    bool start = true;
+    for (size_t i = 0; i < length; ++i) {
+        if (text[i] == '\\' && i + 1 < length) {
+            ++i;
+            start = text[i] == 'n' || text[i] == 'r' || (start && text[i] == 't');
+            continue;
+        }
+        if (start && i + 3 < length && (text[i] == 'M' || text[i] == 'm') &&
+            std::memcmp(text + i + 1, "112", 3) == 0 &&
+            (i + 4 >= length || text[i + 4] < '0' || text[i + 4] > '9')) {
+            return true;
+        }
+        start = text[i] == '"' || (start && text[i] == ' ');
+    }
+    return false;
 }
 
 } // namespace
@@ -399,26 +439,32 @@ void Session::writeStatus(Writer& out, uint32_t objects)
 void Session::script(Writer& out, const char* id, int params, bool batched)
 {
     char text[SCRIPT];
-    if (!reader_.string(reader_.member(params, "script"), text, sizeof text)) {
+    const int value = reader_.member(params, "script");
+    if (!reader_.string(value, text, sizeof text)) {
+        size_t length = 0;
+        const char* raw = reader_.raw(value, length);
+        if (rawMentionsStop(raw, length)) {
+            machine_.stop();
+        }
         writeError(out, id, 400, "Script missing or too long");
         return;
     }
     char line[LINE];
     size_t at = 0;
     bool stop = false;
+    bool too_long = false;
     for (int found = nextLine(text, at, line); found != 0; found = nextLine(text, at, line)) {
-        if (found == 2) {
-            writeError(out, id, 400, "Line too long");
-            return;
-        }
-        gcode::Command command;
-        stop = stop || (gcode::parseLine(line, command) == core::Status::Ok &&
-                        command.type == gcode::CommandType::EmergencyStop);
+        too_long = too_long || found == 2;
+        stop = stop || isStop(line);
     }
     // An e-stop anywhere in the script stops at once, whatever is under way.
     if (stop) {
         machine_.stop();
         writeOk(out, id);
+        return;
+    }
+    if (too_long) {
+        writeError(out, id, 400, "Line too long");
         return;
     }
     // shortcut: a batch is answered as a whole and a script is answered later, so none is taken in
@@ -434,7 +480,8 @@ void Session::script(Writer& out, const char* id, int params, bool batched)
     }
     gcode::Command command;
     (void)gcode::parseLine(line, command);
-    if (running_ || !machine_.submit(line)) {
+    // Answers still owed to nobody would be taken for those of this script.
+    if (running_ || unowned_ != 0 || restore_ || !machine_.submit(line)) {
         busy_ = true;
         writeError(out, id, 400, "!! busy");
         return;
@@ -471,9 +518,7 @@ void Session::finishScript(ISink& sink, const char* error)
     running_ = false;
     waiting_ = false;
     // A jog cut short must not leave the console relative.
-    if (error != nullptr && saved_ && machine_.submit("RESTORE_GCODE_STATE")) {
-        ++unowned_;
-    }
+    restore_ = restore_ || (error != nullptr && saved_);
     saved_ = false;
     if (std::strcmp(id_, "null") == 0) {
         return;
@@ -534,6 +579,11 @@ void Session::poll(core::Tick now, ISink& sink)
     while (machine_.answer(line, sizeof line)) {
         take(line, sink);
     }
+    // After the answers owed: while the line of this console waits, the board would refuse it.
+    if (restore_ && unowned_ == 0 && machine_.submit("RESTORE_GCODE_STATE")) {
+        restore_ = false;
+        ++unowned_;
+    }
     if (subscribed_ == 0 || now < next_push_) {
         return;
     }
@@ -554,6 +604,7 @@ void Session::reset()
     if (waiting_) {
         ++unowned_;
     }
+    restore_ = restore_ || saved_;
     running_ = false;
     waiting_ = false;
     saved_ = false;

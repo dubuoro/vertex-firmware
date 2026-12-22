@@ -330,6 +330,75 @@ void test_a_message_that_does_not_fit_the_answer_is_an_error()
     ASSERT_HOLDS(rig.sink.last(), "\"error\"");
 }
 
+// The board answers no blank and no comment line, so none may be waited for.
+void test_lines_the_board_does_not_answer_are_not_handed_over()
+{
+    Rig rig;
+    rig.script("; home\\n   \\nG28\\r\\n\\r\\n; done");
+    TEST_ASSERT_EQUAL(1, rig.machine.count);
+    ASSERT_HOLDS(rig.machine.lines[0], "G28");
+    rig.machine.say("ok");
+    rig.poll();
+    ASSERT_HOLDS(rig.sink.last(), "\"result\":\"ok\"");
+    rig.script("; only a comment");
+    ASSERT_HOLDS(rig.sink.last(), "\"result\":\"ok\"");
+    TEST_ASSERT_EQUAL(1, rig.machine.count);
+}
+
+void test_a_stop_is_found_in_a_script_that_is_refused()
+{
+    Rig rig;
+    static char text[900];
+    std::memset(text, 'x', 150);
+    std::snprintf(text + 150, sizeof text - 150, "\\nM112");
+    static char message[1200];
+    std::snprintf(message, sizeof message,
+                  "{\"method\":\"printer.gcode.script\",\"params\":{\"script\":\";%s\"},\"id\":1}",
+                  text);
+    rig.send(message);
+    TEST_ASSERT_EQUAL(1, rig.machine.stops);
+    std::memset(text, 'x', 700);
+    std::snprintf(text + 700, sizeof text - 700, "\\n m112 ;now");
+    std::snprintf(message, sizeof message,
+                  "{\"method\":\"printer.gcode.script\",\"params\":{\"script\":\";%s\"},\"id\":1}",
+                  text);
+    rig.send(message);
+    TEST_ASSERT_EQUAL(2, rig.machine.stops);
+    std::memset(text + 700, 'x', 5);
+    std::snprintf(text + 705, sizeof text - 705, " M112");
+    std::snprintf(message, sizeof message,
+                  "{\"method\":\"printer.gcode.script\",\"params\":{\"script\":\";%s\"},\"id\":1}",
+                  text);
+    rig.send(message);
+    TEST_ASSERT_EQUAL(2, rig.machine.stops); // inside a comment it stops nothing
+}
+
+// A client gone in the middle of a jog leaves the modes as it found them, and the answers still
+// owed are not credited to the next script.
+void test_a_client_that_goes_away_leaves_the_modes_restored()
+{
+    Rig rig;
+    rig.script("SAVE_GCODE_STATE\\nG91\\nG1 X10\\nRESTORE_GCODE_STATE");
+    rig.machine.say("ok");
+    rig.poll();
+    rig.machine.say("ok");
+    rig.poll();
+    TEST_ASSERT_EQUAL(3, rig.machine.count);
+    rig.session.reset();
+    rig.poll();
+    TEST_ASSERT_EQUAL(3, rig.machine.count); // the move is not answered yet
+    rig.script("G90");
+    ASSERT_HOLDS(rig.sink.last(), "!! busy");
+    TEST_ASSERT_EQUAL(3, rig.machine.count);
+    rig.machine.say("ok");
+    rig.poll();
+    TEST_ASSERT_EQUAL_STRING("RESTORE_GCODE_STATE", rig.machine.lines[3]);
+    rig.machine.say("ok");
+    rig.poll();
+    rig.script("G90");
+    TEST_ASSERT_EQUAL_STRING("G90", rig.machine.lines[4]);
+}
+
 } // namespace
 
 int main()
@@ -348,5 +417,8 @@ int main()
     RUN_TEST(test_a_script_that_cannot_be_taken_is_refused);
     RUN_TEST(test_a_line_that_answers_no_script_is_passed_on);
     RUN_TEST(test_a_message_that_does_not_fit_the_answer_is_an_error);
+    RUN_TEST(test_lines_the_board_does_not_answer_are_not_handed_over);
+    RUN_TEST(test_a_stop_is_found_in_a_script_that_is_refused);
+    RUN_TEST(test_a_client_that_goes_away_leaves_the_modes_restored);
     return UNITY_END();
 }

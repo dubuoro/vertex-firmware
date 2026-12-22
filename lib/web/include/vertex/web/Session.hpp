@@ -25,7 +25,8 @@ class Session
     void receive(const char* message, size_t length, ISink& sink);
     // Carries the script under way forward and pushes the status once a second.
     void poll(core::Tick now, ISink& sink);
-    // The client went away: what was not yet handed over is dropped.
+    // The client went away: what was not yet handed over is dropped. poll() goes on being
+    // called, which restores the modes a script had saved.
     void reset();
 
   private:
@@ -58,6 +59,7 @@ class Session
     bool running_ = false;
     bool waiting_ = false; // a line was handed over and is not answered
     bool saved_ = false;   // the script saved the modes and has not restored them
+    bool restore_ = false; // the saved modes are to be restored
     bool busy_ = false;    // a script of this message was refused as busy: the console is told
     uint8_t unowned_ = 0;  // answers still to come that no script waits for
 
