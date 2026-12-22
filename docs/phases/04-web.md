@@ -149,6 +149,8 @@ Z 25.
 - A stop from the web that lands inside a pass of the state task answers the line that waits
   `!! rejected` instead of `!! estop`: seen in one of five. The latch is looked at before the
   held line is retried, and the retry refuses it (#195).
+- The page was not told of a shutdown: its panels changed only when loaded again. The board now
+  sends `notify_klippy_shutdown` and `notify_klippy_ready` (#196); not yet verified on the bench.
 
 ## Architecture changes (deltas applied to docs/architecture/)
 

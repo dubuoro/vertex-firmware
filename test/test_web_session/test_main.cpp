@@ -286,6 +286,28 @@ void test_the_stop_does_not_wait_for_the_lines()
     TEST_ASSERT_EQUAL(3, rig.machine.stops);
 }
 
+// Mainsail changes its panels on these, not on the status (#196).
+void test_a_subscriber_is_told_that_the_board_shut_down_and_came_back()
+{
+    Rig rig;
+    rig.call("printer.objects.subscribe", "{\"objects\":{\"toolhead\":null}}");
+    rig.poll();
+    size_t sent = rig.sink.count;
+    rig.machine.snapshot.state = TopState::Active; // ready all the same
+    rig.poll(1);
+    TEST_ASSERT_EQUAL(sent, rig.sink.count);
+    rig.machine.snapshot.state = TopState::Estop;
+    rig.poll(1);
+    TEST_ASSERT_EQUAL(sent + 1, rig.sink.count);
+    TEST_ASSERT_EQUAL_STRING("{\"jsonrpc\":\"2.0\",\"method\":\"notify_klippy_shutdown\"}",
+                             rig.sink.last());
+    rig.poll(1);
+    TEST_ASSERT_EQUAL(sent + 1, rig.sink.count);
+    rig.machine.snapshot.state = TopState::Idle;
+    rig.poll(1);
+    ASSERT_HOLDS(rig.sink.last(), "\"notify_klippy_ready\"");
+}
+
 void test_a_restart_is_refused_while_the_machine_moves()
 {
     Rig rig;
@@ -586,6 +608,7 @@ int main()
     RUN_TEST(test_a_line_of_the_board_goes_to_both_clients);
     RUN_TEST(test_each_subscriber_gets_its_own_objects);
     RUN_TEST(test_a_client_that_goes_away_leaves_the_other_subscribed);
+    RUN_TEST(test_a_subscriber_is_told_that_the_board_shut_down_and_came_back);
     RUN_TEST(test_the_script_of_a_client_that_went_away_answers_nobody);
     return UNITY_END();
 }
