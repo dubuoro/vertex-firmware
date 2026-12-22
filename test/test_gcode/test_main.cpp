@@ -205,6 +205,15 @@ void test_job_limits_and_the_speed_factor()
     TEST_ASSERT_EQUAL(Status::ParseError, parseLine("M220 S0", c));
 }
 
+void test_the_state_commands_are_read_without_their_words()
+{
+    Command command;
+    TEST_ASSERT_EQUAL(Status::Ok, parseLine("SAVE_GCODE_STATE NAME=_ui_movement", command));
+    TEST_ASSERT_EQUAL(CommandType::SaveState, command.type);
+    TEST_ASSERT_EQUAL(Status::Ok, parseLine("restore_gcode_state name=_ui_movement", command));
+    TEST_ASSERT_EQUAL(CommandType::RestoreState, command.type);
+}
+
 void test_temperature_fan_and_slicer_lines_are_ignored_by_name()
 {
     const char* const lines[] = {
@@ -304,6 +313,7 @@ int main()
     RUN_TEST(test_g4_waits_p_milliseconds_or_s_seconds);
     RUN_TEST(test_job_limits_and_the_speed_factor);
     RUN_TEST(test_temperature_fan_and_slicer_lines_are_ignored_by_name);
+    RUN_TEST(test_the_state_commands_are_read_without_their_words);
     RUN_TEST(test_the_feed_is_modal_and_scaled_by_the_speed_factor);
     RUN_TEST(test_relative_mode_and_the_offset_give_machine_targets);
     RUN_TEST(test_a_code_needs_no_space_and_may_have_leading_zeros);

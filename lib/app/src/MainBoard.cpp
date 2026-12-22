@@ -46,7 +46,7 @@ const char* errorText(core::Status status)
 } // namespace
 
 MainBoard::MainBoard(const MainBoardPorts& ports, const MainBoardSettings& settings)
-    : ports_(ports), settings_(settings)
+    : ports_(ports), settings_(settings), reply_(&ports.console), held_by_(&ports.console)
 {
 }
 
@@ -442,7 +442,7 @@ core::Status MainBoard::resumeMove()
     const core::Status drivers = checkDrivers();
     if (drivers != core::Status::Ok) {
         if (waiting) {
-            ports_.console.writeLine(errorText(drivers)); // the dropped line is owed an answer too
+            held_by_->writeLine(errorText(drivers)); // the dropped line is owed an answer too
         }
         endMove(); // the held move would run from a position that is no longer true
         return drivers;
@@ -483,7 +483,7 @@ void MainBoard::pollDrivers()
         if (underway()) {
             endMove();
         }
-        ports_.console.writeLine(errorText(driver));
+        notify(errorText(driver));
     }
 }
 
@@ -544,7 +544,7 @@ void MainBoard::advanceHoming()
             if (set != core::Status::Ok) {
                 dropHeld();
                 endMove();
-                ports_.console.writeLine(errorText(set));
+                notify(errorText(set));
                 return;
             }
             facets_.homed_mask = static_cast<uint8_t>(facets_.homed_mask | (1U << axis));
@@ -557,7 +557,7 @@ void MainBoard::advanceHoming()
         if (outcome == Homing::Outcome::Failed) {
             dropHeld();
             endMove();
-            ports_.console.writeLine(errorText(core::Status::HomingFailed));
+            notify(errorText(core::Status::HomingFailed));
             return;
         }
         float at[core::AXIS_COUNT];
@@ -575,7 +575,7 @@ void MainBoard::advanceHoming()
         if (status != core::Status::Ok) {
             dropHeld();
             endMove();
-            ports_.console.writeLine(errorText(status));
+            notify(errorText(status));
             return;
         }
         leg_approach_ = leg.approach;
@@ -602,7 +602,7 @@ void MainBoard::finishMoveIfDone()
         endMove();
         const core::Status drivers = checkDrivers();
         if (drivers != core::Status::Ok) {
-            ports_.console.writeLine(errorText(drivers)); // lost during the move
+            notify(errorText(drivers)); // lost during the move
         }
     } else if (stream_started_ && !ports_.steps.running()) {
         // The output stopped without being told to: steps were lost, and so was the position.
@@ -620,25 +620,38 @@ void MainBoard::releaseMotionIfStopped()
     }
 }
 
-void MainBoard::runLine(const char* line)
+void MainBoard::notify(const char* text)
 {
+    ports_.console.writeLine(text);
+    ports_.web_console.writeLine(text);
+}
+
+void MainBoard::runLine(const char* line, hal::IConsole& from)
+{
+    reply_ = &from;
     gcode::Command command;
     const core::Status parsed = gcode::parseLine(line, command);
     if (parsed != core::Status::Ok) {
-        ports_.console.writeLine(errorText(parsed));
+        reply(errorText(parsed));
         return;
     }
     if (command.type == gcode::CommandType::None) {
         return;
     }
-    // While a line waits, only what stops or restarts the motion passes it.
-    if (holding_ && command.type != gcode::CommandType::EmergencyStop &&
+    // While a line waits, only what stops or restarts the motion passes it, and the modes of the
+    // console that does not wait, which are its own.
+    const bool own_modes = reply_ != held_by_ && (command.type == gcode::CommandType::Absolute ||
+                                                  command.type == gcode::CommandType::Relative ||
+                                                  command.type == gcode::CommandType::SaveState ||
+                                                  command.type == gcode::CommandType::RestoreState);
+    if (holding_ && !own_modes && command.type != gcode::CommandType::EmergencyStop &&
         command.type != gcode::CommandType::Pause && command.type != gcode::CommandType::Resume) {
-        ports_.console.writeLine("!! busy");
+        reply("!! busy");
         return;
     }
     if (!holding_ && mustWait(command)) {
         held_ = command;
+        held_by_ = reply_;
         holding_ = true;
         return;
     }
@@ -673,6 +686,7 @@ bool MainBoard::mustWait(const gcode::Command& command) const
 void MainBoard::perform(gcode::Command command)
 {
     core::Status status = core::Status::Ok;
+    interpreter_.select(reply_ == &ports_.web_console ? 1U : 0U);
     switch (command.type) {
     case gcode::CommandType::None:
     case gcode::CommandType::Accepted:
@@ -686,7 +700,7 @@ void MainBoard::perform(gcode::Command command)
         break;
     case gcode::CommandType::Move:
         reportE(command);
-        interpreter_.apply(command, position_mm_);
+        (void)interpreter_.apply(command, position_mm_);
         // A line of F or E alone moves nothing.
         if (command.axis_mask != 0) {
             status = startMove(command);
@@ -695,11 +709,13 @@ void MainBoard::perform(gcode::Command command)
     case gcode::CommandType::Absolute:
     case gcode::CommandType::Relative:
     case gcode::CommandType::SpeedFactor:
-        interpreter_.apply(command, position_mm_);
+    case gcode::CommandType::SaveState:
+    case gcode::CommandType::RestoreState:
+        status = interpreter_.apply(command, position_mm_);
         break;
     case gcode::CommandType::SetOffset:
         reportE(command);
-        interpreter_.apply(command, position_mm_);
+        (void)interpreter_.apply(command, position_mm_);
         break;
     case gcode::CommandType::SetPosition:
         status = declarePosition(command);
@@ -719,6 +735,7 @@ void MainBoard::perform(gcode::Command command)
             break;
         }
         held_ = command;
+        held_by_ = reply_;
         holding_ = true;
         dwelling_ = true;
         // 2000 ticks of 0.5 us in a millisecond.
@@ -755,7 +772,7 @@ void MainBoard::perform(gcode::Command command)
         status = resumeMove();
         break;
     }
-    ports_.console.writeLine(status == core::Status::Ok ? "ok" : errorText(status));
+    reply(status == core::Status::Ok ? "ok" : errorText(status));
 }
 
 void MainBoard::retryHeld()
@@ -763,10 +780,11 @@ void MainBoard::retryHeld()
     if (!holding_) {
         return;
     }
+    reply_ = held_by_;
     if (dwelling_) {
         if (!(ports_.clock.now() < dwell_end_)) {
             dropHeld();
-            ports_.console.writeLine("ok");
+            reply("ok");
         }
         return;
     }
@@ -792,7 +810,7 @@ void MainBoard::reportIgnored(const char* word)
         *at++ = *word++;
     }
     *at = '\0';
-    ports_.console.writeLine(text);
+    reply(text);
 }
 
 void MainBoard::reportE(const gcode::Command& command)
@@ -816,12 +834,12 @@ core::Status MainBoard::setLimits(const gcode::Command& command)
     const float accel =
         x.max_accel_mm_s2 > y.max_accel_mm_s2 ? x.max_accel_mm_s2 : y.max_accel_mm_s2;
     if (command.velocity_mm_s > speed) {
-        ports_.console.writeLine("// limited: VELOCITY");
+        reply("// limited: VELOCITY");
     }
     const bool under =
         command.accel_mm_s2 > 0.0F && command.accel_mm_s2 < motion::Planner::MIN_JOB_ACCEL_MM_S2;
     if (command.accel_mm_s2 > accel || under) {
-        ports_.console.writeLine("// limited: ACCEL");
+        reply("// limited: ACCEL");
     }
     return ports_.motion.setLimits(command.velocity_mm_s, command.accel_mm_s2);
 }
@@ -859,7 +877,7 @@ void MainBoard::reportPosition()
         }
     }
     *at = '\0';
-    ports_.console.writeLine(text);
+    reply(text);
 }
 
 void MainBoard::reportInfo()
@@ -869,7 +887,7 @@ void MainBoard::reportInfo()
     for (uint32_t rest = settings_.firmware_version, i = 0; i < 8; ++i, rest >>= 4U) {
         *--at = "0123456789abcdef"[rest & 0xFU];
     }
-    ports_.console.writeLine(text);
+    reply(text);
 }
 
 void MainBoard::poll()
@@ -887,7 +905,10 @@ void MainBoard::poll()
     }
     char line[LINE_CAPACITY];
     while (ports_.console.readLine(line, sizeof line)) {
-        runLine(line);
+        runLine(line, ports_.console);
+    }
+    while (ports_.web_console.readLine(line, sizeof line)) {
+        runLine(line, ports_.web_console);
     }
     startStreamWhenReady(); // before the latch is looked at: a stop from an interrupt is seen
     if (ports_.latch.tripped() && state_ != core::TopState::Estop) {
@@ -899,7 +920,7 @@ void MainBoard::poll()
         apply(core::Event::Estop);
         if (holding_) {
             dropHeld();
-            ports_.console.writeLine("!! estop");
+            held_by_->writeLine("!! estop");
         }
         facets_.activity = core::Activity::None;
         facets_.homed_mask = 0;

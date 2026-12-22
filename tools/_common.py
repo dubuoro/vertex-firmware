@@ -15,7 +15,7 @@ SOURCE_DIRS = ("lib", "targets", "test", "tools")
 CXX_SUFFIXES = (".cpp", ".hpp", ".c", ".h", ".cc", ".cxx")
 
 # Build output, dependencies, and caches.
-EXCLUDED_PARTS = (".pio", ".git", "node_modules", "__pycache__", ".venv", "venv", "dist")
+EXCLUDED_PARTS = (".pio", ".git", "node_modules", "__pycache__", ".venv", "venv", "dist", "third_party")
 
 
 def is_excluded(path: Path) -> bool:

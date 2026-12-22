@@ -9,6 +9,7 @@ append-only history: what was built, measured, and broke, and which architecture
 | 1     | Foundations and CI  | The base every later phase builds on, and its checks | [01-foundations](01-foundations.md) |
 | 2     | Motion XYZ          | Coordinated, pausable, homed motion on the machine   | [02-motion-xyz](02-motion-xyz.md)   |
 | 3     | G-code and commands | Sliced files run from the serial console             | [03-gcode](03-gcode.md)             |
+| 4     | Web interface       | HTTP and WebSocket with motion running               | [04-web](04-web.md)                 |
 
 ## Plan
 

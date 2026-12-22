@@ -45,6 +45,14 @@ const char* stateName(vertex::core::TopState state)
     return "?";
 }
 
+// The second source of command lines, until the web server exists (#185): it says nothing.
+class NoWebConsole final : public vertex::hal::IConsole
+{
+  public:
+    bool readLine(char* /*out*/, size_t /*capacity*/) override { return false; }
+    void writeLine(const char* /*text*/) override {}
+};
+
 } // namespace
 
 // Runs in the main task, on core 0, where the CAN node has its interrupt (resources §2).
@@ -97,11 +105,12 @@ extern "C" void app_main()
     vertex::hal::IConsole& board_console = console;
 #endif
 
+    static NoWebConsole web_console;
     static platform::EndStops endstops;
     VERTEX_ALWAYS_ASSERT(endstops.init(steps) == Status::Ok);
     static vertex::app::MainBoard board(
-        {clock, can, drivers, driver_bus, watchdog, reset, steps, store, board_console, latch,
-         interlock, motion, endstops},
+        {clock, can, drivers, driver_bus, watchdog, reset, steps, store, board_console, web_console,
+         latch, interlock, motion, endstops},
         {vertex::core::BUILD_ID, WATCHDOG_TIMEOUT, DRIVER_SENSE_MILLIOHM});
 
     char line[96];

@@ -1,0 +1,484 @@
+// The Moonraker subset against a machine that only records what it is asked (#182).
+#include <cstdio>
+#include <cstring>
+#include <unity.h>
+
+#include "vertex/web/Session.hpp"
+
+using vertex::core::Tick;
+using vertex::core::TopState;
+using vertex::web::Session;
+
+void setUp() {}
+void tearDown() {}
+
+namespace
+{
+
+class FakeMachine final : public vertex::web::IMachine
+{
+  public:
+    void read(vertex::web::Snapshot& out) override { out = snapshot; }
+    bool submit(const char* line) override
+    {
+        if (!taking) {
+            return false;
+        }
+        std::snprintf(lines[count++ % 16], sizeof lines[0], "%s", line);
+        return true;
+    }
+    bool answer(char* out, size_t capacity) override
+    {
+        if (read_ == written_) {
+            return false;
+        }
+        std::snprintf(out, capacity, "%s", answers_[read_++ % 16]);
+        return true;
+    }
+    void stop() override { ++stops; }
+    void restart() override { ++restarts; }
+
+    void say(const char* text)
+    {
+        std::snprintf(answers_[written_++ % 16], sizeof answers_[0], "%s", text);
+    }
+
+    vertex::web::Snapshot snapshot;
+    char lines[16][96] = {};
+    size_t count = 0;
+    bool taking = true;
+    int stops = 0;
+    int restarts = 0;
+
+  private:
+    char answers_[16][96] = {};
+    size_t written_ = 0;
+    size_t read_ = 0;
+};
+
+class Sink final : public vertex::web::ISink
+{
+  public:
+    void send(const char* message, size_t length) override
+    {
+        TEST_ASSERT_EQUAL(std::strlen(message), length);
+        std::snprintf(messages[count++ % 8], sizeof messages[0], "%s", message);
+    }
+    const char* last() const { return count == 0 ? "" : messages[(count - 1) % 8]; }
+    const char* before() const { return count < 2 ? "" : messages[(count - 2) % 8]; }
+
+    char messages[8][Session::REPLY] = {};
+    size_t count = 0;
+};
+
+struct Rig
+{
+    Rig() : session(machine)
+    {
+        machine.snapshot.state = TopState::Idle;
+        for (int a = 0; a < 3; ++a) {
+            machine.snapshot.axis_maximum[a] = 220.0F;
+        }
+    }
+    void send(const char* message) { session.receive(message, std::strlen(message), sink); }
+    void call(const char* method, const char* params = "{}")
+    {
+        char message[512];
+        std::snprintf(message, sizeof message,
+                      "{\"jsonrpc\":\"2.0\",\"method\":\"%s\",\"params\":%s,\"id\":7}", method,
+                      params);
+        send(message);
+    }
+    void script(const char* text)
+    {
+        char params[256];
+        std::snprintf(params, sizeof params, "{\"script\":\"%s\"}", text);
+        call("printer.gcode.script", params);
+    }
+    void poll(uint32_t ms = 0)
+    {
+        now = now + vertex::core::Ticks(ms * 2000U);
+        session.poll(now, sink);
+    }
+
+    FakeMachine machine;
+    Sink sink;
+    Session session;
+    Tick now{};
+};
+
+#define ASSERT_HOLDS(text, part) TEST_ASSERT_NOT_NULL_MESSAGE(std::strstr(text, part), text)
+
+void test_each_method_of_connection_and_state_is_answered()
+{
+    const char* const methods[] = {
+        "server.connection.identify",
+        "server.info",
+        "server.config",
+        "machine.system_info",
+        "machine.proc_stats",
+        "server.database.list",
+        "server.database.get_item",
+        "server.database.post_item",
+        "server.files.get_directory",
+        "server.files.roots",
+        "server.webcams.list",
+        "server.gcode_store",
+        "server.temperature_store",
+        "printer.info",
+        "printer.objects.list",
+        "printer.objects.query",
+        "printer.objects.subscribe",
+    };
+    Rig rig;
+    for (const char* method : methods) {
+        const size_t sent = rig.sink.count;
+        rig.call(method);
+        TEST_ASSERT_EQUAL_MESSAGE(sent + 1, rig.sink.count, method);
+        ASSERT_HOLDS(rig.sink.last(), "\"id\":7,\"result\":");
+        vertex::web::Reader reader;
+        TEST_ASSERT_TRUE_MESSAGE(reader.parse(rig.sink.last(), std::strlen(rig.sink.last())),
+                                 method);
+    }
+}
+
+void test_an_unknown_method_and_bad_json_are_errors()
+{
+    Rig rig;
+    rig.call("machine.reboot");
+    ASSERT_HOLDS(rig.sink.last(), "\"id\":7,\"error\":{\"code\":-32601");
+    rig.send("{\"method\":");
+    ASSERT_HOLDS(rig.sink.last(), "\"code\":-32700");
+}
+
+void test_a_batch_is_answered_as_a_batch()
+{
+    Rig rig;
+    rig.send("[{\"method\":\"printer.info\",\"id\":1},{\"method\":\"nope\",\"id\":2}]");
+    TEST_ASSERT_EQUAL(1, rig.sink.count);
+    TEST_ASSERT_EQUAL_CHAR('[', rig.sink.last()[0]);
+    ASSERT_HOLDS(rig.sink.last(), "\"id\":1,\"result\"");
+    ASSERT_HOLDS(rig.sink.last(), "\"id\":2,\"error\"");
+}
+
+void test_the_status_follows_the_state_of_the_machine()
+{
+    const struct
+    {
+        TopState state;
+        vertex::core::JobState job;
+        const char* webhooks;
+        const char* print;
+    } rows[] = {
+        {TopState::Init, vertex::core::JobState::None, "startup", "standby"},
+        {TopState::Idle, vertex::core::JobState::None, "ready", "standby"},
+        {TopState::Active, vertex::core::JobState::Running, "ready", "printing"},
+        {TopState::Active, vertex::core::JobState::Paused, "ready", "paused"},
+        {TopState::Error, vertex::core::JobState::None, "error", "error"},
+        {TopState::Estop, vertex::core::JobState::None, "shutdown", "error"},
+    };
+    Rig rig;
+    rig.machine.snapshot.homed_mask = 3;
+    rig.machine.snapshot.position[0] = 12.5F;
+    for (const auto& row : rows) {
+        rig.machine.snapshot.state = row.state;
+        rig.machine.snapshot.job = row.job;
+        rig.call("printer.objects.query",
+                 "{\"objects\":{\"webhooks\":null,\"print_stats\":null,\"toolhead\":null}}");
+        char part[64];
+        std::snprintf(part, sizeof part, "\"webhooks\":{\"state\":\"%s\"", row.webhooks);
+        ASSERT_HOLDS(rig.sink.last(), part);
+        std::snprintf(part, sizeof part, "\"print_stats\":{\"state\":\"%s\"", row.print);
+        ASSERT_HOLDS(rig.sink.last(), part);
+        ASSERT_HOLDS(rig.sink.last(), "\"homed_axes\":\"xy\"");
+        ASSERT_HOLDS(rig.sink.last(), "\"position\":[12.500,0.000,0.000,0.000]");
+    }
+}
+
+void test_a_subscriber_gets_the_status_once_a_second()
+{
+    Rig rig;
+    rig.poll(5000);
+    TEST_ASSERT_EQUAL(0, rig.sink.count);
+    rig.call("printer.objects.subscribe", "{\"objects\":{\"toolhead\":null}}");
+    rig.poll();
+    const size_t sent = rig.sink.count;
+    rig.poll(999);
+    TEST_ASSERT_EQUAL(sent, rig.sink.count);
+    rig.poll(1);
+    TEST_ASSERT_EQUAL(sent + 1, rig.sink.count);
+    ASSERT_HOLDS(rig.sink.last(), "\"method\":\"notify_status_update\"");
+    ASSERT_HOLDS(rig.sink.last(), "\"toolhead\"");
+    TEST_ASSERT_NULL(std::strstr(rig.sink.last(), "\"webhooks\""));
+    rig.session.reset();
+    rig.poll(5000);
+    TEST_ASSERT_EQUAL(sent + 1, rig.sink.count);
+}
+
+void test_a_script_is_run_one_line_at_a_time()
+{
+    Rig rig;
+    rig.script("G28\\nG1 X5 F600");
+    TEST_ASSERT_EQUAL(1, rig.machine.count);
+    TEST_ASSERT_EQUAL_STRING("G28", rig.machine.lines[0]);
+    rig.poll();
+    TEST_ASSERT_EQUAL(1, rig.machine.count); // not answered yet
+    rig.machine.say("ok");
+    rig.poll();
+    TEST_ASSERT_EQUAL_STRING("G1 X5 F600", rig.machine.lines[1]);
+    TEST_ASSERT_EQUAL(0, rig.sink.count);
+    rig.machine.say("// limited: ACCEL");
+    rig.machine.say("ok");
+    rig.poll();
+    ASSERT_HOLDS(rig.sink.before(), "\"notify_gcode_response\",\"params\":[\"// limited: ACCEL\"]");
+    ASSERT_HOLDS(rig.sink.last(), "\"id\":7,\"result\":\"ok\"");
+}
+
+void test_the_first_error_ends_the_script_and_restores_what_it_saved()
+{
+    Rig rig;
+    rig.script("SAVE_GCODE_STATE NAME=a\\nG91\\nG1 X500\\nG1 X1\\nRESTORE_GCODE_STATE NAME=a");
+    rig.machine.say("ok");
+    rig.poll();
+    rig.machine.say("ok");
+    rig.poll();
+    rig.machine.say("!! travel");
+    rig.poll();
+    TEST_ASSERT_EQUAL_STRING("RESTORE_GCODE_STATE", rig.machine.lines[3]);
+    TEST_ASSERT_EQUAL(4, rig.machine.count);
+    ASSERT_HOLDS(rig.sink.before(), "\"params\":[\"!! travel\"]");
+    ASSERT_HOLDS(rig.sink.last(), "\"id\":7,\"error\":{");
+    ASSERT_HOLDS(rig.sink.last(), "!! travel");
+    // The answer of the restore belongs to nobody, and the next script starts clean.
+    rig.machine.say("ok");
+    rig.poll();
+    rig.script("M114");
+    TEST_ASSERT_EQUAL_STRING("M114", rig.machine.lines[4]);
+}
+
+void test_a_second_script_is_refused_while_one_is_under_way()
+{
+    Rig rig;
+    rig.script("G4 P5000");
+    rig.script("G28");
+    TEST_ASSERT_EQUAL(1, rig.machine.count);
+    ASSERT_HOLDS(rig.sink.last(), "!! busy");
+}
+
+void test_the_stop_does_not_wait_for_the_lines()
+{
+    Rig rig;
+    rig.script("G4 P5000");
+    rig.call("printer.emergency_stop");
+    TEST_ASSERT_EQUAL(1, rig.machine.stops);
+    ASSERT_HOLDS(rig.sink.last(), "\"result\":\"ok\"");
+    rig.script("G28\\nm112");
+    TEST_ASSERT_EQUAL(2, rig.machine.stops);
+    TEST_ASSERT_EQUAL(1, rig.machine.count);
+    rig.machine.taking = false;
+    rig.script("M112");
+    TEST_ASSERT_EQUAL(3, rig.machine.stops);
+}
+
+void test_a_restart_is_refused_while_the_machine_moves()
+{
+    Rig rig;
+    rig.machine.snapshot.state = TopState::Active;
+    rig.call("printer.firmware_restart");
+    TEST_ASSERT_EQUAL(0, rig.machine.restarts);
+    ASSERT_HOLDS(rig.sink.last(), "\"error\"");
+    rig.machine.snapshot.state = TopState::Estop;
+    rig.call("printer.restart");
+    TEST_ASSERT_EQUAL(1, rig.machine.restarts);
+}
+
+void test_a_script_that_cannot_be_taken_is_refused()
+{
+    Rig rig;
+    rig.machine.taking = false;
+    rig.script("G28");
+    ASSERT_HOLDS(rig.sink.last(), "!! busy");
+    rig.machine.taking = true;
+    rig.send("[{\"method\":\"printer.gcode.script\",\"params\":{\"script\":\"G28\"},\"id\":1}]");
+    ASSERT_HOLDS(rig.sink.last(), "\"error\"");
+    static char long_line[200];
+    std::memset(long_line, 'G', sizeof long_line - 1);
+    rig.script(long_line);
+    ASSERT_HOLDS(rig.sink.last(), "\"error\"");
+    TEST_ASSERT_EQUAL(0, rig.machine.count);
+}
+
+void test_a_line_that_answers_no_script_is_passed_on()
+{
+    Rig rig;
+    rig.machine.say("!! driver");
+    rig.poll();
+    ASSERT_HOLDS(rig.sink.last(), "\"notify_gcode_response\",\"params\":[\"!! driver\"]");
+}
+
+void test_a_message_that_does_not_fit_the_answer_is_an_error()
+{
+    Rig rig;
+    static char message[6000];
+    static char value[5000];
+    std::memset(value, 'a', sizeof value - 1);
+    std::snprintf(message, sizeof message,
+                  "{\"method\":\"server.database.post_item\",\"params\":{\"value\":\"%s\"},"
+                  "\"id\":3}",
+                  value);
+    rig.send(message);
+    ASSERT_HOLDS(rig.sink.last(), "\"error\"");
+}
+
+// The board answers no blank and no comment line, so none may be waited for.
+void test_lines_the_board_does_not_answer_are_not_handed_over()
+{
+    Rig rig;
+    rig.script("; home\\n   \\nG28\\r\\n\\r\\n; done");
+    TEST_ASSERT_EQUAL(1, rig.machine.count);
+    ASSERT_HOLDS(rig.machine.lines[0], "G28");
+    rig.machine.say("ok");
+    rig.poll();
+    ASSERT_HOLDS(rig.sink.last(), "\"result\":\"ok\"");
+    rig.script("; only a comment");
+    ASSERT_HOLDS(rig.sink.last(), "\"result\":\"ok\"");
+    TEST_ASSERT_EQUAL(1, rig.machine.count);
+}
+
+void test_a_stop_is_found_in_a_script_that_is_refused()
+{
+    Rig rig;
+    static char text[900];
+    std::memset(text, 'x', 150);
+    std::snprintf(text + 150, sizeof text - 150, "\\nM112");
+    static char message[1200];
+    std::snprintf(message, sizeof message,
+                  "{\"method\":\"printer.gcode.script\",\"params\":{\"script\":\";%s\"},\"id\":1}",
+                  text);
+    rig.send(message);
+    TEST_ASSERT_EQUAL(1, rig.machine.stops);
+    std::memset(text, 'x', 700);
+    std::snprintf(text + 700, sizeof text - 700, "\\n m112 ;now");
+    std::snprintf(message, sizeof message,
+                  "{\"method\":\"printer.gcode.script\",\"params\":{\"script\":\";%s\"},\"id\":1}",
+                  text);
+    rig.send(message);
+    TEST_ASSERT_EQUAL(2, rig.machine.stops);
+    std::memset(text + 700, 'x', 5);
+    std::snprintf(text + 705, sizeof text - 705, " M112");
+    std::snprintf(message, sizeof message,
+                  "{\"method\":\"printer.gcode.script\",\"params\":{\"script\":\";%s\"},\"id\":1}",
+                  text);
+    rig.send(message);
+    TEST_ASSERT_EQUAL(2, rig.machine.stops); // inside a comment it stops nothing
+}
+
+// A client gone in the middle of a jog leaves the modes as it found them, and the answers still
+// owed are not credited to the next script.
+void test_a_client_that_goes_away_leaves_the_modes_restored()
+{
+    Rig rig;
+    rig.script("SAVE_GCODE_STATE\\nG91\\nG1 X10\\nRESTORE_GCODE_STATE");
+    rig.machine.say("ok");
+    rig.poll();
+    rig.machine.say("ok");
+    rig.poll();
+    TEST_ASSERT_EQUAL(3, rig.machine.count);
+    rig.session.reset();
+    rig.poll();
+    TEST_ASSERT_EQUAL(3, rig.machine.count); // the move is not answered yet
+    rig.script("G90");
+    ASSERT_HOLDS(rig.sink.last(), "!! busy");
+    TEST_ASSERT_EQUAL(3, rig.machine.count);
+    rig.machine.say("ok");
+    rig.poll();
+    TEST_ASSERT_EQUAL_STRING("RESTORE_GCODE_STATE", rig.machine.lines[3]);
+    rig.machine.say("ok");
+    rig.poll();
+    rig.script("G90");
+    TEST_ASSERT_EQUAL_STRING("G90", rig.machine.lines[4]);
+}
+
+// The board lets M25 and M24 pass a line that waits, so the browser must be able to send them.
+void test_pause_and_resume_pass_a_script_under_way()
+{
+    Rig rig;
+    rig.script("M400\\nG28");
+    rig.script("M25");
+    ASSERT_HOLDS(rig.sink.last(), "\"result\":\"ok\"");
+    TEST_ASSERT_EQUAL_STRING("M25", rig.machine.lines[1]);
+    rig.machine.say("!! rejected"); // of the M25: the script goes on
+    rig.poll();
+    ASSERT_HOLDS(rig.sink.last(), "\"params\":[\"!! rejected\"]");
+    TEST_ASSERT_EQUAL(2, rig.machine.count);
+    rig.script("M24");
+    TEST_ASSERT_EQUAL_STRING("M24", rig.machine.lines[2]);
+    rig.machine.say("ok"); // of the M24
+    rig.poll();
+    TEST_ASSERT_EQUAL(3, rig.machine.count);
+    rig.machine.say("ok"); // of the M400
+    rig.poll();
+    TEST_ASSERT_EQUAL_STRING("G28", rig.machine.lines[3]);
+}
+
+void test_a_long_comment_does_not_refuse_the_script()
+{
+    Rig rig;
+    static char text[101];
+    std::memset(text, 'x', 100);
+    static char script[256];
+    std::snprintf(script, sizeof script, "; %s\\nG28 ; %s", text, text);
+    rig.script(script);
+    TEST_ASSERT_EQUAL(1, rig.machine.count);
+    ASSERT_HOLDS(rig.machine.lines[0], "G28 ;");
+}
+
+void test_an_error_already_waiting_is_not_the_new_script_s()
+{
+    Rig rig;
+    rig.machine.say("!! driver");
+    rig.script("G28");
+    rig.poll();
+    TEST_ASSERT_NULL(std::strstr(rig.sink.last(), "\"error\""));
+    rig.machine.say("ok");
+    rig.poll();
+    ASSERT_HOLDS(rig.sink.last(), "\"id\":7,\"result\":\"ok\"");
+}
+
+void test_a_script_with_a_long_id_is_answered()
+{
+    Rig rig;
+    rig.send("{\"method\":\"printer.gcode.script\",\"params\":{\"script\":\"G28\"},"
+             "\"id\":\"123e4567-e89b-12d3-a456-426614174000\"}");
+    rig.machine.say("ok");
+    rig.poll();
+    ASSERT_HOLDS(rig.sink.last(), "\"id\":\"123e4567-e89b-12d3-a456-426614174000\",\"result\"");
+}
+
+} // namespace
+
+int main()
+{
+    UNITY_BEGIN();
+    RUN_TEST(test_each_method_of_connection_and_state_is_answered);
+    RUN_TEST(test_an_unknown_method_and_bad_json_are_errors);
+    RUN_TEST(test_a_batch_is_answered_as_a_batch);
+    RUN_TEST(test_the_status_follows_the_state_of_the_machine);
+    RUN_TEST(test_a_subscriber_gets_the_status_once_a_second);
+    RUN_TEST(test_a_script_is_run_one_line_at_a_time);
+    RUN_TEST(test_the_first_error_ends_the_script_and_restores_what_it_saved);
+    RUN_TEST(test_a_second_script_is_refused_while_one_is_under_way);
+    RUN_TEST(test_the_stop_does_not_wait_for_the_lines);
+    RUN_TEST(test_a_restart_is_refused_while_the_machine_moves);
+    RUN_TEST(test_a_script_that_cannot_be_taken_is_refused);
+    RUN_TEST(test_a_line_that_answers_no_script_is_passed_on);
+    RUN_TEST(test_a_message_that_does_not_fit_the_answer_is_an_error);
+    RUN_TEST(test_lines_the_board_does_not_answer_are_not_handed_over);
+    RUN_TEST(test_a_stop_is_found_in_a_script_that_is_refused);
+    RUN_TEST(test_a_client_that_goes_away_leaves_the_modes_restored);
+    RUN_TEST(test_pause_and_resume_pass_a_script_under_way);
+    RUN_TEST(test_a_long_comment_does_not_refuse_the_script);
+    RUN_TEST(test_an_error_already_waiting_is_not_the_new_script_s);
+    RUN_TEST(test_a_script_with_a_long_id_is_answered);
+    return UNITY_END();
+}
