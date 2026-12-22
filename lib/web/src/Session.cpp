@@ -104,7 +104,7 @@ int nextLine(const char* text, size_t& at, char (&line)[Session::LINE])
         if (text[at] == '\n') {
             ++at;
         }
-        if (!fits) {
+        if (!fits && std::strchr(line, ';') == nullptr) {
             return 2;
         }
         gcode::Command command;
@@ -152,6 +152,8 @@ void Session::send(const Writer& out, ISink& sink)
 
 void Session::receive(const char* message, size_t length, ISink& sink)
 {
+    // What already waits to be read is of nothing this message starts.
+    drain(sink);
     Writer out(reply_, sizeof reply_);
     busy_ = false;
     if (!reader_.parse(message, length)) {
@@ -480,6 +482,16 @@ void Session::script(Writer& out, const char* id, int params, bool batched)
     }
     gcode::Command command;
     (void)gcode::parseLine(line, command);
+    // M25 and M24 pass a line that waits (state §3): the board answers them before it.
+    size_t rest = at;
+    char more[LINE];
+    if ((running_ || unowned_ != 0) &&
+        (command.type == gcode::CommandType::Pause || command.type == gcode::CommandType::Resume) &&
+        nextLine(text, rest, more) == 0 && machine_.submit(line)) {
+        ++unowned_;
+        writeOk(out, id);
+        return;
+    }
     // Answers still owed to nobody would be taken for those of this script.
     if (running_ || unowned_ != 0 || restore_ || !machine_.submit(line)) {
         busy_ = true;
@@ -572,13 +584,18 @@ void Session::notifyResponse(ISink& sink, const char* line)
     send(out, sink);
 }
 
-void Session::poll(core::Tick now, ISink& sink)
+void Session::drain(ISink& sink)
 {
-    now_ = now;
     char line[LINE];
     while (machine_.answer(line, sizeof line)) {
         take(line, sink);
     }
+}
+
+void Session::poll(core::Tick now, ISink& sink)
+{
+    now_ = now;
+    drain(sink);
     // After the answers owed: while the line of this console waits, the board would refuse it.
     if (restore_ && unowned_ == 0 && machine_.submit("RESTORE_GCODE_STATE")) {
         restore_ = false;

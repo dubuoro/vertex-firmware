@@ -37,6 +37,7 @@ class Session
     void script(Writer& out, const char* id, int params, bool batched);
     // Hands over the next line; false when the script has none left.
     bool submitNext(ISink& sink);
+    void drain(ISink& sink);
     void take(const char* line, ISink& sink);
     void finishScript(ISink& sink, const char* error);
     void writeStatus(Writer& out, uint32_t objects);
@@ -55,7 +56,7 @@ class Session
     char script_[SCRIPT] = {};
     gcode::CommandType sent_ = gcode::CommandType::None; // of the line that waits
     size_t next_ = 0;
-    char id_[24] = {};
+    char id_[48] = {}; // room for a UUID with its quotes
     bool running_ = false;
     bool waiting_ = false; // a line was handed over and is not answered
     bool saved_ = false;   // the script saved the modes and has not restored them

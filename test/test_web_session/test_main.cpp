@@ -399,6 +399,62 @@ void test_a_client_that_goes_away_leaves_the_modes_restored()
     TEST_ASSERT_EQUAL_STRING("G90", rig.machine.lines[4]);
 }
 
+// The board lets M25 and M24 pass a line that waits, so the browser must be able to send them.
+void test_pause_and_resume_pass_a_script_under_way()
+{
+    Rig rig;
+    rig.script("M400\\nG28");
+    rig.script("M25");
+    ASSERT_HOLDS(rig.sink.last(), "\"result\":\"ok\"");
+    TEST_ASSERT_EQUAL_STRING("M25", rig.machine.lines[1]);
+    rig.machine.say("!! rejected"); // of the M25: the script goes on
+    rig.poll();
+    ASSERT_HOLDS(rig.sink.last(), "\"params\":[\"!! rejected\"]");
+    TEST_ASSERT_EQUAL(2, rig.machine.count);
+    rig.script("M24");
+    TEST_ASSERT_EQUAL_STRING("M24", rig.machine.lines[2]);
+    rig.machine.say("ok"); // of the M24
+    rig.poll();
+    TEST_ASSERT_EQUAL(3, rig.machine.count);
+    rig.machine.say("ok"); // of the M400
+    rig.poll();
+    TEST_ASSERT_EQUAL_STRING("G28", rig.machine.lines[3]);
+}
+
+void test_a_long_comment_does_not_refuse_the_script()
+{
+    Rig rig;
+    static char text[200];
+    std::memset(text, 'x', 100);
+    static char script[256];
+    std::snprintf(script, sizeof script, "; %s\\nG28 ; %s", text, text);
+    rig.script(script);
+    TEST_ASSERT_EQUAL(1, rig.machine.count);
+    ASSERT_HOLDS(rig.machine.lines[0], "G28 ;");
+}
+
+void test_an_error_already_waiting_is_not_the_new_script_s()
+{
+    Rig rig;
+    rig.machine.say("!! driver");
+    rig.script("G28");
+    rig.poll();
+    TEST_ASSERT_NULL(std::strstr(rig.sink.last(), "\"error\""));
+    rig.machine.say("ok");
+    rig.poll();
+    ASSERT_HOLDS(rig.sink.last(), "\"id\":7,\"result\":\"ok\"");
+}
+
+void test_a_script_with_a_long_id_is_answered()
+{
+    Rig rig;
+    rig.send("{\"method\":\"printer.gcode.script\",\"params\":{\"script\":\"G28\"},"
+             "\"id\":\"123e4567-e89b-12d3-a456-426614174000\"}");
+    rig.machine.say("ok");
+    rig.poll();
+    ASSERT_HOLDS(rig.sink.last(), "\"id\":\"123e4567-e89b-12d3-a456-426614174000\",\"result\"");
+}
+
 } // namespace
 
 int main()
@@ -420,5 +476,9 @@ int main()
     RUN_TEST(test_lines_the_board_does_not_answer_are_not_handed_over);
     RUN_TEST(test_a_stop_is_found_in_a_script_that_is_refused);
     RUN_TEST(test_a_client_that_goes_away_leaves_the_modes_restored);
+    RUN_TEST(test_pause_and_resume_pass_a_script_under_way);
+    RUN_TEST(test_a_long_comment_does_not_refuse_the_script);
+    RUN_TEST(test_an_error_already_waiting_is_not_the_new_script_s);
+    RUN_TEST(test_a_script_with_a_long_id_is_answered);
     return UNITY_END();
 }

@@ -61,10 +61,13 @@ The boot of the soak made 26 writes, ended by 113 ms. Nothing was written after 
 - The board's side of `web::IMachine` has to call `poll()` also with no client, send the answer of a
   restart before the chip resets, and not lose an answer of the web console: a lost `ok` leaves a
   script waiting (#185).
-- An `id` of 24 characters or more is answered as `null`, and a script with one is not answered; a
-  message of more than 128 JSON values is refused. What Mainsail sends is not measured (#184).
+- An `id` of 48 characters or more is answered as `null`, and a script with one is not answered; a
+  message of more than 128 JSON values is refused, without a look for a stop in it. What Mainsail sends is not measured (#184).
 - An error that answers no line, such as a lost driver, can leave the answer of the line under way
   to be taken for one of the next script.
+- A restore of the modes that the board refuses is not tried again. It takes a homing started from
+  the serial console at that moment.
+- A second script while one is under way, such as a quick second jog, is refused as busy (#185).
 - Which component writes on the boots that show writes is not confirmed.
 - The soak had little network traffic after its first 80 s, and no step count at the pins. Traffic
   of HTTP during motion, short segments and a job from storage are left to #176.
