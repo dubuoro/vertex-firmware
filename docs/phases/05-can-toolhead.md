@@ -15,6 +15,9 @@ the resets of either board and the update of the toolhead. The exit criteria are
 - The toolhead is built before the main board, in the same CI job; a toolhead image of other sources
   fails the build of the main board.
 - A bootloader faked on the virtual bus covers the update on the host, with interruptions and faults.
+- The main board marks the link `DOWN` after 300 ms without an answer of the toolhead to its hello,
+  forgets the state the toolhead had reported, and says `toolhead link lost` and `toolhead link up`
+  (#208). The protocol and the toolhead did not change.
 
 ## Measurements
 
@@ -28,6 +31,18 @@ of the lines on the serial console.
 | Main board reset 0.4 s after `update: write`                           | it restarts in `INIT`                           |
 | The command typed again, toolhead not power cycled                     | `connect`, then no reply after 2.5 s            |
 | The command typed after the power of the toolhead was cut, from `INIT` | `ok` in 0.8 s, then `IDLE`                      |
+
+Loss of the toolhead, the same day, `-bench` images, build `2a25ac70`, with `!th stall 800`, which
+stops the loop of the toolhead for 800 ms. The limit of 400 ms was written in #208 before the runs.
+Three runs, times from the command as sent by the PC, read in steps of 10 ms.
+
+| What                 | Result        |
+| -------------------- | ------------- |
+| `toolhead link lost` | 240 to 250 ms |
+| `toolhead link up`   | 810 ms        |
+
+A first run read the serial port in steps of 200 ms and is not counted. The loss comes before 300 ms
+from the command because the limit runs from the last answer, up to a period of hello earlier.
 
 ## Bugs found
 
