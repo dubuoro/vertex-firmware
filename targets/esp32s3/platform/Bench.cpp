@@ -8,6 +8,7 @@
 
 #    include "esp_cpu.h"
 #    include "esp_flash.h"
+#    include "esp_heap_caps.h"
 #    include "esp_partition.h"
 #    include "esp_rom_sys.h"
 #    include "freertos/FreeRTOS.h"
@@ -350,6 +351,10 @@ void BenchConsole::run(const char* line)
                       static_cast<unsigned>(platform::flashLastWriteMs()),
                       static_cast<unsigned>(platform::flashWritesRefused()),
                       static_cast<unsigned>(ports_.latch.reason()));
+        inner_.writeLine(text);
+        // The lowest there has been since boot: what the servers of the web take (resources 3).
+        std::snprintf(text, sizeof text, "heap min %u",
+                      static_cast<unsigned>(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL)));
         inner_.writeLine(text);
         return;
     }

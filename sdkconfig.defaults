@@ -38,6 +38,9 @@ CONFIG_HTTPD_WS_SUPPORT=y
 CONFIG_HTTPD_WS_PRE_HANDSHAKE_CB_SUPPORT=y
 CONFIG_HTTPD_WS_POST_HANDSHAKE_CB_SUPPORT=y
 
+# Two servers, each with three sockets of its own beside its clients.
+CONFIG_LWIP_MAX_SOCKETS=16
+
 # 16 MB flash (hardware.md 1) and the layout of storage 1.
 CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
 CONFIG_PARTITION_TABLE_CUSTOM=y
