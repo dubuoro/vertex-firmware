@@ -33,6 +33,11 @@ CONFIG_LWIP_DHCP_RESTORE_LAST_IP=n
 # The network runs on core 0 (resources 1).
 CONFIG_LWIP_TCPIP_TASK_AFFINITY_CPU0=y
 
+# The WebSocket of Mainsail, with its Origin checked before the handshake.
+CONFIG_HTTPD_WS_SUPPORT=y
+CONFIG_HTTPD_WS_PRE_HANDSHAKE_CB_SUPPORT=y
+CONFIG_HTTPD_WS_POST_HANDSHAKE_CB_SUPPORT=y
+
 # 16 MB flash (hardware.md 1) and the layout of storage 1.
 CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
 CONFIG_PARTITION_TABLE_CUSTOM=y

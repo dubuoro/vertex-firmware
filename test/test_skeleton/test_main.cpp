@@ -707,7 +707,7 @@ class WebPort final : public web::IMachine
 class LastMessage final : public web::ISink
 {
   public:
-    void send(const char* message, size_t /*length*/) override
+    void send(uint8_t /*client*/, const char* message, size_t /*length*/) override
     {
         std::snprintf(text, sizeof text, "%s", message);
     }
@@ -727,7 +727,7 @@ void test_the_jog_of_the_interface_moves_the_axis_and_leaves_the_modes()
                       "\"SAVE_GCODE_STATE NAME=_ui_movement\\nG91\\nG1 X10 F600\\n"
                       "RESTORE_GCODE_STATE NAME=_ui_movement\"}}";
     for (int clicks = 0; clicks < 2; ++clicks) {
-        session.receive(jog, std::strlen(jog), sink);
+        session.receive(0, jog, std::strlen(jog), sink);
         for (int i = 0; i < 8; ++i) {
             rig.run(1);
             session.poll(rig.clock.now(), sink);

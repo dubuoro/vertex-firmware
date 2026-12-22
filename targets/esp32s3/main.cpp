@@ -10,10 +10,12 @@
 #include "platform/Network.hpp"
 #include "platform/Platform.hpp"
 #include "platform/StepOutput.hpp"
+#include "platform/WebServer.hpp"
 #include "vertex/app/MainBoard.hpp"
 #include "vertex/core/BuildId.hpp"
 #include "vertex/core/FlashInterlock.hpp"
 #include "vertex/core/assertion.hpp"
+#include "vertex/web/Bridge.hpp"
 
 namespace
 {
@@ -27,6 +29,8 @@ constexpr uint16_t DRIVER_SENSE_MILLIOHM = 110; // hardware §1.2
 // At most one notice of dropped frames a second, so that a sustained overrun does not fill the
 // console and push out the lines of the state.
 constexpr vertex::core::Ticks DROP_NOTICE_PERIOD(2'000'000);
+// From a restart asked by the web to the reset: its answer is on the wire by then.
+constexpr vertex::core::Ticks RESTART_DELAY(400'000); // 200 ms
 
 const char* stateName(vertex::core::TopState state)
 {
@@ -45,13 +49,31 @@ const char* stateName(vertex::core::TopState state)
     return "?";
 }
 
-// The second source of command lines, until the web server exists (#185): it says nothing.
-class NoWebConsole final : public vertex::hal::IConsole
+// The e-stop of the browser, from the server task.
+void stopFromWeb()
 {
-  public:
-    bool readLine(char* /*out*/, size_t /*capacity*/) override { return false; }
-    void writeLine(const char* /*text*/) override {}
-};
+    vertex::platform::cutOutputsNow(vertex::core::EstopReason::Console);
+}
+
+vertex::web::Snapshot snapshotOf(const vertex::app::MainBoard& board)
+{
+    vertex::web::Snapshot out;
+    out.state = board.state();
+    out.job = board.facets().job;
+    out.homed_mask = board.facets().homed_mask;
+    for (uint8_t a = 0; a < vertex::web::AXES; ++a) {
+        out.position[a] = board.position(a);
+        out.gcode_position[a] = board.position(a) - board.offset(a);
+        out.axis_minimum[a] = board.config().axes[a].min_mm;
+        out.axis_maximum[a] = board.config().axes[a].max_mm;
+    }
+    // The higher of X and Y, as the limits of a job are reported (ADR 0012).
+    const vertex::core::AxisConfig& x = board.config().axes[0];
+    const vertex::core::AxisConfig& y = board.config().axes[1];
+    out.max_velocity = x.max_speed_mm_s > y.max_speed_mm_s ? x.max_speed_mm_s : y.max_speed_mm_s;
+    out.max_accel = x.max_accel_mm_s2 > y.max_accel_mm_s2 ? x.max_accel_mm_s2 : y.max_accel_mm_s2;
+    return out;
+}
 
 } // namespace
 
@@ -105,12 +127,12 @@ extern "C" void app_main()
     vertex::hal::IConsole& board_console = console;
 #endif
 
-    static NoWebConsole web_console;
+    static vertex::web::Bridge web(stopFromWeb);
     static platform::EndStops endstops;
     VERTEX_ALWAYS_ASSERT(endstops.init(steps) == Status::Ok);
     static vertex::app::MainBoard board(
-        {clock, can, drivers, driver_bus, watchdog, reset, steps, store, board_console, web_console,
-         latch, interlock, motion, endstops},
+        {clock, can, drivers, driver_bus, watchdog, reset, steps, store, board_console, web, latch,
+         interlock, motion, endstops},
         {vertex::core::BUILD_ID, WATCHDOG_TIMEOUT, DRIVER_SENSE_MILLIOHM});
 
     char line[96];
@@ -140,13 +162,36 @@ extern "C" void app_main()
     VERTEX_ALWAYS_ASSERT(platform::startMotionTask(motion, steps, clock, passes) == Status::Ok);
     std::snprintf(line, sizeof line, "init status %u", static_cast<unsigned>(status));
     console.writeLine(line);
+    if (platform::networkStarted() && platform::startWebServer(web, clock) != Status::Ok) {
+        console.writeLine("web failed");
+    }
 
     vertex::core::TopState shown = board.state();
     console.writeLine(stateName(shown));
     uint32_t dropped = 0;
     vertex::core::Tick dropped_at;
+    uint32_t lost = 0;
+    bool restarting = false;
+    vertex::core::Tick restart_at;
     for (;;) {
         board.poll();
+        web.publish(snapshotOf(board));
+        if (web.lost() != lost) {
+            lost = web.lost();
+            std::snprintf(line, sizeof line, "web answers lost %u", static_cast<unsigned>(lost));
+            console.writeLine(line);
+        }
+        if (web.restartWanted()) {
+            restarting = true;
+            restart_at = clock.now() + RESTART_DELAY;
+        }
+        if (restarting && !(clock.now() < restart_at)) {
+            restarting = false;
+            // A move started since it was asked stops it.
+            if (board.state() != vertex::core::TopState::Active) {
+                reset.reset();
+            }
+        }
         passes.fetch_add(1, std::memory_order_relaxed);
         if (can.droppedFrames() != dropped && DROP_NOTICE_PERIOD < clock.now() - dropped_at) {
             dropped_at = clock.now();

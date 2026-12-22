@@ -52,11 +52,13 @@ Mainsail are delivery 3 (#184).
 ### Task 0: two clients in `web::Session`
 
 **Files:**
+
 - Modify: `lib/web/include/vertex/web/IMachine.hpp`, `lib/web/include/vertex/web/Session.hpp`,
   `lib/web/src/Session.cpp`
 - Test: `test/test_web_session/test_main.cpp`
 
 **Interfaces:**
+
 - Produces: `Session::CLIENTS = 2`; `void receive(uint8_t client, const char* message, size_t
   length, ISink& sink)`; `void reset(uint8_t client)`; `void poll(core::Tick, ISink&)`
   unchanged; `void ISink::send(uint8_t client, const char* message, size_t length)`.
@@ -82,10 +84,12 @@ Mainsail are delivery 3 (#184).
 ### Task 1: `web::Bridge`
 
 **Files:**
+
 - Create: `lib/web/include/vertex/web/Bridge.hpp`, `lib/web/src/Bridge.cpp`
 - Test: `test/test_web_bridge/test_main.cpp`
 
 **Interfaces:**
+
 - Produces: `class Bridge final : public IMachine, public hal::IConsole` with
   `explicit Bridge(void (*stop)())`. State-task side: `readLine`, `writeLine`,
   `void publish(const Snapshot&)`, `bool restartWanted()` (true once for each request),
@@ -112,10 +116,12 @@ Mainsail are delivery 3 (#184).
 ### Task 2: the origin check
 
 **Files:**
+
 - Create: `lib/web/include/vertex/web/Origin.hpp` (inline)
 - Test: `test/test_web_bridge/test_main.cpp`
 
 **Interfaces:**
+
 - Produces: `bool originAllowed(const char* origin, uint32_t address)`; `address` in memory order,
   as `networkNotice` prints it.
 
@@ -131,11 +137,13 @@ Mainsail are delivery 3 (#184).
 ### Task 3: the server and its composition
 
 **Files:**
+
 - Create: `targets/esp32s3/platform/WebServer.hpp`, `WebServer.cpp`
 - Modify: `targets/esp32s3/platform/Network.hpp`, `Network.cpp`; `targets/esp32s3/main.cpp`;
   `targets/CMakeLists.txt`; `sdkconfig.defaults`
 
 **Interfaces:**
+
 - Consumes: `web::Bridge`, `web::originAllowed`, `web::Session`.
 - Produces: `bool platform::networkStarted()`, `uint32_t platform::networkAddress()` (0 before an
   address), `core::Status platform::startWebServer(web::IMachine&, const hal::ITickSource&)`.
@@ -167,9 +175,11 @@ Mainsail are delivery 3 (#184).
 ### Task 4: the client on the PC
 
 **Files:**
+
 - Create: `tools/web_client.py`, `tools/tests/test_web_client.py`
 
 **Interfaces:**
+
 - Produces: `python tools/web_client.py <address> status|script "<lines>"|stop|watch`; standard
   library only, sends no `Origin`. `encode_text(payload: str, mask: bytes) -> bytes` and
   `decode_frame(buffer: bytes) -> tuple[int, bytes, int] | None` (opcode, payload, bytes used).
@@ -185,6 +195,7 @@ Mainsail are delivery 3 (#184).
 ### Task 5: documents
 
 **Files:**
+
 - Modify: `docs/architecture/resources.md` (§1: the server task, its stack and the heap of
   `esp_http_server`), `docs/architecture/safety.md` (the e-stop of the browser),
   `docs/architecture/overview.md` (§2: `web::Bridge`), `docs/phases/04-web.md`
