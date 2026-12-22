@@ -24,7 +24,7 @@ running. Running a file from the browser is not part of the phase. The exit crit
 - `lib/web` answers the Moonraker subset of Mainsail over those lines, tested on the host (#182).
   JSON is read with `jsmn`.
 - The main-board image serves it on a WebSocket, port 7125, to two clients that share the console
-  of the web; `web::Bridge` crosses to the state task (#185). Built, and not yet run on a board.
+  of the web; `web::Bridge` crosses to the state task (#185).
 - `tools/web_client.py` commands the board over that socket from the PC.
 
 ## Measurements
@@ -46,6 +46,21 @@ All on 2026-12-21, main board `-bench` images of the branch of PR #191, at commi
 
 The boot of the soak made 26 writes, ended by 113 ms. Nothing was written after it.
 
+### The WebSocket server on the board
+
+Run on 2026-12-21 with both boards on the `-bench` images of `ab1a696` (build `0x6E65CCAA`), from
+`tools/web_client.py` on the PC. The motion was confirmed by eye; positions are the commanded ones.
+
+| Value                             | Result                                | Conditions                         |
+| --------------------------------- | ------------------------------------- | ---------------------------------- |
+| Two clients at once               | both answered                         | `server.info`                      |
+| A third client                    | taken, the oldest closed              | the same                           |
+| An `Origin` of another site       | refused                               | that of the board is accepted      |
+| Request to answer, 30 in a row    | median 57 ms, worst 63 ms             | `server.info`, idle, Wi-Fi         |
+| `G28` of the three axes           | answered in 7.4 s, `xyz` homed        | one run, with `M400`               |
+| Jog of X and Y by 100 mm, Z by 20 | each answered `ok`, position as asked | 50 mm/s for X and Y, 10 mm/s for Z |
+| `G1 X500`                         | `!! travel`, position unchanged       | X at 100                           |
+
 ## Bugs found
 
 - After a reset the first join fails with reason 208, the access point asking to come back later.
@@ -61,8 +76,10 @@ The boot of the soak made 26 writes, ended by 113 ms. Nothing was written after 
 
 ## Carried forward
 
-- Nothing of the WebSocket server ran on a board: the handshake, two clients, the e-stop, the
-  restart, a lost network and the heap it takes (#185, #186, #187).
+- Not run on a board: the e-stop, the restart, a lost network or client, a browser and the heap
+  the server takes (#185, #186, #187).
+- The time of a request, about 55 ms on the local network, is not explained. The answer is sent as
+  a header and a payload, and the delayed acknowledgement of TCP is a suspect, not measured.
 - A third client takes the place of the oldest, so three views that reconnect by themselves keep
   taking one another's place, and a script of the one that loses it stops there.
 - An answer of the web console that does not fit the queue of 16 is dropped, counted and printed as
