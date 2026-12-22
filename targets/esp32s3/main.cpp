@@ -162,8 +162,12 @@ extern "C" void app_main()
     VERTEX_ALWAYS_ASSERT(platform::startMotionTask(motion, steps, clock, passes) == Status::Ok);
     std::snprintf(line, sizeof line, "init status %u", static_cast<unsigned>(status));
     console.writeLine(line);
-    if (platform::networkStarted() && platform::startWebServer(web, clock) != Status::Ok) {
-        console.writeLine("web failed");
+    bool serving = false;
+    if (platform::networkStarted()) {
+        serving = platform::startWebServer(web, clock) == Status::Ok;
+        if (!serving) {
+            console.writeLine("web failed");
+        }
     }
 
     vertex::core::TopState shown = board.state();
@@ -176,7 +180,8 @@ extern "C" void app_main()
     for (;;) {
         board.poll();
         web.publish(snapshotOf(board));
-        if (web.lost() != lost) {
+        // With no server nobody takes the answers, and the loss is nothing to report.
+        if (serving && web.lost() != lost) {
             lost = web.lost();
             std::snprintf(line, sizeof line, "web answers lost %u", static_cast<unsigned>(lost));
             console.writeLine(line);

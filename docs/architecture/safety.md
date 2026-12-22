@@ -66,8 +66,10 @@ the flash claim exclude each other ([ADR 0014](../adr/0014-flash-write-gate.md))
 | State task hung to `DRIVER_ENABLE` high, by the watchdog only | 5.0008 s                                      | Phase 2                |
 | Silence on the link to the heater cut                         | 300.1 ms                                      | Phase 0 spike          |
 
-- The path of the browser does not wait for the queue of lines. Its time, and what a message to a
-  client whose network is gone adds, up to the send timeout of 1 s, are not measured (#186).
+- The path of the browser does not wait for the queue of lines. A message under way to a client
+  that does not take it holds it up to 100 ms for each part, after which that client is closed. A
+  client that sends a message a few bytes at a time holds it for as long as it goes on, which the
+  server of the IDF does not limit. None of these times is measured (#186).
 - The `M112` times start when the line leaves the console. The receipt on the USB and the wait for
   the state task to read it are not in them.
 - The limits of 20 ms and 100 ms are not chosen from the longest pass under load. The longest gaps

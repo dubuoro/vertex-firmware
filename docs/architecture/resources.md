@@ -19,7 +19,8 @@ measurements are in [ADR 0008](../adr/0008-main-board-resources.md) and the
   and the CAN node (TWAI). WiFi and lwIP allocate from the heap while they run; rule 5 of
   `CLAUDE.md` holds for the code of the project, not for theirs.
 - The WebSocket server is `esp_http_server`: one task on core 0, at the priority of the state task,
-  with a stack of 8,192 B and three sockets, woken every 20 ms to carry the session on. It
+  with a stack of 8,192 B and three sockets, woken every 20 ms to carry the session on. A client
+  that does not take a message within 100 ms is closed. It
   allocates from the heap while it runs, as WiFi and lwIP do.
 - The fill takes 9.8% of core 1 over moves of 800 mm at 40,000 steps/s on three axes, and at most
   97 us for a 512 us buffer. The tasks on core 1 take about 37% under the load of experiment 8, so

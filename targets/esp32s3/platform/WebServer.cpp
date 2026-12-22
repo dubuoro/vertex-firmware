@@ -1,7 +1,9 @@
 #include "WebServer.hpp"
 
 #include <atomic>
+#include <cerrno>
 #include <cstdint>
+#include <sys/socket.h>
 #include <unistd.h>
 
 #include "esp_http_server.h"
@@ -10,6 +12,7 @@
 #include "freertos/task.h"
 
 #include "Network.hpp"
+#include "vertex/web/Clients.hpp"
 #include "vertex/web/Origin.hpp"
 #include "vertex/web/Session.hpp"
 
@@ -22,9 +25,11 @@ constexpr uint16_t PORT = 7125;
 constexpr size_t MESSAGE = 2048; // a longer one closes the connection
 constexpr size_t ORIGIN = 64;
 constexpr uint64_t POLL_PERIOD_US = 20'000;
-constexpr uint8_t CLIENTS = web::Session::CLIENTS;
+// How long a client has to take one message, or half of its frame, before it is closed: the server
+// task reads no e-stop meanwhile (#186).
+constexpr int64_t SEND_LIMIT_US = 100'000;
 
-// The two places of the clients and the one session they share. Every member is of the server task,
+// The sockets of the clients and the one session they share. Every member is of the server task,
 // except the flag of the queued poll.
 class Server final : public web::ISink
 {
@@ -35,52 +40,39 @@ class Server final : public web::ISink
 
     void send(uint8_t client, const char* message, size_t length) override
     {
-        if (fd_[client] < 0 || dead_[client]) {
+        const int fd = clients_.target(client);
+        if (fd < 0) {
             return;
         }
         httpd_ws_frame_t frame{};
         frame.type = HTTPD_WS_TYPE_TEXT;
         frame.payload = reinterpret_cast<uint8_t*>(const_cast<char*>(message));
         frame.len = length;
-        if (httpd_ws_send_frame_async(handle, fd_[client], &frame) != ESP_OK) {
-            // Nothing more is tried: each try could wait the whole timeout. The session hears of
-            // it from closed(), outside the call that is sending.
-            dead_[client] = true;
-            (void)httpd_sess_trigger_close(handle, fd_[client]);
+        if (httpd_ws_send_frame_async(handle, fd, &frame) == ESP_OK) {
+            // A client that only listens is in use too: not the one to purge.
+            (void)httpd_sess_update_lru_counter(handle, fd);
+        } else {
+            // The session hears of it from closed(), outside the call that is sending.
+            clients_.fail(client);
+            (void)httpd_sess_trigger_close(handle, fd);
         }
     }
 
-    // A free place, or else that of the client connected the longest, which a lost network may
-    // have left behind.
     void opened(int fd)
     {
         closed(fd); // a descriptor used again
-        uint8_t place = 0;
-        for (uint8_t i = 0; i < CLIENTS; ++i) {
-            if (fd_[i] < 0) {
-                place = i;
-                break;
-            }
-            if (since_[i] < since_[place]) {
-                place = i;
-            }
+        const web::Clients::Opened place = clients_.open(fd);
+        if (place.evicted >= 0) {
+            (void)httpd_sess_trigger_close(handle, place.evicted);
+            session_.reset(place.place);
         }
-        if (fd_[place] >= 0) {
-            (void)httpd_sess_trigger_close(handle, fd_[place]);
-            session_.reset(place);
-        }
-        fd_[place] = fd;
-        since_[place] = ++order_;
-        dead_[place] = false;
     }
 
     void closed(int fd)
     {
-        for (uint8_t i = 0; i < CLIENTS; ++i) {
-            if (fd_[i] == fd) {
-                fd_[i] = -1;
-                session_.reset(i);
-            }
+        const int place = clients_.close(fd);
+        if (place >= 0) {
+            session_.reset(static_cast<uint8_t>(place));
         }
     }
 
@@ -88,22 +80,25 @@ class Server final : public web::ISink
     bool receive(httpd_req_t* request)
     {
         httpd_ws_frame_t frame{};
+        // A PONG, which some clients send as a heartbeat unasked, is read and dropped.
         if (httpd_ws_recv_frame(request, &frame, 0) != ESP_OK || frame.len > MESSAGE ||
-            frame.type != HTTPD_WS_TYPE_TEXT) {
+            (frame.type != HTTPD_WS_TYPE_TEXT && frame.type != HTTPD_WS_TYPE_PONG)) {
             return false;
         }
         frame.payload = message_;
         if (frame.len != 0 && httpd_ws_recv_frame(request, &frame, MESSAGE) != ESP_OK) {
             return false;
         }
-        const int fd = httpd_req_to_sockfd(request);
-        for (uint8_t i = 0; i < CLIENTS; ++i) {
-            if (fd_[i] == fd) {
-                session_.receive(i, reinterpret_cast<const char*>(message_), frame.len, *this);
-                return true;
-            }
+        if (frame.type == HTTPD_WS_TYPE_PONG) {
+            return true;
         }
-        return false; // its place was taken
+        const int place = clients_.find(httpd_req_to_sockfd(request));
+        if (place < 0) {
+            return false; // its place was taken
+        }
+        session_.receive(static_cast<uint8_t>(place), reinterpret_cast<const char*>(message_),
+                         frame.len, *this);
+        return true;
     }
 
     void poll()
@@ -118,10 +113,7 @@ class Server final : public web::ISink
   private:
     web::Session session_;
     const hal::ITickSource& clock_;
-    int fd_[CLIENTS] = {-1, -1};
-    uint32_t since_[CLIENTS] = {};
-    uint32_t order_ = 0;
-    bool dead_[CLIENTS] = {};
+    web::Clients clients_;
     uint8_t message_[MESSAGE] = {};
 };
 
@@ -141,9 +133,34 @@ esp_err_t checkOrigin(httpd_req_t* request)
     return web::originAllowed(origin, networkAddress()) ? ESP_OK : ESP_FAIL;
 }
 
+// In place of the send of the server, which takes a message sent in part for a whole one and
+// blocks for its timeout: this one gives the client SEND_LIMIT_US to take all of it.
+int sendNow(httpd_handle_t, int fd, const char* data, size_t length, int)
+{
+    const int64_t until = esp_timer_get_time() + SEND_LIMIT_US;
+    const bool sent = web::sendWhole(
+        data, length,
+        [fd](const char* at, size_t left) {
+            const ssize_t took = ::send(fd, at, left, MSG_DONTWAIT);
+            if (took < 0) {
+                return errno == EAGAIN || errno == EWOULDBLOCK ? 0 : -1;
+            }
+            return static_cast<int>(took);
+        },
+        [until] {
+            vTaskDelay(1);
+            return esp_timer_get_time() < until;
+        });
+    return sent ? static_cast<int>(length) : HTTPD_SOCK_ERR_FAIL;
+}
+
 esp_err_t onOpen(httpd_req_t* request)
 {
-    serverOf(request->handle).opened(httpd_req_to_sockfd(request));
+    const int fd = httpd_req_to_sockfd(request);
+    if (httpd_sess_set_send_override(request->handle, fd, sendNow) != ESP_OK) {
+        return ESP_FAIL;
+    }
+    serverOf(request->handle).opened(fd);
     return ESP_OK;
 }
 
@@ -190,7 +207,8 @@ core::Status startWebServer(web::IMachine& machine, const hal::ITickSource& cloc
     config.core_id = 0;
     config.task_priority = static_cast<unsigned>(uxTaskPriorityGet(nullptr));
     config.stack_size = 8192;
-    config.max_open_sockets = CLIENTS + 1; // the one that takes a place is open before it does
+    config.max_open_sockets =
+        web::Session::CLIENTS + 1; // the one that takes a place is open before it does
     config.lru_purge_enable = true;
     config.recv_wait_timeout = 1;
     config.send_wait_timeout = 1;

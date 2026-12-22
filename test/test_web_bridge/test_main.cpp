@@ -4,6 +4,7 @@
 #include <unity.h>
 
 #include "vertex/web/Bridge.hpp"
+#include "vertex/web/Clients.hpp"
 #include "vertex/web/Origin.hpp"
 
 using vertex::core::TopState;
@@ -121,6 +122,86 @@ void test_only_the_address_of_the_board_is_an_origin()
     TEST_ASSERT_FALSE(originAllowed("http://0.0.0.0", 0));
 }
 
+void test_a_third_client_takes_the_place_of_the_oldest()
+{
+    vertex::web::Clients clients;
+    TEST_ASSERT_EQUAL(-1, clients.open(10).evicted);
+    TEST_ASSERT_EQUAL(-1, clients.open(11).evicted);
+    const auto third = clients.open(12);
+    TEST_ASSERT_EQUAL(10, third.evicted);
+    TEST_ASSERT_EQUAL(0, third.place);
+    TEST_ASSERT_EQUAL(-1, clients.close(10)); // its close comes later and finds nothing
+    const auto fourth = clients.open(13);
+    TEST_ASSERT_EQUAL(11, fourth.evicted);
+    TEST_ASSERT_EQUAL(1, fourth.place);
+}
+
+void test_a_closed_place_is_taken_again()
+{
+    vertex::web::Clients clients;
+    (void)clients.open(10);
+    (void)clients.open(11);
+    TEST_ASSERT_EQUAL(0, clients.close(10));
+    TEST_ASSERT_EQUAL(-1, clients.find(10));
+    TEST_ASSERT_EQUAL(-1, clients.target(0));
+    const auto next = clients.open(12);
+    TEST_ASSERT_EQUAL(-1, next.evicted);
+    TEST_ASSERT_EQUAL(0, next.place);
+    TEST_ASSERT_EQUAL(1, clients.find(11));
+}
+
+void test_a_failed_client_is_sent_nothing_and_keeps_its_place_until_closed()
+{
+    vertex::web::Clients clients;
+    (void)clients.open(10);
+    clients.fail(0);
+    TEST_ASSERT_EQUAL(-1, clients.target(0));
+    TEST_ASSERT_EQUAL(0, clients.close(10));
+    (void)clients.open(10);
+    TEST_ASSERT_EQUAL(10, clients.target(0));
+}
+
+// What the socket takes at each try: a count, 0 for a full buffer, below 0 for an error.
+struct FakeSocket
+{
+    bool send(const int (&takes)[4], int waits)
+    {
+        int next = 0;
+        return vertex::web::sendWhole(
+            "abcdef", 6,
+            [&](const char* data, size_t length) {
+                const int take = next < 4 ? takes[next++] : 0;
+                for (int i = 0; i < take && i < static_cast<int>(length); ++i) {
+                    sent[count++] = data[i];
+                }
+                return take;
+            },
+            [&] { return waits-- > 0; });
+    }
+    char sent[16] = {};
+    size_t count = 0;
+};
+
+void test_a_message_taken_in_parts_is_sent_whole()
+{
+    FakeSocket socket;
+    TEST_ASSERT_TRUE(socket.send({2, 0, 3, 1}, 1));
+    TEST_ASSERT_EQUAL_STRING("abcdef", socket.sent);
+}
+
+void test_a_message_that_is_not_taken_in_time_fails()
+{
+    FakeSocket socket;
+    TEST_ASSERT_FALSE(socket.send({2, 0, 0, 0}, 2));
+}
+
+void test_a_socket_error_fails_at_once()
+{
+    FakeSocket socket;
+    TEST_ASSERT_FALSE(socket.send({2, -1, 4, 0}, 9));
+    TEST_ASSERT_EQUAL(2, socket.count);
+}
+
 } // namespace
 
 int main()
@@ -134,5 +215,11 @@ int main()
     RUN_TEST(test_the_stop_calls_at_once_and_queues_nothing);
     RUN_TEST(test_a_restart_is_wanted_once);
     RUN_TEST(test_only_the_address_of_the_board_is_an_origin);
+    RUN_TEST(test_a_third_client_takes_the_place_of_the_oldest);
+    RUN_TEST(test_a_closed_place_is_taken_again);
+    RUN_TEST(test_a_failed_client_is_sent_nothing_and_keeps_its_place_until_closed);
+    RUN_TEST(test_a_message_taken_in_parts_is_sent_whole);
+    RUN_TEST(test_a_message_that_is_not_taken_in_time_fails);
+    RUN_TEST(test_a_socket_error_fails_at_once);
     return UNITY_END();
 }

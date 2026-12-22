@@ -63,6 +63,8 @@ The boot of the soak made 26 writes, ended by 113 ms. Nothing was written after 
 
 - Nothing of the WebSocket server ran on a board: the handshake, two clients, the e-stop, the
   restart, a lost network and the heap it takes (#185, #186, #187).
+- A third client takes the place of the oldest, so three views that reconnect by themselves keep
+  taking one another's place, and a script of the one that loses it stops there.
 - An answer of the web console that does not fit the queue of 16 is dropped, counted and printed as
   `web answers lost`; a script may then wait until a restart (#185).
 - An `id` of 48 characters or more is answered as `null`, and a script with one is not answered; a
