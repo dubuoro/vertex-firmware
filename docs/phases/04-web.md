@@ -76,8 +76,11 @@ Wi-Fi; the outputs are cut before the answer is sent, so it bounds the time to t
 | `printer.firmware_restart` after it | back `ready`, `M999` `ok` | five times          |
 
 In the first capture `STEP` of Z has 78 edges fewer than twice that of X, in gaps of up to 15 ms
-about 0.3 s after the start, while X is regular. The next two captures have no gap and the last
-two keep the ratio. A contact of the analyser is the likely cause and is not confirmed.
+about 0.3 s after the start, while X is regular. To settle it, five whole moves to the same point
+were captured with no stop: X and Y had 12,000 edges in each, and Z had 24,000 in four and 24,002
+in one, where the two extra are pulses of 0.25 us, one sample, and the pulses of the firmware are
+2 us or more. A contact of the analyser channel of Z is the likely cause of both, and is not
+confirmed.
 
 ## Bugs found
 
@@ -88,7 +91,7 @@ two keep the ratio. A contact of the analyser is the likely cause and is not con
 
 - A stop from the web that lands inside a pass of the state task answers the line that waits
   `!! rejected` instead of `!! estop`: seen in one of five. The latch is looked at before the
-  held line is retried, and the retry refuses it.
+  held line is retried, and the retry refuses it (#195).
 
 ## Architecture changes (deltas applied to docs/architecture/)
 
