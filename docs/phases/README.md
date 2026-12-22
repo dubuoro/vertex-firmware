@@ -24,7 +24,7 @@ for it.
 | 1     | Foundations and CI      | `core` types, `Status`, assertions, `hal` seams, host build, green CI, walking skeleton (#30) | Done     |
 | 2     | Motion XYZ              | Planner, lookahead, pause and resume, homing, e-stop and watchdog                             | Done     |
 | 3     | G-code and commands     | Parser for G-code and Klipper-style extended commands, serial console                         | Done     |
-| 4     | Web interface           | HTTP and WebSocket: status, jog, command console, with motion running                         | Open     |
+| 4     | Web interface           | HTTP and WebSocket: status, jog, command console, with motion running                         | Done     |
 | 5     | CAN and toolhead        | `proto`, TWAI to EBB42 link, toolhead image, its watchdog and e-stop                          | Proposed |
 | 6     | Extrusion               | Extruder steps over CAN, synchronised with XYZ, pressure advance                              | Proposed |
 | 7     | Thermal and safety      | Thermal protection and control on both boards, heaters enabled                                | Proposed |
@@ -162,6 +162,8 @@ the browser is not part of the phase.
 | E-stop from the browser stops within a limit written before measuring, also during a page load | bench          | #186  |
 | Loss of Wi-Fi or a closed browser neither stops a move nor blocks the board                    | bench          | #187  |
 | The margin of 4 ms of ADR 0018 holds with the network up and a job streamed over serial        | bench          | #176  |
+
+Phase 4 was closed on 2026-12-22: every row holds, as written in `04-web.md`.
 
 ## Report skeleton
 
