@@ -82,6 +82,23 @@ in one, where the two extra are pulses of 0.25 us, one sample, and the pulses of
 2 us or more. A contact of the analyser channel of Z is the likely cause of both, and is not
 confirmed.
 
+### A client closed in the middle of a move
+
+The same images and analyser, at 2 MHz, 2026-12-21: a script that saves the modes, sets `G91`,
+moves X150 Y150 Z60 at 5 mm/s, waits with `M400` and restores, with the client closed 2 s into the
+move.
+
+| Value                           | Result                         |
+| ------------------------------- | ------------------------------ |
+| `STEP` edges of X, Y and Z      | 12,000, 12,000 and 24,000: all |
+| Serial console during the move  | answers, `!! busy` to `M114`   |
+| A second client during the move | the same                       |
+| The modes after the move        | absolute again                 |
+| Resets                          | none after the one of the open |
+
+`!! busy` is the answer of any line while another waits, here the `M400` that the closed client
+left.
+
 ## Bugs found
 
 - After a reset the first join fails with reason 208, the access point asking to come back later.
@@ -101,8 +118,8 @@ confirmed.
 
 ## Carried forward
 
-- Not run on a board: an e-stop during a page load, a lost network or client, a browser and the
-  heap the server takes (#185, #186, #187).
+- Not run on a board: an e-stop during a page load, a lost network, a browser and the heap the
+  server takes (#185, #186, #187).
 - The time of a request, about 55 ms on the local network, is not explained. The answer is sent as
   a header and a payload, and the delayed acknowledgement of TCP is a suspect, not measured.
 - A third client takes the place of the oldest, so three views that reconnect by themselves keep
