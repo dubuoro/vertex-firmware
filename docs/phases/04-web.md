@@ -139,6 +139,8 @@ in the page, from the send of the request to its answer.
 Home all and a jog of each axis from the page were run first: the board reported X 10, Y 10 and
 Z 25.
 
+The device view of OrcaSlicer shows the page served by the board.
+
 ## Bugs found
 
 - After a reset the first join fails with reason 208, the access point asking to come back later.
