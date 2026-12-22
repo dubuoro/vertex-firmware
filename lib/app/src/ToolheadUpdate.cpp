@@ -20,11 +20,11 @@ constexpr uint32_t FLASH_END = 0x08020000;
 constexpr uint32_t STUB_BYTES = 8; // the initial stack pointer and the reset handler
 
 // The toolhead answered as a bootloader about 0.1 s after the request (#24).
-constexpr core::Ticks ENTER_TIMEOUT{10'000'000};   // 5 s
-constexpr core::Ticks QUERY_PERIOD{200'000};       // 100 ms
-constexpr core::Ticks REQUEST_PERIOD{2'000'000};   // 1 s
-constexpr core::Ticks ZEROS_SETTLE{400'000};       // 200 ms
-constexpr core::Ticks REPLY_TIMEOUT{1'000'000};    // 500 ms; a page erase takes 25 ms
+constexpr core::Ticks ENTER_TIMEOUT{10'000'000}; // 5 s
+constexpr core::Ticks QUERY_PERIOD{200'000};     // 100 ms
+constexpr core::Ticks REQUEST_PERIOD{2'000'000}; // 1 s
+constexpr core::Ticks ZEROS_SETTLE{400'000};     // 200 ms
+constexpr core::Ticks REPLY_TIMEOUT{1'000'000};  // 500 ms; a page erase takes 25 ms
 constexpr uint8_t ATTEMPTS = 5;
 // The longest command is a block, ten frames: these complete one that was cut short.
 constexpr uint32_t ZERO_FRAMES = 10;
@@ -93,8 +93,7 @@ void ToolheadUpdate::pollEnter(core::Tick now)
     if (!(now < next_request_) && can_.send(proto::makeBootRequest()) == core::Status::Ok) {
         next_request_ = now + REQUEST_PERIOD;
     }
-    if (!(now < next_query_) &&
-        can_.send(admin(kat::ADMIN_CLEAR_NODE_ID)) == core::Status::Ok &&
+    if (!(now < next_query_) && can_.send(admin(kat::ADMIN_CLEAR_NODE_ID)) == core::Status::Ok &&
         can_.send(admin(kat::ADMIN_QUERY_UNASSIGNED)) == core::Status::Ok) {
         next_query_ = now + QUERY_PERIOD;
     }
@@ -278,8 +277,7 @@ void ToolheadUpdate::acknowledged()
     const uint8_t* const payload = reader_.payload();
     const size_t length = reader_.length();
     const uint8_t command = packet_.bytes[2];
-    const bool block_reply =
-        command == kat::CMD_SEND_BLOCK || command == kat::CMD_REQUEST_BLOCK;
+    const bool block_reply = command == kat::CMD_SEND_BLOCK || command == kat::CMD_REQUEST_BLOCK;
     // The late answer of an attempt that was given up names another command or another block.
     if (length < 4 || kat::le32(payload) != command ||
         (block_reply && (length < 8 || kat::le32(&payload[4]) != address()))) {

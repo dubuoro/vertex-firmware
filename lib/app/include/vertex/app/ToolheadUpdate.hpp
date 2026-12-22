@@ -56,7 +56,8 @@ class ToolheadUpdate
 
     bool active() const
     {
-        return step_ != UpdateStep::Idle && step_ != UpdateStep::Done && step_ != UpdateStep::Failed;
+        return step_ != UpdateStep::Idle && step_ != UpdateStep::Done &&
+               step_ != UpdateStep::Failed;
     }
     UpdateStep step() const { return step_; }
     UpdateError error() const { return error_; }
