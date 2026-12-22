@@ -80,6 +80,9 @@ class MainBoard
     core::LinkState link() const { return link_; }
     // The state the toolhead last reported in its hello, which answers every one the main board
     // sends (link §2). Not known until the first answer, and not cleared by a silence.
+    // The update under way, or done and waiting for the reset of this board: no link is kept, and
+    // nothing else may reset the board.
+    bool updating() const { return update_.active() || update_.step() == UpdateStep::Done; }
     bool toolheadKnown() const { return toolhead_known_; }
     core::TopState toolheadState() const { return toolhead_state_; }
     const core::MachineConfig& config() const { return config_; }
@@ -113,8 +116,6 @@ class MainBoard
     [[nodiscard]] core::Status startHoming(const gcode::Command& command);
     [[nodiscard]] core::Status resetToolhead();
     [[nodiscard]] core::Status startUpdate();
-    // The update under way, or done and waiting for the reset of this board: no link is kept.
-    bool updating() const { return update_.active() || update_.step() == UpdateStep::Done; }
     void pollUpdate();
     [[nodiscard]] core::Status pauseMove();
     [[nodiscard]] core::Status resumeMove();

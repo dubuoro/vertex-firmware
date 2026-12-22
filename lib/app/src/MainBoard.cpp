@@ -49,7 +49,7 @@ const char* updateText(UpdateError error)
     case UpdateError::NoBootloader:
         return "!! update: no bootloader";
     case UpdateError::NoReply:
-        return "!! update: no reply";
+        return "!! update: no reply, power cycle the toolhead if it repeats";
     case UpdateError::Refused:
         return "!! update: refused";
     case UpdateError::Layout:

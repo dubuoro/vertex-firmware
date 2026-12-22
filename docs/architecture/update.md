@@ -52,8 +52,7 @@ The command `UPDATE_TOOLHEAD`, on either console, starts it:
 The steps:
 
 1. Ask the application to enter the bootloader, and query for a bootloader with no node id; assign it
-   one. Then send 10 frames of zeros to the node, which complete a command that a restart of the main
-   board cut short. That this recovers a deaf bootloader is not measured.
+   one.
 2. `CONNECT`, and read the block size and the launch address.
 3. Erase the stub: a block of 0xFF at the launch address. From here the bootloader has no application.
 4. Send the image from the launch address plus 0x800, one acknowledgement per block, then `EOF`.
@@ -71,6 +70,11 @@ board fails when the image is missing or is not of the sources being built.
 - The bootloader is given 5 s to answer. A command is sent again when its reply does not arrive in
   500 ms or refuses it, up to 5 times. A command error ends the update. A failure is said on the
   console with `!!`, and the command can be typed again.
+- A command half sent is finished before anything else: it is not started again, and a stop waits
+  for it. It is given up only when the controller takes no frame of it for 5 s.
+- While an update runs, a restart asked over the web is not made. A bootloader left deaf, by a reset
+  of the main board inside a command (phase 0 report), answers the query and no command: the update
+  ends with no reply until the power of the toolhead is cut.
 - An image built for another layout is not written: the launch address and the block size that
   `CONNECT` reports, and the size of the image, are checked before the first write.
 - `M112`, or a stop of either board, ends the update after the frames of the command under way.

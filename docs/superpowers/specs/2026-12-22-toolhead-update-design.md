@@ -28,8 +28,6 @@ The protocol and the order of the writes are decided ([ADR 0010](../../adr/0010-
   still answers, and `M112` still acts.
 - The sequence advances at each pass of the state task and never waits inside one. A frame the
   controller does not take is sent at a later pass.
-- Before its first command the host completes a command cut short by a restart of the main board, with
-  the zeros that the spike sends.
 - Each step has a time limit. A failure prints `!!` with the step, and the command can be typed again.
 - A stop during the update ends it after the frames of the command under way, so that the bootloader
   is not left deaf.
@@ -51,7 +49,8 @@ toolhead before the main board in the same job. The host tests use an image of t
 - The toolhead takes `BOOT_REQUEST` in every state but `ACTIVE`: nothing changes in its code.
 - `0x3F0` also carries the bench commands of the toolhead, told apart by length.
 - A restart of the main board in the middle of a command can leave the bootloader deaf until the power
-  of the toolhead is cut (accepted in ADR 0010). Whether the zeros remove this is measured on the bench.
+  of the toolhead is cut (accepted in ADR 0010). Zeros sent to complete the command do not remove it
+  (phase 0 report), so none are sent.
 
 ## Verification
 

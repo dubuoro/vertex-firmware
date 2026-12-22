@@ -65,14 +65,14 @@ class ToolheadUpdate
   private:
     // The commands to the node, in order.
     enum class Op : uint8_t { Connect, Erase, Write, Eof, Verify, Stub, StubCheck, Complete };
-    enum class Phase : uint8_t { Enter, Zeros, Command };
+    enum class Phase : uint8_t { Enter, Settle, Command };
 
     void fail(UpdateError error);
     void pollEnter(core::Tick now);
-    void pollZeros(core::Tick now);
+    void pollSettle(core::Tick now);
     void pollCommand(core::Tick now);
     void begin(Op op);
-    void send();
+    void send(core::Tick now);
     void retry(core::Tick now);
     void acknowledged();
     void block(uint32_t index, uint8_t (&out)[proto::katapult::BLOCK_BYTES]) const;
@@ -89,7 +89,7 @@ class ToolheadUpdate
     proto::katapult::ReplyReader reader_{};
     uint32_t launch_ = 0;
     uint32_t index_ = 0; // of the block of Write and Verify
-    uint32_t sent_ = 0;  // frames of the packet, or of the zeros, that the controller took
+    uint32_t sent_ = 0;  // frames of the packet that the controller took
     uint8_t attempts_ = 0;
     bool stop_ = false;
     core::Tick deadline_{}; // of the phase Enter or of the attempt under way

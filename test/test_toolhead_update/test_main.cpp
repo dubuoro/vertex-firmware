@@ -97,12 +97,34 @@ void test_a_toolhead_left_in_the_bootloader_is_updated()
     expectImage(rig);
 }
 
-void test_a_command_cut_short_before_is_completed_first()
+// What a restart of the main board inside a command leaves: nothing the host sends removes it.
+void test_a_bootloader_left_deaf_is_reported_and_updated_after_a_power_cycle()
 {
     static Rig rig;
     rig.boot.in_bootloader = true;
     rig.boot.leaveHalfCommand();
+    TEST_ASSERT_FALSE(rig.run());
+    TEST_ASSERT_EQUAL(UpdateError::NoReply, rig.update.error());
+    rig.boot.powerCycle();
     TEST_ASSERT_TRUE(rig.run());
+    expectImage(rig);
+}
+
+// A bus that takes no frame for a while, as a loose cable: the command that was half out is
+// finished, never started again.
+void test_a_command_half_sent_is_finished_and_not_restarted()
+{
+    static Rig rig;
+    rig.start();
+    for (uint32_t i = 0; i < 100'000 && rig.boot.writes < 10; ++i) {
+        rig.pass();
+    }
+    for (uint32_t i = 0; i < 2'000; ++i) { // 2 s with nothing drained from the bus
+        rig.clock.advance(core::Ticks(2'000));
+        rig.update.poll();
+    }
+    TEST_ASSERT_TRUE(rig.finish());
+    TEST_ASSERT_EQUAL(UpdateStep::Done, rig.update.step());
     expectImage(rig);
 }
 
@@ -215,7 +237,8 @@ int main()
     RUN_TEST(test_a_running_toolhead_is_updated);
     RUN_TEST(test_the_stub_is_erased_first_and_written_last);
     RUN_TEST(test_a_toolhead_left_in_the_bootloader_is_updated);
-    RUN_TEST(test_a_command_cut_short_before_is_completed_first);
+    RUN_TEST(test_a_bootloader_left_deaf_is_reported_and_updated_after_a_power_cycle);
+    RUN_TEST(test_a_command_half_sent_is_finished_and_not_restarted);
     RUN_TEST(test_an_update_interrupted_at_any_step_can_be_repeated);
     RUN_TEST(test_an_interrupted_update_leaves_no_application);
     RUN_TEST(test_a_lost_reply_is_asked_again);

@@ -60,6 +60,7 @@ class FakeKatapult
         present = true;
         assigned_ = false;
         size_ = 0;
+        deaf_ = false;
         in_bootloader = !applicationValid();
         completed = false;
     }
@@ -113,7 +114,9 @@ class FakeKatapult
     void node(const hal::CanFrame& frame)
     {
         for (uint8_t i = 0; i < frame.dlc; ++i) {
-            if (size_ == 0 && frame.data[i] != 0x01) {
+            // A message that does not parse is found again at every pass, by its own first byte,
+            // and nothing behind it is read until the power is cut (command.c, phase 0 report).
+            if (deaf_ || (size_ == 0 && frame.data[i] != 0x01)) {
                 continue;
             }
             buffer_[size_++] = frame.data[i];
@@ -123,14 +126,13 @@ class FakeKatapult
             const size_t payload = static_cast<size_t>(buffer_[3]) * 4U;
             const size_t total = payload + kat::OVERHEAD_BYTES;
             if (total > sizeof buffer_) {
-                size_ = 0;
-                reply(kat::REPLY_NACK, nullptr, 0);
+                deaf_ = true;
             } else if (size_ == total) {
                 size_ = 0;
                 const uint16_t crc = kat::crc16(&buffer_[2], 2 + payload);
                 if (buffer_[1] != 0x88 || buffer_[4 + payload] != (crc & 0xFFU) ||
                     buffer_[5 + payload] != (crc >> 8U) || buffer_[total - 1] != 0x03) {
-                    reply(kat::REPLY_NACK, nullptr, 0);
+                    deaf_ = true;
                 } else {
                     execute(buffer_[2], &buffer_[4], payload);
                 }
@@ -223,6 +225,7 @@ class FakeKatapult
     uint8_t buffer_[kat::MAX_COMMAND_PAYLOAD + kat::OVERHEAD_BYTES] = {};
     size_t size_ = 0;
     bool assigned_ = false;
+    bool deaf_ = false;
 };
 
 } // namespace vertex::test

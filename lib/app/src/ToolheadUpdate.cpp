@@ -23,11 +23,10 @@ constexpr uint32_t STUB_BYTES = 8; // the initial stack pointer and the reset ha
 constexpr core::Ticks ENTER_TIMEOUT{10'000'000}; // 5 s
 constexpr core::Ticks QUERY_PERIOD{200'000};     // 100 ms
 constexpr core::Ticks REQUEST_PERIOD{2'000'000}; // 1 s
-constexpr core::Ticks ZEROS_SETTLE{400'000};     // 200 ms
+constexpr core::Ticks NODE_ID_SETTLE{200'000};   // 100 ms, for the id to be taken
+constexpr core::Ticks STALL_TIMEOUT{10'000'000}; // 5 s without a frame of a half-sent command
 constexpr core::Ticks REPLY_TIMEOUT{1'000'000};  // 500 ms; a page erase takes 25 ms
 constexpr uint8_t ATTEMPTS = 5;
-// The longest command is a block, ten frames: these complete one that was cut short.
-constexpr uint32_t ZERO_FRAMES = 10;
 
 hal::CanFrame admin(uint8_t command)
 {
@@ -69,8 +68,8 @@ void ToolheadUpdate::poll()
     case Phase::Enter:
         pollEnter(now);
         break;
-    case Phase::Zeros:
-        pollZeros(now);
+    case Phase::Settle:
+        pollSettle(now);
         break;
     case Phase::Command:
         pollCommand(now);
@@ -99,21 +98,11 @@ void ToolheadUpdate::pollEnter(core::Tick now)
     }
 }
 
-void ToolheadUpdate::pollZeros(core::Tick now)
+void ToolheadUpdate::pollSettle(core::Tick now)
 {
     if (stop_) {
         fail(UpdateError::Stopped);
         return;
-    }
-    while (sent_ < ZERO_FRAMES) {
-        hal::CanFrame zeros;
-        zeros.id = kat::ID_NODE;
-        zeros.dlc = 8;
-        if (can_.send(zeros) != core::Status::Ok) {
-            return;
-        }
-        ++sent_;
-        deadline_ = now + ZEROS_SETTLE; // what they draw from the parser has arrived by then
     }
     if (!(now < deadline_)) {
         phase_ = Phase::Command;
@@ -121,24 +110,32 @@ void ToolheadUpdate::pollZeros(core::Tick now)
     }
 }
 
+// A command half out is finished and nothing else: cut short or started again, the bootloader is
+// deaf until its power is cut (update section 4). It is given up only when no frame has been taken
+// for long, so that a dead bus does not hold the board.
 void ToolheadUpdate::pollCommand(core::Tick now)
 {
-    // Between commands: with none of its frames out, or all of them.
-    if (stop_ && (sent_ == 0 || sent_ == packet_.frames())) {
+    const bool half = sent_ != 0 && sent_ != packet_.frames();
+    if (stop_ && !half) {
         fail(UpdateError::Stopped);
         return;
     }
     if (!(now < deadline_)) {
-        retry(now);
+        if (half) {
+            fail(UpdateError::NoReply);
+        } else {
+            retry(now);
+        }
         return;
     }
-    send();
+    send(now);
 }
 
-void ToolheadUpdate::send()
+void ToolheadUpdate::send(core::Tick now)
 {
     while (sent_ < packet_.frames() && can_.send(packet_.frame(sent_)) == core::Status::Ok) {
         ++sent_;
+        deadline_ = now + (sent_ == packet_.frames() ? REPLY_TIMEOUT : STALL_TIMEOUT);
     }
 }
 
@@ -245,8 +242,8 @@ void ToolheadUpdate::receive(const hal::CanFrame& frame)
             std::memcpy(&set.data[1], &frame.data[1], kat::UUID_BYTES);
             set.data[7] = kat::NODE_ID;
             if (can_.send(set) == core::Status::Ok) {
-                phase_ = Phase::Zeros;
-                sent_ = 0;
+                phase_ = Phase::Settle;
+                deadline_ = clock_.now() + NODE_ID_SETTLE;
             }
         }
         return;

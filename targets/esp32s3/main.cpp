@@ -202,8 +202,9 @@ extern "C" void app_main()
         }
         if (restarting && !(clock.now() < restart_at)) {
             restarting = false;
-            // A move started since it was asked stops it.
-            if (board.state() != vertex::core::TopState::Active) {
+            // A move or an update of the toolhead started since it was asked stops it: a reset
+            // inside a command of the update leaves the bootloader deaf.
+            if (board.state() != vertex::core::TopState::Active && !board.updating()) {
                 reset.reset();
             }
         }
