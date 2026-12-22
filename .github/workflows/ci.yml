@@ -59,6 +59,11 @@ jobs:
       # The network code compiles only with credentials, which are not in the repository (#183).
       - if: startsWith(matrix.env, 'esp32s3')
         run: cp targets/esp32s3/platform/net_secrets.example.hpp targets/esp32s3/platform/net_secrets.hpp
+      # The main board carries the image of the toolhead, built first (ADR 0022).
+      - if: startsWith(matrix.env, 'esp32s3')
+        env:
+          MAIN: ${{ matrix.env }}
+        run: pio run -e "stm32g0${MAIN#esp32s3}"
       - run: pio run -e ${{ matrix.env }}
       # What an interrupt reaches while the cache is off is in internal RAM (conventions §6).
       - if: startsWith(matrix.env, 'esp32s3')

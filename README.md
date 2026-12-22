@@ -45,14 +45,14 @@ Python 3.13 with the pinned tools:
 pip install -r requirements-dev.txt
 ```
 
-| Command                        | What it does                                                                |
-| ------------------------------ | --------------------------------------------------------------------------- |
-| `pio run -e native`            | Builds the host image                                                       |
-| `pio run -e esp32s3`           | Builds the main-board image                                                 |
-| `pio run -e stm32g0`           | Builds the toolhead image                                                   |
-| `pio test -e native-test`      | Runs the host tests                                                         |
-| `python tools/check_all.py`    | Format, layering, libraries, markers, ISR-safe, double, markdown, sdkconfig |
-| `python tools/check_issues.py` | Checks that every issue cited by a code marker is open                      |
+| Command                        | What it does                                                                  |
+| ------------------------------ | ----------------------------------------------------------------------------- |
+| `pio run -e native`            | Builds the host image                                                         |
+| `pio run -e esp32s3`           | Builds the main-board image, which carries the toolhead image: build it first |
+| `pio run -e stm32g0`           | Builds the toolhead image                                                     |
+| `pio test -e native-test`      | Runs the host tests                                                           |
+| `python tools/check_all.py`    | Format, layering, libraries, markers, ISR-safe, double, markdown, sdkconfig   |
+| `python tools/check_issues.py` | Checks that every issue cited by a code marker is open                        |
 
 Run `check_all.py` and the tests before committing. On Windows, use the interpreter that has
 `requirements-dev.txt` installed and run `pio` from PowerShell.

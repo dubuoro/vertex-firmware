@@ -20,7 +20,9 @@ frame whose identifier is known but whose length is not the message's is ignored
 | `0x3F0`    | `BOOT_REQUEST`   | main     | 1      | The byte `0x02`: enter the bootloader ([update](update.md) §2)                           |
 
 `0x3F0` is also the admin identifier of Katapult and carries, in the bench images alone, the bench
-commands to the toolhead, three bytes long ([conventions](conventions.md) §9).
+commands to the toolhead, three bytes long ([conventions](conventions.md) §9). While the main board
+updates the toolhead, the two also exchange the frames of Katapult ([update](update.md) §3) and no
+message of this table but `BOOT_REQUEST` and `ESTOP`.
 
 Integers are little-endian. The extruder stream has identifiers of its own, below `SYNC`
 ([extrusion](extrusion.md) §2).
