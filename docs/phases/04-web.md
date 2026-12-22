@@ -21,8 +21,11 @@ running. Running a file from the browser is not part of the phase. The exit crit
   beside the refused ones.
 - The main board takes command lines from two consoles, the serial one and the one of the web, each
   with its own distance mode and feed (#182).
-- `lib/web` answers the Moonraker subset of Mainsail over those lines, tested on the host and not
-  yet in an image: it has no socket (#182). JSON is read with `jsmn`.
+- `lib/web` answers the Moonraker subset of Mainsail over those lines, tested on the host (#182).
+  JSON is read with `jsmn`.
+- The main-board image serves it on a WebSocket, port 7125, to two clients that share the console
+  of the web; `web::Bridge` crosses to the state task (#185). Built, and not yet run on a board.
+- `tools/web_client.py` commands the board over that socket from the PC.
 
 ## Measurements
 
@@ -58,9 +61,10 @@ The boot of the soak made 26 writes, ended by 113 ms. Nothing was written after 
 
 ## Carried forward
 
-- The board's side of `web::IMachine` has to call `poll()` also with no client, send the answer of a
-  restart before the chip resets, and not lose an answer of the web console: a lost `ok` leaves a
-  script waiting (#185).
+- Nothing of the WebSocket server ran on a board: the handshake, two clients, the e-stop, the
+  restart, a lost network and the heap it takes (#185, #186, #187).
+- An answer of the web console that does not fit the queue of 16 is dropped, counted and printed as
+  `web answers lost`; a script may then wait until a restart (#185).
 - An `id` of 48 characters or more is answered as `null`, and a script with one is not answered; a
   message of more than 128 JSON values is refused, without a look for a stop in it. What Mainsail sends is not measured (#184).
 - An error that answers no line, such as a lost driver, can leave the answer of the line under way

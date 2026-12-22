@@ -33,6 +33,7 @@ while a flash write has the cache off.
 | Path                               | Detected by                                                       | Acts                                                                                                  |
 | ---------------------------------- | ----------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
 | `M112`                             | The state task, when it reads the console line                    | Latch, abort, drivers, then frame                                                                     |
+| E-stop or `M112` of the browser    | The web server task, when it reads the message                    | Latch, abort, drivers; the state task sends the frame                                                 |
 | `ESTOP` frame from the other board | The CAN receive callback                                          | The same, and no frame back                                                                           |
 | Task watchdog, 5 s                 | The watchdog interrupt, before the panic                          | The same, from the interrupt                                                                          |
 | The planner not running            | The state task: no pass of the planner for 20 ms                  | `estop(Watchdog)` with a move under way                                                               |
@@ -65,6 +66,8 @@ the flash claim exclude each other ([ADR 0014](../adr/0014-flash-write-gate.md))
 | State task hung to `DRIVER_ENABLE` high, by the watchdog only | 5.0008 s                                      | Phase 2                |
 | Silence on the link to the heater cut                         | 300.1 ms                                      | Phase 0 spike          |
 
+- The path of the browser does not wait for the queue of lines. Its time, and what a message to a
+  client whose network is gone adds, up to the send timeout of 1 s, are not measured (#186).
 - The `M112` times start when the line leaves the console. The receipt on the USB and the wait for
   the state task to read it are not in them.
 - The limits of 20 ms and 100 ms are not chosen from the longest pass under load. The longest gaps
