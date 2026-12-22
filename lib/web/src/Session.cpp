@@ -605,6 +605,7 @@ void Session::poll(core::Tick now, ISink& sink)
 {
     now_ = now;
     drain(sink);
+    notifyState(sink);
     // After the answers owed: while the line of this console waits, the board would refuse it.
     if (restore_ && unowned_ == 0 && machine_.submit("RESTORE_GCODE_STATE")) {
         restore_ = false;
@@ -624,6 +625,27 @@ void Session::poll(core::Tick now, ISink& sink)
         if (out.ok()) {
             send(out, sink, client);
         }
+    }
+}
+
+void Session::notifyState(ISink& sink)
+{
+    Snapshot machine;
+    machine_.read(machine);
+    const bool down =
+        machine.state == core::TopState::Error || machine.state == core::TopState::Estop;
+    if (down == down_) {
+        return;
+    }
+    down_ = down;
+    for (uint8_t client = 0; client < CLIENTS; ++client) {
+        if (subscribed_[client] == 0) {
+            continue;
+        }
+        Writer out(reply_, sizeof reply_);
+        out.raw("{\"jsonrpc\":\"2.0\",\"method\":\"notify_klippy_");
+        out.raw(down ? "shutdown\"}" : "ready\"}");
+        send(out, sink, client);
     }
 }
 

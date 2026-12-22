@@ -5,6 +5,7 @@
 
 #include "platform/Bench.hpp"
 #include "platform/CanBus.hpp"
+#include "platform/FileServer.hpp"
 #include "platform/HaltNotifier.hpp"
 #include "platform/MotionTask.hpp"
 #include "platform/Network.hpp"
@@ -167,6 +168,9 @@ extern "C" void app_main()
         serving = platform::startWebServer(web, clock) == Status::Ok;
         if (!serving) {
             console.writeLine("web failed");
+        }
+        if (platform::startFileServer() != Status::Ok) {
+            console.writeLine("files failed");
         }
     }
 

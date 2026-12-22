@@ -43,7 +43,10 @@ which the composition root implements: a command of the browser is the line that
 would send, so the refusals are the same, and only the e-stop goes past the queue of lines. The
 implementation is `web::Bridge`, which is also the second console of `app` and crosses between the
 server task and the state task with no lock. The sockets are in the platform of the main board: a
-WebSocket on port 7125 for two clients, with no login, which refuses a page of another origin.
+WebSocket on port 7125 for two clients, with no login, which refuses a page of another origin, and
+the files of Mainsail on port 80. A path with no extension is answered with the page, and any other
+file that is missing with 404; only the files under `/assets/`, whose names follow their content,
+are cached by the browser.
 
 Each image compiles only the layers it lists. A layer may include another only when every
 image that contains it also contains the other.

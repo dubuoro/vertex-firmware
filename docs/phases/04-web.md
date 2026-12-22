@@ -26,6 +26,9 @@ running. Running a file from the browser is not part of the phase. The exit crit
 - The main-board image serves it on a WebSocket, port 7125, to two clients that share the console
   of the web; `web::Bridge` crosses to the state task (#185).
 - `tools/web_client.py` commands the board over that socket from the PC.
+- The board serves Mainsail on port 80 from the `www` partition, whose image `tools/pack_www.py`
+  makes from the release zip (#184). The v2.20.0 release is 190 files and an image of 3,195,519
+  bytes, 76% of the partition.
 
 ## Measurements
 
@@ -99,6 +102,43 @@ move.
 `!! busy` is the answer of any line while another waits, here the `M400` that the closed client
 left.
 
+### Mainsail served by the board
+
+The main board on a `-bench` image of `e980957`, the toolhead on one of `ab1a696`, 2026-12-21, no
+motion. The top state was `ERROR` from the boot, as expected of two boards on different builds.
+
+| Value                                  | Result                | Conditions                        |
+| -------------------------------------- | --------------------- | --------------------------------- |
+| The files of the image, four at a time | 190 of 190, CRC equal | twice, 5.8 and 5.7 s, from the PC |
+| Lowest free internal heap              | 95,164 B, then 69,192 | before and after the two loads    |
+| Mainsail in Chrome                     | loads and connects    | `M115` answered in its console    |
+
+A missing asset is answered 404, and the server logs `error calling setsockopt : 22` once.
+
+With the toolhead on an image of `e980957` as well, sent by the path of #24, and the same
+configuration written back, the board is `ready` and the page shows the panels of the toolhead, the
+machine and the console, with no error in the console of the browser.
+
+### E-stop from the page and during a load
+
+Both boards on `-bench` images of `e980957`, 2026-12-21, the analyser at 2 MHz, the limit of
+200 ms written in #186 first. During a load, the 190 files of port 80 were fetched by the PC, four
+at a time, and the stop was sent with 60 of them received, in a move at 30 mm/s. From the page, the
+move at 10 mm/s was typed in the console and stopped with the button of Mainsail; the time is taken
+in the page, from the send of the request to its answer.
+
+| Value                               | Result                | Conditions                   |
+| ----------------------------------- | --------------------- | ---------------------------- |
+| Request to answer during a load     | 57.9 to 88.3 ms       | five stops, from the PC      |
+| Click to the send of the request    | 0.3 to 1.3 ms         | three stops of the page      |
+| Request to answer from the page     | 13 to 54 ms           | the same                     |
+| Last `STEP` to `DRIVER_ENABLE` high | 37 to 767 us after it | the eight stops              |
+| `STEP` edges after `DRIVER_ENABLE`  | none                  | the eight stops              |
+| `Firmware Restart` of the page      | back `ready`          | the page recovers on its own |
+
+Home all and a jog of each axis from the page were run first: the board reported X 10, Y 10 and
+Z 25.
+
 ## Bugs found
 
 - After a reset the first join fails with reason 208, the access point asking to come back later.
@@ -109,6 +149,9 @@ left.
 - A stop from the web that lands inside a pass of the state task answers the line that waits
   `!! rejected` instead of `!! estop`: seen in one of five. The latch is looked at before the
   held line is retried, and the retry refuses it (#195).
+- The page was not told of a shutdown: its panels changed only when loaded again. The board now
+  sends `notify_klippy_shutdown` and `notify_klippy_ready` (#196). On both boards at `072a821` the
+  shutdown panel showed without loading the page again, after a stop at rest.
 
 ## Architecture changes (deltas applied to docs/architecture/)
 
@@ -118,8 +161,9 @@ left.
 
 ## Carried forward
 
-- Not run on a board: an e-stop during a page load, a lost network, a browser and the heap the
-  server takes (#185, #186, #187).
+- Not run on a board: a lost network and the heap during motion (#184, #187).
+- The view of OrcaSlicer takes one of the two places of the WebSocket, so with a tab of a browser a
+  script of the PC has none left.
 - The time of a request, about 55 ms on the local network, is not explained. The answer is sent as
   a header and a payload, and the delayed acknowledgement of TCP is a suspect, not measured.
 - A third client takes the place of the oldest, so three views that reconnect by themselves keep

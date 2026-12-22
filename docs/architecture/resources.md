@@ -22,6 +22,9 @@ measurements are in [ADR 0008](../adr/0008-main-board-resources.md) and the
   with a stack of 8,192 B and three sockets, woken every 20 ms to carry the session on. A client
   that does not take a message within 100 ms is closed. It
   allocates from the heap while it runs, as WiFi and lwIP do.
+- A second `esp_http_server` on port 80 serves the files of `www`, mapped and read through the
+  cache: core 0, the same priority, four sockets. A client that is slow to take a file holds only
+  this server. lwIP has 16 sockets, enough for the two servers and their own three each.
 - The fill takes 9.8% of core 1 over moves of 800 mm at 40,000 steps/s on three axes, and at most
   97 us for a 512 us buffer. The tasks on core 1 take about 37% under the load of experiment 8, so
   the whole core is about 47%, an estimate: the run-time statistics do not separate interrupt time.

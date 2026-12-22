@@ -41,6 +41,8 @@ class Session
     // Hands over the next line; false when the script has none left.
     bool submitNext(ISink& sink);
     void drain(ISink& sink);
+    // Tells the subscribers that the board shut down or came back.
+    void notifyState(ISink& sink);
     void take(const char* line, ISink& sink);
     void finishScript(ISink& sink, const char* error);
     void writeStatus(Writer& out, uint32_t objects);
@@ -69,6 +71,7 @@ class Session
     bool saved_ = false;   // the script saved the modes and has not restored them
     bool restore_ = false; // the saved modes are to be restored
     bool busy_ = false;    // a script of this message was refused as busy: the console is told
+    bool down_ = false;    // as last told: the board shut down or in error
     uint8_t unowned_ = 0;  // answers still to come that no script waits for
 
     char reply_[REPLY] = {};
