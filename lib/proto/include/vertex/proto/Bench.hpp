@@ -34,6 +34,7 @@ enum class BenchCommand : uint8_t {
     Tmc,  // the current scale each driver of the main board applies now (#123)
     ChopSpread,  // the drivers of the main board in spreadCycle (#125)
     ChopStealth, // and back in stealthChop
+    WifiDrop,    // the board leaves the network and rejoins by itself (#187)
 };
 
 // Longest stall of each command, in ms: under the watchdog of the board that stalls (1 s on the
@@ -144,6 +145,8 @@ inline core::Status parseBenchLine(const char* line, BenchLine& out)
         out = {BenchCommand::ChopSpread, 0};
     } else if (n == 2 && detail::is(w[0], "chop") && detail::is(w[1], "stealth")) {
         out = {BenchCommand::ChopStealth, 0};
+    } else if (n == 2 && detail::is(w[0], "wifi") && detail::is(w[1], "drop")) {
+        out = {BenchCommand::WifiDrop, 0};
     } else if (n == 1 && detail::is(w[0], "beat")) {
         out = {BenchCommand::Beat, 0};
     } else if (n == 2 && detail::is(w[0], "hang") && detail::is(w[1], "state")) {

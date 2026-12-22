@@ -11,6 +11,7 @@
 #    include "esp_heap_caps.h"
 #    include "esp_partition.h"
 #    include "esp_rom_sys.h"
+#    include "esp_wifi.h"
 #    include "freertos/FreeRTOS.h"
 #    include "freertos/task.h"
 
@@ -334,6 +335,10 @@ void BenchConsole::run(const char* line)
             spin = spin + 1U;
         }
     }
+    case proto::BenchCommand::WifiDrop:
+        // The rejoin of Network.cpp takes it from here, a Rejoin::PERIOD later.
+        status = esp_wifi_disconnect() == ESP_OK ? core::Status::Ok : core::Status::IoError;
+        break;
     case proto::BenchCommand::HangMotion:
         gpio_set_level(ESTOP_MARK, 1);
         platform::suspendMotionTask();
