@@ -194,6 +194,27 @@ The limit of 3.6 ms was written in #176 first: in `test_motion` a pass that late
 - The analyser channel of E was on `DRIVER_ENABLE`, and its one edge is the drivers being released at
   the end of the job.
 
+### The network lost in the middle of a move
+
+2026-12-22, both boards on `-bench` images of `1dbb8bb`: the move of 44 s of the closed client, sent
+over the WebSocket, with `!wifi drop` typed on the serial console 2 s into it (#187). The command,
+added for this, makes the board leave the network; the retry of #190 brings it back. A network that
+goes away on the side of the router was not tried.
+
+| Value                          | Result                                           |
+| ------------------------------ | ------------------------------------------------ |
+| `STEP` edges of X, Y and Z     | 12,000, 12,000 and 24,000: all                   |
+| Out of the network             | 6.4 s, `net lost, reason 8` and then the address |
+| Serial console in the outage   | answers, `!! busy` to `M114`                     |
+| A new client after the rejoin  | answered, `!! busy` while the move runs          |
+| The connection open before it  | no answer to its script, and no close seen       |
+| The modes after the move       | absolute again                                   |
+| Latch, flash writes and resets | clear, none and none                             |
+
+The move does not need the client that sent it, and that client has to connect again: its answer is
+lost. Where it is lost was not investigated. Its place is not stuck, since a new client takes that of
+the oldest, and three connections in a row were answered.
+
 ## Bugs found
 
 - After a reset the first join fails with reason 208, the access point asking to come back later.
@@ -221,7 +242,8 @@ The limit of 3.6 ms was written in #176 first: in `test_motion` a pass that late
 
 ## Carried forward
 
-- Not run on a board: a lost network and the heap during motion (#184, #187).
+- Not run on a board: a network that goes away on the side of the router (#187).
+- A client whose connection was open when the board left the network gets no answer to its script.
 - The view of OrcaSlicer takes one of the two places of the WebSocket, so with a tab of a browser a
   script of the PC has none left.
 - The time of a request, about 55 ms on the local network, is not explained. The answer is sent as
