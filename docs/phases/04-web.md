@@ -28,7 +28,7 @@ running. Running a file from the browser is not part of the phase. The exit crit
 - `tools/web_client.py` commands the board over that socket from the PC.
 - The board serves Mainsail on port 80 from the `www` partition, whose image `tools/pack_www.py`
   makes from the release zip (#184). The v2.20.0 release is 190 files and an image of 3,195,519
-  bytes, 76% of the partition. Not yet run on the board.
+  bytes, 76% of the partition.
 
 ## Measurements
 
@@ -102,7 +102,19 @@ move.
 `!! busy` is the answer of any line while another waits, here the `M400` that the closed client
 left.
 
-## Bugs found
+### Mainsail served by the board
+
+The main board on a `-bench` image of `e980957`, the toolhead on one of `ab1a696`, 2026-12-21, no
+motion. The top state was `ERROR` from the boot, as expected of two boards on different builds.
+
+| Value                                  | Result                | Conditions                        |
+| -------------------------------------- | --------------------- | --------------------------------- |
+| The files of the image, four at a time | 190 of 190, CRC equal | twice, 5.8 and 5.7 s, from the PC |
+| Lowest free internal heap              | 95,164 B, then 69,192 | before and after the two loads    |
+| Mainsail in Chrome                     | loads and connects    | `M115` answered in its console    |
+
+A missing asset is answered 404, and the server logs `error calling setsockopt : 22` once.
+
 
 - After a reset the first join fails with reason 208, the access point asking to come back later.
   With one attempt the board stayed off the network in 2 of 5 boots; the retry joins.
@@ -121,8 +133,8 @@ left.
 
 ## Carried forward
 
-- Not run on a board: the files of port 80, an e-stop during a page load, a lost network, a browser
-  and the heap the servers take (#184, #185, #186, #187).
+- Not run on a board: jog from the page, an e-stop during a page load, a lost network, the page in
+  OrcaSlicer and the heap during motion (#184, #185, #186, #187).
 - The time of a request, about 55 ms on the local network, is not explained. The answer is sent as
   a header and a payload, and the delayed acknowledgement of TCP is a suspect, not measured.
 - A third client takes the place of the oldest, so three views that reconnect by themselves keep
