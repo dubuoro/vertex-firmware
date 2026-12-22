@@ -509,6 +509,9 @@ void MainBoard::pollUpdate()
         break;
     case UpdateStep::Failed:
         update_by_->writeLine(updateText(update_.error()));
+        // The toolhead may be in its bootloader: from IDLE to ERROR, which takes no move and
+        // takes the update again.
+        apply(core::Event::Fault);
         break;
     }
 }

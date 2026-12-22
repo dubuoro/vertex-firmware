@@ -75,6 +75,11 @@ board fails when the image is missing or is not of the sources being built.
 - While an update runs, a restart asked over the web is not made. A bootloader left deaf, by a reset
   of the main board inside a command (phase 0 report), answers the query and no command: the update
   ends with no reply until the power of the toolhead is cut.
+- An update that fails or is stopped under a main board in `IDLE` leaves it in `ERROR`, since the
+  toolhead may be in its bootloader: no move is taken, and `UPDATE_TOOLHEAD` is. A reset of the main
+  board is the other way out.
+- A `COMPLETE` that stays unanswered counts as done: the bootloader has jumped and answers no more,
+  and the handshake after the reset tells whether the toolhead started.
 - An image built for another layout is not written: the launch address and the block size that
   `CONNECT` reports, and the size of the image, are checked before the first write.
 - `M112`, or a stop of either board, ends the update after the frames of the command under way.

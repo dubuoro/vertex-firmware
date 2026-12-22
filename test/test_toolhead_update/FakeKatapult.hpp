@@ -32,6 +32,7 @@ class FakeKatapult
     uint32_t drop_replies = 0; // the next replies lost
     uint32_t nacks = 0;        // the next commands refused with a NACK
     uint8_t error_on = 0;      // the command answered with a command error
+    uint8_t mute_on = 0;       // the command carried out and its reply lost
     bool corrupt_read = false; // every block read back differs
     uint32_t launch = LAUNCH;  // what CONNECT reports
 
@@ -185,7 +186,9 @@ class FakeKatapult
             kat::putLe32(&out[4], 1);
             size = 8;
         }
-        reply(kat::REPLY_ACK, out, size);
+        if (command != mute_on) {
+            reply(kat::REPLY_ACK, out, size);
+        }
         if (command == kat::CMD_COMPLETE) {
             completed = true;
             in_bootloader = !applicationValid();

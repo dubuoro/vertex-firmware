@@ -142,6 +142,12 @@ void ToolheadUpdate::send(core::Tick now)
 void ToolheadUpdate::retry(core::Tick now)
 {
     if (++attempts_ >= ATTEMPTS) {
+        // The bootloader jumps after acknowledging COMPLETE: a lost reply cannot be asked for
+        // again, and the stub was already read back. The handshake tells whether it started.
+        if (op_ == Op::Complete) {
+            step_ = UpdateStep::Done;
+            return;
+        }
         fail(UpdateError::NoReply);
         return;
     }

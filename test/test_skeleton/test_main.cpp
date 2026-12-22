@@ -278,6 +278,11 @@ void test_update_toolhead_that_fails_says_why_and_can_be_typed_again()
     rig.console.type("UPDATE_TOOLHEAD");
     updatePasses(rig, boot, 6'000);
     TEST_ASSERT_TRUE(rig.console.wrote("!! update: no bootloader"));
+    // The toolhead may be in its bootloader: no move until it is updated or the board restarted.
+    TEST_ASSERT_EQUAL(TopState::Error, rig.main.state());
+    rig.console.type("G1 X1 F600");
+    updatePasses(rig, boot, 1);
+    TEST_ASSERT_EQUAL_STRING("!! rejected", rig.console.lastOutput());
     boot.present = true;
     rig.console.type("UPDATE_TOOLHEAD");
     updatePasses(rig, boot, 1'000);

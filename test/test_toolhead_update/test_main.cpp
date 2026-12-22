@@ -146,9 +146,10 @@ void interruptedAfter(uint32_t n)
 void test_an_update_interrupted_at_any_step_can_be_repeated()
 {
     // CONNECT, the erase, the first and a middle block, EOF, the first read, the stub and its read.
+    // A silence at COMPLETE, the last one, counts as done.
     const uint32_t blocks = (IMAGE_BYTES + 63) / 64;
-    for (const uint32_t n : {1U, 2U, 3U, blocks / 2, blocks + 2, blocks + 3, 2 * blocks + 3,
-                             2 * blocks + 4, 2 * blocks + 5}) {
+    for (const uint32_t n :
+         {1U, 2U, 3U, blocks / 2, blocks + 2, blocks + 3, 2 * blocks + 3, 2 * blocks + 4}) {
         interruptedAfter(n);
     }
 }
@@ -165,6 +166,16 @@ void test_a_lost_reply_is_asked_again()
 {
     static Rig rig;
     rig.boot.drop_replies = 1;
+    TEST_ASSERT_TRUE(rig.run());
+    expectImage(rig);
+}
+
+// The bootloader jumps to the application after it, so the reply is not asked for again; the stub
+// was already read back, and the handshake after the reset tells whether the toolhead started.
+void test_a_lost_reply_to_complete_does_not_fail_the_update()
+{
+    static Rig rig;
+    rig.boot.mute_on = test::kat::CMD_COMPLETE;
     TEST_ASSERT_TRUE(rig.run());
     expectImage(rig);
 }
@@ -242,6 +253,7 @@ int main()
     RUN_TEST(test_an_update_interrupted_at_any_step_can_be_repeated);
     RUN_TEST(test_an_interrupted_update_leaves_no_application);
     RUN_TEST(test_a_lost_reply_is_asked_again);
+    RUN_TEST(test_a_lost_reply_to_complete_does_not_fail_the_update);
     RUN_TEST(test_a_nack_is_sent_again);
     RUN_TEST(test_a_command_error_stops_the_update);
     RUN_TEST(test_a_block_that_reads_back_different_leaves_the_stub_erased);
