@@ -168,8 +168,10 @@ heap was 59,360 B, against the 56 KB of resources §3.
 - The page was not told of a shutdown: its panels changed only when loaded again. The board now
   sends `notify_klippy_shutdown` and `notify_klippy_ready` (#196). On both boards at `072a821` the
   shutdown panel showed without loading the page again, after a stop at rest.
-- A page load during a move stopped it, once: a watchdog, most likely the 100 ms one over the
-  state task (#200). Not yet explained.
+- A page load during a move stopped it: the 100 ms watchdog over the state task (#200). The tasks
+  of the network, above it on core 0, delayed its passes by up to 110 ms with the machine at rest
+  (61% of the late passes in `tcpip`, 37% in `wifi`). The state task now runs above them
+  ([ADR 0021](../adr/0021-state-task-priority.md)); not yet verified on the board.
 
 ## Architecture changes (deltas applied to docs/architecture/)
 

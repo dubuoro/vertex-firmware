@@ -174,6 +174,8 @@ extern "C" void app_main()
         }
     }
 
+    platform::raiseStateTask(); // after the servers, which stay below the network
+
     vertex::core::TopState shown = board.state();
     console.writeLine(stateName(shown));
     uint32_t dropped = 0;
