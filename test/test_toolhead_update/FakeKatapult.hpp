@@ -41,6 +41,7 @@ class FakeKatapult
     uint32_t first_write = 0;
     uint32_t last_write = 0;
     bool completed = false;
+    uint32_t periodic = 0;                   // SYNC and HELLO of the main board seen
     size_t pending() const { return size_; } // bytes of a command not yet whole
 
     const uint8_t* at(uint32_t address) const { return &flash_[address - FLASH_BASE]; }
@@ -72,6 +73,10 @@ class FakeKatapult
     {
         hal::CanFrame frame;
         while (bus_.receive(frame)) {
+            if (frame.id == static_cast<uint32_t>(proto::MessageId::Sync) ||
+                frame.id == static_cast<uint32_t>(proto::MessageId::HelloMain)) {
+                ++periodic;
+            }
             if (!present) {
                 continue;
             }

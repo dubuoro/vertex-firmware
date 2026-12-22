@@ -3,6 +3,7 @@
 #include <cstdint>
 
 #include "vertex/app/Homing.hpp"
+#include "vertex/app/ToolheadUpdate.hpp"
 #include "vertex/core/EstopLatch.hpp"
 #include "vertex/core/FlashInterlock.hpp"
 #include "vertex/core/Heartbeat.hpp"
@@ -53,6 +54,8 @@ struct MainBoardSettings
     // The sense resistor of the TMC2209 drivers, which converts the configured current into IRUN:
     // 110 on both boards (hardware §1.2).
     uint16_t driver_sense_milliohm;
+    // None in an image built without the toolhead's, which then refuses the update.
+    ToolheadImage toolhead_image = {};
 };
 
 // The composition root of the main board for the walking skeleton (#30): boot into INIT, read and
@@ -109,6 +112,10 @@ class MainBoard
     [[nodiscard]] core::Status declarePosition(const gcode::Command& command);
     [[nodiscard]] core::Status startHoming(const gcode::Command& command);
     [[nodiscard]] core::Status resetToolhead();
+    [[nodiscard]] core::Status startUpdate();
+    // The update under way, or done and waiting for the reset of this board: no link is kept.
+    bool updating() const { return update_.active() || update_.step() == UpdateStep::Done; }
+    void pollUpdate();
     [[nodiscard]] core::Status pauseMove();
     [[nodiscard]] core::Status resumeMove();
     bool moving() const;
@@ -138,6 +145,11 @@ class MainBoard
     MainBoardSettings settings_;
     core::HeartbeatWatch motion_watch_{MOTION_BEAT_LIMIT};
     Homing homing_;
+    ToolheadUpdate update_;
+    hal::IConsole* update_by_ = nullptr; // who typed the command
+    UpdateStep update_shown_ = UpdateStep::Idle;
+    core::Tick reset_at_{};
+    bool reset_pending_ = false;
     gcode::Interpreter interpreter_;
     // The one line that waits (the host sends the next when it is answered).
     gcode::Command held_{};

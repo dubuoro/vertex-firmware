@@ -10,6 +10,7 @@
 #include "../../targets/host/platform/AssertFailed.hpp"
 #include "../../targets/host/platform/Fakes.hpp"
 #include "../heap_trap.hpp"
+#include "../test_toolhead_update/FakeKatapult.hpp"
 #include "vertex/app/MainBoard.hpp"
 #include "vertex/core/BuildId.hpp"
 #include "vertex/proto/Messages.hpp"
@@ -50,14 +51,18 @@ core::MachineConfig validConfig()
     return c;
 }
 
+constexpr uint32_t TOOL_IMAGE_BYTES = 600;
+const uint8_t TOOL_IMAGE[TOOL_IMAGE_BYTES] = {0x00, 0x40, 0x00, 0x20, 0xC1, 0x28, 0x00, 0x08};
+
 // Both boards and everything they stand on. The main board is node a of the bus, the toolhead b.
 struct Rig
 {
-    explicit Rig(uint32_t tool_version = VERSION, bool with_config = true)
+    explicit Rig(uint32_t tool_version = VERSION, bool with_config = true,
+                 uint32_t image_bytes = TOOL_IMAGE_BYTES)
         : main_dog(clock), endstops(steps), tool_dog(clock),
           main({clock, bus.a(), main_drivers, tmc, main_dog, main_reset, steps, store, console, web,
                 main_latch, interlock, motion, endstops},
-               {VERSION, core::Ticks(2'000'000), 110}),
+               {VERSION, core::Ticks(2'000'000), 110, {TOOL_IMAGE, image_bytes}}),
           tool({clock, bus.b(), extruder, tool_dog, tool_reset, tool_boot, tool_latch},
                {tool_version, core::Ticks(2'000'000)})
     {
@@ -153,6 +158,131 @@ struct Rig
     size_t drained_ = 0;
     bool serve = true; // false: the motion task never runs
 };
+
+// The toolhead seen as its bootloader takes it from the bus: the main board runs alone beside it.
+void updatePasses(Rig& rig, test::FakeKatapult& boot, uint32_t passes)
+{
+    for (uint32_t i = 0; i < passes; ++i) {
+        rig.clock.advance(core::Ticks(2'000)); // 1 ms
+        rig.main.poll();
+        boot.poll();
+    }
+}
+
+void expectUpdated(Rig& rig, test::FakeKatapult& boot)
+{
+    TEST_ASSERT_TRUE(boot.completed);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(TOOL_IMAGE, boot.at(test::FakeKatapult::APPLICATION),
+                                 TOOL_IMAGE_BYTES);
+    TEST_ASSERT_TRUE(rig.console.wrote("update: write"));
+    TEST_ASSERT_EQUAL_STRING("ok", rig.console.lastOutput());
+    TEST_ASSERT_EQUAL(1, rig.main_reset.count());
+}
+
+void test_update_toolhead_leaves_a_version_mismatch()
+{
+    static Rig rig(VERSION ^ 1U);
+    static test::FakeKatapult boot(rig.bus.b());
+    rig.boot(false);
+    TEST_ASSERT_EQUAL(TopState::Error, rig.main.state());
+    rig.console.type("UPDATE_TOOLHEAD");
+    updatePasses(rig, boot, 1'000);
+    expectUpdated(rig, boot);
+}
+
+void test_update_toolhead_in_idle_sends_no_periodic_frame_and_takes_no_move()
+{
+    static Rig rig;
+    static test::FakeKatapult boot(rig.bus.b());
+    rig.boot();
+    rig.console.type("UPDATE_TOOLHEAD");
+    updatePasses(rig, boot, 1);
+    const uint32_t before = boot.periodic;
+    rig.console.type("G1 X1 F600");
+    updatePasses(rig, boot, 1);
+    TEST_ASSERT_EQUAL_STRING("!! busy", rig.console.lastOutput());
+    rig.console.type("UPDATE_TOOLHEAD");
+    updatePasses(rig, boot, 1);
+    TEST_ASSERT_EQUAL_STRING("!! busy", rig.console.lastOutput());
+    // Up to the reset, which on the host restarts nothing.
+    for (uint32_t i = 0; i < 2'000 && rig.main_reset.count() == 0; ++i) {
+        updatePasses(rig, boot, 1);
+    }
+    TEST_ASSERT_EQUAL(before, boot.periodic);
+    TEST_ASSERT_TRUE(boot.completed);
+    TEST_ASSERT_EQUAL(1, rig.main_reset.count());
+}
+
+// A main board that restarted during an update waits in INIT for a toolhead in its bootloader.
+void test_update_toolhead_in_init_with_the_toolhead_in_its_bootloader()
+{
+    static Rig rig;
+    static test::FakeKatapult boot(rig.bus.b());
+    boot.in_bootloader = true;
+    TEST_ASSERT_EQUAL(Status::Ok, rig.main.init());
+    updatePasses(rig, boot, 10);
+    TEST_ASSERT_EQUAL(TopState::Init, rig.main.state());
+    rig.console.type("UPDATE_TOOLHEAD");
+    updatePasses(rig, boot, 1'000);
+    expectUpdated(rig, boot);
+}
+
+void test_update_toolhead_is_refused_with_a_move_a_latch_or_no_image()
+{
+    static Rig moving;
+    moving.boot();
+    moving.console.type("G1 X100 F600");
+    moving.run(2);
+    moving.console.type("UPDATE_TOOLHEAD");
+    moving.run(1);
+    TEST_ASSERT_EQUAL_STRING("!! rejected", moving.console.lastOutput());
+
+    static Rig latched;
+    latched.boot();
+    latched.console.type("M112");
+    latched.console.type("UPDATE_TOOLHEAD");
+    latched.run(1);
+    TEST_ASSERT_EQUAL_STRING("!! rejected", latched.console.lastOutput());
+
+    static Rig bare(VERSION, true, 0);
+    bare.boot();
+    bare.console.type("UPDATE_TOOLHEAD");
+    bare.run(1);
+    TEST_ASSERT_EQUAL_STRING("!! rejected", bare.console.lastOutput());
+}
+
+void test_update_toolhead_stopped_by_m112_does_not_reset_the_main_board()
+{
+    static Rig rig;
+    static test::FakeKatapult boot(rig.bus.b());
+    rig.boot();
+    rig.console.type("UPDATE_TOOLHEAD");
+    for (uint32_t i = 0; i < 1'000 && boot.writes < 3; ++i) {
+        updatePasses(rig, boot, 1);
+    }
+    rig.console.type("M112");
+    updatePasses(rig, boot, 500);
+    TEST_ASSERT_TRUE(rig.console.wrote("!! update: stopped"));
+    TEST_ASSERT_EQUAL(TopState::Estop, rig.main.state());
+    TEST_ASSERT_EQUAL(0, boot.pending());
+    TEST_ASSERT_FALSE(boot.completed);
+    TEST_ASSERT_EQUAL(0, rig.main_reset.count());
+}
+
+void test_update_toolhead_that_fails_says_why_and_can_be_typed_again()
+{
+    static Rig rig;
+    static test::FakeKatapult boot(rig.bus.b());
+    boot.present = false;
+    rig.boot();
+    rig.console.type("UPDATE_TOOLHEAD");
+    updatePasses(rig, boot, 6'000);
+    TEST_ASSERT_TRUE(rig.console.wrote("!! update: no bootloader"));
+    boot.present = true;
+    rig.console.type("UPDATE_TOOLHEAD");
+    updatePasses(rig, boot, 1'000);
+    expectUpdated(rig, boot);
+}
 
 // Lines enough to fill the request ring, with the motion task not run.
 void fillQueue(Rig& rig)
@@ -2204,6 +2334,12 @@ int main()
     RUN_TEST(test_m400_is_not_ok_on_a_stopped_board);
     RUN_TEST(test_m24_that_finds_a_lost_driver_answers_the_held_line_too);
     RUN_TEST(test_an_acceleration_under_the_floor_is_reported);
+    RUN_TEST(test_update_toolhead_leaves_a_version_mismatch);
+    RUN_TEST(test_update_toolhead_in_idle_sends_no_periodic_frame_and_takes_no_move);
+    RUN_TEST(test_update_toolhead_in_init_with_the_toolhead_in_its_bootloader);
+    RUN_TEST(test_update_toolhead_is_refused_with_a_move_a_latch_or_no_image);
+    RUN_TEST(test_update_toolhead_stopped_by_m112_does_not_reset_the_main_board);
+    RUN_TEST(test_update_toolhead_that_fails_says_why_and_can_be_typed_again);
     RUN_TEST(test_a_short_segment_file_puts_out_exactly_its_steps);
     RUN_TEST(test_a_circle_file_returns_to_where_it_started_and_puts_out_its_steps);
     RUN_TEST(test_a_sliced_file_runs_to_its_end_and_puts_out_its_steps);

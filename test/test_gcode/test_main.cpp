@@ -95,6 +95,14 @@ void test_m999_asks_for_the_reset_of_the_toolhead()
     TEST_ASSERT_EQUAL(CommandType::None, c.type);
 }
 
+void test_update_toolhead_is_a_command()
+{
+    Command c;
+    TEST_ASSERT_EQUAL(Status::Ok, gcode::parseLine("update_toolhead", c));
+    TEST_ASSERT_EQUAL(CommandType::ToolheadUpdate, c.type);
+    TEST_ASSERT_EQUAL(Status::ParseError, gcode::parseLine("UPDATE_TOOLHEAD NOW=1", c));
+}
+
 void test_blank_and_comment_lines_are_nothing()
 {
     Command c;
@@ -304,6 +312,7 @@ int main()
     RUN_TEST(test_m998_declares_the_position);
     RUN_TEST(test_g28_homes_the_axes_named_or_all_of_them);
     RUN_TEST(test_m999_asks_for_the_reset_of_the_toolhead);
+    RUN_TEST(test_update_toolhead_is_a_command);
     RUN_TEST(test_blank_and_comment_lines_are_nothing);
     RUN_TEST(test_unsupported_words_are_named_as_such);
     RUN_TEST(test_malformed_lines_are_parse_errors);

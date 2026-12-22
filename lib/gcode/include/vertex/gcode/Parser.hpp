@@ -12,6 +12,7 @@ enum class CommandType : uint8_t {
     Move,           // G0 or G1: a straight move of the axes named by axis_mask
     EmergencyStop,  // M112
     ToolheadReset,  // M999: restart a toolhead that is latched in ESTOP
+    ToolheadUpdate, // UPDATE_TOOLHEAD: write the image the main board carries (update §3)
     Pause,          // M25: brake the move under way and hold the rest
     Resume,         // M24: play what is held
     SetPosition,    // M998: the axes named by axis_mask are at these positions

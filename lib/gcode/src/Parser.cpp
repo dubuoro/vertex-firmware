@@ -116,6 +116,7 @@ constexpr Code CODES[] = {
     {"SET_PRESSURE_ADVANCE", CommandType::Ignored},
     {"SAVE_GCODE_STATE", CommandType::SaveState},
     {"RESTORE_GCODE_STATE", CommandType::RestoreState},
+    {"UPDATE_TOOLHEAD", CommandType::ToolheadUpdate},
     {"EXCLUDE_OBJECT_DEFINE", CommandType::Ignored},
     {"EXCLUDE_OBJECT_START", CommandType::Ignored},
     {"EXCLUDE_OBJECT_END", CommandType::Ignored},

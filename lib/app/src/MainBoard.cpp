@@ -43,10 +43,35 @@ const char* errorText(core::Status status)
     }
 }
 
+const char* updateText(UpdateError error)
+{
+    switch (error) {
+    case UpdateError::NoBootloader:
+        return "!! update: no bootloader";
+    case UpdateError::NoReply:
+        return "!! update: no reply";
+    case UpdateError::Refused:
+        return "!! update: refused";
+    case UpdateError::Layout:
+        return "!! update: layout";
+    case UpdateError::Verify:
+        return "!! update: verify";
+    case UpdateError::Stopped:
+        return "!! update: stopped";
+    case UpdateError::None:
+        break;
+    }
+    return "!! update";
+}
+
+// For the answer to leave the console before the reset.
+constexpr core::Ticks UPDATE_RESET_DELAY{200'000}; // 100 ms
+
 } // namespace
 
 MainBoard::MainBoard(const MainBoardPorts& ports, const MainBoardSettings& settings)
-    : ports_(ports), settings_(settings), reply_(&ports.console), held_by_(&ports.console)
+    : ports_(ports), settings_(settings), update_(ports.can, ports.clock), reply_(&ports.console),
+      held_by_(&ports.console)
 {
 }
 
@@ -162,6 +187,11 @@ void MainBoard::trySendEstop()
 
 void MainBoard::handleFrame(const hal::CanFrame& frame)
 {
+    // The bootloader answers on identifiers of its own, and the application is not there.
+    if (update_.active() && proto::classify(frame) != proto::MessageType::Estop) {
+        update_.receive(frame);
+        return;
+    }
     switch (proto::classify(frame)) {
     case proto::MessageType::Estop:
         // The other board stopped: the same hardware effects, and no frame back.
@@ -193,7 +223,7 @@ void MainBoard::handleFrame(const hal::CanFrame& frame)
 void MainBoard::sendPeriodic()
 {
     const core::Tick now = ports_.clock.now();
-    if (now < next_send_) {
+    if (updating() || now < next_send_) {
         return;
     }
     hal::CanFrame frame;
@@ -418,6 +448,71 @@ core::Status MainBoard::resetToolhead()
     return ports_.can.send(proto::makeReset());
 }
 
+// In ERROR too, where a toolhead of another build leaves the board, and in INIT, where it waits
+// for one that an interrupted update left in its bootloader.
+core::Status MainBoard::startUpdate()
+{
+    const bool stopped = state_ == core::TopState::Init || state_ == core::TopState::Idle ||
+                         state_ == core::TopState::Error;
+    if (ports_.latch.tripped() || !stopped || holding_ || underway() ||
+        settings_.toolhead_image.size == 0) {
+        return core::Status::Rejected;
+    }
+    update_by_ = reply_;
+    update_shown_ = UpdateStep::Idle;
+    update_.start(settings_.toolhead_image);
+    return core::Status::Ok;
+}
+
+void MainBoard::pollUpdate()
+{
+    if (reset_pending_ && !(ports_.clock.now() < reset_at_) && !ports_.latch.tripped()) {
+        reset_pending_ = false;
+        ports_.reset.reset();
+    }
+    if (update_.active()) {
+        if (ports_.latch.tripped()) {
+            update_.stop();
+        }
+        update_.poll();
+    }
+    if (update_.step() == update_shown_) {
+        return;
+    }
+    update_shown_ = update_.step();
+    switch (update_shown_) {
+    case UpdateStep::Idle:
+        break;
+    case UpdateStep::Enter:
+        update_by_->writeLine("update: enter");
+        break;
+    case UpdateStep::Connect:
+        update_by_->writeLine("update: connect");
+        break;
+    case UpdateStep::Erase:
+        update_by_->writeLine("update: erase");
+        break;
+    case UpdateStep::Write:
+        update_by_->writeLine("update: write");
+        break;
+    case UpdateStep::Verify:
+        update_by_->writeLine("update: verify");
+        break;
+    case UpdateStep::Commit:
+        update_by_->writeLine("update: commit");
+        break;
+    case UpdateStep::Done:
+        // ERROR has no other exit, and a reset gives both boards a normal handshake.
+        update_by_->writeLine("ok");
+        reset_at_ = ports_.clock.now() + UPDATE_RESET_DELAY;
+        reset_pending_ = true;
+        break;
+    case UpdateStep::Failed:
+        update_by_->writeLine(updateText(update_.error()));
+        break;
+    }
+}
+
 // A paused move stays ACTIVE and MOVING: the drivers hold the position and the flash lock is kept.
 core::Status MainBoard::pauseMove()
 {
@@ -638,6 +733,10 @@ void MainBoard::runLine(const char* line, hal::IConsole& from)
     if (command.type == gcode::CommandType::None) {
         return;
     }
+    if (updating() && command.type != gcode::CommandType::EmergencyStop) {
+        reply("!! busy");
+        return;
+    }
     // While a line waits, only what stops or restarts the motion passes it, and the modes of the
     // console that does not wait, which are its own.
     const bool own_modes = reply_ != held_by_ && (command.type == gcode::CommandType::Absolute ||
@@ -764,6 +863,12 @@ void MainBoard::perform(gcode::Command command)
         break;
     case gcode::CommandType::ToolheadReset:
         status = resetToolhead();
+        break;
+    case gcode::CommandType::ToolheadUpdate:
+        status = startUpdate();
+        if (status == core::Status::Ok) {
+            return; // answered when it ends
+        }
         break;
     case gcode::CommandType::Pause:
         status = pauseMove();
@@ -939,6 +1044,7 @@ void MainBoard::poll()
         trySendEstop();
     }
     sendPeriodic();
+    pollUpdate();
     pollDrivers();
     pollMotionBeat();
     finishMoveIfDone();
