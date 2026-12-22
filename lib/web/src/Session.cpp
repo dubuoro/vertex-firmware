@@ -145,13 +145,14 @@ bool rawMentionsStop(const char* text, size_t length)
 
 } // namespace
 
-void Session::send(const Writer& out, ISink& sink)
+void Session::send(const Writer& out, ISink& sink, uint8_t client)
 {
-    sink.send(out.data(), out.size());
+    sink.send(client, out.data(), out.size());
 }
 
-void Session::receive(const char* message, size_t length, ISink& sink)
+void Session::receive(uint8_t client, const char* message, size_t length, ISink& sink)
 {
+    from_ = client;
     // What already waits to be read is of nothing this message starts.
     drain(sink);
     Writer out(reply_, sizeof reply_);
@@ -173,12 +174,12 @@ void Session::receive(const char* message, size_t length, ISink& sink)
     if (!out.ok()) {
         Writer refused(reply_, sizeof reply_);
         writeError(refused, "null", -32603, "Answer too long");
-        send(refused, sink);
+        send(refused, sink, client);
     } else if (out.size() != 0) {
-        send(out, sink);
+        send(out, sink, client);
     }
     if (busy_) {
-        notifyResponse(sink, "!! busy");
+        notifyResponse(sink, client, "!! busy");
     }
 }
 
@@ -310,8 +311,8 @@ bool Session::result(Writer& out, const char* method, int params)
     } else if (is("printer.objects.query") || is("printer.objects.subscribe")) {
         const uint32_t objects = objectsOf(params);
         if (is("printer.objects.subscribe")) {
-            subscribed_ = objects;
-            next_push_ = now_;
+            subscribed_[from_] = objects;
+            next_push_[from_] = now_;
         }
         out.raw("{\"eventtime\":");
         writeTime(out);
@@ -501,6 +502,7 @@ void Session::script(Writer& out, const char* id, int params, bool batched)
     std::memcpy(script_, text, sizeof script_);
     std::memcpy(id_, id, std::strlen(id) + 1);
     next_ = at;
+    owner_ = from_;
     sent_ = command.type;
     running_ = true;
     waiting_ = true;
@@ -514,7 +516,7 @@ bool Session::submitNext(ISink& sink)
         return false;
     }
     if (!machine_.submit(line)) {
-        notifyResponse(sink, "!! busy");
+        notifyResponse(sink, owner_, "!! busy");
         finishScript(sink, "!! busy");
         return true;
     }
@@ -541,7 +543,7 @@ void Session::finishScript(ISink& sink, const char* error)
     } else {
         writeError(out, id_, 400, error);
     }
-    send(out, sink);
+    send(out, sink, owner_);
 }
 
 void Session::take(const char* line, ISink& sink)
@@ -577,11 +579,18 @@ void Session::take(const char* line, ISink& sink)
 
 void Session::notifyResponse(ISink& sink, const char* line)
 {
+    for (uint8_t client = 0; client < CLIENTS; ++client) {
+        notifyResponse(sink, client, line);
+    }
+}
+
+void Session::notifyResponse(ISink& sink, uint8_t client, const char* line)
+{
     Writer out(reply_, sizeof reply_);
     out.raw("{\"jsonrpc\":\"2.0\",\"method\":\"notify_gcode_response\",\"params\":[");
     out.text(line);
     out.raw("]}");
-    send(out, sink);
+    send(out, sink, client);
 }
 
 void Session::drain(ISink& sink)
@@ -601,23 +610,29 @@ void Session::poll(core::Tick now, ISink& sink)
         restore_ = false;
         ++unowned_;
     }
-    if (subscribed_ == 0 || now < next_push_) {
-        return;
-    }
-    next_push_ = now + PUSH_PERIOD;
-    Writer out(reply_, sizeof reply_);
-    out.raw("{\"jsonrpc\":\"2.0\",\"method\":\"notify_status_update\",\"params\":[");
-    writeStatus(out, subscribed_);
-    out.raw(",");
-    writeTime(out);
-    out.raw("]}");
-    if (out.ok()) {
-        send(out, sink);
+    for (uint8_t client = 0; client < CLIENTS; ++client) {
+        if (subscribed_[client] == 0 || now < next_push_[client]) {
+            continue;
+        }
+        next_push_[client] = now + PUSH_PERIOD;
+        Writer out(reply_, sizeof reply_);
+        out.raw("{\"jsonrpc\":\"2.0\",\"method\":\"notify_status_update\",\"params\":[");
+        writeStatus(out, subscribed_[client]);
+        out.raw(",");
+        writeTime(out);
+        out.raw("]}");
+        if (out.ok()) {
+            send(out, sink, client);
+        }
     }
 }
 
-void Session::reset()
+void Session::reset(uint8_t client)
 {
+    subscribed_[client] = 0;
+    if (client != owner_) {
+        return;
+    }
     if (waiting_) {
         ++unowned_;
     }
@@ -625,7 +640,6 @@ void Session::reset()
     running_ = false;
     waiting_ = false;
     saved_ = false;
-    subscribed_ = 0;
 }
 
 } // namespace vertex::web
