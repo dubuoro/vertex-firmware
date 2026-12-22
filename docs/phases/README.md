@@ -25,7 +25,7 @@ for it.
 | 2     | Motion XYZ              | Planner, lookahead, pause and resume, homing, e-stop and watchdog                             | Done     |
 | 3     | G-code and commands     | Parser for G-code and Klipper-style extended commands, serial console                         | Done     |
 | 4     | Web interface           | HTTP and WebSocket: status, jog, command console, with motion running                         | Done     |
-| 5     | CAN and toolhead        | `proto`, TWAI to EBB42 link, toolhead image, its watchdog and e-stop                          | Proposed |
+| 5     | CAN and toolhead        | `proto`, TWAI to EBB42 link, toolhead image, its watchdog and e-stop                          | Open     |
 | 6     | Extrusion               | Extruder steps over CAN, synchronised with XYZ, pressure advance                              | Proposed |
 | 7     | Thermal and safety      | Thermal protection and control on both boards, heaters enabled                                | Proposed |
 | 8     | Storage and jobs        | SD card, config and state persistence, job execution, upload                                  | Proposed |
@@ -164,6 +164,24 @@ the browser is not part of the phase.
 | The margin of 4 ms of ADR 0018 holds with the network up and a job streamed over serial        | bench          | #176  |
 
 Phase 4 was closed on 2026-12-22: every row holds, as written in `04-web.md`.
+
+### Phase 5 exit criteria
+
+Phase 5 is DONE when each row below holds and is written in `05-can-toolhead.md`. A limit is
+written in its issue before it is measured. The extruder stream and pressure advance (phase 6),
+the heaters (phase 7) and the gate of the toolhead's flash writes (#118), which has nothing to guard
+until the toolhead writes, are not part of the phase.
+
+| Criterion                                                                                       | Where          | Issue |
+| ----------------------------------------------------------------------------------------------- | -------------- | ----- |
+| The main board detects the loss of the toolhead within a limit                                  | host and bench | #208  |
+| With the link down or the toolhead stopped, a new move is refused with a message that says why  | host           | #209  |
+| An e-stop on either board stops the other during a move, timed on the wiring of the machine     | bench          | #210  |
+| With the CAN cable pulled and put back, both boards behave as written and neither blocks        | bench          | #211  |
+| The watchdog of the toolhead is chosen from the longest pass measured                           | bench          | #167  |
+| Frames lost to a full queue are counted and reported                                            | host and bench | #110  |
+| Every order of resets ends with both boards ready                                               | host and bench | #178  |
+| The main board updates the toolhead, the configuration untouched; an interrupted update repeats | bench          | #212  |
 
 ## Report skeleton
 
