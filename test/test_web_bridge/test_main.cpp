@@ -1,8 +1,10 @@
 // The crossing between the server task and the state task, and the origin it accepts (#185).
 #include <cstdio>
+#include <cstring>
 #include <unity.h>
 
 #include "vertex/web/Bridge.hpp"
+#include "vertex/web/Origin.hpp"
 
 using vertex::core::TopState;
 using vertex::web::Bridge;
@@ -102,6 +104,24 @@ void test_a_restart_is_wanted_once()
     TEST_ASSERT_FALSE(bridge.restartWanted());
 }
 
+void test_only_the_address_of_the_board_is_an_origin()
+{
+    using vertex::web::originAllowed;
+    const uint8_t parts[4] = {192, 168, 1, 50};
+    uint32_t address = 0;
+    std::memcpy(&address, parts, sizeof address);
+    for (const char* origin : {"", "http://192.168.1.50", "http://192.168.1.50:80"}) {
+        TEST_ASSERT_TRUE_MESSAGE(originAllowed(origin, address), origin);
+    }
+    for (const char* origin :
+         {"http://192.168.1.5", "http://192.168.1.500", "http://192.168.1.50.evil.com",
+          "https://192.168.1.50", "null"}) {
+        TEST_ASSERT_FALSE_MESSAGE(originAllowed(origin, address), origin);
+    }
+    TEST_ASSERT_TRUE(originAllowed("", 0));
+    TEST_ASSERT_FALSE(originAllowed("http://0.0.0.0", 0));
+}
+
 } // namespace
 
 int main()
@@ -114,5 +134,6 @@ int main()
     RUN_TEST(test_the_reader_sees_the_last_snapshot_published);
     RUN_TEST(test_the_stop_calls_at_once_and_queues_nothing);
     RUN_TEST(test_a_restart_is_wanted_once);
+    RUN_TEST(test_only_the_address_of_the_board_is_an_origin);
     return UNITY_END();
 }
