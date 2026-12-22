@@ -141,6 +141,10 @@ Z 25.
 
 The device view of OrcaSlicer shows the page served by the board.
 
+The page and `M114` of the serial console gave the same position before and after a jog of +10 mm
+on X and on Y, after a homing from the page: 0, 0, 0 and then 10, 10, 0, on both boards at
+`072a821`, 2026-12-22. The page showed `Standby` and the console `IDLE` (#184).
+
 ## Bugs found
 
 - After a reset the first join fails with reason 208, the access point asking to come back later.
