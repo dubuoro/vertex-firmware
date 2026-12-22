@@ -163,6 +163,14 @@ WebSocket during a further move and load was answered in 126 ms, the connection 
 page showed the shutdown. The stop at the pins was not measured. The lowest free internal heap was
 60,536 B.
 
+### Host tests of the API calls
+
+2026-12-22: every call that `lib/web` answers has a host test (#182). The refusals that had none,
+or whose message was not checked, now have it: a request with no method, a restart during motion,
+a script in a batch, a missing script and a line too long. `pio test -e native-test`: 384 passed,
+1 skipped. The handlers in `targets/esp32s3`, such as the check of `Origin` and the 404 of port 80,
+have no host test; `originAllowed` and `web::Files`, which they call, do.
+
 ## Bugs found
 
 - After a reset the first join fails with reason 208, the access point asking to come back later.
