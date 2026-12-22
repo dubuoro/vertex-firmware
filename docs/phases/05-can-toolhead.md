@@ -18,6 +18,9 @@ the resets of either board and the update of the toolhead. The exit criteria are
 - The main board marks the link `DOWN` after 300 ms without an answer of the toolhead to its hello,
   forgets the state the toolhead had reported, and says `toolhead link lost` and `toolhead link up`
   (#208). The protocol and the toolhead did not change.
+- With the link `DOWN`, or the toolhead reporting `ESTOP` or `ERROR`, the main board stops with an
+  e-stop under a move, a pause or a homing, and refuses a move or a homing at rest
+  (#209, [ADR 0023](../adr/0023-a-move-needs-the-toolhead.md)).
 
 ## Measurements
 
@@ -44,6 +47,16 @@ Three runs, times from the command as sent by the PC, read in steps of 10 ms.
 A first run read the serial port in steps of 200 ms and is not counted. The loss comes before 300 ms
 from the command because the limit runs from the last answer, up to a period of hello earlier.
 
+A toolhead gone under the main board, the same day, `-bench` images, build `781cc36b`. The limits, a
+stop within 400 ms and no false stop in 30 minutes, were written in #209 before the runs.
+
+| What                                                                     | Result                   |
+| ------------------------------------------------------------------------ | ------------------------ |
+| `!th stall 800` during a move of X, from the command to `ESTOP`, one run | 263 ms                   |
+| `G1` after a reset of the main board, the toolhead still latched         | `!! toolhead in estop`   |
+| 30 minutes of moves of X and Y at 100 mm/s, Mainsail open                | 932 moves, no link lost  |
+| `M999` from `IDLE`: the link while the toolhead restarts                 | lost and up 250 ms apart |
+
 ## Bugs found
 
 In the review, before the bench:
@@ -53,8 +66,11 @@ In the review, before the bench:
 - A restart asked over the web reset the main board during an update.
 - The design sent zeros to complete a cut command; the phase 0 report had measured that this does not
   help, and none are sent.
+- A line read in the pass where the link ran out was accepted and then stopped by an e-stop, with the
+  board at rest (#209).
 
 ## Deferred
 
 - A reset of the main board inside a command leaves the bootloader deaf until the power of the
   toolhead is cut, as accepted in [ADR 0010](../adr/0010-toolhead-update.md). One run was made.
+- A toolhead that resets and answers again within 300 ms is not seen (#209, phase 6).
