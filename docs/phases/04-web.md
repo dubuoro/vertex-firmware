@@ -145,6 +145,15 @@ The page and `M114` of the serial console gave the same position before and afte
 on X and on Y, after a homing from the page: 0, 0, 0 and then 10, 10, 0, on both boards at
 `072a821`, 2026-12-22. The page showed `Standby` and the console `IDLE` (#184).
 
+### A move past a limit, and a move during a load
+
+Both boards on `-bench` images of `072a821`, 2026-12-22. A jog of -10 mm on X from the page, at
+zero, was refused: the console showed `travel` and the position stayed (#185).
+
+A move to X150 Y150 Z60 at 30 mm/s, with the page reloaded and the files of port 80 fetched by the
+PC, was stopped by the board, latch reason `Watchdog`: see the bug below. The lowest free internal
+heap was 59,360 B, against the 56 KB of resources §3.
+
 ## Bugs found
 
 - After a reset the first join fails with reason 208, the access point asking to come back later.
@@ -159,6 +168,8 @@ on X and on Y, after a homing from the page: 0, 0, 0 and then 10, 10, 0, on both
 - The page was not told of a shutdown: its panels changed only when loaded again. The board now
   sends `notify_klippy_shutdown` and `notify_klippy_ready` (#196). On both boards at `072a821` the
   shutdown panel showed without loading the page again, after a stop at rest.
+- A page load during a move stopped it, once: a watchdog, most likely the 100 ms one over the
+  state task (#200). Not yet explained.
 
 ## Architecture changes (deltas applied to docs/architecture/)
 
