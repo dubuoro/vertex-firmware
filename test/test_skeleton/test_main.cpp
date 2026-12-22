@@ -96,7 +96,17 @@ struct Rig
         if (poll_main) {
             main.poll();
         }
-        tool.poll();
+        if (!tool_mute) {
+            tool.poll();
+            return;
+        }
+        // A toolhead that answers nothing. What reaches it is read, to count the stops sent to it.
+        hal::CanFrame frame;
+        while (bus.b().receive(frame)) {
+            if (proto::classify(frame) == proto::MessageType::Estop) {
+                ++stops_heard;
+            }
+        }
     }
     void run(uint32_t passes, bool poll_main = true)
     {
@@ -132,6 +142,9 @@ struct Rig
             {tool_version_, core::Ticks(2'000'000)});
         TEST_ASSERT_EQUAL(Status::Ok, tool.init());
     }
+
+    bool tool_mute = false;
+    uint32_t stops_heard = 0;
 
     host::FakeTickSource clock;
     host::VirtualCanBus bus;
@@ -354,6 +367,141 @@ void test_the_loss_is_not_said_after_an_estop()
     silence(rig, 500);
     TEST_ASSERT_EQUAL(core::LinkState::Down, rig.main.link());
     TEST_ASSERT_FALSE(rig.console.wrote("toolhead link lost"));
+}
+
+// A toolhead that says a state and nothing else: the frame of its latch, if it sent one, was not
+// received.
+void report(Rig& rig, TopState state)
+{
+    rig.tool_mute = true;
+    TEST_ASSERT_EQUAL(Status::Ok, rig.bus.b().send(proto::makeHelloToolhead(VERSION, state)));
+    rig.run(1);
+}
+
+void refused(Rig& rig, const char* line, const char* why)
+{
+    rig.console.type(line);
+    rig.run(1);
+    TEST_ASSERT_EQUAL_STRING(why, rig.console.lastOutput());
+    TEST_ASSERT_EQUAL(TopState::Idle, rig.main.state());
+    TEST_ASSERT_FALSE(rig.main_latch.tripped());
+    TEST_ASSERT_FALSE(rig.main_drivers.enabled());
+}
+
+void test_a_move_and_a_homing_are_refused_with_the_link_down()
+{
+    Rig rig;
+    rig.boot();
+    rig.tool_mute = true;
+    rig.run(40);
+    refused(rig, "G1 X10 F600", "!! toolhead link down");
+    refused(rig, "G28 X", "!! toolhead link down");
+    rig.tool_mute = false;
+    rig.run(20);
+    rig.console.type("G1 X10 F600");
+    rig.run(1);
+    TEST_ASSERT_EQUAL_STRING("ok", rig.console.lastOutput());
+}
+
+void test_a_move_and_a_homing_are_refused_with_the_toolhead_stopped()
+{
+    Rig rig;
+    rig.boot();
+    report(rig, TopState::Estop);
+    refused(rig, "G1 X10 F600", "!! toolhead in estop");
+    refused(rig, "G28 X", "!! toolhead in estop");
+    report(rig, TopState::Error);
+    refused(rig, "G1 X10 F600", "!! toolhead in error");
+    refused(rig, "G28 X", "!! toolhead in error");
+}
+
+void test_the_ways_out_are_not_refused_with_an_unavailable_toolhead()
+{
+    Rig rig;
+    rig.boot();
+    report(rig, TopState::Estop);
+    for (const char* line : {"M999", "M998 X0 Y0 Z0"}) {
+        rig.console.type(line);
+        rig.run(1);
+        TEST_ASSERT_EQUAL_STRING("ok", rig.console.lastOutput());
+    }
+    rig.console.type("UPDATE_TOOLHEAD");
+    rig.run(1);
+    TEST_ASSERT_TRUE(rig.console.wrote("update: enter"));
+}
+
+// The move is under way and has put steps out.
+void startLongMove(Rig& rig)
+{
+    rig.console.type("G1 X200 F600");
+    rig.run(30);
+    TEST_ASSERT_TRUE(rig.steps.running());
+}
+
+// The toolhead falls silent: nothing at 150 ms, stopped by 350 ms, and the frame is sent.
+void expectStopOnLoss(Rig& rig)
+{
+    rig.tool_mute = true;
+    rig.run(15);
+    TEST_ASSERT_FALSE(rig.main_latch.tripped());
+    rig.run(20);
+    TEST_ASSERT_EQUAL(TopState::Estop, rig.main.state());
+    TEST_ASSERT_EQUAL(EstopReason::LinkLost, rig.main_latch.reason());
+    TEST_ASSERT_FALSE(rig.steps.running());
+    TEST_ASSERT_FALSE(rig.main_drivers.enabled());
+    TEST_ASSERT_EQUAL_UINT32(1, rig.stops_heard);
+    TEST_ASSERT_TRUE(rig.console.wrote("toolhead link lost"));
+}
+
+void test_a_lost_link_stops_a_move()
+{
+    Rig rig;
+    rig.boot();
+    startLongMove(rig);
+    expectStopOnLoss(rig);
+}
+
+void test_a_lost_link_stops_a_paused_move()
+{
+    Rig rig;
+    rig.boot();
+    startLongMove(rig);
+    rig.console.type("M25");
+    rig.run(20);
+    expectStopOnLoss(rig);
+}
+
+void test_a_lost_link_stops_a_homing()
+{
+    Rig rig;
+    rig.boot(false);
+    rig.endstops.place(0, 200 * 80); // 200 mm at 80 steps/mm
+    rig.console.type("G28 X");
+    rig.run(10);
+    TEST_ASSERT_EQUAL(core::Activity::Homing, rig.main.facets().activity);
+    expectStopOnLoss(rig);
+}
+
+void expectStopOnReport(TopState state, const char* why)
+{
+    Rig rig;
+    rig.boot();
+    startLongMove(rig);
+    report(rig, state);
+    rig.run(2);
+    TEST_ASSERT_EQUAL(TopState::Estop, rig.main.state());
+    TEST_ASSERT_EQUAL(EstopReason::Remote, rig.main_latch.reason());
+    TEST_ASSERT_FALSE(rig.steps.running());
+    TEST_ASSERT_FALSE(rig.main_drivers.enabled());
+    TEST_ASSERT_EQUAL_UINT32(0, rig.stops_heard);
+    TEST_ASSERT_TRUE(rig.console.wrote(why));
+    TEST_ASSERT_TRUE(rig.web.wrote(why));
+}
+
+void test_a_toolhead_that_reports_a_stop_stops_a_move_with_no_frame_back()
+{
+    expectStopOnReport(TopState::Estop, "toolhead in estop");
+    expectStopOnReport(TopState::Error, "toolhead in error");
 }
 
 // Lines enough to fill the request ring, with the motion task not run.
@@ -1057,14 +1205,14 @@ void test_m999_is_rejected_out_of_idle_and_sends_nothing()
     moving.boot();
     moving.console.type("G1 X10 F600");
     moving.run(5);
-    moving.tool_latch.trip(EstopReason::Remote); // latched, so a RESET that came would restart it
-    moving.run(2);
-    TEST_ASSERT_EQUAL(TopState::Estop, moving.tool.state());
     TEST_ASSERT_EQUAL(TopState::Active, moving.main.state());
     moving.console.type("M999");
-    moving.run(2);
+    moving.main.poll();
     TEST_ASSERT_EQUAL_STRING("!! rejected", moving.console.lastOutput());
-    TEST_ASSERT_EQUAL_UINT32(0, moving.tool_reset.count());
+    hal::CanFrame sent;
+    while (moving.bus.b().receive(sent)) {
+        TEST_ASSERT_TRUE(proto::classify(sent) != proto::MessageType::Reset);
+    }
 
     Rig stopped;
     stopped.boot();
@@ -2410,6 +2558,13 @@ int main()
     RUN_TEST(test_a_late_main_board_reads_the_answer_before_the_limit);
     RUN_TEST(test_the_hello_of_another_build_does_not_keep_the_link);
     RUN_TEST(test_the_loss_is_not_said_after_an_estop);
+    RUN_TEST(test_a_move_and_a_homing_are_refused_with_the_link_down);
+    RUN_TEST(test_a_move_and_a_homing_are_refused_with_the_toolhead_stopped);
+    RUN_TEST(test_the_ways_out_are_not_refused_with_an_unavailable_toolhead);
+    RUN_TEST(test_a_lost_link_stops_a_move);
+    RUN_TEST(test_a_lost_link_stops_a_paused_move);
+    RUN_TEST(test_a_lost_link_stops_a_homing);
+    RUN_TEST(test_a_toolhead_that_reports_a_stop_stops_a_move_with_no_frame_back);
     RUN_TEST(test_update_toolhead_leaves_a_version_mismatch);
     RUN_TEST(test_update_toolhead_in_idle_sends_no_periodic_frame_and_takes_no_move);
     RUN_TEST(test_update_toolhead_in_init_with_the_toolhead_in_its_bootloader);
