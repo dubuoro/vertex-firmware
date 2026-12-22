@@ -115,6 +115,10 @@ motion. The top state was `ERROR` from the boot, as expected of two boards on di
 
 A missing asset is answered 404, and the server logs `error calling setsockopt : 22` once.
 
+With the toolhead on an image of `e980957` as well, sent by the path of #24, and the same
+configuration written back, the board is `ready` and the page shows the panels of the toolhead, the
+machine and the console, with no error in the console of the browser.
+
 ## Bugs found
 
 - After a reset the first join fails with reason 208, the access point asking to come back later.
