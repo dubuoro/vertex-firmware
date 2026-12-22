@@ -50,9 +50,10 @@ void motionTask(void* context)
     uint32_t last_begin = esp_cpu_get_cycle_count();
 #endif
     for (;;) {
-        // A tick is far inside the 32 ms the parts are prepared ahead, unless 64 parts last less
-        // (TODO(#176)). A wake from the step interrupt would put FreeRTOS code, and its strings
-        // in flash, on the step path.
+        // A tick is far inside the 32 ms the parts are prepared ahead, and inside the 4 ms that
+        // the shortest parts cover (ADR 0018): 2.2 ms with the network and a streamed job (#176).
+        // A wake from the step interrupt would put FreeRTOS code, and its strings in flash, on the
+        // step path.
         vTaskDelay(1);
 #ifdef VERTEX_BENCH
         const uint32_t filled = job.steps->fillCycles();

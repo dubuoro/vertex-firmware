@@ -72,9 +72,10 @@ the flash claim exclude each other ([ADR 0014](../adr/0014-flash-write-gate.md))
   server of the IDF does not limit. None of these times is measured (#186).
 - The `M112` times start when the line leaves the console. The receipt on the USB and the wait for
   the state task to read it are not in them.
-- The limits of 20 ms and 100 ms are not chosen from the longest pass under load. The longest gaps
-  measured were 2.0 ms for the planner and 3.0 ms for the state task, with no network load and no job
-  streaming. The 100 ms is over the 63 ms that a driver that does not answer holds the state task.
+- The limits of 20 ms and 100 ms are not chosen from the longest pass under load. With the network
+  loaded and a job streamed over serial, the longest gaps measured were 2.2 ms for the planner and
+  4.6 ms for the state task. The 100 ms is over the 63 ms that a driver that does not answer holds
+  the state task.
 - The step rate reached 3,900 steps/s, and only the motor of X was present. A higher rate was not
   measured.
 - The planner prepares parts ahead of the ring, so a hung planner with no watch would leave 0.27 to

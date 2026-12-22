@@ -171,6 +171,29 @@ a script in a batch, a missing script and a line too long. `pio test -e native-t
 1 skipped. The handlers in `targets/esp32s3`, such as the check of `Origin` and the 404 of port 80,
 have no host test; `originAllowed` and `web::Files`, which they call, do.
 
+### The motion task with the network loaded and a job streamed
+
+2026-12-22, both boards on `-bench` images of `283103f`, Mainsail open in a browser, the 190 files
+of port 80 fetched in a loop, four at a time, while a file was sent over the serial console (#176).
+The limit of 3.6 ms was written in #176 first: in `test_motion` a pass that late survives, and one
+4.1 ms late starves the stream. STEP and DIR at the pins, against the host reference.
+
+| Value                          | 800 one-step segments | Sliced cone of phase 3 |
+| ------------------------------ | --------------------- | ---------------------- |
+| Lines and time to send them    | 1,201 in 1.4 s        | 20,499 in 802.5 s      |
+| Longest gap of the motion task | 2.15 ms               | 2.20 ms                |
+| Longest gap of the state task  | 4.1 ms                | 4.6 ms                 |
+| Step counts of X, Y and Z      | difference 0          | difference 0           |
+| Files fetched during the job   | 190 of 190            | 17,290 of 17,290       |
+| Lowest free internal heap      | 67,180 B              | 60,920 B               |
+
+- The margin of ADR 0018 holds, and the feed needs no further bound. No line was refused, the latch
+  stayed clear and no flash write was made.
+- The capture of the cone is at 4 MHz. One at 8 MHz lost samples after 190 s, with the PC also making
+  the load, and its counts were not used.
+- The analyser channel of E was on `DRIVER_ENABLE`, and its one edge is the drivers being released at
+  the end of the job.
+
 ## Bugs found
 
 - After a reset the first join fails with reason 208, the access point asking to come back later.
