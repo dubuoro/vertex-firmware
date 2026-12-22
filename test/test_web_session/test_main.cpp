@@ -155,6 +155,8 @@ void test_an_unknown_method_and_bad_json_are_errors()
     ASSERT_HOLDS(rig.sink.last(), "\"id\":7,\"error\":{\"code\":-32601");
     rig.send("{\"method\":");
     ASSERT_HOLDS(rig.sink.last(), "\"code\":-32700");
+    rig.send("{\"id\":3}");
+    ASSERT_HOLDS(rig.sink.last(), "\"id\":3,\"error\":{\"code\":-32600");
 }
 
 void test_a_batch_is_answered_as_a_batch()
@@ -314,7 +316,7 @@ void test_a_restart_is_refused_while_the_machine_moves()
     rig.machine.snapshot.state = TopState::Active;
     rig.call("printer.firmware_restart");
     TEST_ASSERT_EQUAL(0, rig.machine.restarts);
-    ASSERT_HOLDS(rig.sink.last(), "\"error\"");
+    ASSERT_HOLDS(rig.sink.last(), "!! rejected");
     rig.machine.snapshot.state = TopState::Estop;
     rig.call("printer.restart");
     TEST_ASSERT_EQUAL(1, rig.machine.restarts);
@@ -328,11 +330,13 @@ void test_a_script_that_cannot_be_taken_is_refused()
     ASSERT_HOLDS(rig.sink.last(), "!! busy");
     rig.machine.taking = true;
     rig.send("[{\"method\":\"printer.gcode.script\",\"params\":{\"script\":\"G28\"},\"id\":1}]");
-    ASSERT_HOLDS(rig.sink.last(), "\"error\"");
+    ASSERT_HOLDS(rig.sink.last(), "No script in a batch");
+    rig.call("printer.gcode.script", "{}");
+    ASSERT_HOLDS(rig.sink.last(), "Script missing or too long");
     static char long_line[200];
     std::memset(long_line, 'G', sizeof long_line - 1);
     rig.script(long_line);
-    ASSERT_HOLDS(rig.sink.last(), "\"error\"");
+    ASSERT_HOLDS(rig.sink.last(), "Line too long");
     TEST_ASSERT_EQUAL(0, rig.machine.count);
 }
 
