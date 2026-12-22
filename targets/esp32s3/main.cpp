@@ -17,6 +17,7 @@
 #include "vertex/core/FlashInterlock.hpp"
 #include "vertex/core/assertion.hpp"
 #include "vertex/web/Bridge.hpp"
+#include "vertex_toolhead_image.h"
 
 namespace
 {
@@ -131,10 +132,13 @@ extern "C" void app_main()
     static vertex::web::Bridge web(stopFromWeb);
     static platform::EndStops endstops;
     VERTEX_ALWAYS_ASSERT(endstops.init(steps) == Status::Ok);
-    static vertex::app::MainBoard board(
-        {clock, can, drivers, driver_bus, watchdog, reset, steps, store, board_console, web, latch,
-         interlock, motion, endstops},
-        {vertex::core::BUILD_ID, WATCHDOG_TIMEOUT, DRIVER_SENSE_MILLIOHM});
+    static vertex::app::MainBoard board({clock, can, drivers, driver_bus, watchdog, reset, steps,
+                                         store, board_console, web, latch, interlock, motion,
+                                         endstops},
+                                        {vertex::core::BUILD_ID,
+                                         WATCHDOG_TIMEOUT,
+                                         DRIVER_SENSE_MILLIOHM,
+                                         {VERTEX_TOOLHEAD_IMAGE, sizeof VERTEX_TOOLHEAD_IMAGE}});
 
     char line[96];
 #ifdef VERTEX_BENCH

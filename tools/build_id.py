@@ -26,6 +26,8 @@ HASHED = (
     "sdkconfig.defaults",
     "tools/pio_language_subset.py",
     "tools/pio_warnings.py",
+    "tools/pio_toolhead_image.py",
+    "tools/toolhead_image.py",
 )
 NOT_HASHED_PARTS = ("host", "__pycache__")
 
