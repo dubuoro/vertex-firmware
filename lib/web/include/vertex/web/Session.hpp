@@ -11,23 +11,26 @@
 namespace vertex::web
 {
 
-// The subset of Moonraker's JSON-RPC that Mainsail needs, for one client: it takes the text of a
-// WebSocket message and writes the answers into a fixed buffer. It knows no socket.
+// The subset of Moonraker's JSON-RPC that Mainsail needs, for two clients that share the console of
+// the web: it takes the text of a WebSocket message and writes the answers into a fixed buffer. It
+// knows no socket.
 class Session
 {
   public:
     static constexpr size_t REPLY = 4096;
     static constexpr size_t SCRIPT = 512;
     static constexpr size_t LINE = 96; // the longest line the board takes
+    static constexpr uint8_t CLIENTS = 2;
 
     explicit Session(IMachine& machine) : machine_(machine) {}
 
-    void receive(const char* message, size_t length, ISink& sink);
+    // `client` is below CLIENTS, here and in reset().
+    void receive(uint8_t client, const char* message, size_t length, ISink& sink);
     // Carries the script under way forward and pushes the status once a second.
     void poll(core::Tick now, ISink& sink);
-    // The client went away: what was not yet handed over is dropped. poll() goes on being
-    // called, which restores the modes a script had saved.
-    void reset();
+    // The client went away: what it had not yet handed over is dropped. poll() goes on being
+    // called, which restores the modes its script had saved.
+    void reset(uint8_t client);
 
   private:
     void call(Writer& out, int request, bool batched);
@@ -43,14 +46,18 @@ class Session
     void writeStatus(Writer& out, uint32_t objects);
     uint32_t objectsOf(int params) const;
     void writeTime(Writer& out) const;
+    // A line of the console, to one client or to all of them.
     void notifyResponse(ISink& sink, const char* line);
-    void send(const Writer& out, ISink& sink);
+    void notifyResponse(ISink& sink, uint8_t client, const char* line);
+    void send(const Writer& out, ISink& sink, uint8_t client);
 
     IMachine& machine_;
     Reader reader_;
     core::Tick now_{};
-    core::Tick next_push_{};
-    uint32_t subscribed_ = 0; // one bit for each object
+    core::Tick next_push_[CLIENTS] = {};
+    uint32_t subscribed_[CLIENTS] = {}; // one bit for each object
+    uint8_t from_ = 0;                  // of the message being answered
+    uint8_t owner_ = 0;                 // of the script under way
 
     // The script under way: the lines not yet handed over, and the call that waits for them.
     char script_[SCRIPT] = {};

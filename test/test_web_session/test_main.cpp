@@ -59,15 +59,20 @@ class FakeMachine final : public vertex::web::IMachine
 class Sink final : public vertex::web::ISink
 {
   public:
-    void send(const char* message, size_t length) override
+    void send(uint8_t client, const char* message, size_t length) override
     {
+        to_[count % 8] = client;
         TEST_ASSERT_EQUAL(std::strlen(message), length);
         std::snprintf(messages[count++ % 8], sizeof messages[0], "%s", message);
     }
     const char* last() const { return count == 0 ? "" : messages[(count - 1) % 8]; }
     const char* before() const { return count < 2 ? "" : messages[(count - 2) % 8]; }
 
+    int client() const { return count == 0 ? -1 : to_[(count - 1) % 8]; }
+    int client_before() const { return count < 2 ? -1 : to_[(count - 2) % 8]; }
+
     char messages[8][Session::REPLY] = {};
+    uint8_t to_[8] = {};
     size_t count = 0;
 };
 
@@ -80,7 +85,7 @@ struct Rig
             machine.snapshot.axis_maximum[a] = 220.0F;
         }
     }
-    void send(const char* message) { session.receive(message, std::strlen(message), sink); }
+    void send(const char* message) { session.receive(from, message, std::strlen(message), sink); }
     void call(const char* method, const char* params = "{}")
     {
         char message[512];
@@ -105,6 +110,7 @@ struct Rig
     Sink sink;
     Session session;
     Tick now{};
+    uint8_t from = 0; // the client that send() speaks for
 };
 
 #define ASSERT_HOLDS(text, part) TEST_ASSERT_NOT_NULL_MESSAGE(std::strstr(text, part), text)
@@ -210,7 +216,7 @@ void test_a_subscriber_gets_the_status_once_a_second()
     ASSERT_HOLDS(rig.sink.last(), "\"method\":\"notify_status_update\"");
     ASSERT_HOLDS(rig.sink.last(), "\"toolhead\"");
     TEST_ASSERT_NULL(std::strstr(rig.sink.last(), "\"webhooks\""));
-    rig.session.reset();
+    rig.session.reset(0);
     rig.poll(5000);
     TEST_ASSERT_EQUAL(sent + 1, rig.sink.count);
 }
@@ -384,7 +390,7 @@ void test_a_client_that_goes_away_leaves_the_modes_restored()
     rig.machine.say("ok");
     rig.poll();
     TEST_ASSERT_EQUAL(3, rig.machine.count);
-    rig.session.reset();
+    rig.session.reset(0);
     rig.poll();
     TEST_ASSERT_EQUAL(3, rig.machine.count); // the move is not answered yet
     rig.script("G90");
@@ -455,6 +461,101 @@ void test_a_script_with_a_long_id_is_answered()
     ASSERT_HOLDS(rig.sink.last(), "\"id\":\"123e4567-e89b-12d3-a456-426614174000\",\"result\"");
 }
 
+void test_each_client_gets_the_answer_of_its_own_call()
+{
+    Rig rig;
+    rig.from = 1;
+    rig.call("printer.info");
+    TEST_ASSERT_EQUAL(1, rig.sink.count);
+    TEST_ASSERT_EQUAL(1, rig.sink.client());
+    rig.script("G28");
+    rig.from = 0;
+    rig.call("printer.info");
+    TEST_ASSERT_EQUAL(0, rig.sink.client());
+    rig.machine.say("ok");
+    rig.poll();
+    TEST_ASSERT_EQUAL(1, rig.sink.client()); // the script was of the second
+    ASSERT_HOLDS(rig.sink.last(), "\"result\":\"ok\"");
+}
+
+void test_a_script_of_the_second_client_is_busy_while_one_is_under_way()
+{
+    Rig rig;
+    rig.script("G28");
+    rig.from = 1;
+    rig.script("G1 X1 F600");
+    TEST_ASSERT_EQUAL(1, rig.machine.count);
+    TEST_ASSERT_EQUAL(1, rig.sink.client());
+    TEST_ASSERT_EQUAL(2, rig.sink.count); // the error and the console line, both to it alone
+    ASSERT_HOLDS(rig.sink.before(), "\"error\"");
+    ASSERT_HOLDS(rig.sink.last(), "!! busy");
+    rig.machine.say("ok");
+    rig.poll();
+    TEST_ASSERT_EQUAL(0, rig.sink.client());
+    ASSERT_HOLDS(rig.sink.last(), "\"result\":\"ok\"");
+}
+
+void test_a_line_of_the_board_goes_to_both_clients()
+{
+    Rig rig;
+    rig.machine.say("!! driver");
+    rig.poll();
+    TEST_ASSERT_EQUAL(2, rig.sink.count);
+    TEST_ASSERT_EQUAL(0, rig.sink.client_before());
+    TEST_ASSERT_EQUAL(1, rig.sink.client());
+    TEST_ASSERT_EQUAL_STRING(rig.sink.before(), rig.sink.last());
+}
+
+void test_each_subscriber_gets_its_own_objects()
+{
+    Rig rig;
+    rig.call("printer.objects.subscribe", "{\"objects\":{\"toolhead\":null}}");
+    rig.from = 1;
+    rig.call("printer.objects.subscribe", "{\"objects\":{\"webhooks\":null}}");
+    rig.poll();
+    ASSERT_HOLDS(rig.sink.before(), "\"toolhead\"");
+    ASSERT_HOLDS(rig.sink.last(), "\"webhooks\"");
+    TEST_ASSERT_NULL(std::strstr(rig.sink.last(), "\"toolhead\""));
+    TEST_ASSERT_EQUAL(0, rig.sink.client_before());
+    TEST_ASSERT_EQUAL(1, rig.sink.client());
+}
+
+void test_a_client_that_goes_away_leaves_the_other_subscribed()
+{
+    Rig rig;
+    rig.call("printer.objects.subscribe", "{\"objects\":{\"toolhead\":null}}");
+    rig.from = 1;
+    rig.script("SAVE_GCODE_STATE\\nG91");
+    rig.session.reset(0); // not the owner of the script
+    rig.machine.say("ok");
+    rig.poll();
+    TEST_ASSERT_EQUAL_STRING("G91", rig.machine.lines[1]);
+    const size_t sent = rig.sink.count;
+    rig.poll(2000);
+    TEST_ASSERT_EQUAL(sent, rig.sink.count); // client 0 is gone and 1 never subscribed
+    rig.from = 0;
+    rig.call("printer.objects.subscribe", "{\"objects\":{\"toolhead\":null}}");
+    rig.session.reset(1); // the owner
+    const size_t before = rig.sink.count;
+    rig.poll(2000);
+    TEST_ASSERT_EQUAL(before + 1, rig.sink.count);
+    TEST_ASSERT_EQUAL(0, rig.sink.client());
+}
+
+void test_the_script_of_a_client_that_went_away_answers_nobody()
+{
+    Rig rig;
+    rig.from = 1;
+    rig.script("SAVE_GCODE_STATE\\nG91\\nG1 X10");
+    rig.machine.say("ok");
+    rig.poll();
+    rig.session.reset(1);
+    rig.machine.say("ok");
+    rig.poll();
+    TEST_ASSERT_EQUAL(0, rig.sink.count);
+    TEST_ASSERT_EQUAL_STRING("RESTORE_GCODE_STATE", rig.machine.lines[2]);
+}
+
 } // namespace
 
 int main()
@@ -480,5 +581,11 @@ int main()
     RUN_TEST(test_a_long_comment_does_not_refuse_the_script);
     RUN_TEST(test_an_error_already_waiting_is_not_the_new_script_s);
     RUN_TEST(test_a_script_with_a_long_id_is_answered);
+    RUN_TEST(test_each_client_gets_the_answer_of_its_own_call);
+    RUN_TEST(test_a_script_of_the_second_client_is_busy_while_one_is_under_way);
+    RUN_TEST(test_a_line_of_the_board_goes_to_both_clients);
+    RUN_TEST(test_each_subscriber_gets_its_own_objects);
+    RUN_TEST(test_a_client_that_goes_away_leaves_the_other_subscribed);
+    RUN_TEST(test_the_script_of_a_client_that_went_away_answers_nobody);
     return UNITY_END();
 }

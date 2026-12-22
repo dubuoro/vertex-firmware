@@ -9,7 +9,8 @@ idf_component_register(SRCS "esp32s3/main.cpp"
                             "esp32s3/platform/MotionTask.cpp"
                             "esp32s3/platform/Network.cpp"
                             "esp32s3/platform/Platform.cpp"
-                            "esp32s3/platform/StepOutput.cpp")
+                            "esp32s3/platform/StepOutput.cpp"
+                            "esp32s3/platform/WebServer.cpp")
 
 # ESP-IDF adds its own -std; the project's, here, has to come last, and this is its only place in
 # the ESP32-S3 image: PlatformIO drops a second copy of a flag and keeps the earlier one (#85).

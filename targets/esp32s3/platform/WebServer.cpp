@@ -1,0 +1,240 @@
+#include "WebServer.hpp"
+
+#include <atomic>
+#include <cerrno>
+#include <cstdint>
+#include <sys/socket.h>
+#include <unistd.h>
+
+#include "esp_http_server.h"
+#include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+
+#include "Network.hpp"
+#include "vertex/web/Clients.hpp"
+#include "vertex/web/Origin.hpp"
+#include "vertex/web/Session.hpp"
+
+namespace vertex::platform
+{
+namespace
+{
+
+constexpr uint16_t PORT = 7125;
+constexpr size_t MESSAGE = 2048; // a longer one closes the connection
+constexpr size_t ORIGIN = 64;
+constexpr uint64_t POLL_PERIOD_US = 20'000;
+// How long a client has to take one message, or half of its frame, before it is closed: the server
+// task reads no e-stop meanwhile (#186).
+constexpr int64_t SEND_LIMIT_US = 100'000;
+
+// The sockets of the clients and the one session they share. Every member is of the server task,
+// except the flag of the queued poll.
+class Server final : public web::ISink
+{
+  public:
+    Server(web::IMachine& machine, const hal::ITickSource& clock) : session_(machine), clock_(clock)
+    {
+    }
+
+    void send(uint8_t client, const char* message, size_t length) override
+    {
+        const int fd = clients_.target(client);
+        if (fd < 0) {
+            return;
+        }
+        httpd_ws_frame_t frame{};
+        frame.type = HTTPD_WS_TYPE_TEXT;
+        frame.payload = reinterpret_cast<uint8_t*>(const_cast<char*>(message));
+        frame.len = length;
+        if (httpd_ws_send_frame_async(handle, fd, &frame) == ESP_OK) {
+            // A client that only listens is in use too: not the one to purge.
+            (void)httpd_sess_update_lru_counter(handle, fd);
+        } else {
+            // The session hears of it from closed(), outside the call that is sending.
+            clients_.fail(client);
+            (void)httpd_sess_trigger_close(handle, fd);
+        }
+    }
+
+    void opened(int fd)
+    {
+        closed(fd); // a descriptor used again
+        const web::Clients::Opened place = clients_.open(fd);
+        if (place.evicted >= 0) {
+            (void)httpd_sess_trigger_close(handle, place.evicted);
+            session_.reset(place.place);
+        }
+    }
+
+    void closed(int fd)
+    {
+        const int place = clients_.close(fd);
+        if (place >= 0) {
+            session_.reset(static_cast<uint8_t>(place));
+        }
+    }
+
+    // False closes the connection.
+    bool receive(httpd_req_t* request)
+    {
+        httpd_ws_frame_t frame{};
+        // A PONG, which some clients send as a heartbeat unasked, is read and dropped.
+        if (httpd_ws_recv_frame(request, &frame, 0) != ESP_OK || frame.len > MESSAGE ||
+            (frame.type != HTTPD_WS_TYPE_TEXT && frame.type != HTTPD_WS_TYPE_PONG)) {
+            return false;
+        }
+        frame.payload = message_;
+        if (frame.len != 0 && httpd_ws_recv_frame(request, &frame, MESSAGE) != ESP_OK) {
+            return false;
+        }
+        if (frame.type == HTTPD_WS_TYPE_PONG) {
+            return true;
+        }
+        const int place = clients_.find(httpd_req_to_sockfd(request));
+        if (place < 0) {
+            return false; // its place was taken
+        }
+        session_.receive(static_cast<uint8_t>(place), reinterpret_cast<const char*>(message_),
+                         frame.len, *this);
+        return true;
+    }
+
+    void poll()
+    {
+        queued.store(false, std::memory_order_release);
+        session_.poll(clock_.now(), *this);
+    }
+
+    httpd_handle_t handle = nullptr;
+    std::atomic<bool> queued{false};
+
+  private:
+    web::Session session_;
+    const hal::ITickSource& clock_;
+    web::Clients clients_;
+    uint8_t message_[MESSAGE] = {};
+};
+
+Server& serverOf(httpd_handle_t handle)
+{
+    return *static_cast<Server*>(httpd_get_global_user_ctx(handle));
+}
+
+esp_err_t checkOrigin(httpd_req_t* request)
+{
+    char origin[ORIGIN] = "";
+    const esp_err_t read = httpd_req_get_hdr_value_str(request, "Origin", origin, sizeof origin);
+    // One that does not fit is not that of the board.
+    if (read != ESP_OK && read != ESP_ERR_NOT_FOUND) {
+        return ESP_FAIL;
+    }
+    return web::originAllowed(origin, networkAddress()) ? ESP_OK : ESP_FAIL;
+}
+
+// In place of the send of the server, which takes a message sent in part for a whole one and
+// blocks for its timeout: this one gives the client SEND_LIMIT_US to take all of it.
+int sendNow(httpd_handle_t, int fd, const char* data, size_t length, int)
+{
+    const int64_t until = esp_timer_get_time() + SEND_LIMIT_US;
+    const bool sent = web::sendWhole(
+        data, length,
+        [fd](const char* at, size_t left) {
+            const ssize_t took = ::send(fd, at, left, MSG_DONTWAIT);
+            if (took < 0) {
+                return errno == EAGAIN || errno == EWOULDBLOCK ? 0 : -1;
+            }
+            return static_cast<int>(took);
+        },
+        [until] {
+            vTaskDelay(1);
+            return esp_timer_get_time() < until;
+        });
+    return sent ? static_cast<int>(length) : HTTPD_SOCK_ERR_FAIL;
+}
+
+esp_err_t onOpen(httpd_req_t* request)
+{
+    const int fd = httpd_req_to_sockfd(request);
+    if (httpd_sess_set_send_override(request->handle, fd, sendNow) != ESP_OK) {
+        return ESP_FAIL;
+    }
+    serverOf(request->handle).opened(fd);
+    return ESP_OK;
+}
+
+esp_err_t onFrame(httpd_req_t* request)
+{
+    return serverOf(request->handle).receive(request) ? ESP_OK : ESP_FAIL;
+}
+
+// With a close function, closing the socket is its duty.
+void onClose(httpd_handle_t handle, int fd)
+{
+    serverOf(handle).closed(fd);
+    (void)close(fd);
+}
+
+void onPoll(void* context)
+{
+    static_cast<Server*>(context)->poll();
+}
+
+// The timer only asks: the session is touched by the server task. One poll is queued at a time.
+void onTimer(void* context)
+{
+    Server& server = *static_cast<Server*>(context);
+    if (!server.queued.exchange(true, std::memory_order_acq_rel) &&
+        httpd_queue_work(server.handle, onPoll, &server) != ESP_OK) {
+        server.queued.store(false, std::memory_order_release);
+    }
+}
+
+// Static storage: nothing frees it.
+void keep(void*) {}
+
+} // namespace
+
+core::Status startWebServer(web::IMachine& machine, const hal::ITickSource& clock)
+{
+    static Server server(machine, clock);
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wmissing-field-initializers"
+    httpd_config_t config = HTTPD_DEFAULT_CONFIG();
+#pragma GCC diagnostic pop
+    config.server_port = PORT;
+    config.core_id = 0;
+    config.task_priority = static_cast<unsigned>(uxTaskPriorityGet(nullptr));
+    config.stack_size = 8192;
+    config.max_open_sockets =
+        web::Session::CLIENTS + 1; // the one that takes a place is open before it does
+    config.lru_purge_enable = true;
+    config.recv_wait_timeout = 1;
+    config.send_wait_timeout = 1;
+    config.global_user_ctx = &server;
+    config.global_user_ctx_free_fn = keep;
+    config.close_fn = onClose;
+
+    httpd_uri_t websocket{};
+    websocket.uri = "/websocket";
+    websocket.method = HTTP_GET;
+    websocket.handler = onFrame;
+    websocket.is_websocket = true;
+    websocket.ws_pre_handshake_cb = checkOrigin;
+    websocket.ws_post_handshake_cb = onOpen;
+
+    esp_timer_create_args_t timer_args{};
+    timer_args.callback = onTimer;
+    timer_args.arg = &server;
+    timer_args.name = "web";
+    esp_timer_handle_t timer = nullptr;
+
+    const bool started = httpd_start(&server.handle, &config) == ESP_OK &&
+                         httpd_register_uri_handler(server.handle, &websocket) == ESP_OK &&
+                         esp_timer_create(&timer_args, &timer) == ESP_OK &&
+                         esp_timer_start_periodic(timer, POLL_PERIOD_US) == ESP_OK;
+    return started ? core::Status::Ok : core::Status::IoError;
+}
+
+} // namespace vertex::platform

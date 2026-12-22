@@ -22,6 +22,10 @@ namespace vertex::platform
 namespace
 {
 
+// Written by the event task, kept for the server task.
+std::atomic<uint32_t> own_address{0};
+// Written at boot, before anything reads it.
+bool station_started = false;
 // Written by the event task, read and cleared by the state task.
 std::atomic<uint32_t> joined_address{0};
 std::atomic<bool> lost{false};
@@ -38,6 +42,7 @@ void onEvent(void*, esp_event_base_t base, int32_t id, void* data)
     if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
         const auto& event = *static_cast<const ip_event_got_ip_t*>(data);
         joined_address.store(event.ip_info.ip.addr, std::memory_order_relaxed);
+        own_address.store(event.ip_info.ip.addr, std::memory_order_relaxed);
     } else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
         const auto& event = *static_cast<const wifi_event_sta_disconnected_t*>(data);
         lost_reason.store(event.reason, std::memory_order_relaxed);
@@ -94,7 +99,18 @@ core::Status startNetwork()
     storage_failed = startStorage() != ESP_OK;
     const bool started = startStation();
     core::leaveGuarded(start_mark);
+    station_started = started;
     return started ? core::Status::Ok : core::Status::IoError;
+}
+
+bool networkStarted()
+{
+    return station_started;
+}
+
+uint32_t networkAddress()
+{
+    return own_address.load(std::memory_order_relaxed);
 }
 
 bool networkNotice(core::Tick now, char* line, size_t size)
@@ -139,6 +155,16 @@ namespace vertex::platform
 core::Status startNetwork()
 {
     return core::Status::Ok;
+}
+
+bool networkStarted()
+{
+    return false;
+}
+
+uint32_t networkAddress()
+{
+    return 0;
 }
 
 bool networkNotice(core::Tick, char*, size_t)

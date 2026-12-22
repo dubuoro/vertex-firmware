@@ -41,7 +41,9 @@ composition layer, never an include between siblings.
 `web` knows Moonraker and no socket. It reads the machine and commands it through `web::IMachine`,
 which the composition root implements: a command of the browser is the line that the serial console
 would send, so the refusals are the same, and only the e-stop goes past the queue of lines. The
-sockets are in the platform of the main board.
+implementation is `web::Bridge`, which is also the second console of `app` and crosses between the
+server task and the state task with no lock. The sockets are in the platform of the main board: a
+WebSocket on port 7125 for two clients, with no login, which refuses a page of another origin.
 
 Each image compiles only the layers it lists. A layer may include another only when every
 image that contains it also contains the other.

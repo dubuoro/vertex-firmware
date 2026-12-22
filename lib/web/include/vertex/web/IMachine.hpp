@@ -42,11 +42,11 @@ class IMachine
     ~IMachine() = default;
 };
 
-// Where the messages to one client go.
+// Where the messages to the clients go. A client that is not there is the sink's to drop.
 class ISink
 {
   public:
-    virtual void send(const char* message, size_t length) = 0;
+    virtual void send(uint8_t client, const char* message, size_t length) = 0;
 
   protected:
     ~ISink() = default;
