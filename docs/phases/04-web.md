@@ -61,12 +61,34 @@ Run on 2026-12-21 with both boards on the `-bench` images of `ab1a696` (build `0
 | Jog of X and Y by 100 mm, Z by 20 | each answered `ok`, position as asked | 50 mm/s for X and Y, 10 mm/s for Z |
 | `G1 X500`                         | `!! travel`, position unchanged       | X at 100                           |
 
+### E-stop over the WebSocket
+
+The same images, 2026-12-21: five stops of a move to X150 Y150 Z60 at 30 mm/s, 2 s after it was
+sent, with `STEP` of X, Y and Z and `DRIVER_ENABLE` on a logic analyser at 4 MHz. The limit of
+200 ms was written in #186 first. The time is from the request to the answer on the PC, over
+Wi-Fi; the outputs are cut before the answer is sent, so it bounds the time to the last pulse.
+
+| Value                               | Result                    | Conditions          |
+| ----------------------------------- | ------------------------- | ------------------- |
+| Request to answer                   | 46.8 to 62.9 ms           | five stops, no load |
+| Last `STEP` to `DRIVER_ENABLE` high | 49 to 283 us after it     | the same            |
+| `STEP` edges after `DRIVER_ENABLE`  | none                      | the same            |
+| `printer.firmware_restart` after it | back `ready`, `M999` `ok` | five times          |
+
+In the first capture `STEP` of Z has 78 edges fewer than twice that of X, in gaps of up to 15 ms
+about 0.3 s after the start, while X is regular. The next two captures have no gap and the last
+two keep the ratio. A contact of the analyser is the likely cause and is not confirmed.
+
 ## Bugs found
 
 - After a reset the first join fails with reason 208, the access point asking to come back later.
   With one attempt the board stayed off the network in 2 of 5 boots; the retry joins.
 - The toolhead updater of `spikes/can-link` has another partition table and overwrites `config`:
   the configuration has to be written again after an update of the toolhead.
+
+- A stop from the web that lands inside a pass of the state task answers the line that waits
+  `!! rejected` instead of `!! estop`: seen in one of five. The latch is looked at before the
+  held line is retried, and the retry refuses it.
 
 ## Architecture changes (deltas applied to docs/architecture/)
 
@@ -76,8 +98,8 @@ Run on 2026-12-21 with both boards on the `-bench` images of `ab1a696` (build `0
 
 ## Carried forward
 
-- Not run on a board: the e-stop, the restart, a lost network or client, a browser and the heap
-  the server takes (#185, #186, #187).
+- Not run on a board: an e-stop during a page load, a lost network or client, a browser and the
+  heap the server takes (#185, #186, #187).
 - The time of a request, about 55 ms on the local network, is not explained. The answer is sent as
   a header and a payload, and the delayed acknowledgement of TCP is a suspect, not measured.
 - A third client takes the place of the oldest, so three views that reconnect by themselves keep
