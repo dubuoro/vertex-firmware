@@ -119,6 +119,26 @@ With the toolhead on an image of `e980957` as well, sent by the path of #24, and
 configuration written back, the board is `ready` and the page shows the panels of the toolhead, the
 machine and the console, with no error in the console of the browser.
 
+### E-stop from the page and during a load
+
+Both boards on `-bench` images of `e980957`, 2026-12-21, the analyser at 2 MHz, the limit of
+200 ms written in #186 first. During a load, the 190 files of port 80 were fetched by the PC, four
+at a time, and the stop was sent with 60 of them received, in a move at 30 mm/s. From the page, the
+move at 10 mm/s was typed in the console and stopped with the button of Mainsail; the time is taken
+in the page, from the send of the request to its answer.
+
+| Value                               | Result                | Conditions                   |
+| ----------------------------------- | --------------------- | ---------------------------- |
+| Request to answer during a load     | 57.9 to 88.3 ms       | five stops, from the PC      |
+| Click to the send of the request    | 0.3 to 1.3 ms         | three stops of the page      |
+| Request to answer from the page     | 13 to 54 ms           | the same                     |
+| Last `STEP` to `DRIVER_ENABLE` high | 37 to 767 us after it | the eight stops              |
+| `STEP` edges after `DRIVER_ENABLE`  | none                  | the eight stops              |
+| `Firmware Restart` of the page      | back `ready`          | the page recovers on its own |
+
+Home all and a jog of each axis from the page were run first: the board reported X 10, Y 10 and
+Z 25.
+
 ## Bugs found
 
 - After a reset the first join fails with reason 208, the access point asking to come back later.
@@ -138,8 +158,9 @@ machine and the console, with no error in the console of the browser.
 
 ## Carried forward
 
-- Not run on a board: jog from the page, an e-stop during a page load, a lost network, the page in
-  OrcaSlicer and the heap during motion (#184, #185, #186, #187).
+- Not run on a board: a lost network and the heap during motion (#184, #187).
+- The view of OrcaSlicer takes one of the two places of the WebSocket, so with a tab of a browser a
+  script of the PC has none left.
 - The time of a request, about 55 ms on the local network, is not explained. The answer is sent as
   a header and a payload, and the delayed acknowledgement of TCP is a suspect, not measured.
 - A third client takes the place of the oldest, so three views that reconnect by themselves keep
