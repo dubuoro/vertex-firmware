@@ -79,7 +79,10 @@ marks. A driver back from a lost supply starts at its reset current, and gets it
 up to 300 ms; a loss and return shorter than that also moves its axis at a coarser microstep.
 
 Lines come from two consoles, the serial one and the one of the web, and each is answered on the
-console it came from; a line that answers no command, such as a failed homing, goes to both.
+console it came from; a line that answers no command, such as a failed homing, goes to both. The
+distance mode (`G90`, `G91`) and the feed belong to the console, with one slot each for
+`SAVE_GCODE_STATE` and `RESTORE_GCODE_STATE`; the offset of `G92` and the factor of `M220` are of
+the machine.
 
 The console answers a line with `ok` when it is taken. One line at a time waits
 ([ADR 0020](../adr/0020-console-flow-control.md)): a move for room in the queue, `M400`, `G4`,

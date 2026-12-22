@@ -681,6 +681,7 @@ bool MainBoard::mustWait(const gcode::Command& command) const
 void MainBoard::perform(gcode::Command command)
 {
     core::Status status = core::Status::Ok;
+    interpreter_.select(reply_ == &ports_.web_console ? 1U : 0U);
     switch (command.type) {
     case gcode::CommandType::None:
     case gcode::CommandType::Accepted:
@@ -694,7 +695,7 @@ void MainBoard::perform(gcode::Command command)
         break;
     case gcode::CommandType::Move:
         reportE(command);
-        interpreter_.apply(command, position_mm_);
+        (void)interpreter_.apply(command, position_mm_);
         // A line of F or E alone moves nothing.
         if (command.axis_mask != 0) {
             status = startMove(command);
@@ -703,11 +704,13 @@ void MainBoard::perform(gcode::Command command)
     case gcode::CommandType::Absolute:
     case gcode::CommandType::Relative:
     case gcode::CommandType::SpeedFactor:
-        interpreter_.apply(command, position_mm_);
+    case gcode::CommandType::SaveState:
+    case gcode::CommandType::RestoreState:
+        status = interpreter_.apply(command, position_mm_);
         break;
     case gcode::CommandType::SetOffset:
         reportE(command);
-        interpreter_.apply(command, position_mm_);
+        (void)interpreter_.apply(command, position_mm_);
         break;
     case gcode::CommandType::SetPosition:
         status = declarePosition(command);

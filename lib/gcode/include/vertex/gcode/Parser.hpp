@@ -27,6 +27,8 @@ enum class CommandType : uint8_t {
     ReportInfo,     // M115
     Limits,         // M204, SET_VELOCITY_LIMIT: a zero field leaves that limit as it is
     SpeedFactor,    // M220
+    SaveState,      // SAVE_GCODE_STATE: keep the distance mode and the feed
+    RestoreState,   // RESTORE_GCODE_STATE: take back what was saved
     Ignored,        // temperature, fan and slicer lines; `name` says which
 };
 

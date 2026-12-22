@@ -114,6 +114,8 @@ constexpr Code CODES[] = {
     {"M999", CommandType::ToolheadReset},
     {"SET_VELOCITY_LIMIT", CommandType::Limits},
     {"SET_PRESSURE_ADVANCE", CommandType::Ignored},
+    {"SAVE_GCODE_STATE", CommandType::SaveState},
+    {"RESTORE_GCODE_STATE", CommandType::RestoreState},
     {"EXCLUDE_OBJECT_DEFINE", CommandType::Ignored},
     {"EXCLUDE_OBJECT_START", CommandType::Ignored},
     {"EXCLUDE_OBJECT_END", CommandType::Ignored},
@@ -270,7 +272,10 @@ core::Status parse(const char* p, Command& out)
     for (const Code& code : CODES) {
         if (same(out.name, code.name)) {
             out.type = code.type;
-            if (code.type == CommandType::Ignored) {
+            // The words of the two state commands are not read: there is one slot, and a
+            // MOVE=1 of a restore moves nothing.
+            if (code.type == CommandType::Ignored || code.type == CommandType::SaveState ||
+                code.type == CommandType::RestoreState) {
                 return core::Status::Ok;
             }
             return same(code.name, "SET_VELOCITY_LIMIT") ? parseVelocityLimit(p, out)

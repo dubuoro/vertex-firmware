@@ -611,6 +611,52 @@ void test_a_line_that_answers_no_command_goes_to_both_consoles()
     TEST_ASSERT_EQUAL_STRING(rig.console.lastOutput(), rig.web.lastOutput());
 }
 
+// The jog of the browser is relative; the lines of the serial keep their own meaning (#182).
+void test_a_relative_jog_of_the_web_does_not_change_the_serial()
+{
+    Rig rig;
+    rig.boot();
+    rig.console.type("M998 X0 Y0 Z0");
+    rig.web.type("SAVE_GCODE_STATE NAME=_ui_movement");
+    rig.web.type("G91");
+    rig.web.type("G1 X10 F600");
+    rig.run(20'000);
+    TEST_ASSERT_EQUAL_STRING("ok", rig.web.lastOutput());
+    rig.console.type("G1 X5 F600"); // absolute, while the web is still relative
+    rig.run(20'000);
+    TEST_ASSERT_EQUAL_FLOAT(5.0F, rig.main.position(0));
+    rig.web.type("G1 X10"); // still relative, with the feed of the web
+    rig.run(20'000);
+    TEST_ASSERT_EQUAL_FLOAT(15.0F, rig.main.position(0));
+    rig.web.type("RESTORE_GCODE_STATE NAME=_ui_movement");
+    rig.web.type("G1 X2 F600");
+    rig.run(20'000);
+    TEST_ASSERT_EQUAL_STRING("ok", rig.web.lastOutput());
+    TEST_ASSERT_EQUAL_FLOAT(2.0F, rig.main.position(0));
+}
+
+void test_the_feed_of_one_console_is_not_the_other_one_s()
+{
+    Rig rig;
+    rig.boot();
+    rig.console.type("M998 X0 Y0 Z0");
+    rig.web.type("G1 X1 F600");
+    rig.run(20'000);
+    rig.console.type("G1 X2"); // the serial has given no feed
+    rig.run(1);
+    TEST_ASSERT_EQUAL_STRING("!! parse", rig.console.lastOutput());
+}
+
+void test_a_restore_with_nothing_saved_is_refused()
+{
+    Rig rig;
+    rig.boot();
+    rig.console.type("SAVE_GCODE_STATE");
+    rig.web.type("RESTORE_GCODE_STATE"); // the save above is of the other console
+    rig.run(1);
+    TEST_ASSERT_EQUAL_STRING("!! rejected", rig.web.lastOutput());
+}
+
 // A clock that extends a narrow counter loses a wrap that nobody read (core::TickExtender).
 void test_the_toolhead_reads_its_clock_at_every_pass_with_no_main_board()
 {
@@ -1971,6 +2017,9 @@ int main()
     RUN_TEST(test_a_line_that_waits_answers_its_own_console_and_the_other_is_busy);
     RUN_TEST(test_a_stop_from_either_console_passes_a_waiting_line);
     RUN_TEST(test_a_line_that_answers_no_command_goes_to_both_consoles);
+    RUN_TEST(test_a_relative_jog_of_the_web_does_not_change_the_serial);
+    RUN_TEST(test_the_feed_of_one_console_is_not_the_other_one_s);
+    RUN_TEST(test_a_restore_with_nothing_saved_is_refused);
     RUN_TEST(test_the_toolhead_reads_its_clock_at_every_pass_with_no_main_board);
     RUN_TEST(test_m999_from_idle_restarts_a_latched_toolhead);
     RUN_TEST(test_a_restarted_toolhead_passes_the_handshake_again_under_a_main_board_in_idle);

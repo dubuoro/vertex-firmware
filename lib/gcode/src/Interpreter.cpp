@@ -3,12 +3,21 @@
 namespace vertex::gcode
 {
 
-void Interpreter::apply(Command& command, const float (&position_mm)[AXES])
+core::Status Interpreter::apply(Command& command, const float (&position_mm)[AXES])
 {
-    if (command.type == CommandType::Absolute) {
-        relative_ = false;
+    Modes& modes = modes_[source_];
+    if (command.type == CommandType::SaveState) {
+        saved_[source_] = modes;
+        has_saved_[source_] = true;
+    } else if (command.type == CommandType::RestoreState) {
+        if (!has_saved_[source_]) {
+            return core::Status::Rejected;
+        }
+        modes = saved_[source_];
+    } else if (command.type == CommandType::Absolute) {
+        modes.relative = false;
     } else if (command.type == CommandType::Relative) {
-        relative_ = true;
+        modes.relative = true;
     } else if (command.type == CommandType::SpeedFactor) {
         factor_ = command.percent / 100.0F;
     }
@@ -19,20 +28,21 @@ void Interpreter::apply(Command& command, const float (&position_mm)[AXES])
         if (command.type == CommandType::SetOffset) {
             offset_mm_[axis] = position_mm[axis] - command.value_mm[axis];
         } else if (command.type == CommandType::Move) {
-            command.value_mm[axis] += relative_ ? position_mm[axis] : offset_mm_[axis];
+            command.value_mm[axis] += modes.relative ? position_mm[axis] : offset_mm_[axis];
         }
     }
     if (command.type != CommandType::Move) {
-        return;
+        return core::Status::Ok;
     }
     // A feed that is not positive is refused by the mover, and does not replace the last good one.
     if (command.has_feed && command.feed_mm_min > 0.0F) {
-        feed_mm_min_ = command.feed_mm_min;
-    } else if (!command.has_feed && feed_mm_min_ > 0.0F) {
+        modes.feed_mm_min = command.feed_mm_min;
+    } else if (!command.has_feed && modes.feed_mm_min > 0.0F) {
         command.has_feed = true;
-        command.feed_mm_min = feed_mm_min_;
+        command.feed_mm_min = modes.feed_mm_min;
     }
     command.feed_mm_min *= factor_;
+    return core::Status::Ok;
 }
 
 void Interpreter::clearOffset(uint8_t axis_mask)
