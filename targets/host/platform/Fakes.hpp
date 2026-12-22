@@ -7,6 +7,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <functional>
 
@@ -447,6 +448,17 @@ class FakeConsole final : public hal::IConsole
         ++in_count_;
     }
     size_t outputCount() const { return out_count_; }
+    // The oldest line not yet taken, for a reader that follows the output.
+    bool takeOutput(char* out, size_t capacity)
+    {
+        if (out_count_ == 0) {
+            return false;
+        }
+        std::snprintf(out, capacity, "%s", out_[out_head_].data());
+        out_head_ = (out_head_ + 1) % LINES;
+        --out_count_;
+        return true;
+    }
     // Every line ever written, which the ring of eight does not keep counting.
     size_t answers() const { return answers_; }
     // The newest line written, or "" if none.

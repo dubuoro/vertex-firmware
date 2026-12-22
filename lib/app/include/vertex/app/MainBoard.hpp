@@ -82,6 +82,8 @@ class MainBoard
     const core::MachineConfig& config() const { return config_; }
     // Where the last accepted line ends.
     float position(uint8_t axis) const { return position_mm_[axis]; }
+    // Machine position minus the position a file reads (G92).
+    float offset(uint8_t axis) const { return interpreter_.offset(axis); }
 
   private:
     void apply(core::Event event);

@@ -87,7 +87,7 @@ the machine.
 The console answers a line with `ok` when it is taken. One line at a time waits
 ([ADR 0020](../adr/0020-console-flow-control.md)): a move for room in the queue, `M400`, `G4`,
 `M84` and `G28` for the moves to end. Meanwhile `M112`, `M25` and `M24` act at once and any other
-line is answered `!! busy`. An e-stop, a lost driver or a failed homing drops the line that waits.
+line is answered `!! busy`, except the lines that change only the modes of the other console. An e-stop, a lost driver or a failed homing drops the line that waits.
 `M84` and `M18` turn the drivers off and drop the homed marks. `E`, temperature, fan and slicer
 lines move nothing and are answered `// ignored:` and `ok`.
 

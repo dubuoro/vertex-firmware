@@ -1,0 +1,563 @@
+#include "vertex/web/Session.hpp"
+
+#include <cstring>
+
+namespace vertex::web
+{
+
+namespace
+{
+
+constexpr const char* OBJECTS[] = {
+    "webhooks",      "print_stats",  "toolhead",     "gcode_move",     "heaters",
+    "fan",           "idle_timeout", "pause_resume", "display_status", "virtual_sdcard",
+    "motion_report", "system_stats", "configfile",
+};
+constexpr uint32_t OBJECT_COUNT = sizeof OBJECTS / sizeof OBJECTS[0];
+
+constexpr core::Ticks PUSH_PERIOD(2'000'000); // 1 s
+
+const char* webhooksState(core::TopState state)
+{
+    switch (state) {
+    case core::TopState::Init:
+        return "startup";
+    case core::TopState::Error:
+        return "error";
+    case core::TopState::Estop:
+        return "shutdown";
+    case core::TopState::Idle:
+    case core::TopState::Active:
+        break;
+    }
+    return "ready";
+}
+
+// state §7.
+const char* printState(const Snapshot& machine)
+{
+    if (machine.state == core::TopState::Error || machine.state == core::TopState::Estop) {
+        return "error";
+    }
+    if (machine.job == core::JobState::Running) {
+        return "printing";
+    }
+    return machine.job == core::JobState::Paused ? "paused" : "standby";
+}
+
+void writeState(Writer& out, const char* state)
+{
+    out.raw("\"state\":");
+    out.text(state);
+    out.raw(",\"state_message\":");
+    out.text(state);
+}
+
+// X, Y, Z and an E that stays at zero.
+void writeAxes(Writer& out, const float (&axes)[AXES])
+{
+    out.raw("[");
+    for (uint8_t a = 0; a < AXES; ++a) {
+        out.number(axes[a]);
+        out.raw(",");
+    }
+    out.raw("0.000]");
+}
+
+void writeError(Writer& out, const char* id, int code, const char* message)
+{
+    out.raw("{\"jsonrpc\":\"2.0\",\"id\":");
+    out.raw(id);
+    out.raw(",\"error\":{\"code\":");
+    if (code < 0) {
+        out.raw("-");
+    }
+    out.integer(static_cast<unsigned>(code < 0 ? -code : code));
+    out.raw(",\"message\":");
+    out.text(message);
+    out.raw("}}");
+}
+
+void writeOk(Writer& out, const char* id)
+{
+    out.raw("{\"jsonrpc\":\"2.0\",\"id\":");
+    out.raw(id);
+    out.raw(",\"result\":\"ok\"}");
+}
+
+// The next line of `text` from `at` that is not empty, into `line`; 0 when there is none, 2 when it
+// does not fit.
+int nextLine(const char* text, size_t& at, char (&line)[Session::LINE])
+{
+    while (text[at] == '\n') {
+        ++at;
+    }
+    size_t length = 0;
+    for (; text[at] != '\0' && text[at] != '\n'; ++at) {
+        if (length + 1 >= Session::LINE) {
+            return 2;
+        }
+        line[length++] = text[at];
+    }
+    line[length] = '\0';
+    return length == 0 ? 0 : 1;
+}
+
+} // namespace
+
+void Session::send(const Writer& out, ISink& sink)
+{
+    sink.send(out.data(), out.size());
+}
+
+void Session::receive(const char* message, size_t length, ISink& sink)
+{
+    Writer out(reply_, sizeof reply_);
+    busy_ = false;
+    if (!reader_.parse(message, length)) {
+        writeError(out, "null", -32700, "Parse error");
+    } else if (reader_.isArray(reader_.root())) {
+        out.raw("[");
+        for (int i = 0; i < reader_.size(reader_.root()); ++i) {
+            if (i != 0) {
+                out.raw(",");
+            }
+            call(out, reader_.element(reader_.root(), i), true);
+        }
+        out.raw("]");
+    } else {
+        call(out, reader_.root(), false);
+    }
+    if (!out.ok()) {
+        Writer refused(reply_, sizeof reply_);
+        writeError(refused, "null", -32603, "Answer too long");
+        send(refused, sink);
+    } else if (out.size() != 0) {
+        send(out, sink);
+    }
+    if (busy_) {
+        notifyResponse(sink, "!! busy");
+    }
+}
+
+void Session::call(Writer& out, int request, bool batched)
+{
+    char id[sizeof id_] = "null";
+    size_t length = 0;
+    const char* raw = reader_.raw(reader_.member(request, "id"), length);
+    if (length != 0 && length < sizeof id) {
+        std::memcpy(id, raw, length);
+        id[length] = '\0';
+    }
+    char method[48];
+    if (!reader_.string(reader_.member(request, "method"), method, sizeof method)) {
+        writeError(out, id, -32600, "Invalid request");
+        return;
+    }
+    const int params = reader_.member(request, "params");
+    if (std::strcmp(method, "printer.gcode.script") == 0) {
+        script(out, id, params, batched);
+        return;
+    }
+    if (std::strcmp(method, "printer.emergency_stop") == 0) {
+        machine_.stop();
+        writeOk(out, id);
+        return;
+    }
+    if (std::strcmp(method, "printer.restart") == 0 ||
+        std::strcmp(method, "printer.firmware_restart") == 0) {
+        Snapshot now;
+        machine_.read(now);
+        if (now.state == core::TopState::Active) {
+            writeError(out, id, 400, "!! rejected");
+        } else {
+            writeOk(out, id);
+            machine_.restart();
+        }
+        return;
+    }
+    Writer attempt = out; // an unknown method leaves nothing of its result behind
+    out.raw("{\"jsonrpc\":\"2.0\",\"id\":");
+    out.raw(id);
+    out.raw(",\"result\":");
+    if (result(out, method, params)) {
+        out.raw("}");
+        return;
+    }
+    out = attempt;
+    writeError(out, id, -32601, "Method not found");
+}
+
+bool Session::result(Writer& out, const char* method, int params)
+{
+    Snapshot machine;
+    machine_.read(machine);
+    const auto is = [method](const char* name) { return std::strcmp(method, name) == 0; };
+    const auto echo = [this, &out](int object, const char* key) {
+        size_t length = 0;
+        const char* text = reader_.raw(reader_.member(object, key), length);
+        if (length == 0) {
+            out.raw("null");
+        } else {
+            out.raw(text, length);
+        }
+    };
+    if (is("server.connection.identify")) {
+        out.raw("{\"connection_id\":1}");
+    } else if (is("server.info")) {
+        out.raw("{\"klippy_connected\":true,\"klippy_state\":");
+        out.text(webhooksState(machine.state));
+        out.raw(",\"components\":[],\"failed_components\":[],\"registered_directories\":"
+                "[\"gcodes\",\"config\"],\"warnings\":[],\"websocket_count\":1,"
+                "\"moonraker_version\":\"v0.9.3-vertex\",\"api_version\":[1,5,0],"
+                "\"api_version_string\":\"1.5.0\"}");
+    } else if (is("server.config")) {
+        out.raw("{\"config\":{\"server\":{},\"file_manager\":{}},\"orig\":{},\"files\":[]}");
+    } else if (is("printer.info")) {
+        out.raw("{");
+        writeState(out, webhooksState(machine.state));
+        out.raw(",\"hostname\":\"vertex\",\"software_version\":\"vertex\",\"cpu_info\":"
+                "\"ESP32-S3\",\"klipper_path\":\"\",\"python_path\":\"\",\"log_file\":\"\","
+                "\"config_file\":\"\"}");
+    } else if (is("machine.system_info")) {
+        out.raw("{\"system_info\":{\"cpu_info\":{\"cpu_count\":2,\"bits\":\"32bit\","
+                "\"processor\":\"xtensa\",\"cpu_desc\":\"ESP32-S3\",\"serial_number\":\"\","
+                "\"hardware_desc\":\"\",\"model\":\"ESP32-S3\",\"total_memory\":0,"
+                "\"memory_units\":\"kB\"},\"sd_info\":{},\"distribution\":{\"name\":\"vertex\"},"
+                "\"available_services\":[],\"service_state\":{},\"virtualization\":"
+                "{\"virt_type\":\"none\",\"virt_identifier\":\"none\"}}}");
+    } else if (is("machine.proc_stats")) {
+        out.raw("{\"moonraker_stats\":[],\"throttled_state\":null,\"cpu_temp\":null,"
+                "\"network\":{},\"system_cpu_usage\":{},\"system_memory\":{},"
+                "\"websocket_connections\":1}");
+    } else if (is("server.database.list")) {
+        out.raw("{\"namespaces\":[\"mainsail\"],\"backups\":[]}");
+    } else if (is("server.database.get_item") || is("server.database.post_item")) {
+        out.raw("{\"namespace\":");
+        echo(params, "namespace");
+        out.raw(",\"key\":");
+        echo(params, "key");
+        out.raw(",\"value\":");
+        if (is("server.database.post_item")) {
+            echo(params, "value"); // not stored: the interface keeps its settings in the browser
+        } else {
+            out.raw("{}");
+        }
+        out.raw("}");
+    } else if (is("server.files.get_directory")) {
+        out.raw("{\"dirs\":[],\"files\":[],\"disk_usage\":{\"total\":0,\"used\":0,\"free\":0},"
+                "\"root_info\":{\"name\":\"gcodes\",\"permissions\":\"r\"}}");
+    } else if (is("server.files.roots")) {
+        out.raw("[{\"name\":\"gcodes\",\"path\":\"/gcodes\",\"permissions\":\"r\"},"
+                "{\"name\":\"config\",\"path\":\"/config\",\"permissions\":\"r\"}]");
+    } else if (is("server.webcams.list")) {
+        out.raw("{\"webcams\":[]}");
+    } else if (is("server.gcode_store")) {
+        out.raw("{\"gcode_store\":[]}");
+    } else if (is("server.temperature_store")) {
+        out.raw("{}");
+    } else if (is("printer.objects.list")) {
+        out.raw("{\"objects\":[");
+        for (uint32_t i = 0; i < OBJECT_COUNT; ++i) {
+            if (i != 0) {
+                out.raw(",");
+            }
+            out.text(OBJECTS[i]);
+        }
+        out.raw("]}");
+    } else if (is("printer.objects.query") || is("printer.objects.subscribe")) {
+        const uint32_t objects = objectsOf(params);
+        if (is("printer.objects.subscribe")) {
+            subscribed_ = objects;
+            next_push_ = now_;
+        }
+        out.raw("{\"eventtime\":");
+        writeTime(out);
+        out.raw(",\"status\":");
+        writeStatus(out, objects);
+        out.raw("}");
+    } else {
+        return false;
+    }
+    return true;
+}
+
+uint32_t Session::objectsOf(int params) const
+{
+    const int asked = reader_.member(params, "objects");
+    uint32_t objects = 0;
+    for (uint32_t i = 0; i < OBJECT_COUNT; ++i) {
+        if (reader_.member(asked, OBJECTS[i]) >= 0) {
+            objects |= 1U << i;
+        }
+    }
+    return objects;
+}
+
+void Session::writeTime(Writer& out) const
+{
+    const uint64_t ms = now_.count() / 2000U;
+    const unsigned rest = static_cast<unsigned>(ms % 1000U);
+    out.integer(static_cast<unsigned>(ms / 1000U));
+    out.raw(".");
+    const char digits[3] = {static_cast<char>('0' + rest / 100U),
+                            static_cast<char>('0' + rest / 10U % 10U),
+                            static_cast<char>('0' + rest % 10U)};
+    out.raw(digits, sizeof digits);
+}
+
+// The fields the client reads. What the firmware does not have yet is idle, and no heater is
+// listed.
+void Session::writeStatus(Writer& out, uint32_t objects)
+{
+    Snapshot machine;
+    machine_.read(machine);
+    out.raw("{");
+    bool first = true;
+    for (uint32_t i = 0; i < OBJECT_COUNT; ++i) {
+        if ((objects & (1U << i)) == 0) {
+            continue;
+        }
+        if (!first) {
+            out.raw(",");
+        }
+        first = false;
+        const char* name = OBJECTS[i];
+        const auto is = [name](const char* other) { return std::strcmp(name, other) == 0; };
+        out.text(name);
+        out.raw(":{");
+        if (is("webhooks")) {
+            writeState(out, webhooksState(machine.state));
+        } else if (is("print_stats")) {
+            out.raw("\"state\":");
+            out.text(printState(machine));
+            out.raw(",\"filename\":\"\",\"total_duration\":0,\"print_duration\":0,"
+                    "\"filament_used\":0,\"message\":\"\",\"info\":{\"total_layer\":null,"
+                    "\"current_layer\":null}");
+        } else if (is("toolhead")) {
+            out.raw("\"position\":");
+            writeAxes(out, machine.position);
+            out.raw(",\"homed_axes\":\"");
+            for (uint8_t a = 0; a < AXES; ++a) {
+                if ((machine.homed_mask & (1U << a)) != 0) {
+                    out.raw(&"xyz"[a], 1);
+                }
+            }
+            out.raw("\",\"axis_minimum\":");
+            writeAxes(out, machine.axis_minimum);
+            out.raw(",\"axis_maximum\":");
+            writeAxes(out, machine.axis_maximum);
+            out.raw(",\"max_velocity\":");
+            out.number(machine.max_velocity);
+            out.raw(",\"max_accel\":");
+            out.number(machine.max_accel);
+            out.raw(",\"print_time\":0,\"estimated_print_time\":0,\"extruder\":\"\","
+                    "\"minimum_cruise_ratio\":0.5,\"square_corner_velocity\":5,\"stalls\":0");
+        } else if (is("gcode_move")) {
+            // shortcut: the factor of M220 and G91 are shown as their defaults, to be read from
+            // the machine when the interface is checked against them (#185).
+            out.raw("\"speed_factor\":1,\"speed\":0,\"extrude_factor\":1,"
+                    "\"absolute_coordinates\":true,\"absolute_extrude\":true,"
+                    "\"homing_origin\":[0,0,0,0],\"position\":");
+            writeAxes(out, machine.position);
+            out.raw(",\"gcode_position\":");
+            writeAxes(out, machine.gcode_position);
+        } else if (is("heaters")) {
+            out.raw("\"available_heaters\":[],\"available_sensors\":[],\"available_monitors\":[]");
+        } else if (is("fan")) {
+            out.raw("\"speed\":0,\"rpm\":null");
+        } else if (is("idle_timeout")) {
+            out.raw("\"state\":\"Idle\",\"printing_time\":0");
+        } else if (is("pause_resume")) {
+            out.raw("\"is_paused\":false");
+        } else if (is("display_status")) {
+            out.raw("\"progress\":0,\"message\":null");
+        } else if (is("virtual_sdcard")) {
+            out.raw("\"file_path\":null,\"progress\":0,\"is_active\":false,\"file_position\":0,"
+                    "\"file_size\":0");
+        } else if (is("motion_report")) {
+            out.raw("\"live_position\":");
+            writeAxes(out, machine.position);
+            out.raw(",\"live_velocity\":0,\"live_extruder_velocity\":0,\"steppers\":"
+                    "[\"stepper_x\",\"stepper_y\",\"stepper_z\"],\"trapq\":[\"toolhead\"]");
+        } else if (is("system_stats")) {
+            out.raw("\"sysload\":0,\"cputime\":0,\"memavail\":0");
+        } else {
+            out.raw("\"config\":{},\"settings\":{\"printer\":{\"kinematics\":\"cartesian\","
+                    "\"max_velocity\":");
+            out.number(machine.max_velocity);
+            out.raw(",\"max_accel\":");
+            out.number(machine.max_accel);
+            out.raw("}},\"warnings\":[],\"save_config_pending\":false,"
+                    "\"save_config_pending_items\":{}");
+        }
+        out.raw("}");
+    }
+    out.raw("}");
+}
+
+void Session::script(Writer& out, const char* id, int params, bool batched)
+{
+    char text[SCRIPT];
+    if (!reader_.string(reader_.member(params, "script"), text, sizeof text)) {
+        writeError(out, id, 400, "Script missing or too long");
+        return;
+    }
+    char line[LINE];
+    size_t at = 0;
+    bool stop = false;
+    for (int found = nextLine(text, at, line); found != 0; found = nextLine(text, at, line)) {
+        if (found == 2) {
+            writeError(out, id, 400, "Line too long");
+            return;
+        }
+        gcode::Command command;
+        stop = stop || (gcode::parseLine(line, command) == core::Status::Ok &&
+                        command.type == gcode::CommandType::EmergencyStop);
+    }
+    // An e-stop anywhere in the script stops at once, whatever is under way.
+    if (stop) {
+        machine_.stop();
+        writeOk(out, id);
+        return;
+    }
+    // shortcut: a batch is answered as a whole and a script is answered later, so none is taken in
+    // one; Mainsail batches only reads of files.
+    if (batched) {
+        writeError(out, id, 400, "No script in a batch");
+        return;
+    }
+    at = 0;
+    if (nextLine(text, at, line) == 0) {
+        writeOk(out, id);
+        return;
+    }
+    gcode::Command command;
+    (void)gcode::parseLine(line, command);
+    if (running_ || !machine_.submit(line)) {
+        busy_ = true;
+        writeError(out, id, 400, "!! busy");
+        return;
+    }
+    std::memcpy(script_, text, sizeof script_);
+    std::memcpy(id_, id, std::strlen(id) + 1);
+    next_ = at;
+    sent_ = command.type;
+    running_ = true;
+    waiting_ = true;
+    saved_ = false;
+}
+
+bool Session::submitNext(ISink& sink)
+{
+    char line[LINE];
+    if (nextLine(script_, next_, line) == 0) {
+        return false;
+    }
+    if (!machine_.submit(line)) {
+        notifyResponse(sink, "!! busy");
+        finishScript(sink, "!! busy");
+        return true;
+    }
+    gcode::Command command;
+    (void)gcode::parseLine(line, command);
+    sent_ = command.type;
+    waiting_ = true;
+    return true;
+}
+
+void Session::finishScript(ISink& sink, const char* error)
+{
+    running_ = false;
+    waiting_ = false;
+    // A jog cut short must not leave the console relative.
+    if (error != nullptr && saved_ && machine_.submit("RESTORE_GCODE_STATE")) {
+        ++unowned_;
+    }
+    saved_ = false;
+    if (std::strcmp(id_, "null") == 0) {
+        return;
+    }
+    Writer out(reply_, sizeof reply_);
+    if (error == nullptr) {
+        writeOk(out, id_);
+    } else {
+        writeError(out, id_, 400, error);
+    }
+    send(out, sink);
+}
+
+void Session::take(const char* line, ISink& sink)
+{
+    const bool ok = std::strcmp(line, "ok") == 0;
+    const bool error = std::strncmp(line, "!!", 2) == 0;
+    if ((ok || error) && unowned_ != 0) {
+        --unowned_;
+        if (error) {
+            notifyResponse(sink, line);
+        }
+        return;
+    }
+    if (ok) {
+        if (!waiting_) {
+            return;
+        }
+        waiting_ = false;
+        saved_ = sent_ == gcode::CommandType::SaveState ||
+                 (saved_ && sent_ != gcode::CommandType::RestoreState);
+        if (!submitNext(sink)) {
+            finishScript(sink, nullptr);
+        }
+        return;
+    }
+    notifyResponse(sink, line);
+    // shortcut: an error that answers no line, such as a lost driver, also ends the script; the
+    // answer of the line under way then finds none waiting.
+    if (error && running_) {
+        finishScript(sink, line);
+    }
+}
+
+void Session::notifyResponse(ISink& sink, const char* line)
+{
+    Writer out(reply_, sizeof reply_);
+    out.raw("{\"jsonrpc\":\"2.0\",\"method\":\"notify_gcode_response\",\"params\":[");
+    out.text(line);
+    out.raw("]}");
+    send(out, sink);
+}
+
+void Session::poll(core::Tick now, ISink& sink)
+{
+    now_ = now;
+    char line[LINE];
+    while (machine_.answer(line, sizeof line)) {
+        take(line, sink);
+    }
+    if (subscribed_ == 0 || now < next_push_) {
+        return;
+    }
+    next_push_ = now + PUSH_PERIOD;
+    Writer out(reply_, sizeof reply_);
+    out.raw("{\"jsonrpc\":\"2.0\",\"method\":\"notify_status_update\",\"params\":[");
+    writeStatus(out, subscribed_);
+    out.raw(",");
+    writeTime(out);
+    out.raw("]}");
+    if (out.ok()) {
+        send(out, sink);
+    }
+}
+
+void Session::reset()
+{
+    if (waiting_) {
+        ++unowned_;
+    }
+    running_ = false;
+    waiting_ = false;
+    saved_ = false;
+    subscribed_ = 0;
+}
+
+} // namespace vertex::web

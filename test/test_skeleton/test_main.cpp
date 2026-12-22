@@ -16,6 +16,7 @@
 #include "vertex/proto/Tmc2209.hpp"
 #include "vertex/storage/MachineConfigBlob.hpp"
 #include "vertex/toolhead/Toolhead.hpp"
+#include "vertex/web/Session.hpp"
 
 using namespace vertex;
 using core::EstopReason;
@@ -655,6 +656,89 @@ void test_a_restore_with_nothing_saved_is_refused()
     rig.web.type("RESTORE_GCODE_STATE"); // the save above is of the other console
     rig.run(1);
     TEST_ASSERT_EQUAL_STRING("!! rejected", rig.web.lastOutput());
+}
+
+// The other console's held line does not keep this one from its own modes.
+void test_the_modes_of_a_console_change_while_the_other_one_waits()
+{
+    Rig rig;
+    rig.boot();
+    rig.console.type("M998 X0 Y0 Z0");
+    rig.web.type("SAVE_GCODE_STATE");
+    rig.web.type("G91");
+    rig.console.type("G1 X10 F600");
+    rig.console.type("M400"); // held
+    rig.run(1);
+    rig.web.type("RESTORE_GCODE_STATE");
+    rig.run(1);
+    TEST_ASSERT_EQUAL_STRING("ok", rig.web.lastOutput());
+    rig.web.type("G1 X1 F600"); // anything else still waits its turn
+    rig.run(1);
+    TEST_ASSERT_EQUAL_STRING("!! busy", rig.web.lastOutput());
+}
+
+// The session of the browser over the board itself (#182, #185).
+class WebPort final : public web::IMachine
+{
+  public:
+    explicit WebPort(Rig& rig) : rig_(rig) {}
+    void read(web::Snapshot& out) override
+    {
+        out.state = rig_.main.state();
+        out.homed_mask = rig_.main.facets().homed_mask;
+        for (uint8_t a = 0; a < core::AXIS_COUNT; ++a) {
+            out.position[a] = rig_.main.position(a);
+            out.gcode_position[a] = rig_.main.position(a) - rig_.main.offset(a);
+        }
+    }
+    bool submit(const char* line) override
+    {
+        rig_.web.type(line);
+        return true;
+    }
+    bool answer(char* out, size_t capacity) override { return rig_.web.takeOutput(out, capacity); }
+    void stop() override { rig_.main.estop(core::EstopReason::Console); }
+    void restart() override {}
+
+  private:
+    Rig& rig_;
+};
+
+class LastMessage final : public web::ISink
+{
+  public:
+    void send(const char* message, size_t /*length*/) override
+    {
+        std::snprintf(text, sizeof text, "%s", message);
+    }
+    char text[web::Session::REPLY] = {};
+};
+
+void test_the_jog_of_the_interface_moves_the_axis_and_leaves_the_modes()
+{
+    static Rig rig;
+    rig.boot();
+    static WebPort port(rig);
+    static web::Session session(port);
+    static LastMessage sink;
+    rig.console.type("M998 X0 Y0 Z0");
+    rig.run(1);
+    const char* jog = "{\"method\":\"printer.gcode.script\",\"id\":1,\"params\":{\"script\":"
+                      "\"SAVE_GCODE_STATE NAME=_ui_movement\\nG91\\nG1 X10 F600\\n"
+                      "RESTORE_GCODE_STATE NAME=_ui_movement\"}}";
+    for (int clicks = 0; clicks < 2; ++clicks) {
+        session.receive(jog, std::strlen(jog), sink);
+        for (int i = 0; i < 8; ++i) {
+            rig.run(1);
+            session.poll(rig.clock.now(), sink);
+        }
+        TEST_ASSERT_NOT_NULL_MESSAGE(std::strstr(sink.text, "\"id\":1,\"result\""), sink.text);
+    }
+    rig.run(40'000);
+    TEST_ASSERT_EQUAL_FLOAT(20.0F, rig.main.position(0)); // relative: the second jog added to it
+    rig.web.type("G1 X5 F600");                           // and absolute again after it
+    rig.run(40'000);
+    TEST_ASSERT_EQUAL_FLOAT(5.0F, rig.main.position(0));
 }
 
 // A clock that extends a narrow counter loses a wrap that nobody read (core::TickExtender).
@@ -2020,6 +2104,8 @@ int main()
     RUN_TEST(test_a_relative_jog_of_the_web_does_not_change_the_serial);
     RUN_TEST(test_the_feed_of_one_console_is_not_the_other_one_s);
     RUN_TEST(test_a_restore_with_nothing_saved_is_refused);
+    RUN_TEST(test_the_modes_of_a_console_change_while_the_other_one_waits);
+    RUN_TEST(test_the_jog_of_the_interface_moves_the_axis_and_leaves_the_modes);
     RUN_TEST(test_the_toolhead_reads_its_clock_at_every_pass_with_no_main_board);
     RUN_TEST(test_m999_from_idle_restarts_a_latched_toolhead);
     RUN_TEST(test_a_restarted_toolhead_passes_the_handshake_again_under_a_main_board_in_idle);

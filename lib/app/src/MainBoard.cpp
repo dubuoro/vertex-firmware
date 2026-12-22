@@ -638,8 +638,13 @@ void MainBoard::runLine(const char* line, hal::IConsole& from)
     if (command.type == gcode::CommandType::None) {
         return;
     }
-    // While a line waits, only what stops or restarts the motion passes it.
-    if (holding_ && command.type != gcode::CommandType::EmergencyStop &&
+    // While a line waits, only what stops or restarts the motion passes it, and the modes of the
+    // console that does not wait, which are its own.
+    const bool own_modes = reply_ != held_by_ && (command.type == gcode::CommandType::Absolute ||
+                                                  command.type == gcode::CommandType::Relative ||
+                                                  command.type == gcode::CommandType::SaveState ||
+                                                  command.type == gcode::CommandType::RestoreState);
+    if (holding_ && !own_modes && command.type != gcode::CommandType::EmergencyStop &&
         command.type != gcode::CommandType::Pause && command.type != gcode::CommandType::Resume) {
         reply("!! busy");
         return;

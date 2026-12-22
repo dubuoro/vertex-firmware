@@ -38,6 +38,11 @@ of one rank never include each other.
 coupling between two modules is an interface owned by the consumer and implemented by the
 composition layer, never an include between siblings.
 
+`web` knows Moonraker and no socket. It reads the machine and commands it through `web::IMachine`,
+which the composition root implements: a command of the browser is the line that the serial console
+would send, so the refusals are the same, and only the e-stop goes past the queue of lines. The
+sockets are in the platform of the main board.
+
 Each image compiles only the layers it lists. A layer may include another only when every
 image that contains it also contains the other.
 
