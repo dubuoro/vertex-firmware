@@ -30,7 +30,8 @@ gzipped files, aligned to 4; it is little-endian. `tools/pack_www.py` makes it f
 Mainsail, v2.20.0, and points the interface at port 7125 of the address that served it. It is
 written from a PC, apart from the firmware, with `esptool write_flash 0x640000 <image>`. An erased
 partition, or one whose index does not fit it, is served as empty. The CRC of a file is not checked
-on the board.
+on the board: after a write cut in the middle, a browser can keep a broken asset until a reload that
+skips its cache.
 
 ## 2. Update and rollback
 
