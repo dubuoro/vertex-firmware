@@ -48,6 +48,12 @@ the files of Mainsail on port 80. A path with no extension is answered with the 
 file that is missing with 404; only the files under `/assets/`, whose names follow their content,
 are cached by the browser.
 
+The station joins with Protected Management Frames when the access point offers them. After a reset
+the access point can still hold the association of before and refuse the next one (reason 208), and
+the board joins about 15 s after the boot, on a retry. The delay is accepted: without the protection
+a forged frame disconnects the board, and the web interface with its e-stop is then out of reach
+(#202).
+
 Each image compiles only the layers it lists. A layer may include another only when every
 image that contains it also contains the other.
 
