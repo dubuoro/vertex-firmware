@@ -115,6 +115,7 @@ motion. The top state was `ERROR` from the boot, as expected of two boards on di
 
 A missing asset is answered 404, and the server logs `error calling setsockopt : 22` once.
 
+## Bugs found
 
 - After a reset the first join fails with reason 208, the access point asking to come back later.
   With one attempt the board stayed off the network in 2 of 5 boots; the retry joins.
