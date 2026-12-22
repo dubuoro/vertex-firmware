@@ -154,7 +154,8 @@ on X and on Y, after a homing from the page: 0, 0, 0 and then 10, 10, 0, on both
 
 - A stop from the web that lands inside a pass of the state task answers the line that waits
   `!! rejected` instead of `!! estop`: seen in one of five. The latch is looked at before the
-  held line is retried, and the retry refuses it (#195).
+  held line is retried, and the retry refused it. The line is now left for the next pass, which
+  answers it as stopped (#195, host test; not run on the board).
 - The page was not told of a shutdown: its panels changed only when loaded again. The board now
   sends `notify_klippy_shutdown` and `notify_klippy_ready` (#196). On both boards at `072a821` the
   shutdown panel showed without loading the page again, after a stop at rest.

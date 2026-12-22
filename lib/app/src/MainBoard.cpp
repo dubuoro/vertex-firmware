@@ -781,14 +781,20 @@ void MainBoard::retryHeld()
         return;
     }
     reply_ = held_by_;
+    if (!dwelling_ && mustWait(held_)) {
+        return;
+    }
+    // A stop from another task or an interrupt may land anywhere in a pass, and ends a wait without
+    // the line being done: the next pass drops it with that answer (#195). Looked at after
+    // mustWait, which a stop makes false.
+    if (ports_.latch.tripped()) {
+        return;
+    }
     if (dwelling_) {
         if (!(ports_.clock.now() < dwell_end_)) {
             dropHeld();
             reply("ok");
         }
-        return;
-    }
-    if (mustWait(held_)) {
         return;
     }
     holding_ = false;

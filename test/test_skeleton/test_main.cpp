@@ -1973,6 +1973,25 @@ void test_m112_and_m25_act_while_a_line_is_held()
     TEST_ASSERT_EQUAL_STRING("!! estop", rig.console.lastOutput()); // the held M400 is dropped
 }
 
+// The stop lands after the pass has looked at the latch and before the held line is retried (#195).
+void test_a_stop_inside_a_pass_answers_the_held_line_as_a_stop()
+{
+    Rig rig;
+    rig.boot();
+    rig.console.type("G1 X100 F600");
+    rig.run(10);
+    rig.console.type("M400");
+    rig.run(1);
+    rig.tmc.trips = &rig.main_latch;
+    for (int i = 0; i < 200 && !rig.main_latch.tripped(); ++i) {
+        rig.pass();
+    }
+    TEST_ASSERT_TRUE(rig.main_latch.tripped());
+    rig.run(1);
+    TEST_ASSERT_EQUAL(TopState::Estop, rig.main.state());
+    TEST_ASSERT_EQUAL_STRING("!! estop", rig.console.lastOutput());
+}
+
 void test_the_modes_and_the_offset_move_the_machine_to_the_right_place()
 {
     Rig rig;
@@ -2177,6 +2196,7 @@ int main()
     RUN_TEST(test_m400_is_answered_when_the_moves_have_ended);
     RUN_TEST(test_g4_is_answered_after_its_time_at_rest);
     RUN_TEST(test_m112_and_m25_act_while_a_line_is_held);
+    RUN_TEST(test_a_stop_inside_a_pass_answers_the_held_line_as_a_stop);
     RUN_TEST(test_the_modes_and_the_offset_move_the_machine_to_the_right_place);
     RUN_TEST(test_ignored_and_report_lines_are_answered);
     RUN_TEST(test_m84_turns_the_drivers_off_after_the_moves_and_drops_the_marks);
