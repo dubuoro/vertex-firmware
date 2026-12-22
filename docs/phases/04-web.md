@@ -1,6 +1,6 @@
 # Phase 4: Web interface
 
-Status: IN PROGRESS
+Status: DONE
 
 ## Scope
 
@@ -29,6 +29,19 @@ running. Running a file from the browser is not part of the phase. The exit crit
 - The board serves Mainsail on port 80 from the `www` partition, whose image `tools/pack_www.py`
   makes from the release zip (#184). The v2.20.0 release is 190 files and an image of 3,195,519
   bytes, 76% of the partition.
+
+## Status of the exit criteria
+
+| Criterion                                              | Where          | State                                                 |
+| ------------------------------------------------------ | -------------- | ----------------------------------------------------- |
+| No flash write during motion with the network up       | bench          | holds (#117): none after the boot                     |
+| Every API call has a test, with refusals               | host           | holds (#182)                                          |
+| Wi-Fi joins, credentials out of the repository         | bench          | holds (#183); the first join of a boot can fail, #202 |
+| Mainsail connects and shows the state and position     | bench          | holds (#184)                                          |
+| Home, jog and console from the browser, with refusals  | host and bench | holds (#185)                                          |
+| E-stop from the browser within the limit, also in load | bench          | holds (#186): limit of 200 ms                         |
+| Loss of Wi-Fi or a closed browser stops no move        | bench          | holds (#187); a loss by the router was not tried      |
+| Margin of 4 ms with the network and a streamed job     | bench          | holds (#176): 2.2 ms at most                          |
 
 ## Measurements
 
@@ -261,5 +274,8 @@ the oldest, and three connections in a row were answered.
 - A second script while one is under way, such as a quick second jog, is refused as busy (#185).
 - Which component writes on the boots that show writes is not confirmed.
 - The soak had little network traffic after its first 80 s, and no step count at the pins. Traffic
-  of HTTP during motion, short segments and a job from storage are left to #176.
-- A network that is off at boot and turned on later, and a wrong password, were not tried (#190).
+  of HTTP during motion and short segments were measured later (#176); a job from storage was not.
+- A network that is off at boot and turned on later, and a wrong password, were not tried: #190 is
+  open.
+- The first join after a reset can fail with reason 208, and the web side waits for the retry: #202
+  is open.

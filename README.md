@@ -4,9 +4,9 @@ Firmware for a two-board 3D printer: an ESP32-S3 main board and a BTT EBB42 tool
 (STM32G0B1) joined by CAN. One repository builds both firmware images and a host build used
 for tests and simulation.
 
-**Status: phase 3 (G-code and commands) is done; phase 4 (web interface) is next.** The main
-board homes and moves X, Y and Z from G-code sent over the serial console. There is no web
-interface, no extrusion and no heating yet. Progress and exit criteria are in
+**Status: phase 4 (web interface) is done; phase 5 (CAN and toolhead) is next.** The main board
+homes and moves X, Y and Z from G-code sent over the serial console or from Mainsail, which it
+serves over Wi-Fi. There is no extrusion and no heating yet. Progress and exit criteria are in
 [docs/phases](docs/phases/README.md).
 
 ## What it builds
