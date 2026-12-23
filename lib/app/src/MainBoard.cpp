@@ -31,6 +31,12 @@ const char* errorText(core::Status status)
         return "!! not homed";
     case core::Status::HomingFailed:
         return "!! homing";
+    case core::Status::ToolheadLinkDown:
+        return "!! toolhead link down";
+    case core::Status::ToolheadEstop:
+        return "!! toolhead in estop";
+    case core::Status::ToolheadError:
+        return "!! toolhead in error";
     case core::Status::IoError:
     case core::Status::DriverReply:
     case core::Status::DriverMismatch:
@@ -243,6 +249,34 @@ void MainBoard::watchLink()
     }
 }
 
+core::Status MainBoard::toolheadStatus() const
+{
+    if (link_ != core::LinkState::Up) {
+        return core::Status::ToolheadLinkDown;
+    }
+    if (toolhead_state_ == core::TopState::Estop) {
+        return core::Status::ToolheadEstop;
+    }
+    return toolhead_state_ == core::TopState::Error ? core::Status::ToolheadError
+                                                    : core::Status::Ok;
+}
+
+// A move without its toolhead is of no use: a stop, not a pause, since a toolhead with its heater
+// on latches by itself and would end the pause anyway (ADR 0023).
+void MainBoard::stopForToolhead()
+{
+    const core::Status gone = toolheadStatus();
+    if (gone == core::Status::Ok || !underway() || ports_.latch.tripped()) {
+        return;
+    }
+    if (gone == core::Status::ToolheadLinkDown) {
+        estop(core::EstopReason::LinkLost); // said by watchLink
+        return;
+    }
+    notify(gone == core::Status::ToolheadEstop ? "toolhead in estop" : "toolhead in error");
+    estop(core::EstopReason::Remote); // the toolhead is stopped: no frame for it
+}
+
 void MainBoard::sendPeriodic()
 {
     const core::Tick now = ports_.clock.now();
@@ -295,6 +329,10 @@ core::Status MainBoard::startMove(const gcode::Command& command)
     if (ports_.latch.tripped() ||
         (!queued && transition(state_, core::Event::Start, next) != core::Status::Ok)) {
         return core::Status::Rejected;
+    }
+    const core::Status toolhead = toolheadStatus();
+    if (toolhead != core::Status::Ok) {
+        return toolhead;
     }
     if (command.axis_mask == 0) {
         return core::Status::Unsupported;
@@ -400,6 +438,10 @@ core::Status MainBoard::startHoming(const gcode::Command& command)
     if (ports_.latch.tripped() ||
         transition(state_, core::Event::Start, next) != core::Status::Ok) {
         return core::Status::Rejected;
+    }
+    const core::Status toolhead = toolheadStatus();
+    if (toolhead != core::Status::Ok) {
+        return toolhead;
     }
     // Without switches a search would drive the axis into its stop.
     if (!ports_.endstops.available()) {
@@ -1040,6 +1082,7 @@ void MainBoard::poll()
     while (ports_.can.receive(frame)) {
         handleFrame(frame);
     }
+    watchLink(); // after the frames, so that a waiting answer counts; before a line is judged
     char line[LINE_CAPACITY];
     while (ports_.console.readLine(line, sizeof line)) {
         runLine(line, ports_.console);
@@ -1069,7 +1112,7 @@ void MainBoard::poll()
     if (estop_notify_pending_) {
         trySendEstop();
     }
-    watchLink(); // after the frames are read, so that an answer waiting in the ring counts
+    stopForToolhead();
     sendPeriodic();
     pollUpdate();
     pollDrivers();

@@ -131,6 +131,8 @@ lines move nothing and are answered `// ignored:` and `ok`.
   keeps its own protection when it restarts ([ADR 0012](../adr/0012-host-policies.md)).
 - The boards exchange events over CAN (`ESTOP`, the heater state). Neither depends on the other to
   protect itself.
+- A move needs the toolhead: without its link, or with it in `ESTOP` or `ERROR`, the main board
+  stops a move under way and refuses a new one ([link messages](link.md) §3).
 - The toolhead shows its state on its status LED: a blink of about 1 Hz in `INIT`, of about 8 Hz in
   `ERROR`, lit in `ESTOP`, dark in `IDLE` and `ACTIVE`. A failed assertion lights it too.
 

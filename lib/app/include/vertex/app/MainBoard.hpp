@@ -136,6 +136,8 @@ class MainBoard
     void advanceHoming();
     void sendPeriodic();
     void watchLink();
+    void stopForToolhead();
+    core::Status toolheadStatus() const;
     void releaseMotionIfStopped();
 
     // A planner that has not run for this long, with a move under way, is hung: the stream it
