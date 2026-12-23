@@ -872,6 +872,18 @@ void test_a_version_mismatch_leaves_both_boards_in_error()
     TEST_ASSERT_FALSE(rig.steps.running());
 }
 
+// The main board was flashed or restarted after the toolhead had refused its older build (#178).
+void test_a_hello_of_the_same_build_takes_the_toolhead_out_of_a_mismatch()
+{
+    Rig rig(VERSION + 1);
+    rig.boot();
+    TEST_ASSERT_EQUAL(TopState::Error, rig.tool.state());
+    TEST_ASSERT_EQUAL(Status::Ok,
+                      rig.bus.a().send(proto::makeHello(proto::MessageId::HelloMain, VERSION + 1)));
+    rig.tool.poll();
+    TEST_ASSERT_EQUAL(TopState::Idle, rig.tool.state());
+}
+
 void test_an_invalid_configuration_leaves_the_main_board_in_error()
 {
     Rig rig(VERSION, false);
@@ -2574,6 +2586,7 @@ int main()
     RUN_TEST(test_without_a_toolhead_the_main_board_stays_in_init);
     RUN_TEST(test_a_boot_request_takes_the_toolhead_to_the_bootloader);
     RUN_TEST(test_a_version_mismatch_leaves_both_boards_in_error);
+    RUN_TEST(test_a_hello_of_the_same_build_takes_the_toolhead_out_of_a_mismatch);
     RUN_TEST(test_an_invalid_configuration_leaves_the_main_board_in_error);
     RUN_TEST(test_init_puts_the_three_drivers_in_1_16_before_anything_moves);
     RUN_TEST(test_a_driver_that_does_not_answer_leaves_the_main_board_in_error);

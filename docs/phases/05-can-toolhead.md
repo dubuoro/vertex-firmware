@@ -25,6 +25,8 @@ the resets of either board and the update of the toolhead. The exit criteria are
 - The toolhead sends the count of the frames its full receive ring refused when it changes, and the
   main board says `toolhead can rx dropped N` (#110,
   [ADR 0024](../adr/0024-toolhead-dropped-frames.md)).
+- A toolhead in `ERROR` for another build returns to `IDLE` on a hello of its own build (#178,
+  [ADR 0025](../adr/0025-toolhead-leaves-a-mismatch.md)). Not run on the boards.
 
 ## Measurements
 

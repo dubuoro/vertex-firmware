@@ -47,8 +47,10 @@ equal in the two images of one checkout; it does not change with a document, a t
   link is `UP`, whatever state the toolhead reports. Different: `init_fail`, and the board leaves
   for `ERROR`. It keeps the last state reported by a toolhead of its own build while the link is `UP`
   and acts on it (§3).
-- A mismatch leaves both boards in `ERROR`: neither moves nor heats. The other states ignore a
-  `HELLO` apart from the toolhead's answer.
+- A mismatch leaves both boards in `ERROR`: neither moves nor heats. A toolhead in `ERROR` for a
+  mismatch applies `clear` on a `HELLO_MAIN` of its own build and goes to `IDLE`
+  ([ADR 0025](../adr/0025-toolhead-leaves-a-mismatch.md)). Otherwise the states past `INIT` only
+  answer a `HELLO`.
 - The values of the toolhead configuration ([configuration](configuration.md) §5) travel in the same
   handshake; they are not in the messages above yet.
 
