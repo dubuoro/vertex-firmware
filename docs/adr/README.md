@@ -29,3 +29,4 @@ decision supersedes it and says so in its `Status`.
 | [0021](0021-state-task-priority.md)              | The state task runs above the tasks of the network                                          | Accepted |
 | [0022](0022-toolhead-image-in-the-main-image.md) | The main image carries the toolhead image and writes it, for a console command              | Accepted |
 | [0023](0023-a-move-needs-the-toolhead.md)        | A move needs the toolhead: stopped with it gone, refused at rest                            | Accepted |
+| [0024](0024-toolhead-dropped-frames.md)          | The dropped frames of the toolhead have a message of their own                              | Accepted |

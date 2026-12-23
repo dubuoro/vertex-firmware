@@ -55,12 +55,15 @@ class Toolhead
     void apply(core::Event event);
     void handleFrame(const hal::CanFrame& frame);
     void trySendEstop();
+    void reportDropped(core::Tick now);
 
     ToolheadPorts ports_;
     ToolheadSettings settings_;
     core::TopState state_ = core::TopState::Init;
     core::LinkState link_ = core::LinkState::Down;
     core::Tick last_sync_{};
+    core::Tick next_report_{}; // of the dropped frames
+    uint32_t reported_ = 0;    // the count the controller last took
     bool estop_notify_pending_ = false;
     bool estop_sent_ = false;
 };

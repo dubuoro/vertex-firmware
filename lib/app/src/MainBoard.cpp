@@ -1,5 +1,7 @@
 #include "vertex/app/MainBoard.hpp"
 
+#include <cstring>
+
 #include "vertex/app/config_validation.hpp"
 #include "vertex/app/state_table.hpp"
 #include "vertex/proto/Messages.hpp"
@@ -229,9 +231,28 @@ void MainBoard::handleFrame(const hal::CanFrame& frame)
             }
         }
         break;
+    case proto::MessageType::ToolheadDropped:
+        reportToolheadDrops(proto::droppedCount(frame));
+        break;
     default:
         break;
     }
+}
+
+// Written backwards from the end: the layer has no printf.
+void MainBoard::reportToolheadDrops(uint32_t dropped)
+{
+    constexpr char PREFIX[] = "toolhead can rx dropped ";
+    char text[sizeof PREFIX + 10]; // and the digits of a uint32_t
+    char* at = text + sizeof text - 1;
+    *at = '\0';
+    do {
+        *--at = static_cast<char>('0' + dropped % 10U);
+        dropped /= 10U;
+    } while (dropped != 0);
+    at -= sizeof PREFIX - 1;
+    std::memcpy(at, PREFIX, sizeof PREFIX - 1);
+    notify(at);
 }
 
 // The toolhead answers each hello, so its silence is the loss of the cable, of its power or of its

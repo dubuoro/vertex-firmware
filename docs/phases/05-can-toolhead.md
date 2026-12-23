@@ -22,6 +22,9 @@ the resets of either board and the update of the toolhead. The exit criteria are
   e-stop under a move, a pause or a homing, and refuses a move or a homing at rest
   (#209, [ADR 0023](../adr/0023-a-move-needs-the-toolhead.md)).
 - The bench command `!th estop` latches the toolhead as a protection of its own would (#210).
+- The toolhead sends the count of the frames its full receive ring refused when it changes, and the
+  main board says `toolhead can rx dropped N` (#110,
+  [ADR 0024](../adr/0024-toolhead-dropped-frames.md)).
 
 ## Measurements
 
@@ -89,6 +92,16 @@ CANH and CANL opened and shorted by hand at the terminals of the SN65HVD230 modu
 The analyser read `CAN_RX` and `DRIVER_ENABLE` at 4 MHz. The instant a wire opens is not recorded, so
 the loss at rest was not timed, and `link up` after a wire or the short is removed was not timed
 apart from the removal. The 2 refused frames were not traced to their cause.
+
+The dropped frames of the toolhead, 2026-12-23, `-bench` images, build `da8e4bb7`, at rest, the
+toolhead updated with `UPDATE_TOOLHEAD`, one run of `!th stall 800`. The expected result was written
+in the design before the run. Times are those of the serial console.
+
+| What                                   | Result                   |
+| -------------------------------------- | ------------------------ |
+| `!th rx` before the stall              | 0                        |
+| Command to `toolhead can rx dropped 8` | 0.81 s, one line in 12 s |
+| `!th rx` after it                      | 8                        |
 
 ## Bugs found
 

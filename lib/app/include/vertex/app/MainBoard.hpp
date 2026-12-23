@@ -94,6 +94,7 @@ class MainBoard
   private:
     void apply(core::Event event);
     void handleFrame(const hal::CanFrame& frame);
+    void reportToolheadDrops(uint32_t dropped);
     void trySendEstop();
     void runLine(const char* line, hal::IConsole& from);
     // Answers the line being run, on the console it came from.
