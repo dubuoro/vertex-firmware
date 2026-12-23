@@ -22,6 +22,7 @@ enum class BenchCommand : uint8_t {
     EstopRx,      // an ESTOP into the receive interrupt, then the state task stalled `arg` ms
     ThAssert,
     ThStall,     // the toolhead's state task stalled `arg` ms
+    ThEstop,     // the toolhead latched as by a protection of its own, to time it (#210)
     ThRxDropped, // the frames the toolhead's receive ring refused since boot (#110)
     ThBoot,      // the toolhead asked to enter its bootloader (#95)
     ThQuery,     // the bootloader of the toolhead asked for its UUID
@@ -159,6 +160,8 @@ inline core::Status parseBenchLine(const char* line, BenchLine& out)
             return core::Status::Rejected;
         }
         out = {detail::is(w[0], "dry") ? BenchCommand::Dry : BenchCommand::EstopRx, arg};
+    } else if (n == 2 && detail::is(w[0], "th") && detail::is(w[1], "estop")) {
+        out = {BenchCommand::ThEstop, 0};
     } else if (n == 2 && detail::is(w[0], "th") && detail::is(w[1], "rx")) {
         out = {BenchCommand::ThRxDropped, 0};
     } else if (n == 2 && detail::is(w[0], "th") && detail::is(w[1], "boot")) {
@@ -180,7 +183,7 @@ inline core::Status parseBenchLine(const char* line, BenchLine& out)
 // The frame to the toolhead: inside the 0x001 to 0x3FF its filter takes, and over the identifiers
 // of the link. Data: the command, then the stall in ms, little endian.
 constexpr uint32_t BENCH_FRAME_ID = 0x3F0;
-enum class BenchToolheadCommand : uint8_t { Assert = 1, Stall = 2, RxDropped = 3 };
+enum class BenchToolheadCommand : uint8_t { Assert = 1, Stall = 2, RxDropped = 3, Estop = 4 };
 
 constexpr hal::CanFrame makeBenchFrame(BenchToolheadCommand command, uint32_t stall_ms)
 {

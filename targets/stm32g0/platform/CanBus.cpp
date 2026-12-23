@@ -224,6 +224,14 @@ void benchPoll()
     } else if (command == static_cast<uint32_t>(proto::BenchToolheadCommand::RxDropped)) {
         // A full transmit FIFO loses the answer; the main board asks again.
         (void)CanBus::instance_->send(proto::makeBenchReply(CanBus::instance_->droppedFrames()));
+    } else if (command == static_cast<uint32_t>(proto::BenchToolheadCommand::Estop)) {
+        // As a protection of the toolhead would: the latch, and the state task sends the ESTOP.
+        // The LED first: it is the mark that the analyser times the stop from (#210).
+        if (CanBus::instance_->estop_latch_ != nullptr) {
+            setStatusLedNow(true);
+            CanBus::instance_->estop_latch_->trip(core::EstopReason::Console);
+            disableExtruderNow();
+        }
     } else if (command == static_cast<uint32_t>(proto::BenchToolheadCommand::Stall)) {
         const uint32_t start = HAL_GetTick();
         while (HAL_GetTick() - start < (pending & 0xFFFFU)) {
