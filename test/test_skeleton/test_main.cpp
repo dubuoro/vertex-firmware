@@ -544,6 +544,9 @@ void test_the_frames_the_toolhead_drops_are_said_at_most_once_a_second()
     TEST_ASSERT_FALSE(rig.console.wrote("toolhead can rx dropped 6"));
     rig.run(60);
     TEST_ASSERT_TRUE(rig.console.wrote("toolhead can rx dropped 6"));
+    const size_t said = rig.console.outputCount();
+    rig.run(150); // an unchanged count is not said again
+    TEST_ASSERT_EQUAL(said, rig.console.outputCount());
     TEST_ASSERT_EQUAL(TopState::Idle, rig.main.state());
 }
 

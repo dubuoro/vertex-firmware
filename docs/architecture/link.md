@@ -76,9 +76,9 @@ state ([ADR 0023](../adr/0023-a-move-needs-the-toolhead.md)):
 A toolhead that resets and answers again within 300 ms is not seen: it takes the next hello as its
 handshake and answers `IDLE`.
 
-Each board counts the frames it received and had no room for. The main board says
-`can rx dropped N` for its own and `toolhead can rx dropped N` for each `TOOLHEAD_DROPPED`, on both
-consoles. The toolhead sends one when its count differs from the last one its controller accepted,
+Each board counts the received frames that its receive ring had no room for; an overflow of the
+FIFO of the controller is not counted. The main board says `can rx dropped N` for its own on the
+serial console, and `toolhead can rx dropped N` for each `TOOLHEAD_DROPPED` on both. The toolhead sends one when its count differs from the last one its controller accepted,
 at most once a second ([ADR 0024](../adr/0024-toolhead-dropped-frames.md)). Neither stops anything.
 An `ESTOP` is not lost in a full ring: the receive interrupt acts on it first.
 

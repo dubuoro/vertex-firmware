@@ -26,4 +26,5 @@ most once a second, and the main board says it on its consoles.
 ## Consequences
 
 - A report lost at a bus-off comes back only with the next drop.
+- A report that arrives during an update of the toolhead is ignored, and is not sent again.
 - A main board that restarts is not told an unchanged count again.
