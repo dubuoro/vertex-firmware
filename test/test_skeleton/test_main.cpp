@@ -474,6 +474,64 @@ void test_a_lost_link_stops_a_move()
     expectStopOnLoss(rig);
 }
 
+// The CAN wires open and put back (link §5).
+void test_wires_cut_at_rest_drop_the_link_and_it_returns_alone()
+{
+    Rig rig;
+    rig.boot();
+    rig.bus.cut();
+    rig.run(100);
+    TEST_ASSERT_TRUE(rig.console.wrote("toolhead link lost"));
+    TEST_ASSERT_EQUAL(core::LinkState::Down, rig.tool.link());
+    TEST_ASSERT_EQUAL(TopState::Idle, rig.tool.state());
+    refused(rig, "G1 X10 F600", "!! toolhead link down");
+    rig.bus.restore();
+    rig.run(50);
+    TEST_ASSERT_TRUE(rig.console.wrote("toolhead link up"));
+    TEST_ASSERT_EQUAL(core::LinkState::Up, rig.tool.link());
+    rig.console.type("G1 X10 F600");
+    rig.run(1);
+    TEST_ASSERT_EQUAL_STRING("ok", rig.console.lastOutput());
+}
+
+void test_wires_cut_during_a_move_stop_both_boards_once_back()
+{
+    Rig rig;
+    rig.boot();
+    rig.console.type("G1 X100 F600");
+    rig.run(5);
+    rig.bus.cut();
+    rig.run(100);
+    TEST_ASSERT_EQUAL(TopState::Estop, rig.main.state());
+    TEST_ASSERT_EQUAL(EstopReason::LinkLost, rig.main_latch.reason());
+    TEST_ASSERT_FALSE(rig.steps.running());
+    TEST_ASSERT_EQUAL(TopState::Idle, rig.tool.state());
+    rig.bus.restore();
+    rig.run(20);
+    TEST_ASSERT_EQUAL(TopState::Estop, rig.tool.state());
+    TEST_ASSERT_EQUAL(core::LinkState::Up, rig.main.link());
+    // The latch of the main board is left only by its restart, after which M999 clears the
+    // toolhead.
+    rig.console.type("M999");
+    rig.run(1);
+    TEST_ASSERT_EQUAL_STRING("!! rejected", rig.console.lastOutput());
+}
+
+// A queue full of hellos refuses the ESTOP, which is offered again until there is room.
+void test_a_stop_with_a_full_queue_reaches_the_toolhead_once_the_wires_are_back()
+{
+    Rig rig;
+    rig.boot();
+    rig.bus.cut();
+    rig.run(200);
+    rig.main.estop(EstopReason::Console);
+    rig.run(5);
+    TEST_ASSERT_EQUAL(TopState::Idle, rig.tool.state());
+    rig.bus.restore();
+    rig.run(5);
+    TEST_ASSERT_EQUAL(TopState::Estop, rig.tool.state());
+}
+
 void test_a_lost_link_stops_a_paused_move()
 {
     Rig rig;
@@ -2586,6 +2644,9 @@ int main()
     RUN_TEST(test_update_toolhead_stopped_by_m112_does_not_reset_the_main_board);
     RUN_TEST(test_update_toolhead_that_fails_says_why_and_can_be_typed_again);
     RUN_TEST(test_a_short_segment_file_puts_out_exactly_its_steps);
+    RUN_TEST(test_wires_cut_at_rest_drop_the_link_and_it_returns_alone);
+    RUN_TEST(test_wires_cut_during_a_move_stop_both_boards_once_back);
+    RUN_TEST(test_a_stop_with_a_full_queue_reaches_the_toolhead_once_the_wires_are_back);
     RUN_TEST(test_a_circle_file_returns_to_where_it_started_and_puts_out_its_steps);
     RUN_TEST(test_a_sliced_file_runs_to_its_end_and_puts_out_its_steps);
     return UNITY_END();

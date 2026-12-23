@@ -210,8 +210,16 @@ bool CanBus::onSent(twai_node_handle_t, const twai_tx_done_event_data_t* event, 
     return false;
 }
 
-bool CanBus::onStateChange(twai_node_handle_t, const twai_state_change_event_data_t*, void* context)
+bool CanBus::onStateChange(twai_node_handle_t,
+                           [[maybe_unused]] const twai_state_change_event_data_t* event,
+                           void* context)
 {
+#ifdef VERTEX_BENCH
+    if (event->new_sta == TWAI_ERROR_BUS_OFF) {
+        CanBus& bus = *static_cast<CanBus*>(context);
+        bus.bus_offs_ = bus.bus_offs_ + 1U;
+    }
+#endif
     // Whatever the new state, a recovery that was asked for is over: a node that is bus-off again
     // needs another.
     static_cast<CanBus*>(context)->recovering_ = false;

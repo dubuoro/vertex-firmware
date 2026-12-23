@@ -50,6 +50,7 @@ class CanBus final : public hal::ICanBus
         value = bench_reply_;
         return bench_reply_valid_;
     }
+    uint32_t busOffs() const { return bus_offs_; }
     void clearBootReply() { boot_reply_valid_ = false; }
     bool bootReply(uint64_t& uuid) const
     {
@@ -97,6 +98,7 @@ class CanBus final : public hal::ICanBus
     volatile bool bench_reply_valid_ = false; // written after the value
     volatile uint64_t boot_uuid_ = 0;
     volatile bool boot_reply_valid_ = false; // written after the value
+    volatile uint32_t bus_offs_ = 0;
 #endif
 };
 

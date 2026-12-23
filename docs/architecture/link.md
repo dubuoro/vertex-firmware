@@ -100,7 +100,21 @@ handshake and answers `IDLE`.
 - The restarted toolhead is in `INIT` and passes the handshake again with the next `HELLO_MAIN`
   (§2).
 
-## 5. Not decided
+## 5. Open or shorted bus
+
+With CANH and CANL open the main board's controller gets no acknowledge: it stays error passive,
+without a bus-off, and its transmit queue fills. Both boards drop the link after 300 ms (§3), and the
+main board stops a move with `LinkLost`. With the wires back the frames still queued leave, so the
+toolhead may take the `ESTOP` of that stop long after it, and then the link returns by itself.
+
+With CANH shorted to CANL the controller goes bus-off and is recovered at each pass until the short
+is removed (§4). The frame on the wire at a bus-off may be lost; no other frame needs to be sent
+again.
+
+A late frame is accepted. A late `ESTOP` only stops, a late `RESET` is as in §4, and a late hello or
+`SYNC` is replaced by the next one. The queue is not emptied when the link falls.
+
+## 6. Not decided
 
 - The identifiers of the extruder stream and of the configuration page of the toolhead.
 - Whether a main board whose toolhead never answers gives up: it stays in `INIT` and asks again.

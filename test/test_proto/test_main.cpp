@@ -158,6 +158,8 @@ void test_every_bench_command_parses()
     TEST_ASSERT_EQUAL_UINT32(800, b.arg);
     TEST_ASSERT_EQUAL(core::Status::Ok, proto::parseBenchLine("!th estop", b));
     TEST_ASSERT_EQUAL(proto::BenchCommand::ThEstop, b.command);
+    TEST_ASSERT_EQUAL(core::Status::Ok, proto::parseBenchLine("!can", b));
+    TEST_ASSERT_EQUAL(proto::BenchCommand::Can, b.command);
 }
 
 void test_a_bad_bench_line_is_refused_and_a_long_stall_is_rejected()

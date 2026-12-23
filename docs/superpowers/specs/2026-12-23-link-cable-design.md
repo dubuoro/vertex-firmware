@@ -12,7 +12,7 @@ With CANH and CANL open, or shorted to each other, at rest and during a move, bo
 | Wires open, at rest        | `toolhead link lost` within 1 s; a move is refused   | Link `DOWN`, state unchanged         |
 | Wires back, at rest        | `toolhead link up` within 1 s; a move is accepted    | Link `UP`                            |
 | Wires open, during a move  | E-stop, `LinkLost`; the console answers              | Link `DOWN`                          |
-| Wires back, after the stop | The queued frames leave; `M999` recovers             | Takes the queued `ESTOP` and latches |
+| Wires back, after the stop | Stays in `ESTOP`; restart, then `M999`               | Takes the queued `ESTOP` and latches |
 | CANH shorted to CANL       | Bus-off, recovered at each pass; the link as above   | As with the wires open               |
 | Short removed              | The node transmits again (#51); `link up` within 1 s | Link `UP`                            |
 

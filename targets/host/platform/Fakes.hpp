@@ -99,6 +99,13 @@ class VirtualCanBus
                 state_ = hal::CanBusState::BusOff;
                 return core::Status::Ok;
             }
+            if (cut_) {
+                if (held_count_ == held_.size()) {
+                    return core::Status::TxFull;
+                }
+                held_[held_count_++] = frame;
+                return core::Status::Ok;
+            }
             return peer_->rx_.push(frame) ? core::Status::Ok : core::Status::TxFull;
         }
         bool receive(hal::CanFrame& out) override { return rx_.pop(out); }
@@ -124,6 +131,9 @@ class VirtualCanBus
         hal::CanBusState state_ = hal::CanBusState::Active;
         bool slow_recovery_ = false;
         bool lose_next_ = false;
+        bool cut_ = false;
+        std::array<hal::CanFrame, 8> held_{}; // the transmit queue of the main board
+        size_t held_count_ = 0;
     };
 
     VirtualCanBus()
@@ -133,6 +143,19 @@ class VirtualCanBus
     }
     Node& a() { return a_; }
     Node& b() { return b_; }
+
+    // The wires open: nothing arrives, and each node keeps what it was given.
+    void cut() { a_.cut_ = b_.cut_ = true; }
+    void restore()
+    {
+        for (Node* node : {&a_, &b_}) {
+            node->cut_ = false;
+            for (size_t i = 0; i < node->held_count_; ++i) {
+                (void)node->peer_->rx_.push(node->held_[i]);
+            }
+            node->held_count_ = 0;
+        }
+    }
 
   private:
     Node a_;
