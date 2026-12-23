@@ -72,6 +72,24 @@ of 1 ms was written in #210 before the runs.
 The latch of the toolhead is read from its LED. From the toolhead the time holds a pass of its loop,
 the frame and the receive interrupt of the main board; the share of each was not measured.
 
+CANH and CANL opened and shorted by hand at the terminals of the SN65HVD230 module, 2026-12-23,
+`-bench` images, build `f608a962`, one run of each. The limits were written in #211 before the runs.
+
+| What                                                                        | Result                                       |
+| --------------------------------------------------------------------------- | -------------------------------------------- |
+| Wires open at rest, about 13 s, and back                                    | `link lost`, then `link up` alone            |
+| Bus-offs counted with the wires open                                        | 0                                            |
+| `M115`, `G1` and `G28` with the wires open at rest                          | answered; both moves `!! toolhead link down` |
+| Wires open during a move of X: first repeated frame to `DRIVER_ENABLE` high | 202 ms                                       |
+| `G28 X` after the wires were back and only the main board was reset         | `!! toolhead in estop`; `M999` cleared it    |
+| CANH shorted to CANL about 1 s at rest: bus-offs counted                    | 26                                           |
+| The same short: `link lost` to `link up`                                    | 1.0 s, then `G28 X` ran                      |
+| Frames the toolhead's receive ring refused, read after the short            | 2 (#110)                                     |
+
+The analyser read `CAN_RX` and `DRIVER_ENABLE` at 4 MHz. The instant a wire opens is not recorded, so
+the loss at rest was not timed, and `link up` after a wire or the short is removed was not timed
+apart from the removal. The 2 refused frames were not traced to their cause.
+
 ## Bugs found
 
 In the review, before the bench:

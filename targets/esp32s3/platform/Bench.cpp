@@ -262,6 +262,11 @@ void BenchConsole::run(const char* line)
         }
         break;
     }
+    case proto::BenchCommand::Can:
+        std::snprintf(text, sizeof text, "can busoff %u",
+                      static_cast<unsigned>(ports_.can.busOffs()));
+        inner_.writeLine(text);
+        return;
     case proto::BenchCommand::Tmc:
         // One try each: a silent driver holds the state task 20 ms, within its watch (#26).
         for (uint8_t axis = 0; axis < 3; ++axis) {

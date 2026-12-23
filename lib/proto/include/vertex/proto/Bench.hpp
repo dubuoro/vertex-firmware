@@ -27,6 +27,7 @@ enum class BenchCommand : uint8_t {
     ThBoot,      // the toolhead asked to enter its bootloader (#95)
     ThQuery,     // the bootloader of the toolhead asked for its UUID
     Counters,
+    Can,        // the bus-offs of the main board since boot (#211)
     Fill,       // the cost of the step fill and of the motion task since the last one
     Pause,      // the last brake in stream time, from the buffer being written at the M25
     HangState,  // the state task loops for good: the task watchdog is the only way out (#26)
@@ -140,6 +141,8 @@ inline core::Status parseBenchLine(const char* line, BenchLine& out)
         out = {BenchCommand::Pause, 0};
     } else if (n == 1 && detail::is(w[0], "counters")) {
         out = {BenchCommand::Counters, 0};
+    } else if (n == 1 && detail::is(w[0], "can")) {
+        out = {BenchCommand::Can, 0};
     } else if (n == 1 && detail::is(w[0], "tmc")) {
         out = {BenchCommand::Tmc, 0};
     } else if (n == 2 && detail::is(w[0], "chop") && detail::is(w[1], "spread")) {

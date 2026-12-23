@@ -109,6 +109,24 @@ void test_can_full_queue_reports_tx_full_and_keeps_what_it_took()
     TEST_ASSERT_EQUAL_UINT8(0, got.data[0]);
 }
 
+void test_can_cut_wires_hold_the_frames_and_deliver_them_in_order()
+{
+    host::VirtualCanBus bus;
+    bus.cut();
+    for (uint8_t i = 0; i < 8; ++i) {
+        TEST_ASSERT_EQUAL(Status::Ok, bus.a().send(frame(1, i)));
+    }
+    TEST_ASSERT_EQUAL(Status::TxFull, bus.a().send(frame(1, 8)));
+    hal::CanFrame got;
+    TEST_ASSERT_FALSE(bus.b().receive(got));
+    bus.restore();
+    for (uint8_t i = 0; i < 8; ++i) {
+        TEST_ASSERT_TRUE(bus.b().receive(got));
+        TEST_ASSERT_EQUAL_UINT8(i, got.data[0]);
+    }
+    TEST_ASSERT_FALSE(bus.b().receive(got));
+}
+
 void test_can_bus_off_refuses_send_until_recovered()
 {
     host::VirtualCanBus bus;
@@ -255,6 +273,7 @@ int main()
     RUN_TEST(test_can_frames_arrive_in_order);
     RUN_TEST(test_can_node_does_not_see_its_own_frames);
     RUN_TEST(test_can_full_queue_reports_tx_full_and_keeps_what_it_took);
+    RUN_TEST(test_can_cut_wires_hold_the_frames_and_deliver_them_in_order);
     RUN_TEST(test_can_bus_off_refuses_send_until_recovered);
     RUN_TEST(test_can_recover_from_passive_does_nothing);
     RUN_TEST(test_can_dlc_above_eight_asserts);
