@@ -234,6 +234,9 @@ void BenchConsole::run(const char* line)
     case proto::BenchCommand::ThAssert:
         status = ports_.can.send(proto::makeBenchFrame(proto::BenchToolheadCommand::Assert, 0));
         break;
+    case proto::BenchCommand::ThEstop:
+        status = ports_.can.send(proto::makeBenchFrame(proto::BenchToolheadCommand::Estop, 0));
+        break;
     case proto::BenchCommand::ThStall:
         status =
             ports_.can.send(proto::makeBenchFrame(proto::BenchToolheadCommand::Stall, parsed.arg));
