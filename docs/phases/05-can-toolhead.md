@@ -26,7 +26,7 @@ the resets of either board and the update of the toolhead. The exit criteria are
   main board says `toolhead can rx dropped N` (#110,
   [ADR 0024](../adr/0024-toolhead-dropped-frames.md)).
 - A toolhead in `ERROR` for another build returns to `IDLE` on a hello of its own build (#178,
-  [ADR 0025](../adr/0025-toolhead-leaves-a-mismatch.md)). Not run on the boards.
+  [ADR 0025](../adr/0025-toolhead-leaves-a-mismatch.md)).
 
 ## Measurements
 
@@ -104,6 +104,15 @@ in the design before the run. Times are those of the serial console.
 | `!th rx` before the stall              | 0                        |
 | Command to `toolhead can rx dropped 8` | 0.81 s, one line in 12 s |
 | `!th rx` after it                      | 8                        |
+
+Bench, 2026-12-23, `-bench` images, toolhead on build `5dc35c2c` with the fix, main board changed
+between that build and `da8e4bb7` of before it. The state of the toolhead was read from its status
+LED.
+
+| What                                                                  | Result                                       |
+| --------------------------------------------------------------------- | -------------------------------------------- |
+| Toolhead power cycled, then the main board `da8e4bb7` reset           | main board `ERROR`, LED of the toolhead 8 Hz |
+| Main board `5dc35c2c` flashed, toolhead neither flashed nor restarted | main board `IDLE`, LED of the toolhead dark  |
 
 ## Bugs found
 
