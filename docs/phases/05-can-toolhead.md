@@ -21,6 +21,7 @@ the resets of either board and the update of the toolhead. The exit criteria are
 - With the link `DOWN`, or the toolhead reporting `ESTOP` or `ERROR`, the main board stops with an
   e-stop under a move, a pause or a homing, and refuses a move or a homing at rest
   (#209, [ADR 0023](../adr/0023-a-move-needs-the-toolhead.md)).
+- The bench command `!th estop` latches the toolhead as a protection of its own would (#210).
 
 ## Measurements
 
@@ -56,6 +57,20 @@ stop within 400 ms and no false stop in 30 minutes, were written in #209 before 
 | `G1` after a reset of the main board, the toolhead still latched         | `!! toolhead in estop`   |
 | 30 minutes of moves of X and Y at 100 mm/s, Mainsail open                | 932 moves, no link lost  |
 | `M999` from `IDLE`: the link while the toolhead restarts                 | lost and up 250 ms apart |
+
+The e-stop across the link, the same day, `-bench` images, build `a59857bc`, on the wiring of the
+machine, analyser at 8 MHz, ten runs in each direction, each during a move of X at 50 mm/s. The limit
+of 1 ms was written in #210 before the runs.
+
+| What                                                            | Result        |
+| --------------------------------------------------------------- | ------------- |
+| Mark of `M112` of the main board to the latch of the toolhead   | 212 to 222 us |
+| The same mark to `DRIVER_ENABLE` high                           | 103 to 105 us |
+| Latch of the toolhead to `DRIVER_ENABLE` high                   | 661 to 752 us |
+| Last `STEP` edge of X, from the first mark, in either direction | At most 83 us |
+
+The latch of the toolhead is read from its LED. From the toolhead the time holds a pass of its loop,
+the frame and the receive interrupt of the main board; the share of each was not measured.
 
 ## Bugs found
 

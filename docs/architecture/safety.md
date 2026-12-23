@@ -61,7 +61,8 @@ the flash claim exclude each other ([ADR 0014](../adr/0014-flash-write-gate.md))
 | ------------------------------------------------------------- | --------------------------------------------- | ---------------------- |
 | `M112` to `DRIVER_ENABLE` high                                | 44.7 to 45.0 us                               | Phase 2, five captures |
 | `M112` to the last `STEP` edge                                | Within 19 us, none after `DRIVER_ENABLE` rose | Phase 2, five captures |
-| `ESTOP` frame to its effect on the other board                | 0.14 ms and 0.08 ms                           | Phase 0 spike          |
+| `M112` of the main board to the latch of the toolhead         | 212 to 222 us, during a move                  | Phase 5, ten runs      |
+| A stop of the toolhead to `DRIVER_ENABLE` high                | 661 to 752 us, during a move                  | Phase 5, ten runs      |
 | Planner hung to the last `STEP` edge                          | 20.8 ms, `DRIVER_ENABLE` high at 20.9 ms      | Phase 2                |
 | State task hung to the last `STEP` edge                       | 99.3 ms, `DRIVER_ENABLE` high at 99.4 ms      | Phase 2                |
 | State task hung to `DRIVER_ENABLE` high, by the watchdog only | 5.0008 s                                      | Phase 2                |
