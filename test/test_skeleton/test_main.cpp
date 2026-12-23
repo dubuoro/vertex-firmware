@@ -509,7 +509,9 @@ void test_wires_cut_during_a_move_stop_both_boards_once_back()
     rig.bus.restore();
     rig.run(20);
     TEST_ASSERT_EQUAL(TopState::Estop, rig.tool.state());
-    TEST_ASSERT_EQUAL(core::LinkState::Up, rig.main.link());
+    rig.run(50); // past the link limit: in ESTOP the main board sends no hello
+    TEST_ASSERT_EQUAL(core::LinkState::Down, rig.main.link());
+    TEST_ASSERT_EQUAL(core::LinkState::Down, rig.tool.link());
     // The latch of the main board is left only by its restart, after which M999 clears the
     // toolhead.
     rig.console.type("M999");

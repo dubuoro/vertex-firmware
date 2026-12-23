@@ -105,11 +105,15 @@ handshake and answers `IDLE`.
 With CANH and CANL open the main board's controller gets no acknowledge: it stays error passive,
 without a bus-off, and its transmit queue fills. Both boards drop the link after 300 ms (§3), and the
 main board stops a move with `LinkLost`. With the wires back the frames still queued leave, so the
-toolhead may take the `ESTOP` of that stop long after it, and then the link returns by itself.
+toolhead may take the `ESTOP` of that stop long after it. At rest the link then returns by itself.
+After a stop the main board is in `ESTOP` and sends no hello and no `SYNC`, so both links stay `DOWN`
+until it restarts.
 
 With CANH shorted to CANL the controller goes bus-off and is recovered at each pass until the short
-is removed (§4). The frame on the wire at a bus-off may be lost; no other frame needs to be sent
-again.
+is removed (§4). The recovery can end with the short still there, and each bus-off may lose the frame
+on the wire, so a long short can lose many of the queued frames. An `ESTOP` is sent again (§4) and a
+hello or a `SYNC` is replaced by the next one, but a lost `RESET` has to be asked for again with
+`M999`.
 
 A late frame is accepted. A late `ESTOP` only stops, a late `RESET` is as in §4, and a late hello or
 `SYNC` is replaced by the next one. The queue is not emptied when the link falls.
