@@ -6,6 +6,12 @@
 namespace vertex::toolhead
 {
 
+namespace
+{
+// A sustained overrun must not fill the bus and the console with its count.
+constexpr core::Ticks REPORT_PERIOD(2'000'000); // 1 s
+} // namespace
+
 Toolhead::Toolhead(const ToolheadPorts& ports, const ToolheadSettings& settings)
     : ports_(ports), settings_(settings)
 {
@@ -41,6 +47,16 @@ void Toolhead::trySendEstop()
     if (ports_.can.send(proto::makeEstop(ports_.latch.reason())) == core::Status::Ok) {
         estop_notify_pending_ = false;
         estop_sent_ = true;
+    }
+}
+
+void Toolhead::reportDropped(core::Tick now)
+{
+    const uint32_t dropped = ports_.can.droppedFrames();
+    if (dropped != reported_ && !(now < next_report_) &&
+        ports_.can.send(proto::makeToolheadDropped(dropped)) == core::Status::Ok) {
+        reported_ = dropped;
+        next_report_ = now + REPORT_PERIOD;
     }
 }
 
@@ -113,6 +129,7 @@ void Toolhead::poll()
     if (estop_notify_pending_) {
         trySendEstop();
     }
+    reportDropped(now);
 }
 
 } // namespace vertex::toolhead

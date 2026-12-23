@@ -519,6 +519,48 @@ void test_wires_cut_during_a_move_stop_both_boards_once_back()
     TEST_ASSERT_EQUAL_STRING("!! rejected", rig.console.lastOutput());
 }
 
+// The ring of the toolhead filled past its depth before its loop reads it: `over` frames refused.
+void overrun(Rig& rig, uint32_t over)
+{
+    for (uint32_t i = 0; i < host::CanQueue::DEPTH + over; ++i) {
+        (void)rig.bus.a().send(proto::makeSync(rig.clock.now()));
+    }
+}
+
+void test_the_frames_the_toolhead_drops_are_said_at_most_once_a_second()
+{
+    Rig rig;
+    rig.boot();
+    rig.run(10);
+    TEST_ASSERT_FALSE(rig.console.wrote("toolhead can rx dropped 0"));
+    overrun(rig, 4);
+    rig.run(2);
+    TEST_ASSERT_TRUE(rig.console.wrote("toolhead can rx dropped 4"));
+    overrun(rig, 1);
+    rig.run(1);
+    overrun(rig, 1);
+    rig.run(50);
+    TEST_ASSERT_FALSE(rig.console.wrote("toolhead can rx dropped 5"));
+    TEST_ASSERT_FALSE(rig.console.wrote("toolhead can rx dropped 6"));
+    rig.run(60);
+    TEST_ASSERT_TRUE(rig.console.wrote("toolhead can rx dropped 6"));
+    TEST_ASSERT_EQUAL(TopState::Idle, rig.main.state());
+}
+
+void test_a_report_the_controller_refuses_is_sent_later()
+{
+    Rig rig;
+    rig.boot();
+    overrun(rig, 2);
+    rig.bus.b().setSlowRecovery(true);
+    rig.bus.b().forceState(hal::CanBusState::BusOff);
+    rig.run(5);
+    TEST_ASSERT_FALSE(rig.console.wrote("toolhead can rx dropped 2"));
+    rig.bus.b().forceState(hal::CanBusState::Active);
+    rig.run(2);
+    TEST_ASSERT_TRUE(rig.console.wrote("toolhead can rx dropped 2"));
+}
+
 // A queue full of hellos refuses the ESTOP, which is offered again until there is room.
 void test_a_stop_with_a_full_queue_reaches_the_toolhead_once_the_wires_are_back()
 {
@@ -2631,6 +2673,8 @@ int main()
     RUN_TEST(test_a_late_main_board_reads_the_answer_before_the_limit);
     RUN_TEST(test_the_hello_of_another_build_does_not_keep_the_link);
     RUN_TEST(test_the_loss_is_not_said_after_an_estop);
+    RUN_TEST(test_the_frames_the_toolhead_drops_are_said_at_most_once_a_second);
+    RUN_TEST(test_a_report_the_controller_refuses_is_sent_later);
     RUN_TEST(test_a_move_and_a_homing_are_refused_with_the_link_down);
     RUN_TEST(test_a_move_read_in_the_pass_that_loses_the_link_is_refused);
     RUN_TEST(test_a_move_and_a_homing_are_refused_with_the_toolhead_stopped);

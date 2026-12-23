@@ -25,7 +25,7 @@ class CanBus final : public hal::ICanBus
     [[nodiscard]] core::Status recover() override;
 
     // Frames received into a full ring since boot, and lost (#110). An ESTOP has acted before that.
-    uint32_t droppedFrames() const { return received_.dropped(); }
+    uint32_t droppedFrames() const override { return received_.dropped(); }
 
     // Called by the FDCAN interrupt vector, and by nothing else.
     static void onInterrupt();

@@ -29,6 +29,7 @@ enum class CanBusState : uint8_t {
 // receive() takes the oldest frame, or returns false when there is none. recover() starts to leave
 // bus-off: state() reads BusOff until the controller is back. From any other state, or while a
 // recovery runs, it does nothing. A dlc above 8 is a programmer error and asserts.
+// droppedFrames() counts the frames received since boot that found no room and were lost.
 class ICanBus
 {
   public:
@@ -36,6 +37,7 @@ class ICanBus
     [[nodiscard]] virtual bool receive(CanFrame& out) = 0;
     virtual CanBusState state() const = 0;
     [[nodiscard]] virtual core::Status recover() = 0;
+    virtual uint32_t droppedFrames() const = 0;
 
   protected:
     ~ICanBus() = default;

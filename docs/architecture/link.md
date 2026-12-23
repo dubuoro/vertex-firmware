@@ -10,14 +10,15 @@ Classic CAN 2.0B frames with 11-bit identifiers ([hardware](hardware.md) §1.3).
 each message and each direction, in order of arbitration priority: a lower value wins the bus. A
 frame whose identifier is known but whose length is not the message's is ignored.
 
-| Identifier | Message          | From     | Length | Payload                                                                                  |
-| ---------- | ---------------- | -------- | ------ | ---------------------------------------------------------------------------------------- |
-| `0x001`    | `ESTOP`          | either   | 1      | The reason, one byte of `EstopReason`                                                    |
-| `0x002`    | `RESET`          | main     | 0      | None                                                                                     |
-| `0x003`    | `SYNC`           | main     | 4      | Low 32 bits of the main board time, ticks                                                |
-| `0x010`    | `HELLO_MAIN`     | main     | 4      | The identifier of the firmware build                                                     |
-| `0x011`    | `HELLO_TOOLHEAD` | toolhead | 5      | The identifier of the firmware build, the state of the toolhead (one byte of `TopState`) |
-| `0x3F0`    | `BOOT_REQUEST`   | main     | 1      | The byte `0x02`: enter the bootloader ([update](update.md) §2)                           |
+| Identifier | Message            | From     | Length | Payload                                                                                  |
+| ---------- | ------------------ | -------- | ------ | ---------------------------------------------------------------------------------------- |
+| `0x001`    | `ESTOP`            | either   | 1      | The reason, one byte of `EstopReason`                                                    |
+| `0x002`    | `RESET`            | main     | 0      | None                                                                                     |
+| `0x003`    | `SYNC`             | main     | 4      | Low 32 bits of the main board time, ticks                                                |
+| `0x010`    | `HELLO_MAIN`       | main     | 4      | The identifier of the firmware build                                                     |
+| `0x011`    | `HELLO_TOOLHEAD`   | toolhead | 5      | The identifier of the firmware build, the state of the toolhead (one byte of `TopState`) |
+| `0x020`    | `TOOLHEAD_DROPPED` | toolhead | 4      | Frames the receive ring of the toolhead refused since boot (§3)                          |
+| `0x3F0`    | `BOOT_REQUEST`     | main     | 1      | The byte `0x02`: enter the bootloader ([update](update.md) §2)                           |
 
 `0x3F0` is also the admin identifier of Katapult and carries, in the bench images alone, the bench
 commands to the toolhead, three bytes long ([conventions](conventions.md) §9). While the main board
@@ -74,6 +75,12 @@ state ([ADR 0023](../adr/0023-a-move-needs-the-toolhead.md)):
 
 A toolhead that resets and answers again within 300 ms is not seen: it takes the next hello as its
 handshake and answers `IDLE`.
+
+Each board counts the frames it received and had no room for. The main board says
+`can rx dropped N` for its own and `toolhead can rx dropped N` for each `TOOLHEAD_DROPPED`, on both
+consoles. The toolhead sends one when its count differs from the last one its controller accepted,
+at most once a second ([ADR 0024](../adr/0024-toolhead-dropped-frames.md)). Neither stops anything.
+An `ESTOP` is not lost in a full ring: the receive interrupt acts on it first.
 
 ## 4. ESTOP and RESET
 

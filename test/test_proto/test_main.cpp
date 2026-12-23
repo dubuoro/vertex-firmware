@@ -95,6 +95,16 @@ void test_a_toolhead_hello_without_a_state_or_with_an_unknown_one_is_ignored()
                       proto::classify(proto::makeHello(MessageId::HelloMain, 1)));
 }
 
+void test_the_dropped_frames_of_the_toolhead_are_carried_as_a_count()
+{
+    hal::CanFrame f = proto::makeToolheadDropped(0x0102'0304U);
+    TEST_ASSERT_EQUAL_UINT8(4, f.dlc);
+    TEST_ASSERT_EQUAL(MessageType::ToolheadDropped, proto::classify(f));
+    TEST_ASSERT_EQUAL_UINT32(0x0102'0304U, proto::droppedCount(f));
+    f.dlc = 3;
+    TEST_ASSERT_EQUAL(MessageType::Unknown, proto::classify(f));
+}
+
 void test_sync_carries_the_low_32_bits_of_the_time()
 {
     const hal::CanFrame f = proto::makeSync(core::Tick(0x1'0000'0005ULL));
@@ -282,6 +292,7 @@ int main()
     RUN_TEST(test_an_unrelated_identifier_is_unknown);
     RUN_TEST(test_hello_carries_the_version_little_endian);
     RUN_TEST(test_the_toolhead_hello_carries_its_state_after_the_version);
+    RUN_TEST(test_the_dropped_frames_of_the_toolhead_are_carried_as_a_count);
     RUN_TEST(test_a_toolhead_hello_without_a_state_or_with_an_unknown_one_is_ignored);
     RUN_TEST(test_sync_carries_the_low_32_bits_of_the_time);
     RUN_TEST(test_estop_carries_its_reason);

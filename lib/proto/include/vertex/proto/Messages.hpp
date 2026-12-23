@@ -18,6 +18,7 @@ enum class MessageId : uint16_t {
     Sync = 0x003,
     HelloMain = 0x010,
     HelloToolhead = 0x011,
+    ToolheadDropped = 0x020,
     BootRequest = 0x3F0, // the admin identifier of Katapult (update section 2)
 };
 
@@ -28,6 +29,7 @@ enum class MessageType : uint8_t {
     Sync,
     HelloMain,
     HelloToolhead,
+    ToolheadDropped,
     BootRequest,
 };
 
@@ -100,6 +102,12 @@ constexpr hal::CanFrame makeHelloToolhead(uint32_t firmware_version, core::TopSt
     return f;
 }
 
+// The frames the receive ring of the toolhead refused since boot (#110), little-endian.
+constexpr hal::CanFrame makeToolheadDropped(uint32_t dropped)
+{
+    return makeHello(MessageId::ToolheadDropped, dropped); // the same four bytes
+}
+
 // For an interrupt that sets the latch on an ESTOP before the frame reaches the state task (state
 // §4). A comparison and no switch, so that it compiles to no table in flash.
 constexpr bool isEstop(const hal::CanFrame& f)
@@ -124,6 +132,8 @@ constexpr MessageType classify(const hal::CanFrame& f)
         return f.dlc == 5 && f.data[4] <= static_cast<uint8_t>(core::TopState::Estop)
                    ? MessageType::HelloToolhead
                    : MessageType::Unknown;
+    case static_cast<uint32_t>(MessageId::ToolheadDropped):
+        return f.dlc == 4 ? MessageType::ToolheadDropped : MessageType::Unknown;
     case static_cast<uint32_t>(MessageId::BootRequest):
         return f.dlc == 1 && f.data[0] == BOOT_REQUEST_COMMAND ? MessageType::BootRequest
                                                                : MessageType::Unknown;
@@ -142,6 +152,12 @@ constexpr uint32_t helloVersion(const hal::CanFrame& f)
 {
     return static_cast<uint32_t>(f.data[0]) | (static_cast<uint32_t>(f.data[1]) << 8U) |
            (static_cast<uint32_t>(f.data[2]) << 16U) | (static_cast<uint32_t>(f.data[3]) << 24U);
+}
+
+// Of a frame that classify() took for the count of the toolhead.
+constexpr uint32_t droppedCount(const hal::CanFrame& f)
+{
+    return helloVersion(f);
 }
 
 } // namespace vertex::proto

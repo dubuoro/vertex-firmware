@@ -56,6 +56,7 @@ class CanQueue
     bool push(const hal::CanFrame& frame)
     {
         if (count_ == DEPTH) {
+            ++dropped_;
             return false;
         }
         frames_[(head_ + count_) % DEPTH] = frame;
@@ -73,7 +74,10 @@ class CanQueue
         return true;
     }
 
+    uint32_t dropped() const { return dropped_; }
+
   private:
+    uint32_t dropped_ = 0;
     std::array<hal::CanFrame, DEPTH> frames_{};
     size_t head_ = 0;
     size_t count_ = 0;
@@ -110,6 +114,7 @@ class VirtualCanBus
         }
         bool receive(hal::CanFrame& out) override { return rx_.pop(out); }
         hal::CanBusState state() const override { return state_; }
+        uint32_t droppedFrames() const override { return rx_.dropped(); }
         core::Status recover() override
         {
             if (state_ == hal::CanBusState::BusOff && !slow_recovery_) {
