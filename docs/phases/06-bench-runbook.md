@@ -75,3 +75,33 @@ reports no `toolhead stopped the extruder`. The other stop paths are #231.
 ## 6. After
 
 Both boards are left on the `-bench` images. The results go in #229.
+
+## 7. Every stop (#231) and the longest pass (#232)
+
+Wiring of §2, plus D2 on PB3 of the toolhead, the mirror of its LED. The extruder motor is
+connected, with no filament and no heater. A marked point on its shaft shows that it turns.
+
+The limits are written in the issues before the run. "Last edge" is the last STEP edge of a channel.
+
+| Case                  | How it is made                      | Passes when                                                        |
+| --------------------- | ----------------------------------- | ------------------------------------------------------------------ |
+| Pause                 | `M25` in a move, then `M24`         | D0 and D1 end within 100 us of each other; equal counts at the end |
+| E-stop of the main    | `M112` in a move                    | Last edges of D0 and D1 within 100 us                              |
+| E-stop of the tool    | `!th estop` in a move               | D1 ends at most 1 ms after D2 rises, D0 at most 10 ms after it     |
+| CAN wires pulled      | CANH and CANL only, the power stays | D1 ends at least 150 ms before D0 and has no later edge            |
+| Reset of the main     | Its reset in a move                 | D1 ends from 0 to 25 ms after D0                                   |
+| Reset of the toolhead | Its reset button in a move          | No step of D1 after the reset; D0 ends at most 400 ms after D1     |
+
+The move is `G1 X146.475 E28 F600`, after `G28 X`, and `F150` in the cases made by hand. It puts
+11,718 steps on each channel, which the limit of 100 us needs: with unequal counts the steps of the
+two axes are rounded at different places, and E stands up to one of its steps from X. After each case both boards are brought back to
+`IDLE` and X is homed again. The pin of a board in reset is not driven: an edge of D1 or D2 while
+the toolhead restarts is told from a step by its width.
+
+The analyser has no channel on the bus: the 20 ms deadline is seen as such in the reset of the main
+board alone, and with the wires pulled only as the lead of D1 over D0, which ends at the link
+timeout of 300 ms.
+
+The pass of #232: `!th pass` once to clear the value of the boot, which holds the setup of the
+driver, then `G1 E300 F1800` (30 mm/s, 12,555 steps/s, the most the configuration allows), then
+`!th pass`. It passes at 10 ms or less, a tenth of the watchdog of 100 ms.
