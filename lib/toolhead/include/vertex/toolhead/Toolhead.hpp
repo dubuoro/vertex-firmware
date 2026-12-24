@@ -64,6 +64,7 @@ class Toolhead
     core::Tick last_sync_{};
     core::Tick next_report_{}; // of the dropped frames
     uint32_t reported_ = 0;    // the count the controller last took
+    bool mismatched_ = false;  // ERROR for another build, which a hello of this one clears
     bool estop_notify_pending_ = false;
     bool estop_sent_ = false;
 };
