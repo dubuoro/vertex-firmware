@@ -21,7 +21,7 @@ Not a goal: changing the size of the queue or the lead. Figures that ask for it 
 `ExtruderPlayer` keeps, in the state context:
 
 - `max`: the most entries the queue held after a push, anchors and segments;
-- `dry`: the times an anchor or a segment arrived with no step armed, that is, the player had nothing
+- `dry`: the times a segment arrived with no step armed, that is, the player had nothing
   left to step. The start of each run counts one, so a single continuous run reads 1.
 
 `!th queue` on the console answers `th queue max %u dry %u` and clears both, over the bench frame

@@ -214,6 +214,21 @@ void test_the_queue_holds_32()
     TEST_ASSERT_TRUE(rig.owes(StreamStop::QueueFull));
 }
 
+void test_the_queue_stats_hold_the_depth_and_count_a_run_dry()
+{
+    Rig rig;
+    rig.take(proto::makeResume());
+    rig.anchor(100'000);
+    for (int i = 0; i < 5; ++i) {
+        rig.segment(2);
+    }
+    TEST_ASSERT_EQUAL_UINT32(4, rig.player.queueStats().max);
+    TEST_ASSERT_EQUAL_UINT32(1, rig.player.queueStats().dry); // the start of the run, once
+    rig.run(120'000);
+    rig.segment(2);
+    TEST_ASSERT_EQUAL_UINT32(2, rig.player.queueStats().dry);
+}
+
 void test_an_anchor_without_a_locked_map_stops()
 {
     Rig rig(false);
@@ -286,6 +301,7 @@ int main()
     RUN_TEST(test_the_end_of_a_run_takes_the_deadline_off);
     RUN_TEST(test_a_step_late_by_more_than_100_us_stops);
     RUN_TEST(test_the_queue_holds_32);
+    RUN_TEST(test_the_queue_stats_hold_the_depth_and_count_a_run_dry);
     RUN_TEST(test_an_anchor_without_a_locked_map_stops);
     RUN_TEST(test_a_halt_or_a_latch_stops_with_no_report);
     RUN_TEST(test_a_deadline_before_the_arming_leaves_no_step);

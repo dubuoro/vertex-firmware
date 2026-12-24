@@ -81,9 +81,15 @@ void ExtruderPlayer::frame(const hal::CanFrame& f, const proto::ClockEstimator& 
     } else {
         return;
     }
+    if (!entry.is_anchor && !armed_.load()) {
+        ++stats_.dry;
+    }
     if (!queue_.push(entry)) {
         fail(proto::StreamStop::QueueFull);
         return;
+    }
+    if (queue_.size() > stats_.max) {
+        stats_.max = queue_.size();
     }
     arm(at);
 }

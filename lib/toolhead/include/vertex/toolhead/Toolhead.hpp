@@ -57,6 +57,7 @@ class Toolhead
     core::LinkState link() const { return link_; }
     // Whether the map of the main board's clock is locked (time §3).
     bool synced() const { return clock_map_.locked(); }
+    proto::QueueStats& queueStats() { return player_.queueStats(); }
     const proto::ClockEstimator& clockEstimate() const { return clock_map_; }
 
   private:
