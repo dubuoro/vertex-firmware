@@ -37,7 +37,6 @@ int main()
     static vertex::core::EstopLatch latch;
     static platform::CanBus can;
     can.setEstopLatch(latch);
-    VERTEX_ALWAYS_ASSERT(can.init() == Status::Ok);
     static platform::Watchdog watchdog;
     static platform::BoardReset reset;
     static platform::Bootloader bootloader;
@@ -46,6 +45,9 @@ int main()
         {clock, can, extruder, watchdog, reset, bootloader, latch},
         {vertex::core::BUILD_ID, WATCHDOG_TIMEOUT});
     VERTEX_ALWAYS_ASSERT(tool.init() == Status::Ok);
+    // Last: the main board sends what queued up while this board was away in one burst, and the
+    // start of the watchdog above is long enough for it to overflow the receive ring (#221).
+    VERTEX_ALWAYS_ASSERT(can.init() == Status::Ok);
     for (;;) {
         tool.poll();
         led.set(vertex::toolhead::statusLedLit(tool.state(), clock.now()));
