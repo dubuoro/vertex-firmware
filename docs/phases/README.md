@@ -27,7 +27,7 @@ for it.
 | 3     | G-code and commands     | Parser for G-code and Klipper-style extended commands, serial console                         | Done     |
 | 4     | Web interface           | HTTP and WebSocket: status, jog, command console, with motion running                         | Done     |
 | 5     | CAN and toolhead        | `proto`, TWAI to EBB42 link, toolhead image, its watchdog and e-stop                          | Done     |
-| 6     | Extrusion               | Extruder steps over CAN, synchronised with XYZ, pressure advance                              | Open     |
+| 6     | Extrusion               | Extruder steps over CAN, synchronised with XYZ, pressure advance                              | Done     |
 | 7     | Thermal and safety      | Thermal protection and control on both boards, heaters enabled                                | Proposed |
 | 8     | Storage and jobs        | SD card, config and state persistence, job execution, upload                                  | Proposed |
 | 9     | Integration and release | First print end to end, soak tests, safety issues closed                                      | Proposed |

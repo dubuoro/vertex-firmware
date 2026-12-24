@@ -278,8 +278,8 @@ bool Motion::prepare()
 {
     // A sink that stays full is waited for, and no step of E is lost: a stream still moving
     // starves.
-    // shortcut: a brake of more than BRAKE_ROOM parts with the sink full still ends short; the
-    // link to the toolhead decides what a sink that stays full means (#229).
+    // BUG(#250): a brake of more than BRAKE_ROOM parts with the sink full still ends short; the
+    // link to the toolhead decides what a sink that stays full means.
     if (e_count_ >= (braking_ ? PARTS : PARTS - BRAKE_ROOM) || (e_smooth_ && !advance_.room())) {
         return false;
     }
