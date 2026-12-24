@@ -13,12 +13,13 @@ repository builds both firmware images and a host build used for tests and simul
 
 Phase 6 (Extrusion) is done and no phase is open. Progress and exit criteria are in [docs/phases](docs/phases/README.md).
 
-| Works on the bench machine                                                  | Not there yet                          |
-| --------------------------------------------------------------------------- | -------------------------------------- |
-| Planned, pausable motion of X, Y and Z, with homing and e-stop              | Heaters and thermal protection         |
-| G-code from the serial console or from Mainsail, served over Wi-Fi          | Extruder motor driven (steps only now) |
-| CAN link to the toolhead, with its watchdog and its update over the cable   | SD card, print jobs, upload            |
-| Extruder steps on the toolhead, within 22 us of the X steps of the main one | A first print                          |
+| Works on the bench machine                                                  | Not there yet                  |
+| --------------------------------------------------------------------------- | ------------------------------ |
+| Planned, pausable motion of X, Y and Z, with homing and e-stop              | Heaters and thermal protection |
+| G-code from the serial console or from Mainsail, served over Wi-Fi          | Printing with filament         |
+| CAN link to the toolhead, with its watchdog and its update over the cable   | SD card, print jobs, upload    |
+| The extruder in step with XYZ, with pressure advance (no filament yet)      | Input shaping                  |
+| Extruder steps on the toolhead, within 22 us of the X steps of the main one | A first print                  |
 
 ## Design in short
 
