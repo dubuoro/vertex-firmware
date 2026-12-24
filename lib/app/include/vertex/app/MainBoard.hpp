@@ -192,6 +192,7 @@ class MainBoard
     bool estop_sent_ = false;
     bool motion_claimed_ = false;
     bool stream_started_ = false;
+    bool extruding_ = false;    // the moves under way carry E
     bool leg_approach_ = false; // the leg of the homing under way ends when its switch fires
 };
 

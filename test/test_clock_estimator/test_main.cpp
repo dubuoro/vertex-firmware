@@ -76,6 +76,31 @@ void test_a_main_board_behind_the_toolhead_is_followed()
     assertNear(link.error());
 }
 
+// Pairs off by `ticks`, one way and the other, as jitter of the reception is.
+void noisy(Link& link, int64_t ticks, uint32_t n)
+{
+    for (uint32_t i = 0; i < n; ++i) {
+        link.pair(i % 2 == 0 ? ticks : -ticks);
+    }
+}
+
+// Locked below a mean residual of 5 us and dropped only at 20 us, so that it does not flicker.
+void test_the_lock_is_kept_past_the_residual_that_grants_it()
+{
+    Link fresh{1000, 5'000'000, {}};
+    noisy(fresh, 20, 100);
+    TEST_ASSERT_FALSE(fresh.estimator.locked());
+
+    Link link{1000, 5'000'000, {}};
+    link.pairs(100);
+    noisy(link, 20, 100);
+    TEST_ASSERT_TRUE(link.estimator.locked());
+    noisy(link, 100, 100);
+    TEST_ASSERT_FALSE(link.estimator.locked());
+    link.pairs(100);
+    TEST_ASSERT_TRUE(link.estimator.locked());
+}
+
 void test_one_stray_pair_changes_nothing()
 {
     Link link{1000, 5'000'000, {}};
@@ -109,6 +134,7 @@ int main()
 {
     UNITY_BEGIN();
     RUN_TEST(test_locks_at_the_sixteenth_pair);
+    RUN_TEST(test_the_lock_is_kept_past_the_residual_that_grants_it);
     RUN_TEST(test_follows_a_skew_of_24_ppm);
     RUN_TEST(test_a_main_board_behind_the_toolhead_is_followed);
     RUN_TEST(test_one_stray_pair_changes_nothing);
