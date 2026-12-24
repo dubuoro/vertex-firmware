@@ -213,6 +213,7 @@ void MainBoard::handleFrame(const hal::CanFrame& frame)
         if (proto::helloVersion(frame) == settings_.firmware_version) {
             toolhead_known_ = true;
             toolhead_state_ = proto::helloState(frame);
+            toolhead_synced_ = proto::helloSynced(frame);
             heard_ = ports_.clock.now();
             if (link_ == core::LinkState::Down && state_ != core::TopState::Init) {
                 link_ = core::LinkState::Up;
@@ -265,6 +266,7 @@ void MainBoard::watchLink()
     }
     link_ = core::LinkState::Down;
     toolhead_known_ = false; // what it last said is no state to act on
+    toolhead_synced_ = false;
     if ((state_ == core::TopState::Idle || state_ == core::TopState::Active) && !updating()) {
         lost_said_ = true;
         notify("toolhead link lost");
@@ -310,7 +312,10 @@ void MainBoard::sendPeriodic()
         // No answer is not an error yet: the main board stays in INIT and asks again (state §8).
         frame = proto::makeHello(proto::MessageId::HelloMain, settings_.firmware_version);
     } else if (state_ == core::TopState::Idle || state_ == core::TopState::Active) {
-        frame = proto::makeSync(now);
+        frame = proto::makeSync(now, static_cast<uint8_t>(sync_seq_ + 1U));
+        frame.stamp_tx = true;
+        uint32_t stale = 0;
+        (void)ports_.can.takeTxTick(stale); // of a SYNC whose FOLLOW_UP is no longer of use
     } else {
         return;
     }
@@ -319,12 +324,26 @@ void MainBoard::sendPeriodic()
     }
     next_send_ = now + proto::SYNC_PERIOD;
     if (state_ != core::TopState::Init) {
+        ++sync_seq_;
+        follow_up_due_ = true;
         // The answer to this is how the toolhead is seen after the handshake: one that restarted
         // is in INIT and takes it as its own, one that is latched says so (#98). Best effort: a
         // full queue loses one, the next period asks again.
         (void)ports_.can.send(
             proto::makeHello(proto::MessageId::HelloMain, settings_.firmware_version));
     }
+}
+
+// The tick at which the last SYNC left, once the controller has it. Best effort, as the SYNC is: a
+// refused one leaves the toolhead without this pair.
+void MainBoard::sendFollowUp()
+{
+    uint32_t tick = 0;
+    if (!follow_up_due_ || updating() || !ports_.can.takeTxTick(tick)) {
+        return;
+    }
+    follow_up_due_ = false;
+    (void)ports_.can.send(proto::makeFollowUp(tick, sync_seq_));
 }
 
 bool MainBoard::moving() const
@@ -1143,6 +1162,7 @@ void MainBoard::poll()
         trySendEstop();
     }
     stopForToolhead();
+    sendFollowUp(); // before the next SYNC takes its place
     sendPeriodic();
     pollUpdate();
     pollDrivers();

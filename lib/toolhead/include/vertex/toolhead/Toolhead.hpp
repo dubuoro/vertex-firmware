@@ -12,6 +12,7 @@
 #include "vertex/hal/IDriverEnable.hpp"
 #include "vertex/hal/ITickSource.hpp"
 #include "vertex/hal/IWatchdog.hpp"
+#include "vertex/proto/ClockEstimator.hpp"
 
 namespace vertex::toolhead
 {
@@ -50,6 +51,8 @@ class Toolhead
 
     core::TopState state() const { return state_; }
     core::LinkState link() const { return link_; }
+    // Whether the map of the main board's clock is locked (time §3).
+    bool synced() const { return clock_map_.locked(); }
 
   private:
     void apply(core::Event event);
@@ -62,6 +65,10 @@ class Toolhead
     core::TopState state_ = core::TopState::Init;
     core::LinkState link_ = core::LinkState::Down;
     core::Tick last_sync_{};
+    proto::ClockEstimator clock_map_;
+    core::Tick sync_at_{}; // the reception of the SYNC that waits for its FOLLOW_UP
+    uint8_t sync_seq_ = 0;
+    bool sync_waits_ = false;
     core::Tick next_report_{}; // of the dropped frames
     uint32_t reported_ = 0;    // the count the controller last took
     bool mismatched_ = false;  // ERROR for another build, which a hello of this one clears

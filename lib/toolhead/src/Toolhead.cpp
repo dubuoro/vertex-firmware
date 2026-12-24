@@ -79,9 +79,21 @@ void Toolhead::handleFrame(const hal::CanFrame& frame)
             ports_.bootloader.enter();
         }
         break;
-    case proto::MessageType::Sync:
+    case proto::MessageType::Sync: {
         last_sync_ = ports_.clock.now();
         link_ = core::LinkState::Up;
+        // The reception is the board's stamp, whole again: it is a little before now.
+        const uint32_t ago = static_cast<uint32_t>(last_sync_.count()) - frame.rx_tick;
+        sync_at_ = core::Tick(last_sync_.count() - ago);
+        sync_seq_ = proto::syncSeq(frame);
+        sync_waits_ = true;
+        break;
+    }
+    case proto::MessageType::FollowUp:
+        if (sync_waits_ && proto::followUpSeq(frame) == sync_seq_) {
+            clock_map_.add(sync_at_, proto::followUpTick(frame));
+            sync_waits_ = false;
+        }
         break;
     case proto::MessageType::HelloMain: {
         const bool same = proto::helloVersion(frame) == settings_.firmware_version;
@@ -94,7 +106,8 @@ void Toolhead::handleFrame(const hal::CanFrame& frame)
         }
         // The answer carries this build's identifier whether or not it matches, so the main board
         // can tell a mismatch from silence, and the state the hello has just left it in (#98).
-        (void)ports_.can.send(proto::makeHelloToolhead(settings_.firmware_version, state_));
+        (void)ports_.can.send(
+            proto::makeHelloToolhead(settings_.firmware_version, state_, synced()));
         break;
     }
     default:
@@ -122,6 +135,8 @@ void Toolhead::poll()
     if (link_ == core::LinkState::Up && last_sync_ < now &&
         !(now - last_sync_ < HEATER_LINK_TIMEOUT)) {
         link_ = core::LinkState::Down;
+        clock_map_ = {}; // whatever comes back may count from another zero
+        sync_waits_ = false;
     }
     if (ports_.latch.tripped() && state_ != core::TopState::Estop) {
         ports_.extruder.disable();
