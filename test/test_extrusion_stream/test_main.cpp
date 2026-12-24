@@ -323,7 +323,7 @@ void test_the_design_rate_is_kept_up_with()
 {
     Rig rig;
     rig.stream.start(core::Tick(START));
-    constexpr uint64_t APART = 154; // 13,000 steps/s
+    constexpr uint64_t APART = 154;   // 13,000 steps/s
     constexpr uint64_t LEAD = 60'000; // the least, with a pressure advance (ADR 0028)
     uint64_t next = LEAD;
     for (uint32_t ms = 0; ms < 500; ++ms) {
