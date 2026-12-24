@@ -16,6 +16,7 @@ enum class MessageId : uint16_t {
     Estop = 0x001,
     Reset = 0x002,
     Sync = 0x003,
+    FollowUp = 0x004,
     HelloMain = 0x010,
     HelloToolhead = 0x011,
     ToolheadDropped = 0x020,
@@ -27,6 +28,7 @@ enum class MessageType : uint8_t {
     Estop,
     Reset,
     Sync,
+    FollowUp,
     HelloMain,
     HelloToolhead,
     ToolheadDropped,
@@ -66,17 +68,30 @@ constexpr hal::CanFrame makeBootRequest()
     return f;
 }
 
-// The low 32 bits of the main board's time, little-endian, for the time map (time §3).
-constexpr hal::CanFrame makeSync(core::Tick main_time)
+// A 32-bit word, little-endian, and the number of the SYNC it goes with.
+constexpr hal::CanFrame makeTimed(MessageId id, uint32_t word, uint8_t seq)
 {
     hal::CanFrame f;
-    f.id = static_cast<uint32_t>(MessageId::Sync);
-    f.dlc = 4;
-    const uint32_t low = static_cast<uint32_t>(main_time.count() & 0xFFFF'FFFFU);
+    f.id = static_cast<uint32_t>(id);
+    f.dlc = 5;
     for (uint8_t i = 0; i < 4; ++i) {
-        f.data[i] = static_cast<uint8_t>((low >> (8U * i)) & 0xFFU);
+        f.data[i] = static_cast<uint8_t>((word >> (8U * i)) & 0xFFU);
     }
+    f.data[4] = seq;
     return f;
+}
+
+// The low 32 bits of the main board's time, the heartbeat of the link and the first half of a
+// pair for the time map (time §3).
+constexpr hal::CanFrame makeSync(core::Tick main_time, uint8_t seq = 0)
+{
+    return makeTimed(MessageId::Sync, static_cast<uint32_t>(main_time.count() & 0xFFFF'FFFFU), seq);
+}
+
+// The second half: the main board's tick at the transmit-done of the SYNC of this number.
+constexpr hal::CanFrame makeFollowUp(uint32_t tx_tick, uint8_t seq)
+{
+    return makeTimed(MessageId::FollowUp, tx_tick, seq);
 }
 
 // The version handshake (link §2): each board sends the identifier of its firmware build, and
@@ -94,11 +109,14 @@ constexpr hal::CanFrame makeHello(MessageId id, uint32_t firmware_version)
 
 // The answer of the toolhead: the same four bytes and the top-level state of the toolhead (link
 // §2), so that the main board tells a toolhead in ESTOP from one that is ready (#98).
-constexpr hal::CanFrame makeHelloToolhead(uint32_t firmware_version, core::TopState state)
+constexpr uint8_t HELLO_SYNCED = 0x80; // of the state byte: the time map is locked
+
+constexpr hal::CanFrame makeHelloToolhead(uint32_t firmware_version, core::TopState state,
+                                          bool synced = false)
 {
     hal::CanFrame f = makeHello(MessageId::HelloToolhead, firmware_version);
     f.dlc = 5;
-    f.data[4] = static_cast<uint8_t>(state);
+    f.data[4] = static_cast<uint8_t>(static_cast<uint8_t>(state) | (synced ? HELLO_SYNCED : 0U));
     return f;
 }
 
@@ -125,11 +143,14 @@ constexpr MessageType classify(const hal::CanFrame& f)
     case static_cast<uint32_t>(MessageId::Reset):
         return f.dlc == 0 ? MessageType::Reset : MessageType::Unknown;
     case static_cast<uint32_t>(MessageId::Sync):
-        return f.dlc == 4 ? MessageType::Sync : MessageType::Unknown;
+        return f.dlc == 5 ? MessageType::Sync : MessageType::Unknown;
+    case static_cast<uint32_t>(MessageId::FollowUp):
+        return f.dlc == 5 ? MessageType::FollowUp : MessageType::Unknown;
     case static_cast<uint32_t>(MessageId::HelloMain):
         return f.dlc == 4 ? MessageType::HelloMain : MessageType::Unknown;
     case static_cast<uint32_t>(MessageId::HelloToolhead):
-        return f.dlc == 5 && f.data[4] <= static_cast<uint8_t>(core::TopState::Estop)
+        return f.dlc == 5 &&
+                       (f.data[4] & ~HELLO_SYNCED) <= static_cast<uint8_t>(core::TopState::Estop)
                    ? MessageType::HelloToolhead
                    : MessageType::Unknown;
     case static_cast<uint32_t>(MessageId::ToolheadDropped):
@@ -145,13 +166,32 @@ constexpr MessageType classify(const hal::CanFrame& f)
 // Of a frame that classify() took for a toolhead hello.
 constexpr core::TopState helloState(const hal::CanFrame& f)
 {
-    return static_cast<core::TopState>(f.data[4]);
+    return static_cast<core::TopState>(f.data[4] & ~HELLO_SYNCED);
+}
+
+constexpr bool helloSynced(const hal::CanFrame& f)
+{
+    return (f.data[4] & HELLO_SYNCED) != 0U;
 }
 
 constexpr uint32_t helloVersion(const hal::CanFrame& f)
 {
     return static_cast<uint32_t>(f.data[0]) | (static_cast<uint32_t>(f.data[1]) << 8U) |
            (static_cast<uint32_t>(f.data[2]) << 16U) | (static_cast<uint32_t>(f.data[3]) << 24U);
+}
+
+// Of frames that classify() took for a SYNC and a FOLLOW_UP.
+constexpr uint8_t syncSeq(const hal::CanFrame& f)
+{
+    return f.data[4];
+}
+constexpr uint8_t followUpSeq(const hal::CanFrame& f)
+{
+    return f.data[4];
+}
+constexpr uint32_t followUpTick(const hal::CanFrame& f)
+{
+    return helloVersion(f);
 }
 
 // Of a frame that classify() took for the count of the toolhead.

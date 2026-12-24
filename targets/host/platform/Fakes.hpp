@@ -110,7 +110,7 @@ class VirtualCanBus
                 held_[held_count_++] = frame;
                 return core::Status::Ok;
             }
-            return peer_->rx_.push(frame) ? core::Status::Ok : core::Status::TxFull;
+            return deliver(frame) ? core::Status::Ok : core::Status::TxFull;
         }
         bool receive(hal::CanFrame& out) override { return rx_.pop(out); }
         hal::CanBusState state() const override { return state_; }
@@ -123,6 +123,16 @@ class VirtualCanBus
             return core::Status::Ok;
         }
 
+        bool takeTxTick(uint32_t& tick) override
+        {
+            const bool had = stamped_;
+            stamped_ = false;
+            tick = had ? tx_tick_ : tick;
+            return had;
+        }
+
+        // The clock of the board this node is on, for the stamps. Without one they read 0.
+        void setClock(const hal::ITickSource& clock) { clock_ = &clock; }
         void forceState(hal::CanBusState state) { state_ = state; }
         // A controller that stays bus-off after recover() until the test says it is back.
         void setSlowRecovery(bool slow) { slow_recovery_ = slow; }
@@ -131,6 +141,26 @@ class VirtualCanBus
 
       private:
         friend class VirtualCanBus;
+        static uint32_t tickOf(const hal::ITickSource* clock)
+        {
+            return clock == nullptr ? 0U : static_cast<uint32_t>(clock->now().count());
+        }
+        // Onto the peer: the transmit-done of this node and the reception of the other.
+        bool deliver(hal::CanFrame frame)
+        {
+            frame.rx_tick = tickOf(peer_->clock_);
+            if (!peer_->rx_.push(frame)) {
+                return false;
+            }
+            if (frame.stamp_tx) {
+                stamped_ = true;
+                tx_tick_ = tickOf(clock_);
+            }
+            return true;
+        }
+        const hal::ITickSource* clock_ = nullptr;
+        uint32_t tx_tick_ = 0;
+        bool stamped_ = false;
         Node* peer_ = nullptr;
         CanQueue rx_;
         hal::CanBusState state_ = hal::CanBusState::Active;
@@ -156,7 +186,7 @@ class VirtualCanBus
         for (Node* node : {&a_, &b_}) {
             node->cut_ = false;
             for (size_t i = 0; i < node->held_count_; ++i) {
-                (void)node->peer_->rx_.push(node->held_[i]);
+                (void)node->deliver(node->held_[i]);
             }
             node->held_count_ = 0;
         }

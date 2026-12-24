@@ -111,6 +111,36 @@ void test_sync_carries_the_low_32_bits_of_the_time()
     TEST_ASSERT_EQUAL_UINT32(5, proto::helloVersion(f)); // same 4-byte little-endian layout
 }
 
+void test_sync_and_follow_up_carry_a_number()
+{
+    const hal::CanFrame sync = proto::makeSync(core::Tick(9), 200);
+    TEST_ASSERT_EQUAL_UINT8(5, sync.dlc);
+    TEST_ASSERT_EQUAL_UINT8(200, proto::syncSeq(sync));
+    const hal::CanFrame f = proto::makeFollowUp(0x0102'0304U, 200);
+    TEST_ASSERT_EQUAL(MessageType::FollowUp, proto::classify(f));
+    TEST_ASSERT_EQUAL_UINT32(0x0102'0304U, proto::followUpTick(f));
+    TEST_ASSERT_EQUAL_UINT8(200, proto::followUpSeq(f));
+    TEST_ASSERT_TRUE(MessageId::Sync < MessageId::FollowUp);
+    TEST_ASSERT_TRUE(MessageId::FollowUp < MessageId::HelloMain);
+    hal::CanFrame short_one = f;
+    short_one.dlc = 4;
+    TEST_ASSERT_EQUAL(MessageType::Unknown, proto::classify(short_one));
+    short_one = sync;
+    short_one.dlc = 4;
+    TEST_ASSERT_EQUAL(MessageType::Unknown, proto::classify(short_one));
+}
+
+void test_the_toolhead_hello_says_whether_it_is_synced()
+{
+    hal::CanFrame f = proto::makeHelloToolhead(1, core::TopState::Estop, true);
+    TEST_ASSERT_EQUAL(MessageType::HelloToolhead, proto::classify(f));
+    TEST_ASSERT_EQUAL(core::TopState::Estop, proto::helloState(f));
+    TEST_ASSERT_TRUE(proto::helloSynced(f));
+    TEST_ASSERT_FALSE(proto::helloSynced(proto::makeHelloToolhead(1, core::TopState::Idle)));
+    f.data[4] = 0x7F;
+    TEST_ASSERT_EQUAL(MessageType::Unknown, proto::classify(f));
+}
+
 void test_estop_carries_its_reason()
 {
     const hal::CanFrame f = proto::makeEstop(core::EstopReason::Watchdog);
@@ -316,6 +346,8 @@ int main()
     RUN_TEST(test_the_dropped_frames_of_the_toolhead_are_carried_as_a_count);
     RUN_TEST(test_a_toolhead_hello_without_a_state_or_with_an_unknown_one_is_ignored);
     RUN_TEST(test_sync_carries_the_low_32_bits_of_the_time);
+    RUN_TEST(test_sync_and_follow_up_carry_a_number);
+    RUN_TEST(test_the_toolhead_hello_says_whether_it_is_synced);
     RUN_TEST(test_estop_carries_its_reason);
     RUN_TEST(test_the_latch_keeps_the_first_reason_and_never_clears);
     RUN_TEST(test_every_bench_command_parses);

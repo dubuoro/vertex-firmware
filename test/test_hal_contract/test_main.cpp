@@ -138,6 +138,32 @@ void test_can_bus_off_refuses_send_until_recovered()
     TEST_ASSERT_EQUAL(Status::Ok, a.send(frame(1, 0)));
 }
 
+void test_can_stamps_the_reception_and_the_transmit_done()
+{
+    host::VirtualCanBus bus;
+    host::FakeTickSource sender;
+    host::FakeTickSource receiver;
+    sender.advance(core::Ticks(100));
+    receiver.advance(core::Ticks(7'000));
+    bus.a().setClock(sender);
+    bus.b().setClock(receiver);
+    uint32_t tick = 0;
+    TEST_ASSERT_EQUAL(Status::Ok, bus.a().send(frame(1, 0)));
+    TEST_ASSERT_FALSE(bus.a().takeTxTick(tick)); // not asked for
+    hal::CanFrame stamped = frame(2, 0);
+    stamped.stamp_tx = true;
+    TEST_ASSERT_EQUAL(Status::Ok, bus.a().send(stamped));
+    TEST_ASSERT_TRUE(bus.a().takeTxTick(tick));
+    TEST_ASSERT_EQUAL_UINT32(100, tick);
+    TEST_ASSERT_FALSE(bus.a().takeTxTick(tick)); // once
+    hal::CanFrame got;
+    TEST_ASSERT_TRUE(bus.b().receive(got));
+    TEST_ASSERT_EQUAL_UINT32(7'000, got.rx_tick);
+    bus.a().loseNextFrame();
+    TEST_ASSERT_EQUAL(Status::Ok, bus.a().send(stamped));
+    TEST_ASSERT_FALSE(bus.a().takeTxTick(tick));
+}
+
 void test_can_recover_from_passive_does_nothing()
 {
     host::VirtualCanBus bus;
@@ -276,6 +302,7 @@ int main()
     RUN_TEST(test_can_cut_wires_hold_the_frames_and_deliver_them_in_order);
     RUN_TEST(test_can_bus_off_refuses_send_until_recovered);
     RUN_TEST(test_can_recover_from_passive_does_nothing);
+    RUN_TEST(test_can_stamps_the_reception_and_the_transmit_done);
     RUN_TEST(test_can_dlc_above_eight_asserts);
     RUN_TEST(test_driver_is_disabled_from_reset_and_disable_is_idempotent);
     RUN_TEST(test_watchdog_expires_without_feed_and_not_with_it);

@@ -38,6 +38,7 @@ class CanBus final : public hal::ICanBus
     hal::CanBusState state() const override;
     // Frames received into a full ring since boot, and lost (#88). An ESTOP has acted before that.
     uint32_t droppedFrames() const override { return received_.dropped(); }
+    bool takeTxTick(uint32_t& /*tick*/) override { return false; } // no stamp yet
     [[nodiscard]] core::Status recover() override;
     // For the halt notifier alone, from the other core, once the state task no longer sends
     // (core::HaltNotice). Once it returns Ok it is not called again: the driver keeps the frame.
