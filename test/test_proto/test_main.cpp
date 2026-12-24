@@ -333,9 +333,34 @@ void test_th_boot_and_th_query_ask_for_the_bootloader_and_for_its_answer()
     TEST_ASSERT_FALSE(proto::isBootloaderReply(proto::makeBenchReply(1)));
 }
 
+void test_the_frames_of_the_stream_round_trip()
+{
+    using namespace vertex::proto;
+    TEST_ASSERT_TRUE(classify(makeResume()) == MessageType::Resume);
+    TEST_ASSERT_TRUE(classify(makeStepBeat()) == MessageType::StepBeat);
+    const auto anchor = makeStepAnchor(0x89AB'CDEFU, true);
+    TEST_ASSERT_TRUE(classify(anchor) == MessageType::StepAnchor);
+    TEST_ASSERT_EQUAL_HEX32(0x89AB'CDEFU, anchorTick(anchor));
+    TEST_ASSERT_TRUE(anchorEnd(anchor));
+    TEST_ASSERT_FALSE(anchorEnd(makeStepAnchor(1U, false)));
+    const Segment sent{0x0FFF'FFFFU, -32767, 4095, true};
+    const auto frame = makeStepSegment(sent);
+    TEST_ASSERT_TRUE(classify(frame) == MessageType::StepSegment);
+    const Segment got = segmentOf(frame);
+    TEST_ASSERT_EQUAL_UINT32(sent.interval, got.interval);
+    TEST_ASSERT_EQUAL_INT16(sent.add, got.add);
+    TEST_ASSERT_EQUAL_UINT16(sent.count, got.count);
+    TEST_ASSERT_TRUE(got.reverse);
+    TEST_ASSERT_FALSE(segmentOf(makeStepSegment({1U, 0, 1, false})).reverse);
+    auto wrong = frame;
+    wrong.dlc = 7;
+    TEST_ASSERT_TRUE(classify(wrong) == MessageType::Unknown);
+}
+
 int main()
 {
     UNITY_BEGIN();
+    RUN_TEST(test_the_frames_of_the_stream_round_trip);
     RUN_TEST(test_ids_are_in_priority_order);
     RUN_TEST(test_every_message_classifies_as_itself);
     RUN_TEST(test_the_interrupt_predicate_accepts_only_a_whole_estop);
