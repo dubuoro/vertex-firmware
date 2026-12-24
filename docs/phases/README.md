@@ -27,7 +27,7 @@ for it.
 | 3     | G-code and commands     | Parser for G-code and Klipper-style extended commands, serial console                         | Done     |
 | 4     | Web interface           | HTTP and WebSocket: status, jog, command console, with motion running                         | Done     |
 | 5     | CAN and toolhead        | `proto`, TWAI to EBB42 link, toolhead image, its watchdog and e-stop                          | Done     |
-| 6     | Extrusion               | Extruder steps over CAN, synchronised with XYZ, pressure advance                              | Proposed |
+| 6     | Extrusion               | Extruder steps over CAN, synchronised with XYZ, pressure advance                              | Open     |
 | 7     | Thermal and safety      | Thermal protection and control on both boards, heaters enabled                                | Proposed |
 | 8     | Storage and jobs        | SD card, config and state persistence, job execution, upload                                  | Proposed |
 | 9     | Integration and release | First print end to end, soak tests, safety issues closed                                      | Proposed |
@@ -183,6 +183,24 @@ until the toolhead writes, are not part of the phase.
 | Frames lost to a full queue are counted and reported                                            | host and bench | #110  |
 | Every order of resets ends with both boards ready                                               | host and bench | #178  |
 | The main board updates the toolhead, the configuration untouched; an interrupted update repeats | bench          | #212  |
+
+### Phase 6 exit criteria
+
+Phase 6 is DONE when each row below holds and is written in `06-extrusion.md`. A limit is written
+in its issue before it is measured. The heaters are not part of the phase, so every bench row runs
+with no filament loaded. The input shaper (phase 10), a step pulse made by the timer in hardware
+(#66) and the gate of the toolhead's flash writes (#118) are not part of it either.
+
+| Criterion                                                                                       | Where          | Issue |
+| ----------------------------------------------------------------------------------------------- | -------------- | ----- |
+| `E` moves the extruder (`M82`, `M83`, `G92 E`, a move of the extruder alone) with no step lost  | host           | #227  |
+| The toolhead configures the extruder driver with the values of the main board                   | host and bench | #228  |
+| E stays with XYZ within a limit, in the production images, with the segment tick decided        | host and bench | #229  |
+| A run of ten minutes at the design rate leaves the queue of the toolhead neither full nor empty | bench          | #65   |
+| A pause, an e-stop, a pulled cable and a reset of either board stop the extruder                | host and bench | #231  |
+| A job sets the pressure advance, held at a ceiling                                              | host           | #230  |
+| The cost of pressure advance on the main board is measured                                      | bench          | #151  |
+| The longest pass of the toolhead is measured with the extruder, and its watchdog confirmed      | bench          | #232  |
 
 ## Report skeleton
 
