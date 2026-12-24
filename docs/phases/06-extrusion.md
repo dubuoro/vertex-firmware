@@ -5,7 +5,7 @@ Status: IN PROGRESS
 ## Scope
 
 The extruder driven by the plan of the main board, pressure advance included. The exit criteria are
-in [the plan](README.md). The report holds, so far, the measurement of #151 alone; the other rows are
+in [the plan](README.md). The report holds, so far, the measurements of #151 and #65; the other rows are
 recorded in their issues.
 
 ## Measurements
@@ -35,3 +35,20 @@ on Z and 60 mm/s on the extruder. One run of each case. Figures of `!fill`; a sh
 - The longest pass of the long move is not of the advance: it was longer with `K=0`.
 - Not measured: segments shorter than 0.5 mm, a speed above 200 mm/s on short segments, and the
   input shaper, which is of phase 10.
+
+### Depth of the segment queue of the toolhead (#65, #248)
+
+`-bench` images, both boards, no filament, 2026-12-24. The queue holds 32 entries; `dry` counts the
+start of each run. The skew is E against X on the analyser, with a limit of 100 us.
+
+| Run                               | Build ID   | Time    | `max` | `dry` | Skew    | Stops      |
+| --------------------------------- | ---------- | ------- | ----- | ----- | ------- | ---------- |
+| E alone, `F1800`                  | `736fbc92` | 600.6 s | 21    | 1     | < 24 us | none       |
+| Short segments, `K=0.1`, before   | `736fbc92` | -       | -     | -     | -       | queue full |
+| Short segments, `K=0.1`, with fix | `282ebb77` | 301.6 s | 16    | 1     | < 25 us | none       |
+
+- The short segments were `G1` of 0.5 mm on X with `E0.025` at `F12000`, in strokes of 200 mm, with
+  the motors connected.
+- The stop was #248: while the speed of E changed, a segment went out about every millisecond. The
+  smoothed E is now taken in whole samples of 4 ms ([ADR 0028](../adr/0028-samples-of-the-advance.md)).
+- No frame was dropped on reception (`th rx dropped 0`) in either complete run.
