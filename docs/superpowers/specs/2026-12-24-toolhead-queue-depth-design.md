@@ -41,7 +41,7 @@ Both boards on the `-bench` images, no filament.
 - **E alone:** `M83` and 18 lines of `G1 E1000 F1800` (30 mm/s, 12,555 steps/s, ten minutes), sent
   ahead so that the planner does not empty. A line takes at most 1275 mm.
 - **Short segments with advance:** `M998`, `M83`, `K=0.1`, `G1` of 0.5 mm with `E0.025` at `F12000`
-  for five minutes, sent by a script, in strokes of 1,000 mm on X out and back, with the X, Y and Z
+  for five minutes, sent by a script, in strokes of 200 mm on X out and back, with the X, Y and Z
   motors unplugged.
 
 `!th queue` is sent before each run, which clears it, and read before the skew move.
