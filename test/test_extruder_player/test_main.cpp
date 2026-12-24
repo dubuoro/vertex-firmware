@@ -64,6 +64,16 @@ void test_a_stream_with_no_driver_set_up_stops_with_no_step()
     TEST_ASSERT_TRUE(rig.owes(StreamStop::NoDriver));
 }
 
+// The report of a loss that waits for room on the bus is not replaced by what follows from it.
+void test_a_lost_driver_stays_the_reason_owed()
+{
+    Rig rig;
+    rig.player.driverLost();
+    rig.take(proto::makeResume());
+    rig.anchor(100'000);
+    TEST_ASSERT_TRUE(rig.owes(StreamStop::DriverLost));
+}
+
 void test_the_steps_are_those_of_the_segments()
 {
     Rig rig;
@@ -265,6 +275,7 @@ int main()
 {
     UNITY_BEGIN();
     RUN_TEST(test_a_stream_with_no_driver_set_up_stops_with_no_step);
+    RUN_TEST(test_a_lost_driver_stays_the_reason_owed);
     RUN_TEST(test_the_steps_are_those_of_the_segments);
     RUN_TEST(test_a_reversal_changes_direction_at_its_first_step);
     RUN_TEST(test_a_resume_of_a_running_stream_keeps_the_queue);

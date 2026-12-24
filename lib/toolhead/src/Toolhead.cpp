@@ -216,6 +216,9 @@ void Toolhead::poll()
         // The frame on the wire at a bus-off is lost without a report: a stop already handed to
         // the controller is owed again.
         estop_notify_pending_ = estop_notify_pending_ || estop_sent_;
+        if (driver_lost_) {
+            player_.driverLost();
+        }
         (void)ports_.can.recover();
     }
     hal::CanFrame frame;

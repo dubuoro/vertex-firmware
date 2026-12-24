@@ -1715,6 +1715,22 @@ void test_a_lost_toolhead_driver_is_not_set_up_while_the_drivers_are_enabled()
     TEST_ASSERT_EQUAL_UINT32(proto::tmc2209::MRES_16, rig.tool_tmc.mres(0));
 }
 
+void test_a_lost_driver_report_lost_in_a_bus_off_is_sent_again()
+{
+    Rig rig;
+    rig.boot();
+    runUntilSynced(rig);
+    rig.console.type("G1 X10 F600");
+    rig.run(20);
+    finishMoves(rig);
+    rig.tool_tmc.powerCycle(0);
+    rig.bus.b().loseNextFrame();
+    rig.run(150, false); // the report is the one frame of the toolhead here
+    rig.bus.b().forceState(hal::CanBusState::BusOff);
+    rig.run(10);
+    TEST_ASSERT_TRUE(rig.console.wrote("!! toolhead driver lost"));
+}
+
 void test_noise_on_the_toolhead_driver_is_not_a_loss()
 {
     Rig rig;
@@ -3565,6 +3581,7 @@ int main()
     RUN_TEST(test_a_toolhead_driver_lost_in_a_move_stops_it_with_no_estop);
     RUN_TEST(test_a_toolhead_driver_lost_at_rest_refuses_moves_until_m998);
     RUN_TEST(test_a_lost_toolhead_driver_is_not_set_up_while_the_drivers_are_enabled);
+    RUN_TEST(test_a_lost_driver_report_lost_in_a_bus_off_is_sent_again);
     RUN_TEST(test_noise_on_the_toolhead_driver_is_not_a_loss);
     RUN_TEST(test_an_extrusion_with_no_driver_set_up_stops_the_move);
     RUN_TEST(test_a_link_that_goes_down_disables_the_extruder);
