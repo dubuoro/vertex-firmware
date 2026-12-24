@@ -14,8 +14,8 @@ constexpr core::Ticks HOLD(20'000); // 10 ms
 // With a pass every 1 ms, no gap between frames of a run passes 5 ms (extrusion §2).
 constexpr core::Ticks BEAT_AFTER(8'000);
 constexpr uint64_t ANCHOR_EVERY = 200'000; // stream ticks, 100 ms
-// A pass fills at most the transmit queue of the controller; SYNC is sent before it.
-constexpr uint32_t FRAMES_PER_PASS = 8;
+// The controller queues 8 frames: two stay free for the FOLLOW_UP and the hello of the next pass.
+constexpr uint32_t FRAMES_PER_PASS = 6;
 constexpr uint64_t LONE_STEP_GAP = 1'000; // ticks, of the anchor before a single step
 
 } // namespace

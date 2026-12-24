@@ -234,8 +234,6 @@ void test_a_full_queue_rejects_and_still_takes_the_end()
     TEST_ASSERT_EQUAL_UINT32(1, p.ends);
 }
 
-// At the design rate, pushed as motion does, 34 ms ahead of the play: each frame must arrive before
-// the steps it brings.
 // Every frame of steps must arrive before the first step it brings.
 uint32_t assertInTime(const Rig& rig)
 {
@@ -275,6 +273,8 @@ void test_short_runs_one_after_another_are_not_late()
     TEST_ASSERT_EQUAL_UINT32(400, assertInTime(rig));
 }
 
+// At the design rate, pushed as motion does, 34 ms ahead of the play: each frame must arrive before
+// the steps it brings.
 void test_the_design_rate_is_kept_up_with()
 {
     Rig rig;
@@ -311,6 +311,19 @@ void test_the_design_rate_is_kept_up_with()
         }
     }
     TEST_ASSERT_TRUE(played > 6'000);
+}
+
+// The controller queues 8 frames: a backlog leaves room for the FOLLOW_UP and the hello of the
+// next pass.
+void test_a_backlog_does_not_take_the_whole_transmit_queue()
+{
+    Rig rig;
+    rig.stream.start(core::Tick(START));
+    for (uint32_t i = 0; i < 8; ++i) {
+        push(rig, FIRST + 4'000U * i, 200, 10, i % 2 == 0 ? 1 : -1);
+    }
+    rig.run(1);
+    TEST_ASSERT_TRUE(!rig.got.empty() && rig.got.size() <= 6);
 }
 
 void test_abort_and_halt_drop_the_rest()
@@ -353,6 +366,7 @@ int main()
     RUN_TEST(test_a_full_queue_rejects_and_still_takes_the_end);
     RUN_TEST(test_short_runs_one_after_another_are_not_late);
     RUN_TEST(test_the_design_rate_is_kept_up_with);
+    RUN_TEST(test_a_backlog_does_not_take_the_whole_transmit_queue);
     RUN_TEST(test_abort_and_halt_drop_the_rest);
     return UNITY_END();
 }
