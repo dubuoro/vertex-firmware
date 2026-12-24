@@ -9,7 +9,7 @@ namespace vertex::app
 namespace
 {
 
-// Steps wait this long to share a segment. The lead of the sink over the play is about 34 ms.
+// Steps wait this long to share a segment. The lead of the sink over the play is 30 to 34 ms.
 constexpr core::Ticks HOLD(20'000); // 10 ms
 // With a pass every 1 ms, no gap between frames of a run passes 5 ms (extrusion §2).
 constexpr core::Ticks BEAT_AFTER(8'000);

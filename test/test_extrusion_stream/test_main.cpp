@@ -307,7 +307,7 @@ void test_short_runs_one_after_another_are_not_late()
 {
     Rig rig;
     rig.stream.start(core::Tick(START));
-    constexpr uint64_t LEAD = 68'000;
+    constexpr uint64_t LEAD = 60'000; // the least, with a pressure advance (ADR 0028)
     for (uint32_t i = 0; i < 100; ++i) {
         push(rig, static_cast<uint64_t>(i) * 5 * PASS_TICKS + LEAD, 500, 4);
         rig.stream.endRun();
@@ -324,7 +324,7 @@ void test_the_design_rate_is_kept_up_with()
     Rig rig;
     rig.stream.start(core::Tick(START));
     constexpr uint64_t APART = 154; // 13,000 steps/s
-    constexpr uint64_t LEAD = 68'000;
+    constexpr uint64_t LEAD = 60'000; // the least, with a pressure advance (ADR 0028)
     uint64_t next = LEAD;
     for (uint32_t ms = 0; ms < 500; ++ms) {
         const uint64_t horizon = static_cast<uint64_t>(ms) * PASS_TICKS + LEAD;
