@@ -136,9 +136,6 @@ void CanBus::onInterrupt()
 {
     CanBus& bus = *instance_;
     FDCAN2->IR = FDCAN_IR_RF0N; // write one to clear
-    // The reception, for the time map (time §3): TIM2 is the tick. Read first, so that what is
-    // done below is not counted in it.
-    const uint32_t received_at = TIM2->CNT;
     while (HAL_FDCAN_GetRxFifoFillLevel(&controller, FDCAN_RX_FIFO0) != 0) {
         FDCAN_RxHeaderTypeDef header{};
         // Room for the longest length a frame can name: a dlc of 9 to 15 from another node makes
@@ -152,7 +149,9 @@ void CanBus::onInterrupt()
         }
         hal::CanFrame frame;
         frame.id = header.Identifier;
-        frame.rx_tick = received_at;
+        // The reception, for the time map (time §3): TIM2 is the tick. Read for each frame, so
+        // that one that arrives while another is drained is not stamped before it came.
+        frame.rx_tick = TIM2->CNT;
         frame.dlc = static_cast<uint8_t>(header.DataLength);
         for (size_t i = 0; i < frame.data.size(); ++i) {
             frame.data[i] = data[i];

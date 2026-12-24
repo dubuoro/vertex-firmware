@@ -83,9 +83,9 @@ core::Status CanBus::send(const hal::CanFrame& frame)
     if (own_core && state() == hal::CanBusState::BusOff) {
         status = core::Status::BusOff;
     } else if (own_core && !window_.full()) {
-        Slot& slot = slots_[window_.next()];
+        const uint32_t index = window_.next();
+        Slot& slot = slots_[index];
         slot.data = frame.data;
-        slot.stamp = frame.stamp_tx;
         slot.frame = {};
         slot.frame.header.id = frame.id;
         slot.frame.header.dlc = frame.dlc;
@@ -95,6 +95,14 @@ core::Status CanBus::send(const hal::CanFrame& frame)
         if (twai_node_transmit(node_, &slot.frame, 0) == ESP_OK) {
             window_.submit();
             status = core::Status::Ok;
+            // Under the lock, so before its transmit-done. A tick of an older frame is no longer
+            // of use, and this slot may have held the last one asked for, lost at a bus-off.
+            if (frame.stamp_tx) {
+                stamp_slot_ = index;
+                stamped_ = false;
+            } else if (stamp_slot_ == index) {
+                stamp_slot_ = QUEUE_DEPTH;
+            }
         }
     }
     portEXIT_CRITICAL(&lock_);
@@ -219,12 +227,13 @@ bool CanBus::onSent(twai_node_handle_t, const twai_tx_done_event_data_t* event, 
     for (uint32_t i = 0; i < QUEUE_DEPTH; ++i) {
         if (event->done_tx_frame == &bus.slots_[i].frame) {
             bus.window_.complete(i);
-            if (bus.slots_[i].stamp && bus.clock_ != nullptr) {
-                portENTER_CRITICAL_ISR(&bus.lock_);
+            // The callback also comes for a frame given up, which left at no time.
+            portENTER_CRITICAL_ISR(&bus.lock_);
+            if (i == bus.stamp_slot_ && event->is_tx_success && bus.clock_ != nullptr) {
                 bus.tx_tick_ = bus.clock_->isrTick();
                 bus.stamped_ = true;
-                portEXIT_CRITICAL_ISR(&bus.lock_);
             }
+            portEXIT_CRITICAL_ISR(&bus.lock_);
         }
     }
     return false;

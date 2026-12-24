@@ -1077,6 +1077,20 @@ void test_the_toolhead_locks_to_the_main_board_clock()
     runUntilSynced(rig);
 }
 
+// The map the toolhead holds puts a main board time where its own clock will read it.
+void test_the_map_of_the_toolhead_matches_the_two_clocks()
+{
+    Rig rig;
+    rig.boot();
+    runUntilSynced(rig);
+    rig.run(400);
+    const proto::ClockEstimator& estimate = rig.tool.clockEstimate();
+    const uint32_t main_low = static_cast<uint32_t>(rig.clock.now().count());
+    const core::Tick local =
+        estimate.map().toToolhead(estimate.extend(main_low, rig.tool_clock.now()));
+    TEST_ASSERT_UINT64_WITHIN(2, rig.tool_clock.now().count(), local.count());
+}
+
 void test_a_restarted_toolhead_locks_again()
 {
     Rig rig;
@@ -2884,6 +2898,7 @@ int main()
     UNITY_BEGIN();
     RUN_TEST(test_both_boards_boot_to_idle_through_the_handshake);
     RUN_TEST(test_the_toolhead_locks_to_the_main_board_clock);
+    RUN_TEST(test_the_map_of_the_toolhead_matches_the_two_clocks);
     RUN_TEST(test_a_restarted_toolhead_locks_again);
     RUN_TEST(test_a_lost_link_reads_unsynced);
     RUN_TEST(test_only_a_follow_up_of_the_last_sync_makes_a_pair);

@@ -74,7 +74,6 @@ class CanBus final : public hal::ICanBus
     {
         twai_frame_t frame;
         std::array<uint8_t, 8> data;
-        bool stamp;
     };
 
     // The callbacks inline all they can (flatten): what is emitted out of line lands in flash,
@@ -99,8 +98,9 @@ class CanBus final : public hal::ICanBus
     BaseType_t core_ = 0;
     volatile bool recovering_ = false;
     const TickSource* clock_ = nullptr;
-    uint32_t tx_tick_ = 0; // under lock_, as stamped_
+    uint32_t tx_tick_ = 0; // under lock_, as the two below
     bool stamped_ = false;
+    uint32_t stamp_slot_ = QUEUE_DEPTH; // of the last frame sent with stamp_tx; none at the depth
 #ifdef VERTEX_BENCH
     volatile uint32_t bench_reply_ = 0;
     volatile bool bench_reply_valid_ = false; // written after the value

@@ -34,8 +34,8 @@ the core at 13,000 steps/s) and on the ESP32-S3 5 cycles more ([phase 0 report](
 - The main board is the reference. The toolhead holds a linear map from the main board time to its
   own, `main = (1 + skew) * toolhead + offset`, estimated from pairs of timestamps exchanged over
   CAN: an alpha-beta filter on the offset and the skew, in integers
-  (`proto::ClockEstimator`), locked after 16 pairs, which starts over after 8 pairs in a row far
-  from the prediction and when the link falls.
+  (`proto::ClockEstimator`), locked after 16 pairs. Once locked it drops a pair far from the
+  prediction, and starts over after 8 of them in a row; it also starts over when the link falls.
 - The map is applied in `proto`, once for each batch of steps and not for each step. The skew is
   fixed point (parts per billion), not `float`, so the conversion does not accumulate error. It is
   anchored at a pair of timestamps and computed from it each time, and the skew is refused beyond

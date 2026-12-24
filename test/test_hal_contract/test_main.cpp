@@ -164,6 +164,19 @@ void test_can_stamps_the_reception_and_the_transmit_done()
     TEST_ASSERT_FALSE(bus.a().takeTxTick(tick));
 }
 
+// The tick is of the last frame asked for: an older one is not to be paired with it.
+void test_can_a_newer_stamped_frame_drops_the_older_tick()
+{
+    host::VirtualCanBus bus;
+    hal::CanFrame stamped = frame(2, 0);
+    stamped.stamp_tx = true;
+    TEST_ASSERT_EQUAL(Status::Ok, bus.a().send(stamped));
+    bus.cut();
+    TEST_ASSERT_EQUAL(Status::Ok, bus.a().send(stamped)); // waits in the controller
+    uint32_t tick = 0;
+    TEST_ASSERT_FALSE(bus.a().takeTxTick(tick));
+}
+
 void test_can_recover_from_passive_does_nothing()
 {
     host::VirtualCanBus bus;
@@ -301,6 +314,7 @@ int main()
     RUN_TEST(test_can_full_queue_reports_tx_full_and_keeps_what_it_took);
     RUN_TEST(test_can_cut_wires_hold_the_frames_and_deliver_them_in_order);
     RUN_TEST(test_can_bus_off_refuses_send_until_recovered);
+    RUN_TEST(test_can_a_newer_stamped_frame_drops_the_older_tick);
     RUN_TEST(test_can_recover_from_passive_does_nothing);
     RUN_TEST(test_can_stamps_the_reception_and_the_transmit_done);
     RUN_TEST(test_can_dlc_above_eight_asserts);

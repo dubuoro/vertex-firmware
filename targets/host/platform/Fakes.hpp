@@ -107,6 +107,12 @@ class VirtualCanBus
                 if (held_count_ == held_.size()) {
                     return core::Status::TxFull;
                 }
+                if (frame.stamp_tx) {
+                    stamped_ = false;
+                    for (size_t i = 0; i < held_count_; ++i) {
+                        held_[i].stamp_tx = false; // only the last one asked for is stamped
+                    }
+                }
                 held_[held_count_++] = frame;
                 return core::Status::Ok;
             }
