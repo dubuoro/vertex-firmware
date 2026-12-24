@@ -23,9 +23,10 @@ refused. `K` reaches the planner in the ordered stream of the moves, as the othe
 **What gets it.** Moves with XY motion and a positive E. A move of E alone, a retraction, a travel
 and Z alone get none.
 
-**The curve.** With `x = E + K * dE/dt`, the extruder follows the mean of `x` over a window of 40 ms
-centred on each instant. The window is a constant of the firmware. The mean is taken in closed form
-from the trapezoid of each block, and a step is at the crossing of a half step, found on samples
+**The curve.** With `x = E + K * dE/dt`, the extruder follows the weighted mean of `x` over a window
+of 40 ms centred on each instant, the weight falling linearly from the centre to zero at the ends, as
+Klipper does, so that a `K` tuned there carries over. The window is a constant of the firmware. The
+mean is taken in closed form from the trapezoid of each block, and a step is at the crossing of a half step, found on samples
 1 ms apart. With `K` at 0 in the whole window the step times are computed as today.
 
 **Look ahead.** The motion context prepares the parts one ring (32 ms) past the buffer being
