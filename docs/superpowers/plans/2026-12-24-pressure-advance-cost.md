@@ -18,7 +18,7 @@ runs on the board, two paths with `K=0` and `K=0.1`, give the cost as the differ
 - Flashing, writing the configuration and moving the machine need explicit approval.
 - The X, Y and Z motors are unplugged and plugged back with the power off.
 - Budgets: fill at most 30% of core 1, the whole core at most 60%.
-- #151 stays open: the shaper part belongs to phase 10.
+- The issue stays open: the shaper part belongs to phase 10.
 
 ## Review Focus
 
