@@ -126,7 +126,7 @@ core::Status MainBoard::init()
         apply(core::Event::InitFail);
         return status;
     }
-    ports_.motion.init(config_);
+    ports_.motion.init(config_, ports_.extrusion);
     config_ok_ = true;
     return core::Status::Ok;
 }
@@ -355,7 +355,7 @@ core::Status MainBoard::startMove(const gcode::Command& command)
     if (toolhead != core::Status::Ok) {
         return toolhead;
     }
-    if (command.axis_mask == 0) {
+    if (command.axis_mask == 0 && command.e_delta_mm == 0.0F) {
         return core::Status::Unsupported;
     }
     if (!command.has_feed) {
@@ -387,6 +387,9 @@ core::Status MainBoard::startMove(const gcode::Command& command)
         const float delta = target[axis] - position_mm_[axis];
         length2 += delta * delta;
     }
+    if (length2 == 0.0F) {
+        length2 = command.e_delta_mm * command.e_delta_mm; // of E alone: its filament is its length
+    }
     if (length2 > motion::Planner::MAX_LINE_MM * motion::Planner::MAX_LINE_MM) {
         return core::Status::TravelLimitsRange;
     }
@@ -404,7 +407,7 @@ core::Status MainBoard::startMove(const gcode::Command& command)
         }
         motion_claimed_ = true;
     }
-    const core::Status submitted = ports_.motion.submit(target, 0.0F, speed);
+    const core::Status submitted = ports_.motion.submit(target, command.e_delta_mm, speed);
     if (submitted != core::Status::Ok) {
         releaseMotionIfStopped();
         return submitted;
@@ -417,6 +420,7 @@ core::Status MainBoard::startMove(const gcode::Command& command)
     for (uint8_t axis = 0; axis < core::AXIS_COUNT; ++axis) {
         position_mm_[axis] = target[axis];
     }
+    e_mm_ += command.e_delta_mm;
     return core::Status::Ok;
 }
 
@@ -887,10 +891,9 @@ void MainBoard::perform(gcode::Command command)
         estop(core::EstopReason::Console);
         break;
     case gcode::CommandType::Move:
-        reportE(command);
-        (void)interpreter_.apply(command, position_mm_, 0.0F);
-        // A line of F or E alone moves nothing.
-        if (command.axis_mask != 0) {
+        (void)interpreter_.apply(command, position_mm_, e_mm_);
+        // A line of F alone moves nothing.
+        if (command.axis_mask != 0 || command.e_delta_mm != 0.0F) {
             status = startMove(command);
         }
         break;
@@ -901,11 +904,13 @@ void MainBoard::perform(gcode::Command command)
     case gcode::CommandType::SpeedFactor:
     case gcode::CommandType::SaveState:
     case gcode::CommandType::RestoreState:
-        status = interpreter_.apply(command, position_mm_, 0.0F);
+        status = interpreter_.apply(command, position_mm_, e_mm_);
         break;
     case gcode::CommandType::SetOffset:
-        reportE(command);
-        (void)interpreter_.apply(command, position_mm_, 0.0F);
+        (void)interpreter_.apply(command, position_mm_, e_mm_);
+        if (command.has_e) {
+            e_mm_ = command.value_e;
+        }
         break;
     case gcode::CommandType::SetPosition:
         status = declarePosition(command);
@@ -1013,14 +1018,6 @@ void MainBoard::reportIgnored(const char* word)
     }
     *at = '\0';
     reply(text);
-}
-
-void MainBoard::reportE(const gcode::Command& command)
-{
-    if (command.has_e && !e_reported_) {
-        reportIgnored("E"); // once: a sliced file has one on almost every line
-        e_reported_ = true;
-    }
 }
 
 // The planner holds each axis at its configured limit whatever is asked; a request above the higher

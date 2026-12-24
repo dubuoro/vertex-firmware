@@ -56,9 +56,14 @@ shared with the step interrupt.
 - What crosses it is a batch of absolute step times with pressure advance already applied, not
   segments and not the velocity profile. `motion` knows neither the wire format nor the unit of a
   segment.
-- The interface has three operations: push a batch of step times, end a run (a pause or the end of a
-  job), and abort. A push returns `Busy` when the queue is full and never blocks. An abort never
-  waits and is safe to call from the stop path ([state](state.md) §4).
+- The interface has two operations: push a batch of at most 32 step times of one direction, in
+  ticks of the step stream, and end a run (a pause, a restart or nothing left to play). A push
+  returns `Rejected` when there is no room and never blocks. A sink that stays full ends in a
+  starved stream, and no step is dropped on the way. An abort, which never waits and is safe to
+  call from the stop path ([state](state.md) §4), comes with the link (#229).
+- The motion context computes the times from each prepared part and hands over none past where a
+  pause asked at that moment would cut, so nothing sent is ever recalled
+  ([ADR 0026](../adr/0026-e-follows-the-block.md)). The lead over the play is about 34 ms.
 - The encoder from step times to anchors and segments (§2) is a pure function in `proto`, which owns
   the wire format. `app` connects the sink to the encoder and to the CAN interface.
 - The call is virtual once for a batch, not once for a step: the generator binds the sink at compile
@@ -71,5 +76,5 @@ shared with the step interrupt.
   duration of a segment, so that a resynchronising anchor comes at least every 100 ms; a run longer
   than 11 s.
 - A step pulse made by the timer in hardware.
-- The size of a batch and the signature of the three operations; the host recorder of the step times
-  and the encoder's test against the 5 us tolerance are not written.
+- The encoder's test against the 5 us tolerance is not written.
+- Whether a lead of about 34 ms is enough against the 60 ms of the spike (#65).
