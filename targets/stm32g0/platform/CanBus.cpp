@@ -240,8 +240,11 @@ void benchPoll()
         if (stats != nullptr) {
             const uint32_t max = stats->max < 0xFFFFU ? stats->max : 0xFFFFU;
             const uint32_t dry = stats->dry < 0xFFFFU ? stats->dry : 0xFFFFU;
-            *stats = {};
-            (void)CanBus::instance_->send(proto::makeBenchReply((max << 16U) | dry));
+            // Kept for the next read if the reply finds no room on the bus.
+            if (CanBus::instance_->send(proto::makeBenchReply((max << 16U) | dry)) ==
+                core::Status::Ok) {
+                *stats = {};
+            }
         }
     } else if (command == static_cast<uint32_t>(proto::BenchToolheadCommand::Driver)) {
         namespace t = proto::tmc2209;

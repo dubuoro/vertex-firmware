@@ -224,6 +224,9 @@ void test_the_queue_stats_hold_the_depth_and_count_a_run_dry()
     }
     TEST_ASSERT_EQUAL_UINT32(4, rig.player.queueStats().max);
     TEST_ASSERT_EQUAL_UINT32(1, rig.player.queueStats().dry); // the start of the run, once
+    rig.anchor(101'000);                                      // a re-anchor mid run does not count
+    rig.segment(2, true);
+    TEST_ASSERT_EQUAL_UINT32(1, rig.player.queueStats().dry);
     rig.run(120'000);
     rig.segment(2);
     TEST_ASSERT_EQUAL_UINT32(2, rig.player.queueStats().dry);

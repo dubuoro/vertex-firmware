@@ -22,7 +22,8 @@ Not a goal: changing the size of the queue or the lead. Figures that ask for it 
 
 - `max`: the most entries the queue held after a push, anchors and segments;
 - `dry`: the times a segment arrived with no step armed, that is, the player had nothing
-  left to step. The start of each run counts one, so a single continuous run reads 1.
+  left to step. The start of each run counts one, so a single continuous run reads 1. A run with more
+  than about 24 ms between two steps also drains the player; the two runs below have none.
 
 `!th queue` on the console answers `th queue max %u dry %u` and clears both, over the bench frame
 that `!th pass` uses. The counting is in `lib/toolhead`, covered by a host test; the command is in the
@@ -31,13 +32,19 @@ that `!th pass` uses. The counting is in `lib/toolhead`, covered by a host test;
 "Empty" is the player with nothing to step. A queue with no entry while a segment plays is the normal
 case and is not counted.
 
+The empty side has no figure of margin: `dry` says whether the player ran out, not how close it came.
+
 ## Measurement
 
 Both boards on the `-bench` images, no filament.
 
-- **E alone:** `G1 E18000 F1800` (30 mm/s, 12,555 steps/s, ten minutes), X, Y and Z at rest.
-- **Short segments with advance:** `K=0.1`, collinear `G1` of 0.5 mm with E at `F12000`, for five
-  minutes, with the X, Y and Z motors unplugged.
+- **E alone:** `M83` and 18 lines of `G1 E1000 F1800` (30 mm/s, 12,555 steps/s, ten minutes), sent
+  ahead so that the planner does not empty. A line takes at most 1275 mm.
+- **Short segments with advance:** `M998`, `M83`, `K=0.1`, `G1` of 0.5 mm with `E0.025` at `F12000`
+  for five minutes, sent by a script, in strokes of 1,000 mm on X out and back, with the X, Y and Z
+  motors unplugged.
+
+`!th queue` is sent before each run, which clears it, and read before the skew move.
 
 Recorded for each: `max`, `dry`, every stop reported and `th rx dropped`.
 
