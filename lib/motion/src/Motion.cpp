@@ -224,6 +224,7 @@ void Motion::service()
     if (!braking_) {
         releaseIssued();
     }
+    emitE(); // first: the entries it frees are room for the parts below
     // Parts are prepared up to one ring past the one being written; later ones stay in the
     // planner, where their speeds can still rise.
     for (;;) {
@@ -250,7 +251,9 @@ bool Motion::prepare()
 {
     // A sink that stays full is waited for, and no step of E is lost: a stream still moving
     // starves.
-    if (e_count_ == PARTS) {
+    // shortcut: a brake of more than BRAKE_ROOM parts with the sink full still ends short; the
+    // link to the toolhead decides what a sink that stays full means (#229).
+    if (e_count_ >= (braking_ ? PARTS : PARTS - BRAKE_ROOM)) {
         return false;
     }
     PlannedBlock planned;

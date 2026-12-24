@@ -821,6 +821,51 @@ void test_a_circle_file_returns_to_where_it_started_and_puts_out_its_steps()
     checkReference("circle", counter);
 }
 
+// The filament a file asks for, in mm, signed: its own reading of M82, M83, G90, G91 and G92.
+float fileE(const char* path)
+{
+    std::FILE* file = std::fopen(path, "rb");
+    TEST_ASSERT_NOT_NULL_MESSAGE(file, path);
+    char line[256];
+    bool relative = false;
+    bool e_relative = false;
+    float e = 0.0F;
+    double total = 0.0;
+    while (std::fgets(line, sizeof line, file) != nullptr) {
+        line[std::strcspn(line, ";\r\n")] = '\0';
+        const bool move = std::strncmp(line, "G0 ", 3) == 0 || std::strncmp(line, "G1 ", 3) == 0;
+        if (std::strncmp(line, "M82", 3) == 0 || std::strncmp(line, "M83", 3) == 0) {
+            e_relative = line[2] == '3';
+        } else if (std::strncmp(line, "G90", 3) == 0 || std::strncmp(line, "G91", 3) == 0) {
+            relative = line[2] == '1';
+        }
+        const char* word = std::strstr(line, " E");
+        if (word == nullptr) {
+            continue;
+        }
+        const float value = std::strtof(word + 2, nullptr);
+        if (std::strncmp(line, "G92", 3) == 0) {
+            e = value;
+        } else if (move) {
+            const float delta = relative || e_relative ? value : value - e;
+            e += delta;
+            total += static_cast<double>(delta);
+        }
+    }
+    std::fclose(file);
+    return static_cast<float>(total);
+}
+
+void test_an_extrusion_file_puts_out_the_filament_it_asks_for()
+{
+    Rig rig;
+    rig.boot();
+    StepCounter counter(validConfig());
+    runFile("test/data/extrusion.gcode", rig, counter);
+    TEST_ASSERT_EQUAL_FLOAT(5.0F, fileE("test/data/extrusion.gcode"));
+    TEST_ASSERT_INT32_WITHIN(1, 2000, rig.extruded.steps); // 400 steps/mm
+}
+
 // A sliced file, which is not in the repository: VERTEX_SLICED_FILE names it and
 // VERTEX_SLICED_REFERENCE, if set, is where the counts are written for `vertex-bench compare`. The
 // file has no G28: the homing of a run on the bench is not in the count, it is made before.
@@ -840,7 +885,8 @@ void test_a_sliced_file_runs_to_its_end_and_puts_out_its_steps()
     char text[256];
     const size_t size = referenceText(counter, text, sizeof text);
     std::printf("steps %s", text);
-    std::printf("e steps %ld\n", static_cast<long>(rig.extruded.steps));
+    TEST_ASSERT_INT32_WITHIN(1, std::lround(fileE(path) * config.extruder_steps_per_mm),
+                             rig.extruded.steps);
     std::printf("position um %ld %ld %ld\n", std::lround(rig.main.position(0) * 1000.0F),
                 std::lround(rig.main.position(1) * 1000.0F),
                 std::lround(rig.main.position(2) * 1000.0F));
@@ -1322,9 +1368,11 @@ void test_the_modes_of_a_console_change_while_the_other_one_waits()
     rig.console.type("G1 X10 F600");
     rig.console.type("M400"); // held
     rig.run(1);
-    rig.web.type("RESTORE_GCODE_STATE");
-    rig.run(1);
-    TEST_ASSERT_EQUAL_STRING("ok", rig.web.lastOutput());
+    for (const char* mode : {"RESTORE_GCODE_STATE", "M83", "M82"}) {
+        rig.web.type(mode);
+        rig.run(1);
+        TEST_ASSERT_EQUAL_STRING_MESSAGE("ok", rig.web.lastOutput(), mode);
+    }
     rig.web.type("G1 X1 F600"); // anything else still waits its turn
     rig.run(1);
     TEST_ASSERT_EQUAL_STRING("!! busy", rig.web.lastOutput());
@@ -2849,6 +2897,7 @@ int main()
     RUN_TEST(test_m400_is_answered_when_the_moves_have_ended);
     RUN_TEST(test_g4_is_answered_after_its_time_at_rest);
     RUN_TEST(test_m112_and_m25_act_while_a_line_is_held);
+    RUN_TEST(test_an_extrusion_file_puts_out_the_filament_it_asks_for);
     RUN_TEST(test_a_retraction_before_homing_moves_only_e);
     RUN_TEST(test_a_retraction_after_a_failed_homing_moves_no_axis);
     RUN_TEST(test_e_past_the_longest_line_is_refused_on_a_move_of_the_axes_too);

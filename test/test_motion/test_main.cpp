@@ -790,20 +790,21 @@ void test_a_full_request_ring_rejects()
 // The motion task wakes once a millisecond, two buffers of the ring, and the longest gap between
 // two passes seen on the bench was 2.0 ms, four buffers (#130). Parts are prepared up to a ring
 // ahead, but the queue of parts holds 56: short parts have to last long enough for a late pass.
-void runShortSegments(uint32_t fills_per_service, uint32_t total)
+void runShortSegments(uint32_t fills_per_service, uint32_t total,
+                      motion::IExtrusionSink* sink = nullptr, float e_mm = 0.0F)
 {
     core::MachineConfig c = config();
     for (core::AxisConfig& a : c.axes) {
         a.max_accel_mm_s2 = 100'000.0F; // the speed is reached within a few segments
     }
-    engine.init(c);
+    engine.init(c, sink);
     uint32_t sent = 0;
     Stream s;
     for (uint32_t guard = 0; (sent < total || !engine.idle()) && guard < 200'000; ++guard) {
         while (sent < total) {
             const float target[core::AXIS_COUNT] = {static_cast<float>(sent + 1) / 80.0F, 0.0F,
                                                     0.0F};
-            if (engine.submit(target, 0.0F, 500.0F) != Status::Ok) {
+            if (engine.submit(target, e_mm, 500.0F) != Status::Ok) {
                 break;
             }
             ++sent;
@@ -833,6 +834,44 @@ void test_short_segments_at_full_speed_survive_a_pass_two_milliseconds_late()
 void test_short_segments_at_full_speed_survive_a_pass_3_6_milliseconds_late()
 {
     runShortSegments(7, 4000);
+}
+
+void test_short_segments_with_e_survive_a_pass_3_6_milliseconds_late()
+{
+    Recorder r;
+    runShortSegments(7, 4000, &r, 0.0125F); // one step of E in each segment
+    TEST_ASSERT_EQUAL_UINT32(4000, r.ticks.size());
+}
+
+// A sink that takes nothing fills the list of parts with E; the brake still has its place in it.
+void test_a_pause_with_a_full_sink_still_brakes()
+{
+    Recorder r;
+    r.full = true;
+    // First, how far the stream goes before the full list starves it.
+    engine.init(config(), &r);
+    TEST_ASSERT_EQUAL(Status::Ok, feed(500.0F, 25.0F));
+    Stream alone;
+    while (!engine.starved()) {
+        turn(alone);
+    }
+    // Then a pause in the last part that was prepared, 4 mm before that end.
+    const size_t end = alone.edges[0].size();
+    engine.init(config(), &r);
+    TEST_ASSERT_EQUAL(Status::Ok, feed(500.0F, 25.0F));
+    Stream s;
+    while (s.edges[0].size() < end - 4U * 80U) {
+        turn(s);
+        TEST_ASSERT_FALSE(engine.starved());
+    }
+    engine.pause();
+    for (uint32_t i = 0; i < 10'000 && engine.pauseState() == PauseState::Braking; ++i) {
+        turn(s);
+    }
+    TEST_ASSERT_TRUE(engine.pauseState() == PauseState::Held);
+    TEST_ASSERT_FALSE(engine.starved());
+    const size_t n = s.edges[0].size();
+    TEST_ASSERT_TRUE(s.edges[0][n - 1] - s.edges[0][n - 2] > 1000); // 250 at full speed
 }
 
 void test_no_allocation_in_service_or_fill()
@@ -881,6 +920,8 @@ int main()
     RUN_TEST(test_a_full_sink_loses_no_step);
     RUN_TEST(test_a_restart_drops_what_was_not_pushed);
     RUN_TEST(test_no_sink_still_moves);
+    RUN_TEST(test_short_segments_with_e_survive_a_pass_3_6_milliseconds_late);
+    RUN_TEST(test_a_pause_with_a_full_sink_still_brakes);
     RUN_TEST(test_no_allocation_in_service_or_fill);
     RUN_TEST(test_pause_holds_and_resume_keeps_the_count);
     RUN_TEST(test_pause_brakes_within_the_ring_and_the_acceleration);
