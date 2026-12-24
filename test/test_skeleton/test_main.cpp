@@ -1573,6 +1573,27 @@ void test_a_link_that_goes_down_disables_the_extruder()
     TEST_ASSERT_FALSE(rig.extruder.enabled());
 }
 
+void test_the_extruder_is_not_enabled_with_the_link_down()
+{
+    Rig rig;
+    rig.boot();
+    runUntilSynced(rig);
+    rig.run(1000, false); // the link goes down
+    TEST_ASSERT_EQUAL(Status::Ok, rig.bus.a().send(proto::makeDriver(600, 300, true)));
+    rig.run(2, false); // no SYNC with it: nothing would disable it again
+    TEST_ASSERT_FALSE(rig.extruder.enabled());
+}
+
+void test_an_extruder_current_over_the_full_scale_fails_the_boot()
+{
+    Rig rig;
+    core::MachineConfig config = validConfig();
+    config.extruder_run_current_ma = 1900; // accepted as a current, over what the driver gives
+    const storage::BlobBytes blob = storage::writeBlob(config, 2);
+    rig.store.load(0, blob.data(), blob.size());
+    TEST_ASSERT_EQUAL(Status::CurrentRange, rig.main.init());
+}
+
 void test_both_boards_boot_to_idle_through_the_handshake()
 {
     Rig rig;
@@ -3360,6 +3381,8 @@ int main()
     RUN_TEST(test_a_current_over_the_full_scale_writes_nothing_and_never_enables);
     RUN_TEST(test_an_extrusion_with_no_driver_set_up_stops_the_move);
     RUN_TEST(test_a_link_that_goes_down_disables_the_extruder);
+    RUN_TEST(test_the_extruder_is_not_enabled_with_the_link_down);
+    RUN_TEST(test_an_extruder_current_over_the_full_scale_fails_the_boot);
     RUN_TEST(test_both_boards_boot_to_idle_through_the_handshake);
     RUN_TEST(test_a_lost_map_stops_a_move_that_extrudes);
     RUN_TEST(test_a_lost_map_leaves_a_move_with_no_e_running);

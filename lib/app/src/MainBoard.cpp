@@ -124,6 +124,15 @@ core::Status MainBoard::init()
     // The drivers start in the microstep their pins give (X 1/8, Y 1/32, Z 1/64 on the board),
     // which is not the one the steps per millimetre of the configuration assume: nothing moves
     // before each is set to 1/16 and its current. The enable line stays off until a move.
+    // The toolhead sets its driver up out of sight of this board: a current that its sense
+    // resistor, the same as here, cannot give is refused now and not at the first extrusion. The
+    // hold current is at most the run current.
+    if (proto::tmc2209::currentSteps(config_.extruder_run_current_ma,
+                                     settings_.driver_sense_milliohm) >
+        proto::tmc2209::MAX_CURRENT_STEPS) {
+        apply(core::Event::InitFail);
+        return core::Status::CurrentRange;
+    }
     status = configureDrivers();
     if (status != core::Status::Ok) {
         apply(core::Event::InitFail);

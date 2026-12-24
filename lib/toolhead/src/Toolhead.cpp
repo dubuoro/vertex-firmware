@@ -75,8 +75,13 @@ void Toolhead::applyDriver(const hal::CanFrame& frame)
         hold_ma_ = hold_ma;
         player_.driverReady(driver_ready_);
     }
-    if (driver_ready_ && proto::driverEnabled(frame) && !ports_.latch.tripped()) {
+    // With the link down nothing would time the enable out.
+    if (driver_ready_ && proto::driverEnabled(frame) && link_ == core::LinkState::Up &&
+        !ports_.latch.tripped()) {
         ports_.extruder.enable();
+        if (ports_.latch.tripped()) {
+            ports_.extruder.disable(); // an ESTOP in an interrupt, between the check and here
+        }
     } else {
         ports_.extruder.disable();
     }

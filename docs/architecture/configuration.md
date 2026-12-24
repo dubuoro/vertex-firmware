@@ -74,9 +74,10 @@ receives.
 The extruder driver is set up with the currents of `DRIVER` ([link messages](link.md) §1): 1/16 microstep, the
 sense resistor of the board and the currents, proved as on the main board. It is set up again when a
 current differs or the last setup failed, and only while no step is armed. It is enabled while
-`DRIVER` says that the drivers of the main board are, and never without a setup that succeeded. An
-e-stop, a reset, the request for the bootloader and a link that goes down disable it. A stream that
-reaches a driver that is not set up is refused ([extrusion](extrusion.md) §4).
+`DRIVER` says that the drivers of the main board are, and never without a setup that succeeded or
+with the link down. An e-stop, a reset, the request for the bootloader and a link that goes down
+disable it. The main board refuses at boot a current that the sense resistor cannot give. A stream
+that reaches a driver that is not set up is refused ([extrusion](extrusion.md) §4).
 
 The limits of the thermal protection (maximum temperature, runaway time) are compiled into the
 toolhead and the handshake cannot relax them (non-negotiable 3).
