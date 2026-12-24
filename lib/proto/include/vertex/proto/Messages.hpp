@@ -24,6 +24,7 @@ enum class MessageId : uint16_t {
     StreamStopped = 0x009, // toolhead to main board (extrusion section 4)
     HelloMain = 0x010,
     HelloToolhead = 0x011,
+    Driver = 0x012, // main board to toolhead: the setup of the extruder driver
     ToolheadDropped = 0x020,
     BootRequest = 0x3F0, // the admin identifier of Katapult (update section 2)
 };
@@ -42,6 +43,7 @@ enum class MessageType : uint8_t {
     HelloMain,
     HelloToolhead,
     ToolheadDropped,
+    Driver,
     BootRequest,
 };
 
@@ -162,7 +164,7 @@ constexpr hal::CanFrame makeStepSegment(const Segment& s)
 
 // Why the toolhead stopped the extruder with the link up (extrusion §4). An e-stop and a reset are
 // reported already and have no reason here.
-enum class StreamStop : uint8_t { Deadline = 1, LateStep, QueueFull, MapNotLocked };
+enum class StreamStop : uint8_t { Deadline = 1, LateStep, QueueFull, MapNotLocked, NoDriver };
 
 constexpr hal::CanFrame makeStreamStopped(StreamStop reason)
 {
@@ -170,6 +172,21 @@ constexpr hal::CanFrame makeStreamStopped(StreamStop reason)
     f.id = static_cast<uint32_t>(MessageId::StreamStopped);
     f.dlc = 1;
     f.data[0] = static_cast<uint8_t>(reason);
+    return f;
+}
+
+// The currents of the configuration of the main board, in mA RMS, and whether its drivers are
+// enabled: what the toolhead needs for the extruder driver.
+constexpr hal::CanFrame makeDriver(uint16_t run_ma, uint16_t hold_ma, bool enabled)
+{
+    hal::CanFrame f;
+    f.id = static_cast<uint32_t>(MessageId::Driver);
+    f.dlc = 5;
+    f.data[0] = static_cast<uint8_t>(run_ma & 0xFFU);
+    f.data[1] = static_cast<uint8_t>(run_ma >> 8U);
+    f.data[2] = static_cast<uint8_t>(hold_ma & 0xFFU);
+    f.data[3] = static_cast<uint8_t>(hold_ma >> 8U);
+    f.data[4] = enabled ? 1U : 0U;
     return f;
 }
 
@@ -235,7 +252,7 @@ constexpr MessageType classify(const hal::CanFrame& f)
         return f.dlc == 0 ? MessageType::StepBeat : MessageType::Unknown;
     case static_cast<uint32_t>(MessageId::StreamStopped):
         return f.dlc == 1 && f.data[0] >= static_cast<uint8_t>(StreamStop::Deadline) &&
-                       f.data[0] <= static_cast<uint8_t>(StreamStop::MapNotLocked)
+                       f.data[0] <= static_cast<uint8_t>(StreamStop::NoDriver)
                    ? MessageType::StreamStopped
                    : MessageType::Unknown;
     case static_cast<uint32_t>(MessageId::HelloMain):
@@ -247,6 +264,8 @@ constexpr MessageType classify(const hal::CanFrame& f)
                    : MessageType::Unknown;
     case static_cast<uint32_t>(MessageId::ToolheadDropped):
         return f.dlc == 4 ? MessageType::ToolheadDropped : MessageType::Unknown;
+    case static_cast<uint32_t>(MessageId::Driver):
+        return f.dlc == 5 && f.data[4] <= 1U ? MessageType::Driver : MessageType::Unknown;
     case static_cast<uint32_t>(MessageId::BootRequest):
         return f.dlc == 1 && f.data[0] == BOOT_REQUEST_COMMAND ? MessageType::BootRequest
                                                                : MessageType::Unknown;
@@ -284,6 +303,20 @@ constexpr uint8_t followUpSeq(const hal::CanFrame& f)
 constexpr uint32_t followUpTick(const hal::CanFrame& f)
 {
     return helloVersion(f);
+}
+
+// Of a frame that classify() took for the setup of the extruder driver.
+constexpr uint16_t driverRunMa(const hal::CanFrame& f)
+{
+    return static_cast<uint16_t>(f.data[0] | (f.data[1] << 8U));
+}
+constexpr uint16_t driverHoldMa(const hal::CanFrame& f)
+{
+    return static_cast<uint16_t>(f.data[2] | (f.data[3] << 8U));
+}
+constexpr bool driverEnabled(const hal::CanFrame& f)
+{
+    return f.data[4] != 0;
 }
 
 // Of a frame that classify() took for a stop of the stream.

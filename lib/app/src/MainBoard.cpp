@@ -312,6 +312,9 @@ void MainBoard::stopForStream(proto::StreamStop reason)
     case proto::StreamStop::MapNotLocked:
         text = "!! toolhead stopped the extruder: not synced";
         break;
+    case proto::StreamStop::NoDriver:
+        text = "!! toolhead stopped the extruder: no driver";
+        break;
     }
     if (underway() && extruding_) {
         notify(text);
@@ -371,6 +374,7 @@ void MainBoard::sendPeriodic()
     if (state_ != core::TopState::Init) {
         ++sync_seq_;
         follow_up_due_ = true;
+        driver_due_ = true;
         // The answer to this is how the toolhead is seen after the handshake: one that restarted
         // is in INIT and takes it as its own, one that is latched says so (#98). Best effort: a
         // full queue loses one, the next period asks again.
@@ -389,6 +393,26 @@ void MainBoard::sendFollowUp()
     }
     follow_up_due_ = false;
     (void)ports_.can.send(proto::makeFollowUp(tick, sync_seq_));
+}
+
+// What the toolhead needs for the extruder driver: after each SYNC, and at once when the enable
+// line of the drivers changes, which is then what every path that moves or stops them does.
+void MainBoard::sendDriver()
+{
+    if (!config_ok_ || updating() ||
+        (state_ != core::TopState::Idle && state_ != core::TopState::Active)) {
+        return;
+    }
+    const bool on = ports_.drivers.enabled();
+    if (!driver_due_ && on == driver_said_on_) {
+        return;
+    }
+    if (ports_.can.send(proto::makeDriver(config_.extruder_run_current_ma,
+                                          config_.extruder_hold_current_ma, on)) ==
+        core::Status::Ok) {
+        driver_due_ = false;
+        driver_said_on_ = on;
+    }
 }
 
 void MainBoard::stopOutput()
@@ -1228,6 +1252,7 @@ void MainBoard::poll()
     if (ports_.stream != nullptr && !updating()) {
         ports_.stream->poll(ports_.clock.now(), ports_.can); // after SYNC, which goes first
     }
+    sendDriver(); // after what moved or stopped the drivers in this pass
     pollUpdate();
     pollDrivers();
     pollMotionBeat();

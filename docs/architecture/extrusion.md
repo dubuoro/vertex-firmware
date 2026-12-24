@@ -55,7 +55,8 @@ queue played. The deadline is counted from the reception of the frame, by the ta
 it, and enforced by an interrupt: a task that stalls stops the extruder.
 
 The toolhead also stops, with the same effect, on a step due more than 100 us in the past, on a full
-queue and on an anchor with no locked map. Each of these and the deadline is told to the main board,
+queue, on an anchor with no locked map and on an anchor or a segment with the driver not set up
+([configuration](configuration.md) §5). Each of these and the deadline is told to the main board,
 which stops a print that extrudes; an e-stop and a reset are reported on their own.
 
 ## 5. The sink on the main board

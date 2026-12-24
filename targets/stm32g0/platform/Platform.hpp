@@ -7,6 +7,7 @@
 #include "vertex/core/TickExtender.hpp"
 #include "vertex/hal/IBoardReset.hpp"
 #include "vertex/hal/IBootloader.hpp"
+#include "vertex/hal/IDriverBus.hpp"
 #include "vertex/hal/IDriverEnable.hpp"
 #include "vertex/hal/ITickSource.hpp"
 #include "vertex/hal/IWatchdog.hpp"
@@ -44,6 +45,16 @@ class ExtruderEnable final : public hal::IDriverEnable
 
   private:
     std::atomic<bool> enabled_{false};
+};
+
+// The UART of the extruder driver: USART2 on PA15, one wire, half duplex. PA15 is the RX of the
+// peripheral (AF1, DS13560 table 13), so its pins are swapped. No echo comes back.
+class DriverBus final : public hal::IDriverBus
+{
+  public:
+    [[nodiscard]] core::Status init(); // after initClocks()
+    [[nodiscard]] core::Status transfer(const uint8_t* request, size_t request_length,
+                                        uint8_t* reply, size_t reply_length) override;
 };
 
 // Lights the status LED or darkens it, with no object: a failed assertion lights it. It shows only

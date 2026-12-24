@@ -275,6 +275,8 @@ void test_th_pass_asks_for_the_longest_pass_which_is_kept_until_taken()
     TEST_ASSERT_EQUAL(core::Status::Ok, proto::parseBenchLine("!th pass", b));
     TEST_ASSERT_EQUAL(proto::BenchCommand::ThPass, b.command);
     TEST_ASSERT_EQUAL(core::Status::ParseError, proto::parseBenchLine("!th pass 5", b));
+    TEST_ASSERT_EQUAL(core::Status::Ok, proto::parseBenchLine("!th drv", b));
+    TEST_ASSERT_EQUAL(proto::BenchCommand::ThDriver, b.command);
 
     proto::LongestGap gap;
     gap.mark(1'000); // the first mark has nothing before it
@@ -362,7 +364,7 @@ void test_a_stream_stop_carries_its_reason()
 {
     using proto::StreamStop;
     for (const StreamStop r : {StreamStop::Deadline, StreamStop::LateStep, StreamStop::QueueFull,
-                               StreamStop::MapNotLocked}) {
+                               StreamStop::MapNotLocked, StreamStop::NoDriver}) {
         const hal::CanFrame f = proto::makeStreamStopped(r);
         TEST_ASSERT_TRUE(proto::classify(f) == MessageType::StreamStopped);
         TEST_ASSERT_TRUE(proto::streamStopOf(f) == r);
@@ -370,10 +372,27 @@ void test_a_stream_stop_carries_its_reason()
     hal::CanFrame bad = proto::makeStreamStopped(StreamStop::Deadline);
     bad.data[0] = 0;
     TEST_ASSERT_TRUE(proto::classify(bad) == MessageType::Unknown);
-    bad.data[0] = 5;
+    bad.data[0] = 6;
     TEST_ASSERT_TRUE(proto::classify(bad) == MessageType::Unknown);
     bad.data[0] = 1;
     bad.dlc = 0;
+    TEST_ASSERT_TRUE(proto::classify(bad) == MessageType::Unknown);
+}
+
+void test_the_driver_message_carries_the_currents_and_the_enable()
+{
+    const hal::CanFrame f = proto::makeDriver(600, 300, true);
+    TEST_ASSERT_EQUAL_UINT32(0x012, f.id);
+    TEST_ASSERT_TRUE(proto::classify(f) == MessageType::Driver);
+    TEST_ASSERT_EQUAL_UINT16(600, proto::driverRunMa(f));
+    TEST_ASSERT_EQUAL_UINT16(300, proto::driverHoldMa(f));
+    TEST_ASSERT_TRUE(proto::driverEnabled(f));
+    TEST_ASSERT_FALSE(proto::driverEnabled(proto::makeDriver(600, 300, false)));
+    hal::CanFrame bad = f;
+    bad.data[4] = 2;
+    TEST_ASSERT_TRUE(proto::classify(bad) == MessageType::Unknown);
+    bad = f;
+    bad.dlc = 4;
     TEST_ASSERT_TRUE(proto::classify(bad) == MessageType::Unknown);
 }
 
@@ -382,6 +401,7 @@ int main()
     UNITY_BEGIN();
     RUN_TEST(test_the_frames_of_the_stream_round_trip);
     RUN_TEST(test_a_stream_stop_carries_its_reason);
+    RUN_TEST(test_the_driver_message_carries_the_currents_and_the_enable);
     RUN_TEST(test_ids_are_in_priority_order);
     RUN_TEST(test_every_message_classifies_as_itself);
     RUN_TEST(test_the_interrupt_predicate_accepts_only_a_whole_estop);

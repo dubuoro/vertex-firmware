@@ -37,6 +37,10 @@ class ExtruderPlayer final : public hal::IStepClient
     // A stop the main board has not been told of.
     bool owed(proto::StreamStop& reason) const;
     void reported() { report_.store(0); }
+    // State context: whether the driver is set up. Without it a stream is refused.
+    void driverReady(bool ready) { driver_ready_ = ready; }
+    // Whether a step is armed.
+    bool stepping() const { return armed_.load(); }
 
     // Interrupt context.
     bool mayStep() const override { return !stopped_.load(); }
@@ -60,6 +64,7 @@ class ExtruderPlayer final : public hal::IStepClient
     core::SpscRing<Entry, QUEUE> queue_;
     proto::Replay replay_;
     bool reverse_ = false;
+    bool driver_ready_ = false;
     std::atomic<bool> stopped_{true}; // only a RESUME accepts the stream
     std::atomic<bool> armed_{false};
     std::atomic<uint8_t> report_{0}; // a proto::StreamStop, or 0

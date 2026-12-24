@@ -9,6 +9,7 @@
 #include "vertex/hal/IBoardReset.hpp"
 #include "vertex/hal/IBootloader.hpp"
 #include "vertex/hal/ICanBus.hpp"
+#include "vertex/hal/IDriverBus.hpp"
 #include "vertex/hal/IDriverEnable.hpp"
 #include "vertex/hal/ITickSource.hpp"
 #include "vertex/hal/IWatchdog.hpp"
@@ -28,6 +29,7 @@ struct ToolheadPorts
     hal::IBootloader& bootloader;
     core::EstopLatch& latch;
     hal::IStepTimer& step_timer;
+    hal::IDriverBus& driver_bus; // the UART of the extruder driver
 };
 
 struct ToolheadSettings
@@ -61,6 +63,7 @@ class Toolhead
     void apply(core::Event event);
     void handleFrame(const hal::CanFrame& frame);
     void trySendEstop();
+    void applyDriver(const hal::CanFrame& frame);
     void reportStreamStop();
     void reportDropped(core::Tick now);
 
@@ -80,6 +83,9 @@ class Toolhead
     bool mismatched_ = false;  // ERROR for another build, which a hello of this one clears
     bool estop_notify_pending_ = false;
     bool estop_sent_ = false;
+    bool driver_ready_ = false; // set up with the currents below
+    uint16_t run_ma_ = 0;
+    uint16_t hold_ma_ = 0;
 };
 
 } // namespace vertex::toolhead

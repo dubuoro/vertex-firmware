@@ -23,6 +23,7 @@ struct Rig
 
     explicit Rig(bool locked = true)
     {
+        player.driverReady(true);
         for (uint32_t i = 0; locked && i < 16; ++i) {
             map.add(core::Tick(1'000 + i * 4'000), 1'000 + i * 4'000);
         }
@@ -50,6 +51,18 @@ struct Rig
         return !player.owed(got);
     }
 };
+
+void test_a_stream_with_no_driver_set_up_stops_with_no_step()
+{
+    Rig rig;
+    rig.player.driverReady(false);
+    rig.take(proto::makeResume());
+    rig.anchor(100'000);
+    rig.segment(10);
+    rig.run(120'000);
+    TEST_ASSERT_EQUAL_size_t(0, rig.timer.made.size());
+    TEST_ASSERT_TRUE(rig.owes(StreamStop::NoDriver));
+}
 
 void test_the_steps_are_those_of_the_segments()
 {
@@ -251,6 +264,7 @@ void tearDown() {}
 int main()
 {
     UNITY_BEGIN();
+    RUN_TEST(test_a_stream_with_no_driver_set_up_stops_with_no_step);
     RUN_TEST(test_the_steps_are_those_of_the_segments);
     RUN_TEST(test_a_reversal_changes_direction_at_its_first_step);
     RUN_TEST(test_a_resume_of_a_running_stream_keeps_the_queue);

@@ -141,6 +141,7 @@ class MainBoard
     void advanceHoming();
     void sendPeriodic();
     void sendFollowUp();
+    void sendDriver();
     // Every stop of the step output goes through here: E stops with it.
     void stopOutput();
     void watchLink();
@@ -186,6 +187,8 @@ class MainBoard
     core::Tick next_send_{};
     uint8_t sync_seq_ = 0;
     bool follow_up_due_ = false; // the tick of the last SYNC is not sent yet
+    bool driver_due_ = false;    // the toolhead is owed the setup of its driver
+    bool driver_said_on_ = false;
     core::Tick next_driver_read_{};
     bool driver_lost_ = false; // until the drivers are set up again
     uint8_t next_driver_ = 0;
