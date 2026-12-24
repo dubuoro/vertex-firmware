@@ -31,6 +31,23 @@ TaskHandle_t motion_handle = nullptr;
 std::atomic<uint32_t> longest_service_gap_us{0};
 std::atomic<uint32_t> longest_state_gap_us{0};
 std::atomic<bool> clear_gaps{false};
+
+struct Mark
+{
+    uint32_t cycles;
+    uint32_t filled;
+};
+
+// Read again if a fill came in between, or a pass would subtract a fill it does not hold.
+Mark mark(const StepOutput& steps)
+{
+    Mark m{};
+    do {
+        m.filled = steps.fillCycles();
+        m.cycles = esp_cpu_get_cycle_count();
+    } while (m.filled != steps.fillCycles());
+    return m;
+}
 #endif
 
 struct Job
@@ -56,23 +73,24 @@ void motionTask(void* context)
         // step path.
         vTaskDelay(1);
 #ifdef VERTEX_BENCH
-        const uint32_t filled = job.steps->fillCycles();
-        const uint32_t begin = esp_cpu_get_cycle_count();
+        const Mark begin = mark(*job.steps);
         if (clear_gaps.exchange(false)) {
             longest_service_gap_us.store(0);
             longest_state_gap_us.store(0);
             state_watch.clearLongest();
         }
-        const uint32_t gap_us = (begin - last_begin) / esp_rom_get_cpu_ticks_per_us();
+        const uint32_t gap_us = (begin.cycles - last_begin) / esp_rom_get_cpu_ticks_per_us();
         if (gap_us > longest_service_gap_us.load(std::memory_order_relaxed)) {
             longest_service_gap_us.store(gap_us, std::memory_order_relaxed);
         }
-        last_begin = begin;
+        last_begin = begin.cycles;
 #endif
         job.motion->service();
 #ifdef VERTEX_BENCH
-        job.steps->countService(esp_cpu_get_cycle_count() - begin -
-                                (job.steps->fillCycles() - filled));
+        const Mark end = mark(*job.steps);
+        if (end.filled >= begin.filled) { // lower after a `!fill` in mid pass: not counted
+            job.steps->countService(end.cycles - begin.cycles - (end.filled - begin.filled));
+        }
 #endif
         const core::Tick now = job.clock->now();
         const uint32_t passes = job.state_passes->load(std::memory_order_relaxed);

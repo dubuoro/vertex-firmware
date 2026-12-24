@@ -32,8 +32,8 @@ the motion task without the fills that interrupted it.
 
 Main board with the X, Y and Z motors unplugged, unplugged and plugged back with the power off. The
 toolhead stays connected, as E goes to it over CAN, and the extruder turns with no filament. The
-stored configuration is written with temporary limits of 500 mm/s on X and Y and 100 mm/s on Z, and
-restored after.
+stored configuration is written with temporary limits of 500 mm/s on X and Y, 100 mm/s on Z and
+60 mm/s on the extruder, so that the advance is not clipped, and restored after.
 
 Two paths, each with `K=0` and `K=0.1`, `!fill` cleared before each run:
 
@@ -42,8 +42,8 @@ Two paths, each with `K=0` and `K=0.1`, `!fill` cleared before each run:
   the window of 40 ms.
 
 Recorded for each run: longest fill, fill and motion task as a share of the run (`fills` times
-512 us), longest pass, and underruns. The cost of the advance is the difference between the two
-values of `K`.
+512 us), longest pass, and whether the run ended in an e-stop, which an underrun raises. The cost of
+the advance is the difference between the two values of `K`.
 
 ## Verification
 

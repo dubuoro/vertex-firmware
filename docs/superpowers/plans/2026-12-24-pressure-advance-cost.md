@@ -63,12 +63,12 @@ outside the repository.
 
 - [ ] **Step 1:** Save the stored configuration. With the power off, unplug the X, Y and Z motors.
 - [ ] **Step 2:** Flash `esp32s3-bench`. Write `tools/config_bench.json` changed to `max_speed_mm_s`
-  500 on X and Y and 100 on Z, and `max_mm` 1100 on X and Y and 200 on Z.
+  500 on X and Y, 100 on Z and 60 on the extruder, and `max_mm` 1100 on X and Y and 200 on Z.
 - [ ] **Step 3:** Run `!fill` twice at rest. Expected: the second line holds `pass` of the idle task.
 - [ ] **Step 4:** Long path, for `K` in 0 and 0.1: `M998 X0 Y0 Z0`, `M83`, `M900 K<K>`, `!fill`,
-  `G1 X800 Y800 Z160 E45 F60000`, wait for the end, `!fill`.
+  `G1 X800 Y800 Z160 E45 F60000`, `M400`, `!fill` as soon as it answers.
 - [ ] **Step 5:** Short path, for `K` in 0 and 0.1: `M998 X0 Y0 Z0`, `M83`, `M900 K<K>`, `!fill`,
-  2,000 lines `G1 X<0.5*n> E0.025 F12000` sent as each `ok` arrives, wait for the end, `!fill`.
+  2,000 lines `G1 X<0.5*n> E0.025 F12000` sent as each `ok` arrives, `M400`, `!fill` as soon as it answers.
 - [ ] **Step 6:** Check in the log that no run ended in `!!`, that no run took over 17 s, and that the
   short path did not slow for lack of lines: its duration is near 5 s.
 - [ ] **Step 7:** Restore the saved configuration. With the power off, plug the motors back.
@@ -81,7 +81,7 @@ outside the repository.
 - Modify: `docs/architecture/resources.md`, only if a figure of section 3 is no longer true
 
 - [ ] **Step 1:** Write the table of the four runs: longest fill, fill share, motion task share,
-  longest pass, underruns, and the build ID. A share is the time over `fills` times 512 us.
+  longest pass, e-stops (an underrun raises one), and the build ID. A share is the time over `fills` times 512 us.
 - [ ] **Step 2:** Run `C:\Python313\python.exe tools/check_all.py`. Expected: pass. Commit:
   `docs(phases): the cost of pressure advance on the board (#151)`.
 - [ ] **Step 3:** After approval, post the table as a comment on #151. The issue stays open.
