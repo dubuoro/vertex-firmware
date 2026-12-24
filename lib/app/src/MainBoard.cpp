@@ -235,6 +235,9 @@ void MainBoard::handleFrame(const hal::CanFrame& frame)
             }
         }
         break;
+    case proto::MessageType::StreamStopped:
+        stopForStream(proto::streamStopOf(frame));
+        break;
     case proto::MessageType::ToolheadDropped:
         reportToolheadDrops(proto::droppedCount(frame));
         break;
@@ -285,6 +288,34 @@ core::Status MainBoard::toolheadStatus() const
     }
     return toolhead_state_ == core::TopState::Error ? core::Status::ToolheadError
                                                     : core::Status::Ok;
+}
+
+// The toolhead stopped the extruder by itself: a print that goes on would have none (extrusion §4).
+void MainBoard::stopForStream(proto::StreamStop reason)
+{
+    if (ports_.latch.tripped()) {
+        return; // the stop is why, or has made the report of no use
+    }
+    const char* text = "!! toolhead stopped the extruder: deadline";
+    switch (reason) {
+    case proto::StreamStop::Deadline:
+        break;
+    case proto::StreamStop::LateStep:
+        text = "!! toolhead stopped the extruder: late step";
+        break;
+    case proto::StreamStop::QueueFull:
+        text = "!! toolhead stopped the extruder: queue full";
+        break;
+    case proto::StreamStop::MapNotLocked:
+        text = "!! toolhead stopped the extruder: not synced";
+        break;
+    }
+    if (underway() && extruding_) {
+        notify(text);
+        estop(core::EstopReason::LinkLost);
+    } else {
+        notify(text + 3); // no error: nothing was stopped
+    }
 }
 
 // A move without its toolhead is of no use: a stop, not a pause, since a toolhead with its heater

@@ -67,7 +67,8 @@ which stops a print that extrudes; an e-stop and a reset are reported on their o
   segment.
 - The interface has three operations: push a batch of at most 32 step times of one direction, in
   ticks of the step stream, end a run (a pause, a restart or nothing left to play) and abort it,
-  which the restart of the stream does and after which nothing taken before is sent. A push returns
+  which the restart of the stream does and after which no step taken before is sent; a run it drops
+  still sends its end. A push returns
   `Rejected` when there is no room and never blocks. No step is dropped for a sink that stays full:
   the motion waits for it, and a stream still moving then ends starved.
 - The motion context computes the times from each prepared part and hands over none past where a

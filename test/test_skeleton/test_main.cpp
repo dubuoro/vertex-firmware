@@ -1429,6 +1429,69 @@ void test_an_estop_stops_the_steps()
     TEST_ASSERT_TRUE(stops.empty());
 }
 
+// The second output has its own origin, and the steps of E follow it.
+void test_a_second_move_after_a_rest_keeps_the_times_of_the_plan()
+{
+    Rig rig;
+    rig.boot();
+    runUntilSynced(rig);
+    typeAndWait(rig, "G1 E5 F600");
+    finishMoves(rig);
+    rig.run(100);
+    const size_t first = rig.tool_steps.made.size();
+    typeAndWait(rig, "G1 E10 F600");
+    finishMoves(rig);
+    rig.run(100);
+    TEST_ASSERT_EQUAL_INT32(4000, madeSteps(rig));
+    const uint32_t start = static_cast<uint32_t>(rig.steps.startTick().count());
+    for (size_t i = first; i < rig.tool_steps.made.size(); ++i) {
+        const uint32_t main = rig.tool_steps.made[i].tick - TOOL_AHEAD;
+        TEST_ASSERT_UINT32_WITHIN(20, start + static_cast<uint32_t>(rig.extruded.taken[i]), main);
+    }
+}
+
+void sayStop(Rig& rig)
+{
+    TEST_ASSERT_EQUAL(Status::Ok, rig.bus.b().send(proto::makeStreamStopped(
+                                      proto::StreamStop::LateStep)));
+    rig.run(2);
+}
+
+void test_a_stopped_extruder_stops_a_move_that_extrudes()
+{
+    Rig rig;
+    rig.boot();
+    runUntilSynced(rig);
+    rig.console.type("G1 E50 F600");
+    rig.run(20);
+    sayStop(rig);
+    TEST_ASSERT_EQUAL(TopState::Estop, rig.main.state());
+    TEST_ASSERT_TRUE(rig.console.wrote("!! toolhead stopped the extruder: late step"));
+    TEST_ASSERT_TRUE(rig.web.wrote("!! toolhead stopped the extruder: late step"));
+}
+
+void test_a_stopped_extruder_outside_a_move_is_only_said()
+{
+    Rig rig;
+    rig.boot();
+    runUntilSynced(rig);
+    typeAndWait(rig, "G1 E1 F600"); // an extrusion that is over is not a move under way
+    finishMoves(rig);
+    sayStop(rig);
+    TEST_ASSERT_EQUAL(TopState::Idle, rig.main.state());
+    TEST_ASSERT_TRUE(rig.console.wrote("toolhead stopped the extruder: late step"));
+}
+
+void test_a_stopped_extruder_after_an_estop_says_nothing()
+{
+    Rig rig;
+    rig.boot();
+    rig.console.type("M112");
+    rig.run(2);
+    sayStop(rig);
+    TEST_ASSERT_FALSE(rig.console.wrote("toolhead stopped the extruder: late step"));
+}
+
 void test_both_boards_boot_to_idle_through_the_handshake()
 {
     Rig rig;
@@ -3187,6 +3250,10 @@ int main()
     RUN_TEST(test_two_runs_close_together_lose_no_step);
     RUN_TEST(test_a_stalled_toolhead_stops_and_reports);
     RUN_TEST(test_an_estop_stops_the_steps);
+    RUN_TEST(test_a_second_move_after_a_rest_keeps_the_times_of_the_plan);
+    RUN_TEST(test_a_stopped_extruder_stops_a_move_that_extrudes);
+    RUN_TEST(test_a_stopped_extruder_outside_a_move_is_only_said);
+    RUN_TEST(test_a_stopped_extruder_after_an_estop_says_nothing);
     RUN_TEST(test_both_boards_boot_to_idle_through_the_handshake);
     RUN_TEST(test_a_lost_map_stops_a_move_that_extrudes);
     RUN_TEST(test_a_lost_map_leaves_a_move_with_no_e_running);

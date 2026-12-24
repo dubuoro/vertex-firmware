@@ -145,6 +145,7 @@ class MainBoard
     void stopOutput();
     void watchLink();
     void stopForToolhead();
+    void stopForStream(proto::StreamStop reason);
     core::Status toolheadStatus() const;
     void releaseMotionIfStopped();
 
