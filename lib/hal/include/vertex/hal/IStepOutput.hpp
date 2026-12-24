@@ -4,6 +4,7 @@
 #include <cstdint>
 
 #include "vertex/core/Status.hpp"
+#include "vertex/core/Tick.hpp"
 
 namespace vertex::hal
 {
@@ -39,6 +40,8 @@ class IStepOutput
     [[nodiscard]] virtual core::Status start(StepFiller filler) = 0;
     virtual void abort() = 0;
     virtual bool running() const = 0;
+    // The tick at which the last start() put out its first byte: tick 0 of its stream.
+    virtual core::Tick startTick() const = 0;
 
   protected:
     ~IStepOutput() = default;

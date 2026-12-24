@@ -40,6 +40,8 @@ const char* errorText(core::Status status)
         return "!! toolhead in estop";
     case core::Status::ToolheadError:
         return "!! toolhead in error";
+    case core::Status::ToolheadNotSynced:
+        return "!! toolhead not synced";
     case core::Status::IoError:
     case core::Status::DriverReply:
     case core::Status::DriverMismatch:
@@ -178,7 +180,7 @@ core::Status MainBoard::checkDrivers()
 void MainBoard::estop(core::EstopReason reason)
 {
     ports_.latch.trip(reason);
-    ports_.steps.abort();
+    stopOutput();
     ports_.drivers.disable();
     if (reason != core::EstopReason::Remote) {
         estop_notify_pending_ = true;
@@ -205,7 +207,7 @@ void MainBoard::handleFrame(const hal::CanFrame& frame)
     case proto::MessageType::Estop:
         // The other board stopped: the same hardware effects, and no frame back.
         ports_.latch.trip(core::EstopReason::Remote);
-        ports_.steps.abort();
+        stopOutput();
         ports_.drivers.disable();
         break;
     case proto::MessageType::HelloToolhead:
@@ -346,6 +348,14 @@ void MainBoard::sendFollowUp()
     (void)ports_.can.send(proto::makeFollowUp(tick, sync_seq_));
 }
 
+void MainBoard::stopOutput()
+{
+    ports_.steps.abort();
+    if (ports_.stream != nullptr) {
+        ports_.stream->halt();
+    }
+}
+
 bool MainBoard::moving() const
 {
     return state_ == core::TopState::Active && facets_.activity == core::Activity::Moving;
@@ -377,6 +387,9 @@ core::Status MainBoard::startMove(const gcode::Command& command)
     }
     if (command.axis_mask == 0 && command.e_delta_mm == 0.0F) {
         return core::Status::Unsupported;
+    }
+    if (command.e_delta_mm != 0.0F && !toolheadSynced()) {
+        return core::Status::ToolheadNotSynced; // it could not place the steps in time
     }
     if (!command.has_feed) {
         return core::Status::ParseError;
@@ -465,12 +478,12 @@ void MainBoard::startStreamWhenReady()
     // latch already holds its reason, and a frame back would answer the other board's own stop
     // (#129).
     if (ports_.latch.tripped()) {
-        ports_.steps.abort();
+        stopOutput();
         ports_.drivers.disable();
         return;
     }
     if (approachFired()) {
-        ports_.steps.abort();
+        stopOutput();
         return;
     }
     if (started != core::Status::Ok) {
@@ -479,6 +492,9 @@ void MainBoard::startStreamWhenReady()
     }
     ports_.drivers.enable();
     stream_started_ = true;
+    if (ports_.stream != nullptr) {
+        ports_.stream->start(ports_.steps.startTick());
+    }
 }
 
 // G28, from IDLE like any move (state §3). The axes named lose their mark while they are searched.
@@ -668,7 +684,7 @@ void MainBoard::endMove()
 {
     homing_.cancel();
     ports_.endstops.disarm();
-    ports_.steps.abort();
+    stopOutput();
     ports_.motion.restart();
     stream_started_ = false;
     facets_.activity = core::Activity::None;
@@ -734,7 +750,7 @@ void MainBoard::pollHoming()
         }
         return;
     }
-    ports_.steps.abort();
+    stopOutput();
     ports_.endstops.disarm();
     ports_.motion.restart();
     stream_started_ = false;
@@ -1141,7 +1157,7 @@ void MainBoard::poll()
     startStreamWhenReady(); // before the latch is looked at: a stop from an interrupt is seen
     if (ports_.latch.tripped() && state_ != core::TopState::Estop) {
         // Whatever tripped it, the hardware is stopped before the state is written.
-        ports_.steps.abort();
+        stopOutput();
         ports_.drivers.disable();
         ports_.endstops.disarm();
         homing_.cancel();
@@ -1164,6 +1180,9 @@ void MainBoard::poll()
     stopForToolhead();
     sendFollowUp(); // before the next SYNC takes its place
     sendPeriodic();
+    if (ports_.stream != nullptr && !updating()) {
+        ports_.stream->poll(ports_.clock.now(), ports_.can); // after SYNC, which goes first
+    }
     pollUpdate();
     pollDrivers();
     pollMotionBeat();

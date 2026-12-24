@@ -101,12 +101,14 @@ extern "C" void app_main()
     static platform::BoardReset reset;
     static platform::BlobStore store;
     static vertex::motion::Motion motion;
+    static vertex::app::ExtrusionStream extrusion;
 
     VERTEX_ALWAYS_ASSERT(clock.init() == Status::Ok);
     VERTEX_ALWAYS_ASSERT(console.init() == Status::Ok);
     VERTEX_ALWAYS_ASSERT(driver_bus.init() == Status::Ok);
     can.setEstopTargets(latch, steps);
     can.setClock(clock);
+    steps.setClock(clock);
     VERTEX_ALWAYS_ASSERT(can.init() == Status::Ok);
     VERTEX_ALWAYS_ASSERT(steps.init() == Status::Ok);
     // Not asserted: without its partition the read fails and the board says so in ERROR.
@@ -135,7 +137,7 @@ extern "C" void app_main()
     VERTEX_ALWAYS_ASSERT(endstops.init(steps) == Status::Ok);
     static vertex::app::MainBoard board({clock, can, drivers, driver_bus, watchdog, reset, steps,
                                          store, board_console, web, latch, interlock, motion,
-                                         endstops},
+                                         endstops, &extrusion, &extrusion},
                                         {vertex::core::BUILD_ID,
                                          WATCHDOG_TIMEOUT,
                                          DRIVER_SENSE_MILLIOHM,

@@ -35,7 +35,7 @@ the core at 13,000 steps/s) and on the ESP32-S3 5 cycles more ([phase 0 report](
   own, `main = (1 + skew) * toolhead + offset`, estimated from pairs of timestamps exchanged over
   CAN: an alpha-beta filter on the offset and the skew, in integers
   (`proto::ClockEstimator`), locked after 16 pairs. Once locked it drops a pair far from the
-  prediction, and starts over after 8 of them in a row; it also starts over when the link falls.
+  prediction, and starts over after 8 of them in a row; it also starts over when the link falls, and when 1 s passes with no pair.
 - The map is applied in `proto`, once for each batch of steps and not for each step. The skew is
   fixed point (parts per billion), not `float`, so the conversion does not accumulate error. It is
   anchored at a pair of timestamps and computed from it each time, and the skew is refused beyond

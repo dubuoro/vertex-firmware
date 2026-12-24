@@ -11,9 +11,11 @@
 #include "../../targets/host/platform/Fakes.hpp"
 #include "../heap_trap.hpp"
 #include "../test_toolhead_update/FakeKatapult.hpp"
+#include "vertex/app/ExtrusionStream.hpp"
 #include "vertex/app/MainBoard.hpp"
 #include "vertex/core/BuildId.hpp"
 #include "vertex/proto/Messages.hpp"
+#include "vertex/proto/StepSegments.hpp"
 #include "vertex/proto/Tmc2209.hpp"
 #include "vertex/storage/MachineConfigBlob.hpp"
 #include "vertex/toolhead/Toolhead.hpp"
@@ -57,21 +59,24 @@ core::MachineConfig validConfig()
 constexpr uint32_t TOOL_IMAGE_BYTES = 600;
 const uint8_t TOOL_IMAGE[TOOL_IMAGE_BYTES] = {0x00, 0x40, 0x00, 0x20, 0xC1, 0x28, 0x00, 0x08};
 
-// The steps of E that left `motion`, signed.
+// The steps of E that left `motion`, signed, on their way to the stream.
 struct ERecorder final : motion::IExtrusionSink
 {
+    explicit ERecorder(app::ExtrusionStream& to) : stream(to) {}
+    app::ExtrusionStream& stream;
     int32_t steps = 0;
     bool full = false;
 
-    Status push(const uint64_t* /*ticks*/, uint32_t count, int8_t dir) override
+    Status push(const uint64_t* ticks, uint32_t count, int8_t dir) override
     {
-        if (full) {
+        if (full || stream.push(ticks, count, dir) != Status::Ok) {
             return Status::Rejected;
         }
         steps += dir * static_cast<int32_t>(count);
         return Status::Ok;
     }
-    void endRun() override {}
+    void endRun() override { stream.endRun(); }
+    void abort() override { stream.abort(); }
 };
 
 constexpr uint32_t TOOL_AHEAD = 1000000; // the toolhead booted half a second earlier
@@ -83,7 +88,7 @@ struct Rig
                  uint32_t image_bytes = TOOL_IMAGE_BYTES)
         : main_dog(clock), endstops(steps), tool_dog(tool_clock),
           main({clock, bus.a(), main_drivers, tmc, main_dog, main_reset, steps, store, console, web,
-                main_latch, interlock, motion, endstops, &extruded},
+                main_latch, interlock, motion, endstops, &extruded, &stream},
                {VERSION, core::Ticks(2'000'000), 110, {TOOL_IMAGE, image_bytes}}),
           tool({tool_clock, bus.b(), extruder, tool_dog, tool_reset, tool_boot, tool_latch},
                {tool_version, core::Ticks(2'000'000)})
@@ -96,6 +101,7 @@ struct Rig
         tool_clock.advance(core::Ticks(TOOL_AHEAD));
         bus.a().setClock(clock);
         bus.b().setClock(tool_clock);
+        steps.setClock(clock);
     }
 
     // One buffer of the ring: the interrupt fills it and wakes the motion task.
@@ -197,8 +203,20 @@ struct Rig
     uint32_t tool_version_ = VERSION;
     size_t drained_ = 0;
     bool serve = true; // false: the motion task never runs
-    ERecorder extruded;
+    app::ExtrusionStream stream;
+    ERecorder extruded{stream};
 };
+
+// Runs until both boards read the map as locked, for at most two seconds.
+void runUntilSynced(Rig& rig)
+{
+    const core::Tick until = rig.clock.now() + core::Ticks(4'000'000);
+    while (!rig.main.toolheadSynced() && rig.clock.now() < until) {
+        rig.run(1);
+    }
+    TEST_ASSERT_TRUE(rig.main.toolheadSynced());
+    TEST_ASSERT_TRUE(rig.tool.synced());
+}
 
 // The toolhead seen as its bootloader takes it from the bus: the main board runs alone beside it.
 void updatePasses(Rig& rig, test::FakeKatapult& boot, uint32_t passes)
@@ -867,6 +885,7 @@ void test_an_extrusion_file_puts_out_the_filament_it_asks_for()
 {
     Rig rig;
     rig.boot();
+    runUntilSynced(rig);
     StepCounter counter(validConfig());
     runFile("test/data/extrusion.gcode", rig, counter);
     TEST_ASSERT_EQUAL_FLOAT(5.0F, fileE("test/data/extrusion.gcode"));
@@ -887,6 +906,7 @@ void test_a_sliced_file_runs_to_its_end_and_puts_out_its_steps()
     const storage::BlobBytes blob = storage::writeBlob(config, 1);
     rig.store.load(0, blob.data(), blob.size());
     rig.boot();
+    runUntilSynced(rig);
     StepCounter counter(config);
     runFile(path, rig, counter);
     char text[256];
@@ -931,6 +951,7 @@ void test_a_retraction_before_homing_moves_only_e()
 {
     Rig rig;
     rig.boot(false);
+    runUntilSynced(rig);
     typeAndWait(rig, "G1 E-2 F1800");
     rig.run(1);
     TEST_ASSERT_EQUAL(core::Activity::Moving, rig.main.facets().activity);
@@ -943,6 +964,7 @@ void test_a_held_line_extrudes_once()
 {
     Rig rig;
     rig.boot();
+    runUntilSynced(rig);
     char line[32];
     for (uint32_t i = 0; i <= motion::Motion::REQUESTS; ++i) {
         const size_t before = rig.console.answers();
@@ -965,6 +987,7 @@ void test_a_refused_line_leaves_e_where_it_was()
 {
     Rig rig;
     rig.boot();
+    runUntilSynced(rig);
     rig.console.type("G1 X500 E5 F600");
     rig.run(1);
     TEST_ASSERT_EQUAL_STRING("!! travel", rig.console.lastOutput());
@@ -977,6 +1000,7 @@ void test_g92_e0_and_the_modes_keep_the_total_exact()
 {
     Rig rig;
     rig.boot();
+    runUntilSynced(rig);
     for (const char* line : {"M82", "G1 E1 F600", "G92 E0", "G1 E1", "M83", "G1 E1"}) {
         typeAndWait(rig, line);
     }
@@ -988,6 +1012,7 @@ void test_an_e_move_longer_than_a_line_is_refused()
 {
     Rig rig;
     rig.boot();
+    runUntilSynced(rig);
     rig.console.type("G1 E2000 F600");
     rig.run(1);
     TEST_ASSERT_EQUAL_STRING("!! travel", rig.console.lastOutput());
@@ -1000,6 +1025,7 @@ void test_many_absolute_extrusions_add_up_to_the_last_e()
 {
     Rig rig;
     rig.boot();
+    runUntilSynced(rig);
     typeAndWait(rig, "M82");
     char line[48];
     for (uint32_t i = 1; i <= 200; ++i) {
@@ -1034,6 +1060,7 @@ void test_e_past_the_longest_line_is_refused_on_a_move_of_the_axes_too()
 {
     Rig rig;
     rig.boot();
+    runUntilSynced(rig);
     for (const char* line : {"G1 X10 E2000 F600", "G1 X0.001 E-2000 F600"}) {
         rig.console.type(line);
         rig.run(1);
@@ -1046,6 +1073,7 @@ void test_an_estop_drops_the_e_not_yet_taken()
 {
     Rig rig;
     rig.boot();
+    runUntilSynced(rig);
     rig.extruded.full = true;
     typeAndWait(rig, "G1 E5 F600");
     rig.run(20);
@@ -1055,17 +1083,6 @@ void test_an_estop_drops_the_e_not_yet_taken()
     rig.run(20);
     TEST_ASSERT_EQUAL(TopState::Estop, rig.main.state());
     TEST_ASSERT_EQUAL_INT32(0, rig.extruded.steps);
-}
-
-// Runs until both boards read the map as locked, for at most two seconds.
-void runUntilSynced(Rig& rig)
-{
-    const core::Tick until = rig.clock.now() + core::Ticks(4'000'000);
-    while (!rig.main.toolheadSynced() && rig.clock.now() < until) {
-        rig.run(1);
-    }
-    TEST_ASSERT_TRUE(rig.main.toolheadSynced());
-    TEST_ASSERT_TRUE(rig.tool.synced());
 }
 
 void test_the_toolhead_locks_to_the_main_board_clock()
@@ -1141,6 +1158,116 @@ void test_only_a_follow_up_of_the_last_sync_makes_a_pair()
     TEST_ASSERT_FALSE(rig.tool.synced());
     pair(115, 115, true);
     TEST_ASSERT_TRUE(rig.tool.synced());
+}
+
+// The stream as the toolhead would play it: net steps, and the main board tick of each anchor.
+struct StreamEar
+{
+    proto::Replay replay;
+    int32_t steps = 0;
+    uint32_t frames = 0;
+    std::vector<uint32_t> anchors;
+
+    void hear(const hal::CanFrame& f)
+    {
+        const proto::MessageType type = proto::classify(f);
+        if (type == proto::MessageType::Resume || type == proto::MessageType::StepBeat) {
+            ++frames;
+        } else if (type == proto::MessageType::StepAnchor) {
+            ++frames;
+            if (!proto::anchorEnd(f)) {
+                replay.anchor(proto::anchorTick(f));
+                anchors.push_back(proto::anchorTick(f));
+            }
+        } else if (type == proto::MessageType::StepSegment) {
+            ++frames;
+            const proto::Segment segment = proto::segmentOf(f);
+            steps += segment.reverse ? -static_cast<int32_t>(segment.count) : segment.count;
+        }
+    }
+};
+
+void listen(Rig& rig, StreamEar& ear)
+{
+    rig.bus.a().on_delivered = [&ear](const hal::CanFrame& f) { ear.hear(f); };
+}
+
+void test_a_move_with_e_waits_for_the_map()
+{
+    Rig rig;
+    rig.boot();
+    rig.console.type("G1 E1 F600");
+    rig.run(2);
+    TEST_ASSERT_TRUE(rig.console.wrote("!! toolhead not synced"));
+    TEST_ASSERT_EQUAL_INT32(0, rig.extruded.steps);
+    typeAndWait(rig, "G1 X1 F600"); // the other moves are not affected
+    TEST_ASSERT_EQUAL_FLOAT(1.0F, rig.main.position(0));
+    runUntilSynced(rig);
+    typeAndWait(rig, "G1 E1 F600");
+    finishMoves(rig);
+    TEST_ASSERT_EQUAL_INT32(400, rig.extruded.steps);
+}
+
+void test_the_stream_of_a_file_is_the_filament_it_asks_for()
+{
+    Rig rig;
+    StreamEar ear;
+    rig.boot();
+    runUntilSynced(rig);
+    listen(rig, ear);
+    StepCounter counter(validConfig());
+    runFile("test/data/extrusion.gcode", rig, counter);
+    rig.run(100);
+    TEST_ASSERT_INT32_WITHIN(1, 2000, ear.steps);
+    TEST_ASSERT_FALSE(ear.anchors.empty());
+    const uint32_t start = static_cast<uint32_t>(rig.steps.startTick().count());
+    const uint32_t end = static_cast<uint32_t>(rig.clock.now().count());
+    TEST_ASSERT_TRUE(ear.anchors.back() > start && ear.anchors.back() < end);
+}
+
+void test_an_estop_stops_the_stream()
+{
+    Rig rig;
+    StreamEar ear;
+    rig.boot();
+    runUntilSynced(rig);
+    listen(rig, ear);
+    rig.console.type("G1 E50 F600");
+    rig.run(400);
+    TEST_ASSERT_TRUE(ear.frames > 0);
+    rig.console.type("M112");
+    rig.run(2);
+    const uint32_t heard = ear.frames;
+    rig.run(200);
+    TEST_ASSERT_EQUAL_UINT32(heard, ear.frames);
+}
+
+void test_a_map_with_no_follow_up_is_dropped()
+{
+    Rig rig;
+    TEST_ASSERT_EQUAL(Status::Ok, rig.tool.init());
+    const auto pass = [&](uint8_t seq, bool follow_up) {
+        rig.clock.advance(proto::SYNC_PERIOD);
+        rig.tool_clock.advance(proto::SYNC_PERIOD);
+        const uint32_t at = static_cast<uint32_t>(rig.clock.now().count());
+        (void)rig.bus.a().send(proto::makeSync(rig.clock.now(), seq));
+        if (follow_up) {
+            (void)rig.bus.a().send(proto::makeFollowUp(at, seq));
+        }
+        rig.tool.poll();
+    };
+    for (uint8_t i = 0; i < 20; ++i) {
+        pass(i, true);
+    }
+    TEST_ASSERT_TRUE(rig.tool.synced());
+    for (uint8_t i = 20; i < 28; ++i) {
+        pass(i, false);
+    }
+    TEST_ASSERT_TRUE(rig.tool.synced());
+    for (uint8_t i = 28; i < 32; ++i) {
+        pass(i, false);
+    }
+    TEST_ASSERT_FALSE(rig.tool.synced());
 }
 
 } // namespace
@@ -2791,6 +2918,7 @@ void test_the_modes_and_the_offset_move_the_machine_to_the_right_place()
 {
     Rig rig;
     rig.boot();
+    runUntilSynced(rig);
     rig.console.type("G1 F600");
     rig.console.type("G1 X10");
     rig.console.type("G92 X0"); // X 10 reads as 0
@@ -2897,6 +3025,10 @@ int main()
 {
     UNITY_BEGIN();
     RUN_TEST(test_both_boards_boot_to_idle_through_the_handshake);
+    RUN_TEST(test_a_move_with_e_waits_for_the_map);
+    RUN_TEST(test_the_stream_of_a_file_is_the_filament_it_asks_for);
+    RUN_TEST(test_an_estop_stops_the_stream);
+    RUN_TEST(test_a_map_with_no_follow_up_is_dropped);
     RUN_TEST(test_the_toolhead_locks_to_the_main_board_clock);
     RUN_TEST(test_the_map_of_the_toolhead_matches_the_two_clocks);
     RUN_TEST(test_a_restarted_toolhead_locks_again);

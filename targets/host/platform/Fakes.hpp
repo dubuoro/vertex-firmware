@@ -137,6 +137,9 @@ class VirtualCanBus
             return had;
         }
 
+        // Test side: every frame this node puts on the other.
+        std::function<void(const hal::CanFrame&)> on_delivered;
+
         // The clock of the board this node is on, for the stamps. Without one they read 0.
         void setClock(const hal::ITickSource& clock) { clock_ = &clock; }
         void forceState(hal::CanBusState state) { state_ = state; }
@@ -157,6 +160,9 @@ class VirtualCanBus
             frame.rx_tick = tickOf(peer_->clock_);
             if (!peer_->rx_.push(frame)) {
                 return false;
+            }
+            if (on_delivered) {
+                on_delivered(frame);
             }
             if (frame.stamp_tx) {
                 stamped_ = true;
@@ -302,6 +308,7 @@ class FakeStepOutput final : public hal::IStepOutput
             return core::Status::Rejected; // an abort came in during the start
         }
         filler_ = filler;
+        start_tick_ = clock_ != nullptr ? clock_->now() : core::Tick{};
         previous_ = 0;
         oldest_ = 0;
         fifo_ = {};
@@ -311,6 +318,8 @@ class FakeStepOutput final : public hal::IStepOutput
         return core::Status::Ok;
     }
     void abort() override { filler_ = {}; }
+    core::Tick startTick() const override { return start_tick_; }
+    void setClock(const hal::ITickSource& clock) { clock_ = &clock; }
     bool running() const override
     {
         if (during_running && filler_.fn != nullptr) {
@@ -368,6 +377,8 @@ class FakeStepOutput final : public hal::IStepOutput
         }
     }
 
+    const hal::ITickSource* clock_ = nullptr;
+    core::Tick start_tick_{};
     PinObserver* observer_ = nullptr;
     core::EstopLatch* stop_latch_ = nullptr;
     bool stop_cancels_ = false;

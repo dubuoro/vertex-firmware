@@ -30,21 +30,22 @@ enum class Status : uint8_t {
     ThermistorR25Range,
     PidRange,
     BedMaxTempRange,
-    TxFull,           // a CAN frame that the transmit queue cannot take now (hal ICanBus)
-    BusOff,           // a CAN operation refused because the controller is bus-off
-    AlreadyStarted,   // a watchdog that is already running (hal IWatchdog)
-    ParseError,       // a G-code line that is malformed (gcode)
-    Unsupported,      // a G-code line that is well formed and not in the supported subset
-    VersionMismatch,  // the other board runs another firmware build (link §2)
-    DriverReply,      // a stepper driver reply that is malformed or has a bad CRC (proto Tmc2209)
-    DriverMismatch,   // a driver that did not take a write, or reads back another value
-    IoError,          // a hardware access that failed (hal IBlobStore)
-    NotHomed,         // a move of an axis whose position is not known
-    DriverReset,      // a stepper driver that restarted or shut down since it was set up
-    HomingFailed,     // a homing whose switch was not found, or stayed pressed after the back-off
-    ToolheadLinkDown, // a move with no toolhead answering (link §3)
-    ToolheadEstop,    // a move with the toolhead latched
-    ToolheadError,    // a move with the toolhead in ERROR
+    TxFull,            // a CAN frame that the transmit queue cannot take now (hal ICanBus)
+    BusOff,            // a CAN operation refused because the controller is bus-off
+    AlreadyStarted,    // a watchdog that is already running (hal IWatchdog)
+    ParseError,        // a G-code line that is malformed (gcode)
+    Unsupported,       // a G-code line that is well formed and not in the supported subset
+    VersionMismatch,   // the other board runs another firmware build (link §2)
+    DriverReply,       // a stepper driver reply that is malformed or has a bad CRC (proto Tmc2209)
+    DriverMismatch,    // a driver that did not take a write, or reads back another value
+    IoError,           // a hardware access that failed (hal IBlobStore)
+    NotHomed,          // a move of an axis whose position is not known
+    DriverReset,       // a stepper driver that restarted or shut down since it was set up
+    HomingFailed,      // a homing whose switch was not found, or stayed pressed after the back-off
+    ToolheadLinkDown,  // a move with no toolhead answering (link §3)
+    ToolheadEstop,     // a move with the toolhead latched
+    ToolheadError,     // a move with the toolhead in ERROR
+    ToolheadNotSynced, // a move with E before the toolhead holds the time map (time §3)
 };
 
 } // namespace vertex::core

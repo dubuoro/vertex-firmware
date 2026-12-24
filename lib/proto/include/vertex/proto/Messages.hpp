@@ -17,6 +17,10 @@ enum class MessageId : uint16_t {
     Reset = 0x002,
     Sync = 0x003,
     FollowUp = 0x004,
+    Resume = 0x005, // the extruder stream (extrusion section 2), below SYNC and FOLLOW_UP
+    StepAnchor = 0x006,
+    StepSegment = 0x007,
+    StepBeat = 0x008,
     HelloMain = 0x010,
     HelloToolhead = 0x011,
     ToolheadDropped = 0x020,
@@ -29,6 +33,10 @@ enum class MessageType : uint8_t {
     Reset,
     Sync,
     FollowUp,
+    Resume,
+    StepAnchor,
+    StepSegment,
+    StepBeat,
     HelloMain,
     HelloToolhead,
     ToolheadDropped,
@@ -94,6 +102,62 @@ constexpr hal::CanFrame makeFollowUp(uint32_t tx_tick, uint8_t seq)
     return makeTimed(MessageId::FollowUp, tx_tick, seq);
 }
 
+// A stretch of extruder steps: the interval to its first step in ticks, 16.12 fixed point, the
+// change of the interval per step in 2^(shift - 16) tick, and the number of steps. The shift is
+// what an acceleration needs: in 2^-16 tick alone the change is at most half a tick a step.
+struct Segment
+{
+    uint32_t interval = 0; // 28 bits
+    int16_t add = 0;
+    uint16_t count = 0; // 1 to MAX_SEGMENT_STEPS
+    bool reverse = false;
+    uint8_t shift = 0; // 0 to MAX_ADD_SHIFT
+};
+inline constexpr uint8_t MAX_ADD_SHIFT = 15;
+constexpr uint32_t INTERVAL_MASK = 0x0FFF'FFFF; // the shift takes the four bits above
+inline constexpr uint16_t MAX_SEGMENT_STEPS = 4095;
+constexpr uint16_t SEGMENT_REVERSE = 0x8000; // of the count field
+constexpr uint8_t ANCHOR_END = 0x01;         // the run is over, nothing follows
+
+constexpr hal::CanFrame makeResume()
+{
+    hal::CanFrame f;
+    f.id = static_cast<uint32_t>(MessageId::Resume);
+    return f;
+}
+
+constexpr hal::CanFrame makeStepBeat()
+{
+    hal::CanFrame f;
+    f.id = static_cast<uint32_t>(MessageId::StepBeat);
+    return f;
+}
+
+// The low 32 bits of the main board tick of a virtual previous step.
+constexpr hal::CanFrame makeStepAnchor(uint32_t main_tick, bool end)
+{
+    return makeTimed(MessageId::StepAnchor, main_tick, end ? ANCHOR_END : 0U);
+}
+
+constexpr hal::CanFrame makeStepSegment(const Segment& s)
+{
+    hal::CanFrame f;
+    f.id = static_cast<uint32_t>(MessageId::StepSegment);
+    f.dlc = 8;
+    const uint16_t add = static_cast<uint16_t>(s.add);
+    const uint16_t count =
+        static_cast<uint16_t>(s.count | (s.reverse ? SEGMENT_REVERSE : uint16_t{0}));
+    const uint32_t word = (s.interval & INTERVAL_MASK) | (static_cast<uint32_t>(s.shift) << 28U);
+    for (uint8_t i = 0; i < 4; ++i) {
+        f.data[i] = static_cast<uint8_t>((word >> (8U * i)) & 0xFFU);
+    }
+    f.data[4] = static_cast<uint8_t>(add & 0xFFU);
+    f.data[5] = static_cast<uint8_t>(add >> 8U);
+    f.data[6] = static_cast<uint8_t>(count & 0xFFU);
+    f.data[7] = static_cast<uint8_t>(count >> 8U);
+    return f;
+}
+
 // The version handshake (link §2): each board sends the identifier of its firmware build, and
 // only equal identifiers go on. This is the form of the main board's hello.
 constexpr hal::CanFrame makeHello(MessageId id, uint32_t firmware_version)
@@ -146,6 +210,14 @@ constexpr MessageType classify(const hal::CanFrame& f)
         return f.dlc == 5 ? MessageType::Sync : MessageType::Unknown;
     case static_cast<uint32_t>(MessageId::FollowUp):
         return f.dlc == 5 ? MessageType::FollowUp : MessageType::Unknown;
+    case static_cast<uint32_t>(MessageId::Resume):
+        return f.dlc == 0 ? MessageType::Resume : MessageType::Unknown;
+    case static_cast<uint32_t>(MessageId::StepAnchor):
+        return f.dlc == 5 ? MessageType::StepAnchor : MessageType::Unknown;
+    case static_cast<uint32_t>(MessageId::StepSegment):
+        return f.dlc == 8 ? MessageType::StepSegment : MessageType::Unknown;
+    case static_cast<uint32_t>(MessageId::StepBeat):
+        return f.dlc == 0 ? MessageType::StepBeat : MessageType::Unknown;
     case static_cast<uint32_t>(MessageId::HelloMain):
         return f.dlc == 4 ? MessageType::HelloMain : MessageType::Unknown;
     case static_cast<uint32_t>(MessageId::HelloToolhead):
@@ -192,6 +264,29 @@ constexpr uint8_t followUpSeq(const hal::CanFrame& f)
 constexpr uint32_t followUpTick(const hal::CanFrame& f)
 {
     return helloVersion(f);
+}
+
+// Of a frame that classify() took for an anchor.
+constexpr uint32_t anchorTick(const hal::CanFrame& f)
+{
+    return helloVersion(f);
+}
+constexpr bool anchorEnd(const hal::CanFrame& f)
+{
+    return (f.data[4] & ANCHOR_END) != 0U;
+}
+
+// Of a frame that classify() took for a segment.
+constexpr Segment segmentOf(const hal::CanFrame& f)
+{
+    const uint16_t count = static_cast<uint16_t>(f.data[6] | (f.data[7] << 8U));
+    Segment s;
+    s.interval = helloVersion(f) & INTERVAL_MASK;
+    s.shift = static_cast<uint8_t>(helloVersion(f) >> 28U);
+    s.add = static_cast<int16_t>(static_cast<uint16_t>(f.data[4] | (f.data[5] << 8U)));
+    s.count = static_cast<uint16_t>(count & ~SEGMENT_REVERSE);
+    s.reverse = (count & SEGMENT_REVERSE) != 0U;
+    return s;
 }
 
 // Of a frame that classify() took for the count of the toolhead.

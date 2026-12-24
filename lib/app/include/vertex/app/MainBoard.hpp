@@ -2,6 +2,7 @@
 
 #include <cstdint>
 
+#include "vertex/app/ExtrusionStream.hpp"
 #include "vertex/app/Homing.hpp"
 #include "vertex/app/ToolheadUpdate.hpp"
 #include "vertex/core/EstopLatch.hpp"
@@ -44,7 +45,8 @@ struct MainBoardPorts
     core::FlashInterlock& interlock;
     motion::Motion& motion; // its service() runs in the context the root gives it
     hal::IEndStops& endstops;
-    motion::IExtrusionSink* extrusion = nullptr; // none until the link carries E (#229)
+    motion::IExtrusionSink* extrusion = nullptr; // where motion puts E
+    ExtrusionStream* stream = nullptr;           // what sends it, of the same object on the board
 };
 
 struct MainBoardSettings
@@ -139,6 +141,8 @@ class MainBoard
     void advanceHoming();
     void sendPeriodic();
     void sendFollowUp();
+    // Every stop of the step output goes through here: E stops with it.
+    void stopOutput();
     void watchLink();
     void stopForToolhead();
     core::Status toolheadStatus() const;

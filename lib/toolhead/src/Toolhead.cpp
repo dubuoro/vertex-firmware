@@ -92,6 +92,7 @@ void Toolhead::handleFrame(const hal::CanFrame& frame)
     case proto::MessageType::FollowUp:
         if (sync_waits_ && proto::followUpSeq(frame) == sync_seq_) {
             clock_map_.add(sync_at_, proto::followUpTick(frame));
+            paired_at_ = sync_at_;
             sync_waits_ = false;
         }
         break;
@@ -137,6 +138,10 @@ void Toolhead::poll()
         link_ = core::LinkState::Down;
         clock_map_ = {}; // whatever comes back may count from another zero
         sync_waits_ = false;
+    }
+    // A map with no new pair drifts unseen: after ten periods it is dropped and locks again.
+    if (paired_at_ < now && !(now - paired_at_ < MAP_AGE)) {
+        clock_map_ = {};
     }
     if (ports_.latch.tripped() && state_ != core::TopState::Estop) {
         ports_.extruder.disable();
