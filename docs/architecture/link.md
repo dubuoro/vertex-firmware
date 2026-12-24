@@ -79,6 +79,8 @@ state ([ADR 0023](../adr/0023-a-move-needs-the-toolhead.md)):
 - With a move, a paused move or a homing, the main board stops with an e-stop. A fallen link gives
   the reason `LinkLost` and sends `ESTOP` (§4). A reported state gives `Remote`, sends no frame and
   is said on both consoles: `toolhead in estop` or `toolhead in error`.
+- With a move that carries `E` and a toolhead that says its time map is not locked, the main board
+  stops the same way, with the reason `LinkLost`, and says `toolhead not synced` on both consoles.
 - At rest nothing is latched. `G28`, and a `G0` or `G1` that moves an axis, are refused with `!! toolhead link down`,
   `!! toolhead in estop` or `!! toolhead in error`. `M998`, `M999` and `UPDATE_TOOLHEAD` are not.
 

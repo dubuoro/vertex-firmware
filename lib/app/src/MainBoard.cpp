@@ -292,7 +292,16 @@ core::Status MainBoard::toolheadStatus() const
 void MainBoard::stopForToolhead()
 {
     const core::Status gone = toolheadStatus();
-    if (gone == core::Status::Ok || !underway() || ports_.latch.tripped()) {
+    if (!underway() || ports_.latch.tripped()) {
+        return;
+    }
+    if (gone == core::Status::Ok) {
+        // It can no longer place the steps of E in time, and the lines that follow would be
+        // refused one by one with the print going on (#237).
+        if (extruding_ && !toolheadSynced()) {
+            notify("toolhead not synced");
+            estop(core::EstopReason::LinkLost);
+        }
         return;
     }
     if (gone == core::Status::ToolheadLinkDown) {
@@ -459,6 +468,8 @@ core::Status MainBoard::startMove(const gcode::Command& command)
         position_mm_[axis] = target[axis];
     }
     e_mm_ += command.e_delta_mm;
+    extruding_ =
+        (queued && extruding_) || command.e_delta_mm != 0.0F; // a new run of moves starts clean
     return core::Status::Ok;
 }
 

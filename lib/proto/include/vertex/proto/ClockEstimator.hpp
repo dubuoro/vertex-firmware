@@ -47,9 +47,16 @@ class ClockEstimator
         ref_ = local;
         mean_residual_ =
             pairs_ == 2 ? magnitude : mean_residual_ + (magnitude - mean_residual_) / 16;
+        if (pairs_ >= LOCK_PAIRS && mean_residual_ < LOCK_RESIDUAL) {
+            locked_ = true;
+        } else if (mean_residual_ >= UNLOCK_RESIDUAL) {
+            locked_ = false;
+        }
     }
 
-    bool locked() const { return pairs_ >= LOCK_PAIRS && mean_residual_ < LOCK_RESIDUAL; }
+    // Taken at LOCK_RESIDUAL and dropped at UNLOCK_RESIDUAL, so that a residual near one value
+    // does not turn it on and off (#237).
+    bool locked() const { return locked_; }
 
     // The whole main time of its low 32 bits, next to what the estimate gives for `near`.
     core::Tick extend(uint32_t main_low, core::Tick near) const
@@ -76,8 +83,9 @@ class ClockEstimator
     static constexpr int64_t MILLI = 1000;
     static constexpr int64_t ALPHA_DIV = 8;
     static constexpr int64_t BETA_DIV = 128;
-    static constexpr int64_t LOCK_RESIDUAL = 10 * MILLI; // 5 us
-    static constexpr int64_t OUTLIER = 400 * MILLI;      // 200 us
+    static constexpr int64_t LOCK_RESIDUAL = 10 * MILLI;   // 5 us
+    static constexpr int64_t UNLOCK_RESIDUAL = 40 * MILLI; // 20 us
+    static constexpr int64_t OUTLIER = 400 * MILLI;        // 200 us
     static constexpr uint32_t RELOCK_OUTLIERS = 8;
     // The estimate counts main time from here, so that a main board behind the toolhead does not
     // go below zero. Whoever extends a main time does it through extend(), in the same frame.
@@ -101,6 +109,7 @@ class ClockEstimator
         mean_residual_ = 0;
         outliers_ = 0;
         pairs_ = 1;
+        locked_ = false;
     }
 
     core::Tick ref_{};
@@ -109,6 +118,7 @@ class ClockEstimator
     int64_t mean_residual_ = 0;
     uint32_t pairs_ = 0;
     uint32_t outliers_ = 0;
+    bool locked_ = false;
 };
 
 } // namespace vertex::proto

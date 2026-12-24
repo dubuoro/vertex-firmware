@@ -1270,6 +1270,36 @@ void test_a_map_with_no_follow_up_is_dropped()
     TEST_ASSERT_FALSE(rig.tool.synced());
 }
 
+// A toolhead that resets and answers at once keeps the link up and has lost the map.
+void test_a_lost_map_stops_a_move_that_extrudes()
+{
+    Rig rig;
+    rig.boot();
+    runUntilSynced(rig);
+    rig.console.type("G1 X100 E5 F600");
+    rig.run(20);
+    TEST_ASSERT_EQUAL(core::TopState::Active, rig.main.state());
+    rig.restartToolhead();
+    rig.run(30);
+    TEST_ASSERT_EQUAL(core::TopState::Estop, rig.main.state());
+    TEST_ASSERT_EQUAL(core::EstopReason::LinkLost, rig.main_latch.reason());
+    TEST_ASSERT_TRUE(rig.console.wrote("toolhead not synced"));
+}
+
+void test_a_lost_map_leaves_a_move_with_no_e_running()
+{
+    Rig rig;
+    rig.boot();
+    runUntilSynced(rig);
+    typeAndWait(rig, "G1 E1 F600"); // an extrusion that is over is not a move under way
+    finishMoves(rig);
+    rig.console.type("G1 X100 F600");
+    rig.run(20);
+    rig.restartToolhead();
+    rig.run(30);
+    TEST_ASSERT_EQUAL(core::TopState::Active, rig.main.state());
+}
+
 } // namespace
 
 void test_both_boards_boot_to_idle_through_the_handshake()
@@ -3025,6 +3055,8 @@ int main()
 {
     UNITY_BEGIN();
     RUN_TEST(test_both_boards_boot_to_idle_through_the_handshake);
+    RUN_TEST(test_a_lost_map_stops_a_move_that_extrudes);
+    RUN_TEST(test_a_lost_map_leaves_a_move_with_no_e_running);
     RUN_TEST(test_a_move_with_e_waits_for_the_map);
     RUN_TEST(test_the_stream_of_a_file_is_the_filament_it_asks_for);
     RUN_TEST(test_an_estop_stops_the_stream);

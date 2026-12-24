@@ -73,7 +73,8 @@ shared with the step interrupt.
 - Tick 0 of the step stream is the instant the output started (`IStepOutput::startTick`), so the
   main board tick of a step is that plus its tick in the stream.
 - A move with `E` is refused while the toolhead does not say its map is locked
-  (`!! toolhead not synced`). Every stop of the step output stops the stream with it.
+  (`!! toolhead not synced`). A map lost while a move that carries `E` is under way stops the board,
+  as a lost link does ([link §3](link.md)). Every stop of the step output stops the stream with it.
 - The call is virtual once for a batch, not once for a step: the generator binds the sink at compile
   time inside its loop ([conventions](conventions.md) §5).
 
