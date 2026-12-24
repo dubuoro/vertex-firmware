@@ -116,6 +116,7 @@ class MainBoard
     void reportPosition();
     void reportInfo();
     [[nodiscard]] core::Status setLimits(const gcode::Command& command);
+    [[nodiscard]] core::Status setPressureAdvance(const gcode::Command& command);
     [[nodiscard]] core::Status startMove(const gcode::Command& command);
     [[nodiscard]] core::Status declarePosition(const gcode::Command& command);
     [[nodiscard]] core::Status startHoming(const gcode::Command& command);

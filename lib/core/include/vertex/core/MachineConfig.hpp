@@ -44,6 +44,7 @@ struct MachineConfig
     float extruder_max_speed_mm_s; // of filament, as the two below
     float extruder_max_accel_mm_s2;
     float extruder_max_jump_mm_s; // the most its speed changes at a junction
+    float pressure_advance_max_s; // the most a job may set; 0 allows none
 };
 
 } // namespace vertex::core

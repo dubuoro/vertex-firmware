@@ -13,7 +13,8 @@ One `MachineConfig` for the whole machine, main board and toolhead:
   (fast and slow) and retract distance;
 - thermal: thermistor parameters, PID parameters and the temperature limits of the bed;
 - toolhead: thermistor and PID parameters, extruder steps per millimetre, run and hold current,
-  and the maximum speed, acceleration and speed change at a junction of the extruder.
+  the maximum speed, acceleration and speed change at a junction of the extruder, and the most
+  pressure advance a job may set, up to 1 s.
 
 The steps per millimetre are those of the 1/16 microstep on every axis: `INIT` sets it on each driver
 over its UART ([hardware](hardware.md) §1.2), and `IRUN` and `IHOLD` are converted from the two
@@ -64,6 +65,8 @@ at or beside `web`, converts to `MachineConfig`, validates, and writes the blob.
   reported: the console answers `// limited:`, and the job goes on. A job acceleration under
   50 mm/s² is raised to it and reported too
   ([ADR 0012](../adr/0012-host-policies.md)).
+- Pressure advance is the exception to the start at the configured value: it starts at 0, and
+  `M900 K` or `SET_PRESSURE_ADVANCE ADVANCE=` sets it.
 
 ## 5. Toolhead
 

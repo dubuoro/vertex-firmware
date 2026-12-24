@@ -1,5 +1,6 @@
 // Host test of the G-code subset of phase 1 (gcode/Parser.hpp).
 #include <unity.h>
+#include <utility>
 
 #include "vertex/gcode/Interpreter.hpp"
 #include "vertex/gcode/Parser.hpp"
@@ -223,6 +224,27 @@ void test_the_state_commands_are_read_without_their_words()
     TEST_ASSERT_EQUAL(CommandType::RestoreState, command.type);
 }
 
+void test_the_two_lines_of_a_pressure_advance()
+{
+    const std::pair<const char*, float> lines[] = {
+        {"M900 K0.04", 0.04F},
+        {"M900 K0", 0.0F},
+        {"SET_PRESSURE_ADVANCE ADVANCE=0.05", 0.05F},
+        {"set_pressure_advance EXTRUDER=extruder ADVANCE=0.02 SMOOTH_TIME=0.02", 0.02F},
+    };
+    Command c;
+    for (const auto& line : lines) {
+        TEST_ASSERT_EQUAL_MESSAGE(Status::Ok, parseLine(line.first, c), line.first);
+        TEST_ASSERT_EQUAL_MESSAGE(CommandType::PressureAdvance, c.type, line.first);
+        TEST_ASSERT_FLOAT_WITHIN(1e-6F, line.second, c.advance_s);
+    }
+    for (const char* line :
+         {"M900", "M900 K-0.1", "SET_PRESSURE_ADVANCE ADVANCE=-1", "SET_PRESSURE_ADVANCE ADVANCE=x",
+          "SET_PRESSURE_ADVANCE SMOOTH_TIME=0.04"}) {
+        TEST_ASSERT_EQUAL_MESSAGE(Status::ParseError, parseLine(line, c), line);
+    }
+}
+
 void test_temperature_fan_and_slicer_lines_are_ignored_by_name()
 {
     const char* const lines[] = {
@@ -234,9 +256,7 @@ void test_temperature_fan_and_slicer_lines_are_ignored_by_name()
         "M140 S60",
         "M190 S60",
         "M73 P1",
-        "M221 S95", // the flow of the extruder and the linear advance, of a sliced file
-        "M900 K0",
-        "SET_PRESSURE_ADVANCE ADVANCE=0.04",
+        "M221 S95", // the flow of the extruder, of a sliced file
         "EXCLUDE_OBJECT_START NAME=cube_1",
     };
     Command c;
@@ -344,6 +364,7 @@ int main()
     RUN_TEST(test_the_modes_the_waits_and_the_reports);
     RUN_TEST(test_g4_waits_p_milliseconds_or_s_seconds);
     RUN_TEST(test_job_limits_and_the_speed_factor);
+    RUN_TEST(test_the_two_lines_of_a_pressure_advance);
     RUN_TEST(test_temperature_fan_and_slicer_lines_are_ignored_by_name);
     RUN_TEST(test_the_state_commands_are_read_without_their_words);
     RUN_TEST(test_the_feed_is_modal_and_scaled_by_the_speed_factor);

@@ -40,6 +40,9 @@ class Planner
     // and ends at rest. The limits of the job for the moves added after; zero leaves one as it is.
     // They only lower what the configuration allows (configuration §4).
     void setLimits(float velocity_mm_s, float accel_mm_s2);
+    // The pressure advance, s, of the moves added after. It goes to those with XY motion and a
+    // positive E.
+    void setPressureAdvance(float seconds) { advance_s_ = seconds; }
     [[nodiscard]] core::Status addMove(const float target_mm[core::AXIS_COUNT], float e_delta_mm,
                                        float feed_mm_s);
 
@@ -89,6 +92,7 @@ class Planner
     float max_accel_[core::AXIS_COUNT] = {};
     float job_velocity_ = 0.0F; // none until a line sets one
     float job_accel_ = 0.0F;
+    float advance_s_ = 0.0F;
     float last_unit_[core::AXIS_COUNT] = {};
     float last_nominal_ = 0.0F;
     float last_ratio_ = 0.0F;

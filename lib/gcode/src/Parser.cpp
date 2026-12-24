@@ -109,11 +109,11 @@ constexpr Code CODES[] = {
     {"M220", CommandType::SpeedFactor},
     {"M221", CommandType::Ignored}, // the extruder is not in this phase
     {"M400", CommandType::Finish},
-    {"M900", CommandType::Ignored},
+    {"M900", CommandType::PressureAdvance},
     {"M998", CommandType::SetPosition},
     {"M999", CommandType::ToolheadReset},
     {"SET_VELOCITY_LIMIT", CommandType::Limits},
-    {"SET_PRESSURE_ADVANCE", CommandType::Ignored},
+    {"SET_PRESSURE_ADVANCE", CommandType::PressureAdvance},
     {"SAVE_GCODE_STATE", CommandType::SaveState},
     {"RESTORE_GCODE_STATE", CommandType::RestoreState},
     {"UPDATE_TOOLHEAD", CommandType::ToolheadUpdate},
@@ -180,6 +180,39 @@ core::Status parseVelocityLimit(const char* p, Command& out)
     return core::Status::Ok;
 }
 
+// Only ADVANCE is used: the extruder is one and the window is fixed.
+core::Status parsePressureAdvance(const char* p, Command& out)
+{
+    bool found = false;
+    while (*p != '\0' && *p != ';') {
+        if (isSpace(*p)) {
+            ++p;
+            continue;
+        }
+        char key[NAME_CAPACITY] = {};
+        uint8_t length = 0;
+        while (!endsWord(*p) && *p != '=' && length + 1U < NAME_CAPACITY) {
+            key[length++] = upper(*p++);
+        }
+        if (*p++ != '=') {
+            return core::Status::ParseError;
+        }
+        if (!same(key, "ADVANCE")) {
+            while (!endsWord(*p)) {
+                ++p;
+            }
+            continue;
+        }
+        float number = 0.0F;
+        if (!parseNumber(p, number) || !endsWord(*p) || !(number >= 0.0F)) {
+            return core::Status::ParseError;
+        }
+        out.advance_s = number;
+        found = true;
+    }
+    return found ? core::Status::Ok : core::Status::ParseError;
+}
+
 // The words of a G or M code.
 core::Status parseWords(const char* p, Command& out)
 {
@@ -235,6 +268,12 @@ core::Status parseWords(const char* p, Command& out)
                 accel = accel == 0.0F || number < accel ? number : accel;
                 has_value = true;
             }
+        } else if (type == CommandType::PressureAdvance && letter == 'K') {
+            if (!(number >= 0.0F)) {
+                return core::Status::ParseError;
+            }
+            out.advance_s = number;
+            has_value = true;
         } else if (type == CommandType::SpeedFactor && letter == 'S') {
             out.percent = number;
             has_value = number > 0.0F;
@@ -245,7 +284,9 @@ core::Status parseWords(const char* p, Command& out)
     if (type == CommandType::Limits) {
         out.accel_mm_s2 = accel;
     }
-    if ((type == CommandType::Limits || type == CommandType::SpeedFactor) && !has_value) {
+    if ((type == CommandType::Limits || type == CommandType::SpeedFactor ||
+         type == CommandType::PressureAdvance) &&
+        !has_value) {
         return core::Status::ParseError;
     }
     if (type == CommandType::SetPosition && out.axis_mask == 0) {
@@ -279,6 +320,9 @@ core::Status parse(const char* p, Command& out)
             if (code.type == CommandType::Ignored || code.type == CommandType::SaveState ||
                 code.type == CommandType::RestoreState) {
                 return core::Status::Ok;
+            }
+            if (same(code.name, "SET_PRESSURE_ADVANCE")) {
+                return parsePressureAdvance(p, out);
             }
             return same(code.name, "SET_VELOCITY_LIMIT") ? parseVelocityLimit(p, out)
                                                          : parseWords(p, out);

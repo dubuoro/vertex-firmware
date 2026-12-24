@@ -995,6 +995,7 @@ bool MainBoard::mustWait(const gcode::Command& command) const
     case gcode::CommandType::Move:
         return homing() || (moving() && ports_.motion.full());
     case gcode::CommandType::Limits:
+    case gcode::CommandType::PressureAdvance:
         return homing() || ports_.motion.full(); // queued with the moves it applies after
     case gcode::CommandType::Finish:
     case gcode::CommandType::Dwell:
@@ -1089,6 +1090,9 @@ void MainBoard::perform(gcode::Command command)
     case gcode::CommandType::Limits:
         status = setLimits(command);
         break;
+    case gcode::CommandType::PressureAdvance:
+        status = setPressureAdvance(command);
+        break;
     case gcode::CommandType::ToolheadReset:
         status = resetToolhead();
         break;
@@ -1173,6 +1177,19 @@ core::Status MainBoard::setLimits(const gcode::Command& command)
         reply("// limited: ACCEL");
     }
     return ports_.motion.setLimits(command.velocity_mm_s, command.accel_mm_s2);
+}
+
+core::Status MainBoard::setPressureAdvance(const gcode::Command& command)
+{
+    if (ports_.latch.tripped()) {
+        return core::Status::Rejected;
+    }
+    float seconds = command.advance_s;
+    if (seconds > config_.pressure_advance_max_s) {
+        seconds = config_.pressure_advance_max_s;
+        reply("// limited: ADVANCE");
+    }
+    return ports_.motion.setPressureAdvance(seconds);
 }
 
 // X, Y and Z as the file reads them, where the last accepted line ends.
