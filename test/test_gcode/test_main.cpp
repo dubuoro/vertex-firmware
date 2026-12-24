@@ -239,9 +239,13 @@ void test_the_two_lines_of_a_pressure_advance()
         TEST_ASSERT_FLOAT_WITHIN(1e-6F, line.second, c.advance_s);
     }
     for (const char* line :
-         {"M900", "M900 K-0.1", "SET_PRESSURE_ADVANCE ADVANCE=-1", "SET_PRESSURE_ADVANCE ADVANCE=x",
-          "SET_PRESSURE_ADVANCE SMOOTH_TIME=0.04"}) {
+         {"M900 K-0.1", "SET_PRESSURE_ADVANCE ADVANCE=-1", "SET_PRESSURE_ADVANCE ADVANCE=x"}) {
         TEST_ASSERT_EQUAL_MESSAGE(Status::ParseError, parseLine(line, c), line);
+    }
+    // With nothing to set they are ignored, as a sliced file may carry them.
+    for (const char* line : {"M900", "SET_PRESSURE_ADVANCE SMOOTH_TIME=0.04"}) {
+        TEST_ASSERT_EQUAL_MESSAGE(Status::Ok, parseLine(line, c), line);
+        TEST_ASSERT_EQUAL_MESSAGE(CommandType::Ignored, c.type, line);
     }
 }
 

@@ -65,8 +65,9 @@ at or beside `web`, converts to `MachineConfig`, validates, and writes the blob.
   reported: the console answers `// limited:`, and the job goes on. A job acceleration under
   50 mm/s² is raised to it and reported too
   ([ADR 0012](../adr/0012-host-policies.md)).
-- Pressure advance is the exception to the start at the configured value: it starts at 0, and
-  `M900 K` or `SET_PRESSURE_ADVANCE ADVANCE=` sets it.
+- Pressure advance is the exception to the start at the configured value: it is 0 from boot, and
+  `M900 K` or `SET_PRESSURE_ADVANCE ADVANCE=` sets it until another line or a reset, as the other
+  job limits are held.
 
 ## 5. Toolhead
 

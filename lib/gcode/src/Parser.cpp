@@ -210,7 +210,10 @@ core::Status parsePressureAdvance(const char* p, Command& out)
         out.advance_s = number;
         found = true;
     }
-    return found ? core::Status::Ok : core::Status::ParseError;
+    if (!found) {
+        out.type = CommandType::Ignored; // a line that only sets the window, which is fixed
+    }
+    return core::Status::Ok;
 }
 
 // The words of a G or M code.
@@ -284,10 +287,11 @@ core::Status parseWords(const char* p, Command& out)
     if (type == CommandType::Limits) {
         out.accel_mm_s2 = accel;
     }
-    if ((type == CommandType::Limits || type == CommandType::SpeedFactor ||
-         type == CommandType::PressureAdvance) &&
-        !has_value) {
+    if ((type == CommandType::Limits || type == CommandType::SpeedFactor) && !has_value) {
         return core::Status::ParseError;
+    }
+    if (type == CommandType::PressureAdvance && !has_value) {
+        out.type = CommandType::Ignored;
     }
     if (type == CommandType::SetPosition && out.axis_mask == 0) {
         return core::Status::ParseError;

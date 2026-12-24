@@ -421,6 +421,65 @@ void test_an_advance_set_on_the_way_and_over_many_moves_keeps_the_count()
     TEST_ASSERT_TRUE(stepsApart(r));
 }
 
+// At 30 mm/s a brake is short, and ends before the next move.
+Status slow(float x, float e)
+{
+    const float target[core::AXIS_COUNT] = {x, 0.0F, 0.0F};
+    return engine.submit(target, e, 30.0F);
+}
+
+// A pause while the advance is prepared and not yet followed: a full sink holds the hand-over.
+void test_a_pause_at_the_hand_over_to_the_advance_keeps_the_count()
+{
+    for (uint32_t fills = 600; fills <= 760; fills += 5) {
+        Recorder r;
+        engine.init(config(), &r);
+        TEST_ASSERT_EQUAL(Status::Ok, slow(10.0F, 1.0F));
+        TEST_ASSERT_EQUAL(Status::Ok, engine.setPressureAdvance(0.05F));
+        TEST_ASSERT_EQUAL(Status::Ok, slow(20.0F, 1.0F));
+        Stream s;
+        r.full = true;
+        pauseAfter(s, fills);
+        r.full = false;
+        for (uint32_t i = 0; i < 200; ++i) {
+            turn(s);
+        }
+        // Held: E is where X is, 1 mm of filament in 10, with nothing left for later.
+        TEST_ASSERT_INT32_WITHIN(2, static_cast<int32_t>(s.edges[0].size() / 10U),
+                                 eAt(r, UINT64_MAX));
+        if (engine.pauseState() == PauseState::Held) {
+            TEST_ASSERT_EQUAL(Status::Ok, engine.resume());
+        }
+        run(s);
+        TEST_ASSERT_EQUAL_INT32(160, eAt(r, UINT64_MAX));
+    }
+}
+
+// Short moves after the advance is set: E goes on through the hand-over, with no hole in it.
+void test_the_hand_over_to_the_advance_leaves_no_hole_in_e()
+{
+    Recorder r;
+    engine.init(config(), &r);
+    TEST_ASSERT_EQUAL(Status::Ok, feed(5.0F, 0.5F));
+    TEST_ASSERT_EQUAL(Status::Ok, feed(20.0F, 1.5F));
+    Stream s;
+    for (int i = 0; i < 10; ++i) {
+        eTurn(s, r);
+    }
+    // Short moves after the advance is set, taken at speed from the plain ones.
+    TEST_ASSERT_EQUAL(Status::Ok, engine.setPressureAdvance(0.001F));
+    for (int i = 1; i <= 25; ++i) {
+        TEST_ASSERT_EQUAL(Status::Ok, feed(20.0F + 0.2F * static_cast<float>(i), 0.02F));
+    }
+    advanceRun(s, r);
+    TEST_ASSERT_EQUAL_INT32(200, eAt(r, UINT64_MAX));
+    // 1 mm of filament in 10 of X, and an advance of one step: E never falls behind X.
+    for (size_t x = 100; x < s.edges[0].size(); x += 10) {
+        const int32_t lead = eAt(r, s.edges[0][x]) - static_cast<int32_t>(x / 10U);
+        TEST_ASSERT_TRUE(lead >= -3 && lead <= 4);
+    }
+}
+
 void test_a_full_sink_loses_no_step()
 {
     Recorder r;
@@ -1074,6 +1133,8 @@ int main()
     RUN_TEST(test_an_advance_through_a_travel_and_a_retraction_keeps_the_count);
     RUN_TEST(test_an_advance_keeps_the_count_through_pauses);
     RUN_TEST(test_an_advance_set_on_the_way_and_over_many_moves_keeps_the_count);
+    RUN_TEST(test_a_pause_at_the_hand_over_to_the_advance_keeps_the_count);
+    RUN_TEST(test_the_hand_over_to_the_advance_leaves_no_hole_in_e);
     RUN_TEST(test_a_full_sink_loses_no_step);
     RUN_TEST(test_a_restart_drops_what_was_not_pushed);
     RUN_TEST(test_no_sink_still_moves);

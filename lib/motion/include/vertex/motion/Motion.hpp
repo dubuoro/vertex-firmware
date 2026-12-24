@@ -144,6 +144,7 @@ class Motion
     void finishBrake();
     EPart& ePart(uint32_t i) { return e_parts_[(e_head_ + i) % PARTS]; }
     void emitE();
+    bool smoothPartWaits(); // a part of a job with an advance, not followed yet
     void emitSmooth(uint64_t horizon);
     bool eOver() const;
     void endERun();

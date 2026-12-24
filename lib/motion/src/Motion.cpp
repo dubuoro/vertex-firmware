@@ -320,7 +320,7 @@ bool Motion::prepare()
     if (sink_ != nullptr && planned.block.steps[E_LANE] != 0) {
         advance_.add(planned, t.start_tick);
         if (!e_smooth_ && t.k_last[E_LANE] > t.k_first[E_LANE]) {
-            if (planned.block.smooth) {
+            if (planned.block.smooth && !smoothPartWaits()) {
                 // The window starts half of itself before this part: the parts before it hand
                 // nothing over past there, or past what a pause asked now would cut.
                 const uint64_t early = t.start_tick - EAdvance::HALF;
@@ -411,6 +411,14 @@ void Motion::cut()
            stepTick(ePart(e_count_ - 1).timing, E_LANE, ePart(e_count_ - 1).k_next) >= at) {
         --e_count_;
     }
+    // With the parts of the advance cut off, those before hand over to the cut again.
+    if (!e_smooth_ && !smoothPartWaits()) {
+        for (uint32_t j = 0; j < e_count_; ++j) {
+            if (ePart(j).limit == e_from_) {
+                ePart(j).limit = at;
+            }
+        }
+    }
     planner_.brake(i, point.u, point.k, point.v);
     braking_ = true;
     issued_count_ = 0;
@@ -424,6 +432,16 @@ void Motion::cut()
     }
     cut_fill_.store(cut_fill, std::memory_order_relaxed);
     cut_epoch_.store(epoch_, std::memory_order_release);
+}
+
+bool Motion::smoothPartWaits()
+{
+    for (uint32_t j = 0; j < e_count_; ++j) {
+        if (ePart(j).smooth) {
+            return true;
+        }
+    }
+    return false;
 }
 
 // The times of the E steps, up to where a pause asked now would cut: the lead of the sink over the
@@ -500,8 +518,10 @@ void Motion::emitSmooth(uint64_t horizon)
 {
     const bool over = eOver();
     uint64_t limit = horizon;
-    // With no room for more spans, what is past the last one is taken as rest.
-    if (!over && advance_.room()) {
+    // A brake that has stopped is prepared to its end. With no room for more spans, what is past
+    // the last one is taken as rest.
+    const bool prepared = braking_ ? planner_.stopped() : over;
+    if (!prepared && advance_.room()) {
         const uint64_t known = cursor_tick_ > EAdvance::HALF ? cursor_tick_ - EAdvance::HALF : 0;
         limit = known < limit ? known : limit;
     }

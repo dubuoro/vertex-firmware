@@ -16,7 +16,7 @@ accelerations. Zero turns it off.
 ## Design
 
 **Job values.** `M900 K<s>` and `SET_PRESSURE_ADVANCE ADVANCE=<s>`, which are ignored today, set `K`
-in seconds. A job starts at 0. A request above `pressure_advance_max_s`, a new value of the
+in seconds. It is 0 from boot and holds until another line: there is no start of a job yet to reset it. A request above `pressure_advance_max_s`, a new value of the
 configuration (blob version 4), is limited to it and answered with `// limited:`. A negative value is
 refused. `K` reaches the planner in the ordered stream of the moves, as the other job limits do.
 
