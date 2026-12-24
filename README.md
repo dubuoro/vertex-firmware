@@ -1,13 +1,34 @@
 # Vertex
 
 Firmware for a two-board 3D printer: an ESP32-S3 main board and a BTT EBB42 toolhead
-(STM32G0B1) joined by CAN. One repository builds both firmware images and a host build used
-for tests and simulation.
+(STM32G0B1) joined by CAN. It is written from scratch in C++17: the motion planner and step
+generator, the G-code console, the web interface and the CAN link between the boards. One
+repository builds both firmware images and a host build used for tests and simulation.
 
-**Status: phase 5 (CAN and toolhead) is done; phase 6 (Extrusion) is open.** The main board
-homes and moves X, Y and Z from G-code sent over the serial console or from Mainsail, which it
-serves over Wi-Fi. There is no extrusion and no heating yet. Progress and exit criteria are in
-[docs/phases](docs/phases/README.md).
+> **This firmware cannot print yet, and it is not ready for use.** It has no heating and no
+> thermal protection. It has run on one bench machine only, with pins and part numbers of that
+> machine. Read the code and the documents before putting it on any hardware.
+
+## Status
+
+Phase 6 (Extrusion) is open. Progress and exit criteria are in [docs/phases](docs/phases/README.md).
+
+| Works on the bench machine                                                  | Not there yet                          |
+| --------------------------------------------------------------------------- | -------------------------------------- |
+| Planned, pausable motion of X, Y and Z, with homing and e-stop              | Heaters and thermal protection         |
+| G-code from the serial console or from Mainsail, served over Wi-Fi          | Extruder motor driven (steps only now) |
+| CAN link to the toolhead, with its watchdog and its update over the cable   | SD card, print jobs, upload            |
+| Extruder steps on the toolhead, within 22 us of the X steps of the main one | A first print                          |
+
+## Design in short
+
+- **Safety is structural.** Watchdogs and the e-stop path are never behind a flag, and each board
+  stops by itself when the other goes silent.
+- **The motion path never blocks:** no allocation, mutex, flash access or logging in it.
+- **The host is a first-class target.** Every portable layer, the CAN link included, is tested on
+  the PC against a simulated platform.
+- **Measured, not assumed.** Timing claims come from a logic analyser on the bench, and are written
+  in the phase reports.
 
 ## What it builds
 
@@ -23,14 +44,14 @@ The boards, their pinouts and the silicon limits are in
 
 ## Layout
 
-| Path       | What                                                             |
-| ---------- | ---------------------------------------------------------------- |
-| `lib/`     | One PlatformIO library per layer (`core`, `hal`, `motion`, ...)  |
-| `targets/` | One directory per image: composition root and platform code      |
-| `test/`    | Unity tests, run on the host                                     |
-| `tools/`   | CI checks and build scripts, run locally the same way            |
-| `spikes/`  | Throwaway experiments, outside every check                       |
-| `docs/`    | Architecture, decision records, phase reports, vendor references |
+| Path       | What                                                            |
+| ---------- | --------------------------------------------------------------- |
+| `lib/`     | One PlatformIO library per layer (`core`, `hal`, `motion`, ...) |
+| `targets/` | One directory per image: composition root and platform code     |
+| `test/`    | Unity tests, run on the host                                    |
+| `tools/`   | CI checks and build scripts, run locally the same way           |
+| `spikes/`  | Throwaway experiments, outside every check                      |
+| `docs/`    | Architecture, decision records, phase reports, references       |
 
 Dependencies point strictly downward through the layers, and each image compiles only the
 layers it lists. The table and its rules are in
@@ -39,7 +60,9 @@ shape is in [ADR 0001](docs/adr/0001-repository-layout.md).
 
 ## Building and testing
 
-Python 3.13 with the pinned tools:
+[PlatformIO](https://platformio.org/) and Python 3.13 with the pinned tools. The main-board image
+reads the Wi-Fi network from `targets/esp32s3/platform/net_secrets.hpp`, which is not in the
+repository: copy `net_secrets.example.hpp` and fill it in; without the file it starts no network.
 
 ```none
 pip install -r requirements-dev.txt
@@ -66,7 +89,7 @@ Flashing, heating or moving the bench printer needs explicit approval.
 | [docs/architecture/](docs/architecture/overview.md) | The design as it is now                        |
 | [docs/adr/](docs/adr/README.md)                     | Why significant decisions were made            |
 | [docs/phases/](docs/phases/README.md)               | Plan, history per phase and the risk register  |
-| [docs/references/](docs/references/README.md)       | Vendor schematics and datasheets, with hashes  |
+| [docs/references/](docs/references/README.md)       | Sources of the vendor documents, with hashes   |
 | [CLAUDE.md](CLAUDE.md)                              | The non-negotiable rules and the working rules |
 
 Code conventions are in [docs/architecture/conventions.md](docs/architecture/conventions.md).
@@ -76,3 +99,18 @@ Code conventions are in [docs/architecture/conventions.md](docs/architecture/con
 GitHub Issues are the only tracker. Code markers carry a real issue number (`TODO(#123)`), and
 commits follow Conventional Commits and reference the issue. The rules are in
 [CLAUDE.md](CLAUDE.md).
+
+## License
+
+Copyright (C) 2026 Eduardo Buoro.
+
+Vertex is free software: it can be redistributed and modified under the terms of the
+[GNU General Public License](LICENSE), version 3 or any later version. It comes with no warranty;
+a printer heats and moves, and whoever runs this firmware does so at their own risk.
+
+Third-party code and programs:
+
+- `lib/web/include/vertex/web/third_party/jsmn.h`: [jsmn](https://github.com/zserge/jsmn) by Serge
+  Zaitsev, MIT licence.
+- [Mainsail](https://github.com/mainsail-crew/mainsail), GPL-3.0, is the web interface. It is not
+  part of this repository: it is packed into the board's flash from its own release.

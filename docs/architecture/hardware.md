@@ -89,7 +89,7 @@ and are free for another purpose if one is needed.
 
 ## 2. Toolhead board
 
-A BTT EBB42 CAN v1.2. The vendor's schematic is kept in [references](../references/README.md),
+A BTT EBB42 CAN v1.2. The vendor's schematic is identified in [references](../references/README.md),
 and the pinout was tested on the board. The MCU is an STM32G0B1CBT6, the CB suffix (128 KB flash, LQFP48), not RE; the
 pins that exist follow the package.
 
@@ -131,7 +131,7 @@ pins that exist follow the package.
 
 ## 3. TMC2209 STEP and DIR timing
 
-From the TMC2209 datasheet, rev 1.09 (2023-02-16), section 13.1, page 63; the copy is in
+From the TMC2209 datasheet, rev 1.09 (2023-02-16), section 13.1, page 63; the file is identified in
 [references](../references/README.md). Only rising STEP edges are active (`DEDGE` = 0).
 
 | Parameter         | Datasheet                                         |
