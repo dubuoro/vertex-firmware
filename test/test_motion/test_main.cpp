@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "../heap_trap.hpp"
+#include "vertex/motion/IExtrusionSink.hpp"
 #include "vertex/motion/Motion.hpp"
 
 using namespace vertex;
@@ -32,13 +33,17 @@ core::MachineConfig config()
         a.max_speed_mm_s = 500.0F;
         a.max_accel_mm_s2 = 2000.0F;
     }
+    c.extruder_steps_per_mm = 80.0F;
+    c.extruder_max_speed_mm_s = 500.0F;
+    c.extruder_max_accel_mm_s2 = 2000.0F;
+    c.extruder_max_jump_mm_s = 5.0F;
     return c;
 }
 
 Status submit(float x, float y, float z, float feed = 100.0F)
 {
     const float target[core::AXIS_COUNT] = {x, y, z};
-    return engine.submit(target, feed);
+    return engine.submit(target, 0.0F, feed);
 }
 
 struct Stream
@@ -163,6 +168,160 @@ std::vector<bool> directions(const Stream& s, uint8_t axis)
     return out;
 }
 
+struct Recorder final : motion::IExtrusionSink
+{
+    std::vector<uint64_t> ticks;
+    std::vector<int8_t> dirs;
+    uint32_t ends = 0;
+    bool full = false;
+
+    Status push(const uint64_t* at, uint32_t count, int8_t dir) override
+    {
+        if (full) {
+            return Status::Rejected;
+        }
+        for (uint32_t i = 0; i < count; ++i) {
+            ticks.push_back(at[i]);
+            dirs.push_back(dir);
+        }
+        return Status::Ok;
+    }
+    void endRun() override { ++ends; }
+
+    bool rising() const
+    {
+        for (size_t i = 1; i < ticks.size(); ++i) {
+            if (ticks[i] <= ticks[i - 1]) {
+                return false;
+            }
+        }
+        return true;
+    }
+};
+
+Status feed(float x, float e)
+{
+    const float target[core::AXIS_COUNT] = {x, 0.0F, 0.0F};
+    return engine.submit(target, e, 100.0F);
+}
+
+// A turn, with nothing handed to the sink that a pause could still cut.
+void eTurn(Stream& s, const Recorder& r)
+{
+    const uint64_t horizon = s.ticks + Motion::CUT_FILLS * hal::STEP_BUFFER_BYTES;
+    engine.service();
+    TEST_ASSERT_TRUE(r.ticks.empty() || r.ticks.back() < horizon);
+    engine.fill(buffer.data());
+    s.take(buffer);
+}
+
+void eRun(Stream& s, const Recorder& r)
+{
+    for (uint32_t i = 0; i < 100'000 && !engine.idle(); ++i) {
+        eTurn(s, r);
+    }
+    TEST_ASSERT_TRUE(engine.idle());
+}
+
+void test_e_of_a_move_reaches_the_sink_with_its_exact_count()
+{
+    Recorder r;
+    engine.init(config(), &r);
+    TEST_ASSERT_EQUAL(Status::Ok, feed(20.0F, 1.0F));
+    Stream s;
+    eRun(s, r);
+    TEST_ASSERT_EQUAL_UINT32(1600, s.edges[0].size());
+    TEST_ASSERT_EQUAL_UINT32(80, r.ticks.size());
+    TEST_ASSERT_TRUE(r.rising());
+    TEST_ASSERT_EQUAL_INT8(1, r.dirs.back());
+    TEST_ASSERT_EQUAL_UINT32(1, r.ends);
+}
+
+void test_e_alone_keeps_the_stream_busy_until_it_is_played()
+{
+    Recorder r;
+    engine.init(config(), &r);
+    TEST_ASSERT_EQUAL(Status::Ok, feed(0.0F, -2.0F));
+    Stream s;
+    eRun(s, r);
+    TEST_ASSERT_EQUAL_UINT32(0, s.edges[0].size());
+    TEST_ASSERT_EQUAL_UINT32(160, r.ticks.size());
+    TEST_ASSERT_EQUAL_INT8(-1, r.dirs.back());
+    TEST_ASSERT_TRUE(s.ticks >= r.ticks.back() + hal::STEP_DRAIN_FILLS * hal::STEP_BUFFER_BYTES);
+}
+
+void test_a_pause_and_resume_keep_the_e_count()
+{
+    Recorder r;
+    engine.init(config(), &r);
+    TEST_ASSERT_EQUAL(Status::Ok, feed(100.0F, 5.0F));
+    Stream s;
+    pauseAfter(s, 500);
+    TEST_ASSERT_TRUE(engine.pauseState() == PauseState::Held);
+    for (uint32_t i = 0; i < 100; ++i) {
+        eTurn(s, r);
+    }
+    const size_t held = r.ticks.size();
+    TEST_ASSERT_TRUE(held > 0 && held < 400);
+    TEST_ASSERT_TRUE(r.ticks.back() <= s.edges[0].back() + 1024);
+    TEST_ASSERT_EQUAL_UINT32(1, r.ends);
+    TEST_ASSERT_EQUAL(Status::Ok, engine.resume());
+    eRun(s, r);
+    TEST_ASSERT_EQUAL_UINT32(400, r.ticks.size());
+    TEST_ASSERT_TRUE(r.rising());
+    TEST_ASSERT_EQUAL_UINT32(2, r.ends);
+}
+
+void test_a_full_sink_loses_no_step()
+{
+    Recorder r;
+    engine.init(config(), &r);
+    TEST_ASSERT_EQUAL(Status::Ok, feed(20.0F, 1.0F));
+    Stream s;
+    r.full = true;
+    for (uint32_t i = 0; i < 100; ++i) {
+        eTurn(s, r);
+    }
+    TEST_ASSERT_EQUAL_UINT32(0, r.ticks.size());
+    r.full = false;
+    eRun(s, r);
+    TEST_ASSERT_EQUAL_UINT32(80, r.ticks.size());
+    TEST_ASSERT_TRUE(r.rising());
+}
+
+void test_a_restart_drops_what_was_not_pushed()
+{
+    Recorder r;
+    engine.init(config(), &r);
+    TEST_ASSERT_EQUAL(Status::Ok, feed(100.0F, 5.0F));
+    Stream s;
+    for (uint32_t i = 0; i < 500; ++i) {
+        eTurn(s, r);
+    }
+    const size_t pushed = r.ticks.size();
+    TEST_ASSERT_TRUE(pushed > 0 && pushed < 400);
+    engine.restart();
+    for (uint32_t i = 0; i < 200; ++i) {
+        engine.service();
+    }
+    TEST_ASSERT_EQUAL_UINT32(pushed, r.ticks.size());
+    TEST_ASSERT_EQUAL_UINT32(1, r.ends);
+    TEST_ASSERT_FALSE(engine.starved());
+}
+
+void test_no_sink_still_moves()
+{
+    engine.init(config());
+    TEST_ASSERT_EQUAL(Status::Ok, feed(20.0F, 1.0F));
+    Stream with_e;
+    run(with_e);
+    engine.init(config());
+    TEST_ASSERT_EQUAL(Status::Ok, feed(20.0F, 0.0F));
+    Stream without;
+    run(without);
+    TEST_ASSERT_TRUE(with_e.edges[0] == without.edges[0]);
+}
+
 void test_pause_holds_and_resume_keeps_the_count()
 {
     for (const uint32_t fills : {0U, 1U, 70U, 200U, 900U, 1900U}) {
@@ -220,7 +379,7 @@ void pauseAtRandom(const core::MachineConfig& c, const std::vector<std::array<fl
     const auto start = [&]() {
         engine.init(c);
         for (const auto& p : path) {
-            TEST_ASSERT_EQUAL(Status::Ok, engine.submit(p.data(), 100.0F));
+            TEST_ASSERT_EQUAL(Status::Ok, engine.submit(p.data(), 0.0F, 100.0F));
         }
     };
     start();
@@ -406,7 +565,7 @@ void test_edges_follow_the_ideal_over_a_path()
     }
     engine.init(config());
     for (const auto& p : path) {
-        TEST_ASSERT_EQUAL(Status::Ok, engine.submit(p.data(), 100.0F));
+        TEST_ASSERT_EQUAL(Status::Ok, engine.submit(p.data(), 0.0F, 100.0F));
     }
     Stream s;
     run(s);
@@ -425,7 +584,7 @@ void expectEdgesFollowTheIdeal(const std::vector<std::array<float, 3>>& path, fl
     TEST_ASSERT_TRUE(path.size() <= Motion::REQUESTS); // none is taken before the stream runs
     engine.init(config());
     for (const auto& p : path) {
-        TEST_ASSERT_EQUAL(Status::Ok, engine.submit(p.data(), feed));
+        TEST_ASSERT_EQUAL(Status::Ok, engine.submit(p.data(), 0.0F, feed));
     }
     Stream s;
     run(s);
@@ -644,7 +803,7 @@ void runShortSegments(uint32_t fills_per_service, uint32_t total)
         while (sent < total) {
             const float target[core::AXIS_COUNT] = {static_cast<float>(sent + 1) / 80.0F, 0.0F,
                                                     0.0F};
-            if (engine.submit(target, 500.0F) != Status::Ok) {
+            if (engine.submit(target, 0.0F, 500.0F) != Status::Ok) {
                 break;
             }
             ++sent;
@@ -716,6 +875,12 @@ int main()
     RUN_TEST(test_short_segments_at_full_speed_do_not_starve_the_stream);
     RUN_TEST(test_short_segments_at_full_speed_survive_a_pass_two_milliseconds_late);
     RUN_TEST(test_short_segments_at_full_speed_survive_a_pass_3_6_milliseconds_late);
+    RUN_TEST(test_e_of_a_move_reaches_the_sink_with_its_exact_count);
+    RUN_TEST(test_e_alone_keeps_the_stream_busy_until_it_is_played);
+    RUN_TEST(test_a_pause_and_resume_keep_the_e_count);
+    RUN_TEST(test_a_full_sink_loses_no_step);
+    RUN_TEST(test_a_restart_drops_what_was_not_pushed);
+    RUN_TEST(test_no_sink_still_moves);
     RUN_TEST(test_no_allocation_in_service_or_fill);
     RUN_TEST(test_pause_holds_and_resume_keeps_the_count);
     RUN_TEST(test_pause_brakes_within_the_ring_and_the_acceleration);

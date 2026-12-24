@@ -404,7 +404,7 @@ core::Status MainBoard::startMove(const gcode::Command& command)
         }
         motion_claimed_ = true;
     }
-    const core::Status submitted = ports_.motion.submit(target, speed);
+    const core::Status submitted = ports_.motion.submit(target, 0.0F, speed);
     if (submitted != core::Status::Ok) {
         releaseMotionIfStopped();
         return submitted;
@@ -754,7 +754,7 @@ void MainBoard::advanceHoming()
         target[axis] = leg.target_mm;
         core::Status status = ports_.motion.setPosition(at, (1U << core::AXIS_COUNT) - 1U);
         if (status == core::Status::Ok) {
-            status = ports_.motion.submit(target, leg.feed_mm_s);
+            status = ports_.motion.submit(target, 0.0F, leg.feed_mm_s);
         }
         if (status != core::Status::Ok) {
             dropHeld();

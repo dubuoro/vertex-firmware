@@ -8,6 +8,7 @@
 #include "vertex/core/SpscRing.hpp"
 #include "vertex/core/Status.hpp"
 #include "vertex/hal/IStepOutput.hpp"
+#include "vertex/motion/IExtrusionSink.hpp"
 #include "vertex/motion/PartTiming.hpp"
 #include "vertex/motion/Planner.hpp"
 #include "vertex/motion/StepLanes.hpp"
@@ -33,12 +34,15 @@ class Motion
     static constexpr uint32_t PARTS = 64;     // prepared parts waiting for the interrupt
     static constexpr uint32_t CUT_FILLS = 4;  // buffers between the one being written and a cut
     static constexpr uint32_t BRAKE_ROOM = 8; // parts kept free for the brake
+    static constexpr uint32_t E_BATCH = 32;   // steps of E in one push
 
-    // Before the other contexts run. The position is zero.
-    void init(const core::MachineConfig& config);
+    // Before the other contexts run. The position is zero. With no sink, E is planned and dropped.
+    void init(const core::MachineConfig& config, IExtrusionSink* sink = nullptr);
 
-    // State context. A move to an absolute position, mm. Rejected when the queue is full.
-    [[nodiscard]] core::Status submit(const float target_mm[core::AXIS_COUNT], float feed_mm_s);
+    // State context. A move to an absolute position, mm, feeding `e_delta_mm` of filament. Rejected
+    // when the queue is full.
+    [[nodiscard]] core::Status submit(const float target_mm[core::AXIS_COUNT], float e_delta_mm,
+                                      float feed_mm_s);
     // State context. The job limits, for the moves submitted after; zero leaves one as it is.
     [[nodiscard]] core::Status setLimits(float velocity_mm_s, float accel_mm_s2);
     // State context, with the output stopped only. The axes of `mask` are at these positions, mm,
@@ -78,6 +82,7 @@ class Motion
     struct Request
     {
         float target_mm[core::AXIS_COUNT];
+        float e_delta_mm;
         float feed_mm_s;
         bool restart;
         uint8_t set_mask; // not 0: target_mm is where these axes are, and there is no move
@@ -98,6 +103,13 @@ class Motion
         uint64_t tick;
         uint32_t epoch;
         uint8_t level;
+    };
+    // The E steps of a part still to be handed to the sink: those under `limit`, from k_next on.
+    struct EPart
+    {
+        PartTiming timing;
+        int32_t k_next;
+        uint64_t limit;
     };
     // What the motion context keeps of a part to set it up again at a cut, in step with the popped
     // blocks of the planner.
@@ -124,6 +136,9 @@ class Motion
     void releaseIssued();
     void cut();
     void finishBrake();
+    EPart& ePart(uint32_t i) { return e_parts_[(e_head_ + i) % PARTS]; }
+    void emitE();
+    void endERun();
 
     Planner planner_;
     core::SpscRing<Request, 2 * REQUESTS> requests_; // room for a restart behind a full queue
@@ -134,6 +149,7 @@ class Motion
     std::atomic<uint32_t> restarts_{0}; // queued and not yet done
     std::atomic<bool> planning_{false}; // the planner holds blocks
     std::atomic<bool> starved_{false};
+    std::atomic<bool> e_pending_{false};   // E steps not yet taken by the sink
     std::atomic<uint32_t> fills_{0};       // buffers filled or being filled since the restart
     std::atomic<uint32_t> quiet_fills_{0}; // the last ones without a pulse
 
@@ -166,6 +182,11 @@ class Motion
     uint8_t released_dir_[core::AXIS_COUNT] = {};
     uint32_t epoch_ = 0;
     bool braking_ = false;
+    IExtrusionSink* sink_ = nullptr;
+    EPart e_parts_[PARTS] = {};
+    uint32_t e_head_ = 0;
+    uint32_t e_count_ = 0;
+    bool e_run_ = false; // the sink has steps of a run that is not ended
 
     // Step interrupt.
     uint8_t fill_dir_[core::AXIS_COUNT] = {};
