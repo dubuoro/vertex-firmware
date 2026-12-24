@@ -27,6 +27,8 @@ the resets of either board and the update of the toolhead. The exit criteria are
   [ADR 0024](../adr/0024-toolhead-dropped-frames.md)).
 - A toolhead in `ERROR` for another build returns to `IDLE` on a hello of its own build (#178,
   [ADR 0025](../adr/0025-toolhead-leaves-a-mismatch.md)).
+- The watchdog of the toolhead is 100 ms. The bench command `!th pass` reads the longest interval
+  between two passes of its loop (#167).
 
 ## Measurements
 
@@ -114,6 +116,17 @@ LED.
 | Toolhead power cycled, then the main board `da8e4bb7` reset           | main board `ERROR`, LED of the toolhead 8 Hz |
 | Main board `5dc35c2c` flashed, toolhead neither flashed nor restarted | main board `IDLE`, LED of the toolhead dark  |
 
+Bench, 2026-12-23, `-bench` images, main board in `IDLE` unless said. The limit of 10 ms for the
+longest pass was written in #167 before the measurement.
+
+| What                                                                               | Result                                        |
+| ---------------------------------------------------------------------------------- | --------------------------------------------- |
+| Longest pass: at rest for 60 s, in bursts of bench and console lines, after `M112` | 53 to 54 us                                   |
+| The meter with a stall of 5 ms and of 80 ms                                        | 4,419 us; 79,742 and 79,401 us                |
+| Stall of 80 ms with the watchdog at 100 ms                                         | no reset                                      |
+| Stall of 200 ms, six resets                                                        | reset; link lost, and up about 0.6 s after it |
+| Frames refused by the receive ring of the toolhead after five of those resets      | 1 or 2                                        |
+
 ## Bugs found
 
 In the review, before the bench:
@@ -127,6 +140,9 @@ In the review, before the bench:
   board at rest (#209).
 
 ## Deferred
+
+- The toolhead refuses one or two frames at each boot, cause not determined (#221).
+- The longest pass is measured again with the extruder and the heaters in the loop (phases 6 and 7).
 
 - A reset of the main board inside a command leaves the bootloader deaf until the power of the
   toolhead is cut, as accepted in [ADR 0010](../adr/0010-toolhead-update.md). One run was made.

@@ -107,7 +107,10 @@ the flash claim exclude each other ([ADR 0014](../adr/0014-flash-write-gate.md))
 - **A hang of both tasks with the interrupts running** plays what was prepared and leaves the
   drivers armed until the watchdog at 5 s. It was not measured.
 - **The brown-out** is not covered: it needs a switchable supply (#166).
-- **The watchdog of the toolhead** has no chosen timeout: it runs with the 1 s of the spikes (#167).
+- **The watchdog of the toolhead is 100 ms**, chosen from a longest pass of 54 us under CAN traffic,
+  with a loop that has no heater, ADC or extruder work yet. The pass is measured again in phases 6
+  and 7. That the heater is off at that reset rests on the pull-down of its gate, and was not
+  measured with heat.
 - **A driver back from a cut of the motor supply stays enabled at its reset current until it is
   asked**, up to 300 ms. Neither this nor the disabling that follows was run on the board
   ([state](state.md) §3, #133, #155).

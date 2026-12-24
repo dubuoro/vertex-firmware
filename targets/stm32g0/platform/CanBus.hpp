@@ -43,8 +43,9 @@ class CanBus final : public hal::ICanBus
 
 #ifdef VERTEX_BENCH
 // The bench frame of #106, taken by the interrupt and run here, from the state task's loop: an
-// assertion, a stall of that many ms (under the 1 s of the watchdog), or the answer with the count
-// of dropped frames (#110). Does nothing when no frame came.
+// assertion, a stall of that many ms (one over the timeout of the watchdog resets the board), or
+// the answer with the count of dropped frames (#110) or with the longest pass (#167). Does nothing
+// when no frame came.
 void benchPoll();
 #endif
 
