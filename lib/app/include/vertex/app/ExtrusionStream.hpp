@@ -18,7 +18,7 @@ namespace vertex::app
 class ExtrusionStream final : public motion::IExtrusionSink
 {
   public:
-    static constexpr uint32_t QUEUE = 32; // batches, one of them kept for the end of a run
+    static constexpr uint32_t QUEUE = 512; // steps, one entry of them kept for the end of a run
 
     // Motion context.
     [[nodiscard]] core::Status push(const uint64_t* ticks, uint32_t count, int8_t dir) override;
@@ -32,25 +32,24 @@ class ExtrusionStream final : public motion::IExtrusionSink
     void poll(core::Tick now, hal::ICanBus& can);
 
   private:
-    static constexpr uint32_t BATCH = 32;
-    static constexpr uint32_t STEPS = 256; // taken from the queue and not yet encoded
+    static constexpr uint32_t BATCH = 32;  // of a push (IExtrusionSink)
+    static constexpr uint32_t STEPS = 128; // taken from the queue and not yet encoded
 
-    struct Batch
-    {
-        uint64_t ticks[BATCH];
-        uint32_t epoch;
-        uint8_t count; // 0: the run ends here
-        int8_t dir;
-    };
+    // An entry of the queue: the stream tick, the epoch it was pushed in and what it is. One per
+    // step and not per push: the motion task pushes a few steps at a time.
+    static constexpr uint64_t TICK_MASK = (uint64_t{1} << 48U) - 1U;
+    static constexpr uint32_t EPOCH_SHIFT = 48;
+    static constexpr uint32_t EPOCH_MASK = 0x3FFF;
+    static constexpr uint64_t END = uint64_t{1} << 62U; // the run ends here
+    static constexpr uint64_t REVERSE = uint64_t{1} << 63U;
 
     void take(core::Tick now);
     bool build(core::Tick now, hal::CanFrame& out);
     void anchor(hal::CanFrame& out);
     void clear();
 
-    core::SpscRing<Batch, QUEUE> queue_;
+    core::SpscRing<uint64_t, QUEUE> queue_;
     std::atomic<uint32_t> epoch_{0}; // written by the motion context: what is older is dropped
-    Batch scratch_{};                // the motion context's
 
     uint64_t steps_[STEPS] = {};
     uint32_t count_ = 0;

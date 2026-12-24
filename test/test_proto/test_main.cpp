@@ -343,7 +343,7 @@ void test_the_frames_of_the_stream_round_trip()
     TEST_ASSERT_EQUAL_HEX32(0x89AB'CDEFU, anchorTick(anchor));
     TEST_ASSERT_TRUE(anchorEnd(anchor));
     TEST_ASSERT_FALSE(anchorEnd(makeStepAnchor(1U, false)));
-    const Segment sent{0x0FFF'FFFFU, -32767, 4095, true};
+    const Segment sent{0x0FFF'FFFFU, -32767, 4095, true, 15};
     const auto frame = makeStepSegment(sent);
     TEST_ASSERT_TRUE(classify(frame) == MessageType::StepSegment);
     const Segment got = segmentOf(frame);
@@ -351,6 +351,7 @@ void test_the_frames_of_the_stream_round_trip()
     TEST_ASSERT_EQUAL_INT16(sent.add, got.add);
     TEST_ASSERT_EQUAL_UINT16(sent.count, got.count);
     TEST_ASSERT_TRUE(got.reverse);
+    TEST_ASSERT_EQUAL_UINT8(15, got.shift);
     TEST_ASSERT_FALSE(segmentOf(makeStepSegment({1U, 0, 1, false})).reverse);
     auto wrong = frame;
     wrong.dlc = 7;

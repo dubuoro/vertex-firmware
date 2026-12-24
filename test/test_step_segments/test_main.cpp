@@ -92,6 +92,27 @@ void test_a_segment_holds_at_most_4095_steps()
     TEST_ASSERT_EQUAL_UINT32(2, roundTrip(CAPACITY));
 }
 
+// A retraction: 400 steps to 30 mm/s at 2,000 mm/s2, the interval changing by hundreds of ticks a
+// step at the ends.
+void test_a_retraction_is_a_few_segments()
+{
+    constexpr float V = 12'000.0F; // steps/s
+    constexpr float A = 800'000.0F;
+    constexpr float RAMP = V * V / (2.0F * A); // steps
+    constexpr float TOTAL = 2.0F * V / A + (400.0F - 2.0F * RAMP) / V;
+    for (uint32_t i = 0; i < 400; ++i) {
+        const float x = static_cast<float>(i + 1U);
+        float at = V / A + (x - RAMP) / V;
+        if (x <= RAMP) {
+            at = std::sqrt(2.0F * x / A);
+        } else if (x > 400.0F - RAMP) {
+            at = TOTAL - std::sqrt(2.0F * (400.0F - x) / A);
+        }
+        ticks[i] = FIRST + static_cast<uint64_t>(at * 2'000'000.0F);
+    }
+    TEST_ASSERT_LESS_THAN_UINT32(40, roundTrip(400));
+}
+
 // The widest interval of the field, and the narrowest.
 void test_the_ends_of_the_interval_field()
 {
@@ -114,6 +135,7 @@ int main()
     RUN_TEST(test_an_acceleration_stays_within_the_tolerance);
     RUN_TEST(test_a_rippling_rate_stays_within_the_tolerance);
     RUN_TEST(test_a_single_step_is_a_segment);
+    RUN_TEST(test_a_retraction_is_a_few_segments);
     RUN_TEST(test_a_segment_holds_at_most_4095_steps);
     RUN_TEST(test_the_ends_of_the_interval_field);
     return UNITY_END();

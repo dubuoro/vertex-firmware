@@ -103,14 +103,18 @@ constexpr hal::CanFrame makeFollowUp(uint32_t tx_tick, uint8_t seq)
 }
 
 // A stretch of extruder steps: the interval to its first step in ticks, 16.12 fixed point, the
-// change of the interval per step in 2^-16 tick, and the number of steps.
+// change of the interval per step in 2^(shift - 16) tick, and the number of steps. The shift is
+// what an acceleration needs: in 2^-16 tick alone the change is at most half a tick a step.
 struct Segment
 {
     uint32_t interval = 0; // 28 bits
     int16_t add = 0;
     uint16_t count = 0; // 1 to MAX_SEGMENT_STEPS
     bool reverse = false;
+    uint8_t shift = 0; // 0 to MAX_ADD_SHIFT
 };
+inline constexpr uint8_t MAX_ADD_SHIFT = 15;
+constexpr uint32_t INTERVAL_MASK = 0x0FFF'FFFF; // the shift takes the four bits above
 inline constexpr uint16_t MAX_SEGMENT_STEPS = 4095;
 constexpr uint16_t SEGMENT_REVERSE = 0x8000; // of the count field
 constexpr uint8_t ANCHOR_END = 0x01;         // the run is over, nothing follows
@@ -143,8 +147,9 @@ constexpr hal::CanFrame makeStepSegment(const Segment& s)
     const uint16_t add = static_cast<uint16_t>(s.add);
     const uint16_t count =
         static_cast<uint16_t>(s.count | (s.reverse ? SEGMENT_REVERSE : uint16_t{0}));
+    const uint32_t word = (s.interval & INTERVAL_MASK) | (static_cast<uint32_t>(s.shift) << 28U);
     for (uint8_t i = 0; i < 4; ++i) {
-        f.data[i] = static_cast<uint8_t>((s.interval >> (8U * i)) & 0xFFU);
+        f.data[i] = static_cast<uint8_t>((word >> (8U * i)) & 0xFFU);
     }
     f.data[4] = static_cast<uint8_t>(add & 0xFFU);
     f.data[5] = static_cast<uint8_t>(add >> 8U);
@@ -276,7 +281,8 @@ constexpr Segment segmentOf(const hal::CanFrame& f)
 {
     const uint16_t count = static_cast<uint16_t>(f.data[6] | (f.data[7] << 8U));
     Segment s;
-    s.interval = helloVersion(f);
+    s.interval = helloVersion(f) & INTERVAL_MASK;
+    s.shift = static_cast<uint8_t>(helloVersion(f) >> 28U);
     s.add = static_cast<int16_t>(static_cast<uint16_t>(f.data[4] | (f.data[5] << 8U)));
     s.count = static_cast<uint16_t>(count & ~SEGMENT_REVERSE);
     s.reverse = (count & SEGMENT_REVERSE) != 0U;

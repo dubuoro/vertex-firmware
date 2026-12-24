@@ -20,8 +20,8 @@ struct Replay
 {
     uint64_t phase = 0; // of the last step played, or of the anchor
     int64_t step = 0;   // to the next one
-    int16_t add = 0;
-    uint32_t left = 0; // steps of the segment not yet played
+    int32_t add = 0;    // shifted
+    uint32_t left = 0;  // steps of the segment not yet played
 
     constexpr void anchor(uint64_t tick)
     {
@@ -31,7 +31,7 @@ struct Replay
     constexpr void load(const Segment& s)
     {
         step = static_cast<int64_t>(s.interval) * 16; // from 16.12
-        add = s.add;
+        add = static_cast<int32_t>(s.add) * (int32_t{1} << s.shift);
         left = s.count;
     }
     // The tick of the next step of the segment. Only with steps left.
@@ -62,6 +62,13 @@ constexpr Segment segmentTo(const Replay& from, const uint64_t* ticks, uint32_t 
         const int64_t pairs = static_cast<int64_t>(m) * (m - 1) / 2;
         const int64_t half = excess < 0 ? -pairs / 2 : pairs / 2;
         int64_t add = (excess + half) / pairs;
+        // The finest scale that holds it, rounded.
+        int64_t unit = 1;
+        while (s.shift < MAX_ADD_SHIFT && (add > INT16_MAX * unit || add < -INT16_MAX * unit)) {
+            ++s.shift;
+            unit *= 2;
+        }
+        add = (add + (add < 0 ? -unit / 2 : unit / 2)) / unit;
         add = add > INT16_MAX ? INT16_MAX : (add < -INT16_MAX ? -INT16_MAX : add);
         s.add = static_cast<int16_t>(add);
     }

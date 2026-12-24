@@ -33,6 +33,8 @@ struct Rig
     app::ExtrusionStream stream;
     std::vector<Got> got;
 
+    Rig() { clock.advance(core::Ticks(START)); }
+
     void run(uint32_t ms)
     {
         for (uint32_t i = 0; i < ms; ++i) {
@@ -155,7 +157,7 @@ void test_steps_far_apart_take_anchors()
     Rig rig;
     rig.stream.start(core::Tick(START));
     push(rig, FIRST, 200'000, 5);
-    rig.run(30);
+    rig.run(500);
     const Played p = play(rig.got);
     TEST_ASSERT_EQUAL_size_t(5, p.anchors.size());
     TEST_ASSERT_EQUAL_size_t(5, p.ticks.size());
@@ -166,11 +168,11 @@ void test_a_long_run_is_re_anchored_every_100_ms()
 {
     Rig rig;
     rig.stream.start(core::Tick(START));
-    push(rig, FIRST, 2'000, 512); // 512 ms
-    rig.run(60);
+    push(rig, FIRST, 2'000, 500); // 500 ms
+    rig.run(600);
     const Played p = play(rig.got);
-    TEST_ASSERT_EQUAL_size_t(512, p.ticks.size());
-    assertSteps(p, 0, FIRST, 2'000, 512);
+    TEST_ASSERT_EQUAL_size_t(500, p.ticks.size());
+    assertSteps(p, 0, FIRST, 2'000, 500);
     TEST_ASSERT_TRUE(p.anchors.size() >= 5);
     for (size_t i = 1; i < p.anchors.size(); ++i) {
         TEST_ASSERT_TRUE(p.anchors[i] - p.anchors[i - 1] <= 200'000 + proto::MAX_STEP_INTERVAL);
@@ -217,16 +219,98 @@ void test_a_refused_frame_leaves_in_order()
 void test_a_full_queue_rejects_and_still_takes_the_end()
 {
     Rig rig;
-    const uint64_t one = FIRST;
+    uint64_t tick = FIRST;
     uint32_t taken = 0;
-    while (taken < 100 && rig.stream.push(&one, 1, 1) == Status::Ok) {
+    while (taken < 2 * app::ExtrusionStream::QUEUE && rig.stream.push(&tick, 1, 1) == Status::Ok) {
         ++taken;
+        tick += 200;
     }
     TEST_ASSERT_EQUAL_UINT32(app::ExtrusionStream::QUEUE - 1U, taken);
     rig.stream.endRun();
     rig.stream.start(core::Tick(START));
-    rig.run(30);
-    TEST_ASSERT_EQUAL_UINT32(1, play(rig.got).ends);
+    rig.run(60);
+    const Played p = play(rig.got);
+    TEST_ASSERT_EQUAL_size_t(taken, p.ticks.size());
+    TEST_ASSERT_EQUAL_UINT32(1, p.ends);
+}
+
+// At the design rate, pushed as motion does, 34 ms ahead of the play: each frame must arrive before
+// the steps it brings.
+// Every frame of steps must arrive before the first step it brings.
+uint32_t assertInTime(const Rig& rig)
+{
+    proto::Replay replay;
+    uint32_t played = 0;
+    for (const Got& g : rig.got) {
+        if (proto::classify(g.frame) == proto::MessageType::StepAnchor) {
+            if (!proto::anchorEnd(g.frame)) {
+                replay.anchor(proto::anchorTick(g.frame) - static_cast<uint32_t>(START));
+            }
+        } else if (proto::classify(g.frame) == proto::MessageType::StepSegment) {
+            replay.load(proto::segmentOf(g.frame));
+            const uint64_t first = replay.next();
+            ++played;
+            TEST_ASSERT_TRUE(g.at < core::Tick(START + first));
+            while (replay.left > 0) {
+                (void)replay.next();
+                ++played;
+            }
+        }
+    }
+    return played;
+}
+
+// Runs shorter than the wait for a shared segment, one after another: no lag builds up.
+void test_short_runs_one_after_another_are_not_late()
+{
+    Rig rig;
+    rig.stream.start(core::Tick(START));
+    constexpr uint64_t LEAD = 68'000;
+    for (uint32_t i = 0; i < 100; ++i) {
+        push(rig, static_cast<uint64_t>(i) * 5 * PASS_TICKS + LEAD, 500, 4);
+        rig.stream.endRun();
+        rig.run(5);
+    }
+    rig.run(60);
+    TEST_ASSERT_EQUAL_UINT32(400, assertInTime(rig));
+}
+
+void test_the_design_rate_is_kept_up_with()
+{
+    Rig rig;
+    rig.stream.start(core::Tick(START));
+    constexpr uint64_t APART = 154; // 13,000 steps/s
+    constexpr uint64_t LEAD = 68'000;
+    uint64_t next = LEAD;
+    for (uint32_t ms = 0; ms < 500; ++ms) {
+        const uint64_t horizon = static_cast<uint64_t>(ms) * PASS_TICKS + LEAD;
+        uint64_t batch[32];
+        uint32_t n = 0;
+        for (; n < 32 && next <= horizon; next += APART) {
+            batch[n++] = next;
+        }
+        if (n > 0) {
+            TEST_ASSERT_EQUAL(Status::Ok, rig.stream.push(batch, n, 1));
+        }
+        rig.run(1);
+    }
+    proto::Replay replay;
+    uint32_t played = 0;
+    for (const Got& g : rig.got) {
+        if (proto::classify(g.frame) == proto::MessageType::StepAnchor) {
+            replay.anchor(proto::anchorTick(g.frame) - static_cast<uint32_t>(START));
+        } else if (proto::classify(g.frame) == proto::MessageType::StepSegment) {
+            replay.load(proto::segmentOf(g.frame));
+            const uint64_t first = replay.next();
+            ++played;
+            TEST_ASSERT_TRUE(core::Tick(START + first) - g.at < core::Ticks(70'000)); // not late
+            while (replay.left > 0) {
+                (void)replay.next();
+                ++played;
+            }
+        }
+    }
+    TEST_ASSERT_TRUE(played > 6'000);
 }
 
 void test_abort_and_halt_drop_the_rest()
@@ -244,12 +328,12 @@ void test_abort_and_halt_drop_the_rest()
     rig.run(30);
     TEST_ASSERT_EQUAL_size_t(0, rig.got.size());
 
-    constexpr uint64_t NEXT = 9'000'000;
-    rig.stream.start(core::Tick(NEXT));
+    const uint64_t next = rig.clock.now().count();
+    rig.stream.start(core::Tick(next));
     push(rig, FIRST, 300, 40);
     rig.run(30);
     TEST_ASSERT_TRUE(proto::classify(rig.got[0].frame) == proto::MessageType::Resume);
-    const Played p = play(rig.got, NEXT);
+    const Played p = play(rig.got, next);
     TEST_ASSERT_EQUAL_size_t(40, p.ticks.size());
     assertSteps(p, 0, FIRST, 300, 40);
 }
@@ -267,6 +351,8 @@ int main()
     RUN_TEST(test_the_heartbeat_keeps_a_quiet_run);
     RUN_TEST(test_a_refused_frame_leaves_in_order);
     RUN_TEST(test_a_full_queue_rejects_and_still_takes_the_end);
+    RUN_TEST(test_short_runs_one_after_another_are_not_late);
+    RUN_TEST(test_the_design_rate_is_kept_up_with);
     RUN_TEST(test_abort_and_halt_drop_the_rest);
     return UNITY_END();
 }

@@ -63,6 +63,7 @@ constexpr bool mayEnterBootloader(core::TopState state)
 // Three SYNC periods of 100 ms, 2 MHz ticks. Without a run the SYNC is the only periodic frame, so
 // the timeout is a multiple of it (state §5, #26).
 inline constexpr core::Ticks HEATER_LINK_TIMEOUT(600'000);
+inline constexpr core::Ticks MAP_AGE(2'000'000); // 1 s: ten SYNC periods
 
 // With the heater on and the link down for at least the timeout, the toolhead cuts the heater and
 // raises `estop` by itself (state §5). A heater that is off needs nothing from the link.

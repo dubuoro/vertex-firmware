@@ -27,7 +27,8 @@ updates the toolhead, the two also exchange the frames of Katapult ([update](upd
 message of this table but `BOOT_REQUEST` and `ESTOP`.
 
 Integers are little-endian. The extruder stream has identifiers of its own, below `SYNC`
-and `FOLLOW_UP` ([extrusion](extrusion.md) §2).
+and `FOLLOW_UP`: `0x005` `RESUME`, `0x006` the anchor, `0x007` the segment and `0x008` the heartbeat
+([extrusion](extrusion.md) §2).
 
 ## 2. Handshake
 

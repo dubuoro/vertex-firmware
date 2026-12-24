@@ -17,13 +17,15 @@ reasoning and the measurements are in [ADR 0006](../adr/0006-extruder-step-deliv
 Frames from the main board to the toolhead, one identifier each, in order of arbitration
 priority below SYNC and FOLLOW_UP:
 
-- **Anchor.** The main board's time, in whole us (low 32 bits), of a virtual previous step. A run
-  starts with one, and one follows every pause and about every 100 ms at the boundary of a
-  segment, so that rounding does not accumulate (a long segment carries none: §6). It carries a flag
-  that ends the run.
-- **Segment.** The steps of a stretch in one 8-byte frame: an interval in ticks (16.12 fixed point),
-  the change of the interval per step (2^-16 tick) and the number of steps (up to 4,095). A segment
-  ends where its steps no longer stay within the tolerance of the plan (5 us in the tables).
+- **Anchor.** The main board tick (low 32 bits, 0.5 us, [time](time.md) §1) of a virtual previous
+  step. A run starts with one, one follows every change of direction and a gap of more than 65,535
+  ticks, and one comes at the first segment 100 ms after the last, so that rounding does not
+  accumulate. It carries a flag that ends the run.
+- **Segment.** The steps of a stretch in one 8-byte frame: an interval in ticks (16.12 fixed point,
+  28 bits), the change of the interval per step (16 bits, in 2^(shift - 16) tick), the shift (4
+  bits), the number of steps (up to 4,095) and the direction. Without the shift the change is at most
+  half a tick a step, and an acceleration takes about a frame for each step. A segment ends where
+  its steps no longer stay within 5 us of the plan.
 - **Heartbeat.** A frame without steps, every 5 ms while a run is on, so that the deadline of §4
   does not expire in a long segment.
 - **RESUME.** Clears a stop (§4). The main board sends one at the start of every run, before its
@@ -56,25 +58,28 @@ shared with the step interrupt.
 - What crosses it is a batch of absolute step times with pressure advance already applied, not
   segments and not the velocity profile. `motion` knows neither the wire format nor the unit of a
   segment.
-- The interface has two operations: push a batch of at most 32 step times of one direction, in
-  ticks of the step stream, and end a run (a pause, a restart or nothing left to play). A push
-  returns `Rejected` when there is no room and never blocks. No step is dropped for a sink that stays
-  full: the motion waits for it, and a stream still moving then ends starved. An abort, which never waits and is safe to
-  call from the stop path ([state](state.md) §4), comes with the link (#229).
+- The interface has three operations: push a batch of at most 32 step times of one direction, in
+  ticks of the step stream, end a run (a pause, a restart or nothing left to play) and abort it,
+  which the restart of the stream does and after which nothing taken before is sent. A push returns
+  `Rejected` when there is no room and never blocks. No step is dropped for a sink that stays full:
+  the motion waits for it, and a stream still moving then ends starved.
 - The motion context computes the times from each prepared part and hands over none past where a
   pause asked at that moment would cut, so nothing sent is ever recalled
   ([ADR 0026](../adr/0026-e-follows-the-block.md)). The lead over the play is about 34 ms.
-- The encoder from step times to anchors and segments (§2) is a pure function in `proto`, which owns
-  the wire format. `app` connects the sink to the encoder and to the CAN interface.
+- `app::ExtrusionStream` is the sink. The motion context only queues the steps: the CAN controller
+  takes a frame from the core of the state task alone, so that task encodes, sends and keeps the
+  heartbeat. Steps wait up to 10 ms to share a segment. The encoder is a pure function in `proto`,
+  which owns the wire format and the replay both boards play it with.
+- Tick 0 of the step stream is the instant the output started (`IStepOutput::startTick`), so the
+  main board tick of a step is that plus its tick in the stream.
+- A move with `E` is refused while the toolhead does not say its map is locked
+  (`!! toolhead not synced`). Every stop of the step output stops the stream with it.
 - The call is virtual once for a batch, not once for a step: the generator binds the sink at compile
   time inside its loop ([conventions](conventions.md) §5).
 
 ## 6. Not decided
 
-- The unit of the tick in the segments: the spike counts 1 us, [time](time.md) §1 fixes 0.5 us.
-- The depth of the queue against the lead and the heartbeat period, neither measured; a bound on the
-  duration of a segment, so that a resynchronising anchor comes at least every 100 ms; a run longer
-  than 11 s.
+- The depth of the queue of the toolhead against the lead and the heartbeat period, neither
+  measured; a run longer than 11 s.
 - A step pulse made by the timer in hardware.
-- The encoder's test against the 5 us tolerance is not written.
 - Whether a lead of about 34 ms is enough against the 60 ms of the spike (#65).

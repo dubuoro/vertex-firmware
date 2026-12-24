@@ -14,8 +14,8 @@ constexpr core::Ticks HOLD(20'000); // 10 ms
 // With a pass every 1 ms, no gap between frames of a run passes 5 ms (extrusion §2).
 constexpr core::Ticks BEAT_AFTER(8'000);
 constexpr uint64_t ANCHOR_EVERY = 200'000; // stream ticks, 100 ms
-// A pass leaves room in the transmit queue for SYNC, the hello and an ESTOP.
-constexpr uint32_t FRAMES_PER_PASS = 4;
+// A pass fills at most the transmit queue of the controller; SYNC is sent before it.
+constexpr uint32_t FRAMES_PER_PASS = 8;
 constexpr uint64_t LONE_STEP_GAP = 1'000; // ticks, of the anchor before a single step
 
 } // namespace
@@ -23,25 +23,23 @@ constexpr uint64_t LONE_STEP_GAP = 1'000; // ticks, of the anchor before a singl
 core::Status ExtrusionStream::push(const uint64_t* ticks, uint32_t count, int8_t dir)
 {
     VERTEX_ASSERT(count > 0 && count <= BATCH);
-    if (queue_.size() >= QUEUE - 1U) {
+    if (queue_.size() + count > QUEUE - 1U) {
         return core::Status::Rejected;
     }
+    const uint64_t tag = static_cast<uint64_t>(epoch_.load(std::memory_order_relaxed) & EPOCH_MASK)
+                             << EPOCH_SHIFT |
+                         (dir < 0 ? REVERSE : 0U);
     for (uint32_t i = 0; i < count; ++i) {
-        scratch_.ticks[i] = ticks[i];
+        (void)queue_.push(tag | (ticks[i] & TICK_MASK)); // there is room: the consumer only takes
     }
-    scratch_.epoch = epoch_.load(std::memory_order_relaxed);
-    scratch_.count = static_cast<uint8_t>(count);
-    scratch_.dir = dir;
-    (void)queue_.push(scratch_); // there is room: the state context only takes
     return core::Status::Ok;
 }
 
 // The entry push() leaves free takes this one: an end always follows steps that were taken.
 void ExtrusionStream::endRun()
 {
-    scratch_.epoch = epoch_.load(std::memory_order_relaxed);
-    scratch_.count = 0;
-    (void)queue_.push(scratch_);
+    const uint32_t epoch = epoch_.load(std::memory_order_relaxed) & EPOCH_MASK;
+    (void)queue_.push(static_cast<uint64_t>(epoch) << EPOCH_SHIFT | END);
 }
 
 void ExtrusionStream::abort()
@@ -83,34 +81,36 @@ void ExtrusionStream::take(core::Tick now)
         held_epoch_ = epoch;
     }
     turned_ = false;
-    while (const Batch* b = queue_.peek(0)) {
-        if (static_cast<int32_t>(b->epoch - epoch) < 0) {
+    while (const uint64_t* at = queue_.peek(0)) {
+        const uint64_t entry = *at;
+        // How far behind the entry's epoch is, in the bits it has.
+        const uint32_t behind = (epoch - static_cast<uint32_t>(entry >> EPOCH_SHIFT)) & EPOCH_MASK;
+        if (behind != 0 && behind <= EPOCH_MASK / 2U) {
             queue_.drop(); // of a stream that was aborted
             continue;
         }
         // Before start() the steps wait here; one of a newer epoch waits for the next pass.
-        if (b->epoch != epoch || !started_ || ended_) {
+        if (behind != 0 || !started_ || ended_) {
             return;
         }
-        if (b->count == 0) {
+        if ((entry & END) != 0U) {
             ended_ = true;
             queue_.drop();
             return;
         }
-        if (count_ > 0 && b->dir != dir_) {
+        const int8_t dir = (entry & REVERSE) != 0U ? -1 : 1;
+        if (count_ > 0 && dir != dir_) {
             turned_ = true;
             return;
         }
-        if (count_ + b->count > STEPS) {
+        if (count_ == STEPS) {
             return;
         }
         if (count_ == 0) {
             since_ = now;
-            dir_ = b->dir;
+            dir_ = dir;
         }
-        for (uint32_t i = 0; i < b->count; ++i) {
-            steps_[count_++] = b->ticks[i];
-        }
+        steps_[count_++] = entry & TICK_MASK;
         queue_.drop();
     }
 }
@@ -142,7 +142,7 @@ bool ExtrusionStream::build(core::Tick now, hal::CanFrame& out)
             return true;
         }
     }
-    if (count_ > 0 && (ended_ || turned_ || count_ + BATCH > STEPS || !(now - since_ < HOLD))) {
+    if (count_ > 0 && (ended_ || turned_ || count_ == STEPS || !(now - since_ < HOLD))) {
         if (!run_) {
             run_ = true;
             anchored_ = false;

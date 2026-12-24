@@ -70,6 +70,7 @@ class Toolhead
     core::Tick sync_at_{}; // the reception of the SYNC that waits for its FOLLOW_UP
     uint8_t sync_seq_ = 0;
     bool sync_waits_ = false;
+    core::Tick paired_at_{};   // of the last pair the map took
     core::Tick next_report_{}; // of the dropped frames
     uint32_t reported_ = 0;    // the count the controller last took
     bool mismatched_ = false;  // ERROR for another build, which a hello of this one clears

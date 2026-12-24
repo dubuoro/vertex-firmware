@@ -137,6 +137,9 @@ class VirtualCanBus
             return had;
         }
 
+        // Test side: every frame this node puts on the other.
+        std::function<void(const hal::CanFrame&)> on_delivered;
+
         // The clock of the board this node is on, for the stamps. Without one they read 0.
         void setClock(const hal::ITickSource& clock) { clock_ = &clock; }
         void forceState(hal::CanBusState state) { state_ = state; }
@@ -157,6 +160,9 @@ class VirtualCanBus
             frame.rx_tick = tickOf(peer_->clock_);
             if (!peer_->rx_.push(frame)) {
                 return false;
+            }
+            if (on_delivered) {
+                on_delivered(frame);
             }
             if (frame.stamp_tx) {
                 stamped_ = true;
