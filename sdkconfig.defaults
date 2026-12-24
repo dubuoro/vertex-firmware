@@ -11,6 +11,8 @@ CONFIG_COMPILER_OPTIMIZATION_PERF=y
 # The CAN interrupt runs through a flash operation, when the cache is off (phase 0 report, #17).
 CONFIG_TWAI_ISR_CACHE_SAFE=y
 CONFIG_TWAI_IO_FUNC_IN_IRAM=y
+# The transmit-done of a SYNC reads the tick from the CAN interrupt (time section 3).
+CONFIG_GPTIMER_CTRL_FUNC_IN_IRAM=y
 CONFIG_FREERTOS_IN_IRAM=y
 
 # The task watchdog resets the board from the first instant, before the state task starts its own

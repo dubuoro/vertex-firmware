@@ -85,6 +85,7 @@ core::Status CanBus::send(const hal::CanFrame& frame)
     } else if (own_core && !window_.full()) {
         Slot& slot = slots_[window_.next()];
         slot.data = frame.data;
+        slot.stamp = frame.stamp_tx;
         slot.frame = {};
         slot.frame.header.id = frame.id;
         slot.frame.header.dlc = frame.dlc;
@@ -154,6 +155,7 @@ core::Status CanBus::recover()
         // The frame on the wire at the bus-off may get no report; only the queued ones are sent
         // after the recovery (esp_twai_onchip.c, IDF 6.0.1).
         window_.keep(QUEUE_DEPTH - status.tx_queue_remaining);
+        stamped_ = false; // a tick from before the bus-off is not to be sent
         if (twai_node_recover(node_) == ESP_OK) {
             recovering_ = true;
         } else {
@@ -162,6 +164,18 @@ core::Status CanBus::recover()
     }
     portEXIT_CRITICAL(&lock_);
     return result;
+}
+
+bool CanBus::takeTxTick(uint32_t& tick)
+{
+    portENTER_CRITICAL(&lock_);
+    const bool had = stamped_;
+    stamped_ = false;
+    if (had) {
+        tick = tx_tick_;
+    }
+    portEXIT_CRITICAL(&lock_);
+    return had;
 }
 
 // An ESTOP trips the latch and aborts the step stream here, before the frame goes into the ring:
@@ -205,6 +219,12 @@ bool CanBus::onSent(twai_node_handle_t, const twai_tx_done_event_data_t* event, 
     for (uint32_t i = 0; i < QUEUE_DEPTH; ++i) {
         if (event->done_tx_frame == &bus.slots_[i].frame) {
             bus.window_.complete(i);
+            if (bus.slots_[i].stamp && bus.clock_ != nullptr) {
+                portENTER_CRITICAL_ISR(&bus.lock_);
+                bus.tx_tick_ = bus.clock_->isrTick();
+                bus.stamped_ = true;
+                portEXIT_CRITICAL_ISR(&bus.lock_);
+            }
         }
     }
     return false;

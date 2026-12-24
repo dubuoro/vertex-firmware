@@ -103,6 +103,10 @@ class TickSource final : public hal::ITickSource
   public:
     [[nodiscard]] core::Status init();
     core::Tick now() const override;
+    // The low 32 bits of now(), for an interrupt that runs with the cache off: not through the
+    // table of the interface, which is in flash.
+    // ISR-SAFE
+    VERTEX_RAM_CODE uint32_t isrTick() const;
 
   private:
     gptimer_handle_t timer_ = nullptr;

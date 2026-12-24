@@ -200,6 +200,13 @@ core::Tick TickSource::now() const
     return core::Tick(count);
 }
 
+uint32_t TickSource::isrTick() const
+{
+    uint64_t count = 0;
+    (void)gptimer_get_raw_count(timer_, &count); // in RAM: CONFIG_GPTIMER_CTRL_FUNC_IN_IRAM
+    return static_cast<uint32_t>(count);
+}
+
 core::Status Console::init()
 {
     usb_serial_jtag_driver_config_t config{};
