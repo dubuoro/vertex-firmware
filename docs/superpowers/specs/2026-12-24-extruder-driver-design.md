@@ -51,5 +51,5 @@ table 13). There is no echo to discard.
 ## Not in this work
 
 - Watching the toolhead driver for a loss of power during a print, as the main board does with its
-  own. To be opened as an issue.
+  own (#241).
 - The other stop paths (#231).
