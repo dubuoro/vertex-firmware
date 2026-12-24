@@ -1,5 +1,7 @@
 #include "CanBus.hpp"
 
+#include "vertex/proto/Tmc2209.hpp"
+
 // The vendor headers trip the conversion warnings; off for them only.
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wconversion"
@@ -233,6 +235,21 @@ void benchPoll()
         (void)CanBus::instance_->send(proto::makeBenchReply(CanBus::instance_->droppedFrames()));
     } else if (command == static_cast<uint32_t>(proto::BenchToolheadCommand::Pass)) {
         (void)CanBus::instance_->send(proto::makeBenchReply(passes.take()));
+    } else if (command == static_cast<uint32_t>(proto::BenchToolheadCommand::Driver)) {
+        namespace t = proto::tmc2209;
+        hal::IDriverBus* bus = CanBus::instance_->driver_bus_;
+        uint32_t gconf = 0;
+        uint32_t chopconf = 0;
+        uint8_t scale = 0;
+        bool standstill = false;
+        uint32_t value = UINT32_MAX;
+        if (bus != nullptr && t::readRegister(*bus, 0, t::REG_GCONF, gconf) == core::Status::Ok &&
+            t::readRegister(*bus, 0, t::REG_CHOPCONF, chopconf) == core::Status::Ok &&
+            t::readCurrentScale(*bus, 0, scale, standstill) == core::Status::Ok) {
+            value = ((chopconf & t::CHOPCONF_MRES_MASK) << (24U - t::CHOPCONF_MRES_SHIFT)) |
+                    (static_cast<uint32_t>(scale) << 16U) | (gconf & 0xFFFFU);
+        }
+        (void)CanBus::instance_->send(proto::makeBenchReply(value));
     } else if (command == static_cast<uint32_t>(proto::BenchToolheadCommand::Estop)) {
         // As a protection of the toolhead would: the latch, and the state task sends the ESTOP.
         // The LED first: it is the mark that the analyser times the stop from (#210).

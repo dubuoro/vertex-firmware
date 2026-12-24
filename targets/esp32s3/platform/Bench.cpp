@@ -241,6 +241,31 @@ void BenchConsole::run(const char* line)
         status =
             ports_.can.send(proto::makeBenchFrame(proto::BenchToolheadCommand::Stall, parsed.arg));
         break;
+    case proto::BenchCommand::ThDriver: {
+        ports_.can.clearBenchReply();
+        status = ports_.can.send(proto::makeBenchFrame(proto::BenchToolheadCommand::Driver, 0));
+        uint32_t value = 0;
+        for (uint32_t waited = 0; status == core::Status::Ok && waited < 30; ++waited) {
+            if (ports_.can.benchReply(value)) {
+                if (value == UINT32_MAX) {
+                    inner_.writeLine("th drv does not answer");
+                    return;
+                }
+                std::snprintf(text, sizeof text, "th drv mres %u cs %u gconf 0x%x",
+                              static_cast<unsigned>(value >> 24U),
+                              static_cast<unsigned>((value >> 16U) & 0xFFU),
+                              static_cast<unsigned>(value & 0xFFFFU));
+                inner_.writeLine(text);
+                return;
+            }
+            vTaskDelay(1);
+        }
+        if (status == core::Status::Ok) {
+            inner_.writeLine("th drv no reply");
+            return;
+        }
+        break;
+    }
     case proto::BenchCommand::ThRxDropped:
     case proto::BenchCommand::ThPass: {
         // The reply comes from the toolhead's loop, within a few ms. Waited for here, in the task

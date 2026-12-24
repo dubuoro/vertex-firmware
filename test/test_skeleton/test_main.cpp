@@ -93,7 +93,7 @@ struct Rig
                 main_latch, interlock, motion, endstops, &extruded, &stream},
                {VERSION, core::Ticks(2'000'000), 110, {TOOL_IMAGE, image_bytes}}),
           tool({tool_clock, bus.b(), extruder, tool_dog, tool_reset, tool_boot, tool_latch,
-                tool_steps},
+                tool_steps, tool_tmc},
                {tool_version, core::Ticks(2'000'000)})
     {
         if (with_config) {
@@ -177,7 +177,7 @@ struct Rig
         tool_latch.~EstopLatch();
         new (&tool_latch) core::EstopLatch();
         new (&tool) toolhead::Toolhead({tool_clock, bus.b(), extruder, tool_dog, tool_reset,
-                                        tool_boot, tool_latch, tool_steps},
+                                        tool_boot, tool_latch, tool_steps, tool_tmc},
                                        {tool_version_, core::Ticks(2'000'000)});
         TEST_ASSERT_EQUAL(Status::Ok, tool.init());
     }
@@ -207,6 +207,7 @@ struct Rig
     host::FakeBootloader tool_boot;
     core::EstopLatch tool_latch;
     host::FakeStepTimer tool_steps;
+    host::FakeTmc2209Bus tool_tmc;
     app::MainBoard main;
     toolhead::Toolhead tool;
     uint32_t tool_version_ = VERSION;
@@ -1491,6 +1492,108 @@ void test_a_stopped_extruder_after_an_estop_says_nothing()
     TEST_ASSERT_FALSE(rig.console.wrote("toolhead stopped the extruder: late step"));
 }
 
+constexpr uint32_t ALL_STEPS_OF_THE_DRIVER =
+    (6U << 16U) | (proto::tmc2209::irunFor(600, 110) << 8U) | proto::tmc2209::irunFor(300, 110);
+
+void test_the_toolhead_sets_up_its_driver_with_the_currents_of_the_main_board()
+{
+    Rig rig;
+    rig.boot();
+    runUntilSynced(rig);
+    TEST_ASSERT_EQUAL_UINT32(proto::tmc2209::MRES_16, rig.tool_tmc.mres(0));
+    TEST_ASSERT_EQUAL_HEX32(ALL_STEPS_OF_THE_DRIVER, rig.tool_tmc.ihold_irun(0));
+    TEST_ASSERT_FALSE(rig.extruder.enabled()); // the drivers of the main board are off
+    const uint32_t writes = rig.tool_tmc.ifcnt(0);
+    rig.run(500);
+    TEST_ASSERT_EQUAL_UINT32(writes, rig.tool_tmc.ifcnt(0)); // set up once
+}
+
+void test_the_extruder_is_enabled_with_the_drivers_of_the_main_board()
+{
+    Rig rig;
+    rig.boot();
+    runUntilSynced(rig);
+    rig.console.type("G1 X10 F600");
+    rig.run(20);
+    TEST_ASSERT_TRUE(rig.extruder.enabled());
+    finishMoves(rig);
+    rig.console.type("M84");
+    rig.run(5);
+    TEST_ASSERT_FALSE(rig.extruder.enabled());
+}
+
+void test_a_toolhead_driver_that_does_not_answer_is_not_enabled_until_it_does()
+{
+    Rig rig;
+    rig.tool_tmc.silence(0);
+    rig.boot();
+    runUntilSynced(rig);
+    rig.console.type("G1 X50 F600");
+    rig.run(20);
+    TEST_ASSERT_TRUE(rig.main_drivers.enabled());
+    TEST_ASSERT_FALSE(rig.extruder.enabled());
+    rig.tool_tmc.silence(host::FakeTmc2209Bus::DRIVERS); // none
+    rig.run(300);
+    TEST_ASSERT_TRUE(rig.extruder.enabled());
+}
+
+void test_a_current_over_the_full_scale_writes_nothing_and_never_enables()
+{
+    Rig rig;
+    rig.boot();
+    runUntilSynced(rig);
+    const uint32_t writes = rig.tool_tmc.ifcnt(0);
+    TEST_ASSERT_EQUAL(Status::Ok, rig.bus.a().send(proto::makeDriver(5000, 300, true)));
+    rig.pass(false); // before the main board says its own again
+    TEST_ASSERT_EQUAL_UINT32(writes, rig.tool_tmc.ifcnt(0));
+    TEST_ASSERT_FALSE(rig.extruder.enabled());
+}
+
+void test_an_extrusion_with_no_driver_set_up_stops_the_move()
+{
+    Rig rig;
+    rig.tool_tmc.silence(0);
+    rig.boot();
+    runUntilSynced(rig);
+    rig.console.type("G1 E50 F600");
+    rig.run(300);
+    TEST_ASSERT_EQUAL(TopState::Estop, rig.main.state());
+    TEST_ASSERT_TRUE(rig.console.wrote("!! toolhead stopped the extruder: no driver"));
+}
+
+void test_a_link_that_goes_down_disables_the_extruder()
+{
+    Rig rig;
+    rig.boot();
+    runUntilSynced(rig);
+    rig.console.type("G1 X10 F600");
+    rig.run(20);
+    TEST_ASSERT_TRUE(rig.extruder.enabled());
+    rig.run(1000, false); // the main board says nothing
+    TEST_ASSERT_FALSE(rig.extruder.enabled());
+}
+
+void test_the_extruder_is_not_enabled_with_the_link_down()
+{
+    Rig rig;
+    rig.boot();
+    runUntilSynced(rig);
+    rig.run(1000, false); // the link goes down
+    TEST_ASSERT_EQUAL(Status::Ok, rig.bus.a().send(proto::makeDriver(600, 300, true)));
+    rig.run(2, false); // no SYNC with it: nothing would disable it again
+    TEST_ASSERT_FALSE(rig.extruder.enabled());
+}
+
+void test_an_extruder_current_over_the_full_scale_fails_the_boot()
+{
+    Rig rig;
+    core::MachineConfig config = validConfig();
+    config.extruder_run_current_ma = 1900; // accepted as a current, over what the driver gives
+    const storage::BlobBytes blob = storage::writeBlob(config, 2);
+    rig.store.load(0, blob.data(), blob.size());
+    TEST_ASSERT_EQUAL(Status::CurrentRange, rig.main.init());
+}
+
 void test_both_boards_boot_to_idle_through_the_handshake()
 {
     Rig rig;
@@ -1894,7 +1997,8 @@ void test_the_toolhead_reads_its_clock_at_every_pass_with_no_main_board()
     host::FakeBootloader boot;
     core::EstopLatch latch;
     host::FakeStepTimer timer;
-    toolhead::Toolhead tool({clock, bus.b(), extruder, watchdog, reset, boot, latch, timer},
+    host::FakeTmc2209Bus tmc;
+    toolhead::Toolhead tool({clock, bus.b(), extruder, watchdog, reset, boot, latch, timer, tmc},
                             {VERSION, core::Ticks(2'000'000)});
     TEST_ASSERT_EQUAL(Status::Ok, tool.init());
     for (uint32_t pass = 0; pass < 3; ++pass) {
@@ -3271,6 +3375,14 @@ int main()
     RUN_TEST(test_a_stopped_extruder_stops_a_move_that_extrudes);
     RUN_TEST(test_a_stopped_extruder_outside_a_move_is_only_said);
     RUN_TEST(test_a_stopped_extruder_after_an_estop_says_nothing);
+    RUN_TEST(test_the_toolhead_sets_up_its_driver_with_the_currents_of_the_main_board);
+    RUN_TEST(test_the_extruder_is_enabled_with_the_drivers_of_the_main_board);
+    RUN_TEST(test_a_toolhead_driver_that_does_not_answer_is_not_enabled_until_it_does);
+    RUN_TEST(test_a_current_over_the_full_scale_writes_nothing_and_never_enables);
+    RUN_TEST(test_an_extrusion_with_no_driver_set_up_stops_the_move);
+    RUN_TEST(test_a_link_that_goes_down_disables_the_extruder);
+    RUN_TEST(test_the_extruder_is_not_enabled_with_the_link_down);
+    RUN_TEST(test_an_extruder_current_over_the_full_scale_fails_the_boot);
     RUN_TEST(test_both_boards_boot_to_idle_through_the_handshake);
     RUN_TEST(test_a_lost_map_stops_a_move_that_extrudes);
     RUN_TEST(test_a_lost_map_leaves_a_move_with_no_e_running);

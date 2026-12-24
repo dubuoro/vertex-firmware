@@ -4,6 +4,7 @@
 #include "vertex/core/EstopLatch.hpp"
 #include "vertex/core/SpscRing.hpp"
 #include "vertex/hal/ICanBus.hpp"
+#include "vertex/hal/IDriverBus.hpp"
 
 namespace vertex::platform
 {
@@ -24,6 +25,9 @@ class CanBus final : public hal::ICanBus
     hal::CanBusState state() const override;
     [[nodiscard]] core::Status recover() override;
 
+#ifdef VERTEX_BENCH
+    void setDriverBus(hal::IDriverBus& bus) { driver_bus_ = &bus; }
+#endif
     // Frames received into a full ring since boot, and lost (#110). An ESTOP has acted before that.
     uint32_t droppedFrames() const override { return received_.dropped(); }
     bool takeTxTick(uint32_t& /*tick*/) override
@@ -42,6 +46,7 @@ class CanBus final : public hal::ICanBus
     core::SpscRing<hal::CanFrame, 8> received_;
 #ifdef VERTEX_BENCH
     friend void benchPoll();
+    hal::IDriverBus* driver_bus_ = nullptr;
 #endif
 };
 

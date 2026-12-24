@@ -37,15 +37,20 @@ int main()
     VERTEX_ALWAYS_ASSERT(clock.init() == Status::Ok);
     static platform::StepTimer step_timer;
     VERTEX_ALWAYS_ASSERT(step_timer.init() == Status::Ok);
+    static platform::DriverBus driver_bus;
+    VERTEX_ALWAYS_ASSERT(driver_bus.init() == Status::Ok);
     static vertex::core::EstopLatch latch;
     static platform::CanBus can;
     can.setEstopLatch(latch);
+#ifdef VERTEX_BENCH
+    can.setDriverBus(driver_bus);
+#endif
     static platform::Watchdog watchdog;
     static platform::BoardReset reset;
     static platform::Bootloader bootloader;
 
     static vertex::toolhead::Toolhead tool(
-        {clock, can, extruder, watchdog, reset, bootloader, latch, step_timer},
+        {clock, can, extruder, watchdog, reset, bootloader, latch, step_timer, driver_bus},
         {vertex::core::BUILD_ID, WATCHDOG_TIMEOUT});
     VERTEX_ALWAYS_ASSERT(tool.init() == Status::Ok);
     // Last: the main board sends what queued up while this board was away in one burst, and the

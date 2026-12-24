@@ -1,10 +1,19 @@
 #include "vertex/toolhead/Toolhead.hpp"
 
 #include "vertex/proto/Messages.hpp"
+#include "vertex/proto/Tmc2209.hpp"
 #include "vertex/toolhead/state_table.hpp"
 
 namespace vertex::toolhead
 {
+
+namespace
+{
+
+constexpr uint8_t DRIVER_ADDRESS = 0;    // hardware §2
+constexpr uint16_t SENSE_MILLIOHM = 110; // of the board (hardware §1)
+
+} // namespace
 
 namespace
 {
@@ -48,6 +57,33 @@ void Toolhead::trySendEstop()
     if (ports_.can.send(proto::makeEstop(ports_.latch.reason())) == core::Status::Ok) {
         estop_notify_pending_ = false;
         estop_sent_ = true;
+    }
+}
+
+// Sets the extruder driver up with what the main board says and follows its enable line. A driver
+// that did not take its setup stays off, and the next message tries again. It blocks on the UART,
+// for a few ms, which the state task may: no step is armed.
+void Toolhead::applyDriver(const hal::CanFrame& frame)
+{
+    const uint16_t run_ma = proto::driverRunMa(frame);
+    const uint16_t hold_ma = proto::driverHoldMa(frame);
+    if ((!driver_ready_ || run_ma != run_ma_ || hold_ma != hold_ma_) && !player_.stepping()) {
+        ports_.extruder.disable();
+        driver_ready_ = proto::tmc2209::configure(ports_.driver_bus, DRIVER_ADDRESS, run_ma,
+                                                  hold_ma, SENSE_MILLIOHM) == core::Status::Ok;
+        run_ma_ = run_ma;
+        hold_ma_ = hold_ma;
+        player_.driverReady(driver_ready_);
+    }
+    // With the link down nothing would time the enable out.
+    if (driver_ready_ && proto::driverEnabled(frame) && link_ == core::LinkState::Up &&
+        !ports_.latch.tripped()) {
+        ports_.extruder.enable();
+        if (ports_.latch.tripped()) {
+            ports_.extruder.disable(); // an ESTOP in an interrupt, between the check and here
+        }
+    } else {
+        ports_.extruder.disable();
     }
 }
 
@@ -123,6 +159,9 @@ void Toolhead::handleFrame(const hal::CanFrame& frame)
             proto::makeHelloToolhead(settings_.firmware_version, state_, synced()));
         break;
     }
+    case proto::MessageType::Driver:
+        applyDriver(frame);
+        break;
     case proto::MessageType::Resume:
     case proto::MessageType::StepAnchor:
     case proto::MessageType::StepSegment:
@@ -156,6 +195,7 @@ void Toolhead::poll()
     if (link_ == core::LinkState::Up && last_sync_ < now &&
         !(now - last_sync_ < HEATER_LINK_TIMEOUT)) {
         link_ = core::LinkState::Down;
+        ports_.extruder.disable();
         clock_map_ = {}; // whatever comes back may count from another zero
         sync_waits_ = false;
     }

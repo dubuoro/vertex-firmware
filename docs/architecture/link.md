@@ -18,6 +18,7 @@ frame whose identifier is known but whose length is not the message's is ignored
 | `0x004`    | `FOLLOW_UP`        | main     | 5      | The main board tick at the transmit-done of the `SYNC` of the sequence number that follows it                           |
 | `0x010`    | `HELLO_MAIN`       | main     | 4      | The identifier of the firmware build                                                                                    |
 | `0x011`    | `HELLO_TOOLHEAD`   | toolhead | 5      | The identifier of the firmware build, the state of the toolhead (one byte of `TopState`; bit 7: the time map is locked) |
+| `0x012`    | `DRIVER`           | main     | 5      | Run and hold current of the extruder driver, mA RMS; bit 0 of the last byte: the drivers are enabled                    |
 | `0x020`    | `TOOLHEAD_DROPPED` | toolhead | 4      | Frames the receive ring of the toolhead refused since boot (§3)                                                         |
 | `0x3F0`    | `BOOT_REQUEST`     | main     | 1      | The byte `0x02`: enter the bootloader ([update](update.md) §2)                                                          |
 
@@ -53,8 +54,10 @@ equal in the two images of one checkout; it does not change with a document, a t
   mismatch applies `clear` on a `HELLO_MAIN` of its own build and goes to `IDLE`
   ([ADR 0025](../adr/0025-toolhead-leaves-a-mismatch.md)). Otherwise the states past `INIT` only
   answer a `HELLO`.
-- The values of the toolhead configuration ([configuration](configuration.md) §5) travel in the same
-  handshake; they are not in the messages above yet.
+- Of the values of the toolhead configuration ([configuration](configuration.md) §5), the currents of
+  the extruder driver travel in `DRIVER`, which the main board sends in `IDLE` and `ACTIVE` after
+  each `SYNC` and at once when it enables or disables its drivers. The toolhead enables its own with
+  them ([configuration](configuration.md) §5). The others are not in the messages above yet.
 
 ## 3. SYNC
 

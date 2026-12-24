@@ -45,6 +45,11 @@ void ExtruderPlayer::frame(const hal::CanFrame& f, const proto::ClockEstimator& 
         timer_.clearDeadline();
         return;
     }
+    if (!driver_ready_ &&
+        (type == proto::MessageType::StepAnchor || type == proto::MessageType::StepSegment)) {
+        fail(proto::StreamStop::NoDriver);
+        return;
+    }
     const uint32_t at = static_cast<uint32_t>(now.count());
     const uint32_t due = f.rx_tick + DEADLINE;
     if (static_cast<int32_t>(due - at) <= 0) {

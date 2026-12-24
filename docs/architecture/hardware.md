@@ -100,7 +100,7 @@ pins that exist follow the package.
 | System clock     | 64 MHz through the PLL, from the 8 MHz HSE             | Verified          |
 | CAN transceiver  | No enable or standby line                              | Verified          |
 | Extruder driver  | PD0 STEP / PD1 DIR / PD2 EN                            | Verified          |
-| Driver UART      | PA15, single wire                                      | Verified          |
+| Driver UART      | PA15, single wire: USART2, half duplex, pins swapped   | Verified          |
 | Driver address   | TMC2209 UART address 0                                 | Verified          |
 | Extruder steps   | 418.5 steps/mm at 1/16 microstep (209.25 at 1/8)       | Verified          |
 | Extruder current | IRUN 600 mA RMS, IHOLD 300 mA RMS, not yet tested      | Previous codebase |

@@ -38,6 +38,7 @@ enum class BenchCommand : uint8_t {
     ChopStealth, // and back in stealthChop
     WifiDrop,    // the board leaves the network and rejoins by itself (#187)
     ThPass,      // the longest pass of the state task of the toolhead, then cleared (#167)
+    ThDriver,    // the registers of the extruder driver, read back (#228)
 };
 
 // Longest stall of each command, in ms. The main board's is under its interrupt watchdog of 300 ms;
@@ -194,6 +195,8 @@ inline core::Status parseBenchLine(const char* line, BenchLine& out)
         out = {BenchCommand::ThRxDropped, 0};
     } else if (n == 2 && detail::is(w[0], "th") && detail::is(w[1], "pass")) {
         out = {BenchCommand::ThPass, 0};
+    } else if (n == 2 && detail::is(w[0], "th") && detail::is(w[1], "drv")) {
+        out = {BenchCommand::ThDriver, 0};
     } else if (n == 2 && detail::is(w[0], "th") && detail::is(w[1], "boot")) {
         out = {BenchCommand::ThBoot, 0};
     } else if (n == 2 && detail::is(w[0], "th") && detail::is(w[1], "query")) {
@@ -218,7 +221,8 @@ enum class BenchToolheadCommand : uint8_t {
     Stall = 2,
     RxDropped = 3,
     Estop = 4,
-    Pass = 5
+    Pass = 5,
+    Driver = 6 // answered with mres, CS_ACTUAL and GCONF, from the top: 8, 8 and 16 bits
 };
 
 constexpr hal::CanFrame makeBenchFrame(BenchToolheadCommand command, uint32_t stall_ms)

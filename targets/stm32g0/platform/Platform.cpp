@@ -31,6 +31,11 @@ constexpr uint32_t IWDG_START = 0xCCCC;
 constexpr uint32_t IWDG_UNLOCK = 0x5555;
 constexpr uint32_t IWDG_FEED = 0xAAAA;
 
+constexpr uint32_t DRIVER_PIN = GPIO_PIN_15; // PA15 (hardware §2)
+constexpr uint32_t DRIVER_BAUD = 115200;     // as on the main board
+constexpr uint32_t DRIVER_TIMEOUT_MS = 5;    // a datagram and its reply take about 2 ms
+UART_HandleTypeDef driver_uart{};
+
 } // namespace
 
 void takeVectorTable()
@@ -180,6 +185,53 @@ core::Status Watchdog::start(core::Ticks timeout)
     }
     IWDG->KR = IWDG_FEED;
     started_ = true;
+    return core::Status::Ok;
+}
+
+core::Status DriverBus::init()
+{
+    __HAL_RCC_USART2_CLK_ENABLE();
+    __HAL_RCC_GPIOA_CLK_ENABLE();
+    GPIO_InitTypeDef pin{};
+    pin.Pin = DRIVER_PIN;
+    pin.Mode = GPIO_MODE_AF_PP;
+    pin.Pull = GPIO_PULLUP; // the line idles high while neither end drives it
+    pin.Speed = GPIO_SPEED_FREQ_LOW;
+    pin.Alternate = GPIO_AF1_USART2;
+    HAL_GPIO_Init(GPIOA, &pin);
+
+    driver_uart.Instance = USART2;
+    driver_uart.Init.BaudRate = DRIVER_BAUD;
+    driver_uart.Init.WordLength = UART_WORDLENGTH_8B;
+    driver_uart.Init.StopBits = UART_STOPBITS_1;
+    driver_uart.Init.Parity = UART_PARITY_NONE;
+    driver_uart.Init.Mode = UART_MODE_TX_RX;
+    driver_uart.Init.HwFlowCtl = UART_HWCONTROL_NONE;
+    driver_uart.Init.OverSampling = UART_OVERSAMPLING_16;
+    driver_uart.AdvancedInit.AdvFeatureInit = UART_ADVFEATURE_SWAP_INIT;
+    driver_uart.AdvancedInit.Swap = UART_ADVFEATURE_SWAP_ENABLE;
+    return HAL_HalfDuplex_Init(&driver_uart) == HAL_OK ? core::Status::Ok : core::Status::IoError;
+}
+
+core::Status DriverBus::transfer(const uint8_t* request, size_t request_length, uint8_t* reply,
+                                 size_t reply_length)
+{
+    if (HAL_HalfDuplex_EnableTransmitter(&driver_uart) != HAL_OK ||
+        HAL_UART_Transmit(&driver_uart, request, static_cast<uint16_t>(request_length),
+                          DRIVER_TIMEOUT_MS) != HAL_OK) {
+        return core::Status::IoError;
+    }
+    if (reply_length == 0) {
+        return core::Status::Ok;
+    }
+    // The receiver was off while this end talked. What a failed transfer left behind goes.
+    __HAL_UART_CLEAR_FLAG(&driver_uart, UART_CLEAR_OREF | UART_CLEAR_FEF | UART_CLEAR_NEF);
+    __HAL_UART_SEND_REQ(&driver_uart, UART_RXDATA_FLUSH_REQUEST);
+    if (HAL_HalfDuplex_EnableReceiver(&driver_uart) != HAL_OK ||
+        HAL_UART_Receive(&driver_uart, reply, static_cast<uint16_t>(reply_length),
+                         DRIVER_TIMEOUT_MS) != HAL_OK) {
+        return core::Status::IoError;
+    }
     return core::Status::Ok;
 }
 
