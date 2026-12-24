@@ -65,7 +65,10 @@ void Motion::resetStream()
     e_head_ = 0;
     e_count_ = 0;
     e_pending_.store(false);
-    endERun();
+    if (sink_ != nullptr) {
+        sink_->abort(); // no end of the run: the stream it belongs to is gone
+    }
+    e_run_ = false;
     planning_.store(false);
     starved_.store(false);
     fills_.store(0);

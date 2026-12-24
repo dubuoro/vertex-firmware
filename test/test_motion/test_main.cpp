@@ -173,6 +173,8 @@ struct Recorder final : motion::IExtrusionSink
     std::vector<uint64_t> ticks;
     std::vector<int8_t> dirs;
     uint32_t ends = 0;
+    uint32_t aborts = 0;
+    size_t taken_at_abort = 0;
     bool full = false;
 
     Status push(const uint64_t* at, uint32_t count, int8_t dir) override
@@ -187,6 +189,11 @@ struct Recorder final : motion::IExtrusionSink
         return Status::Ok;
     }
     void endRun() override { ++ends; }
+    void abort() override
+    {
+        ++aborts;
+        taken_at_abort = ticks.size();
+    }
 
     bool rising() const
     {
@@ -235,6 +242,21 @@ void test_e_of_a_move_reaches_the_sink_with_its_exact_count()
     TEST_ASSERT_TRUE(r.rising());
     TEST_ASSERT_EQUAL_INT8(1, r.dirs.back());
     TEST_ASSERT_EQUAL_UINT32(1, r.ends);
+}
+
+void test_a_restart_aborts_the_sink()
+{
+    Recorder r;
+    engine.init(config(), &r);
+    TEST_ASSERT_EQUAL(Status::Ok, feed(20.0F, 1.0F));
+    engine.service();
+    r.aborts = 0;
+    engine.restart();
+    TEST_ASSERT_EQUAL_UINT32(0, r.aborts); // the motion context's to tell
+    const size_t before = r.ticks.size();
+    engine.service();
+    TEST_ASSERT_EQUAL_UINT32(1, r.aborts);
+    TEST_ASSERT_EQUAL_size_t(before, r.taken_at_abort);
 }
 
 void test_e_alone_keeps_the_stream_busy_until_it_is_played()
@@ -300,12 +322,14 @@ void test_a_restart_drops_what_was_not_pushed()
     }
     const size_t pushed = r.ticks.size();
     TEST_ASSERT_TRUE(pushed > 0 && pushed < 400);
+    r.aborts = 0;
     engine.restart();
     for (uint32_t i = 0; i < 200; ++i) {
         engine.service();
     }
     TEST_ASSERT_EQUAL_UINT32(pushed, r.ticks.size());
-    TEST_ASSERT_EQUAL_UINT32(1, r.ends);
+    TEST_ASSERT_EQUAL_UINT32(0, r.ends); // aborted, not ended
+    TEST_ASSERT_EQUAL_UINT32(1, r.aborts);
     TEST_ASSERT_FALSE(engine.starved());
 }
 
@@ -897,6 +921,7 @@ void test_no_allocation_in_service_or_fill()
 int main()
 {
     UNITY_BEGIN();
+    RUN_TEST(test_a_restart_aborts_the_sink);
     RUN_TEST(test_three_axis_move_emits_every_step);
     RUN_TEST(test_edges_follow_the_ideal_over_a_path);
     RUN_TEST(test_edges_follow_the_ideal_on_a_helix);

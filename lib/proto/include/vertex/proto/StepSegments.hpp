@@ -16,7 +16,8 @@ inline constexpr uint32_t MIN_STEP_INTERVAL = 4;     // ticks
 inline constexpr uint32_t MAX_STEP_INTERVAL = 65535; // ticks, what the field holds whole
 
 // Times in 2^-16 tick.
-struct Replay {
+struct Replay
+{
     uint64_t phase = 0; // of the last step played, or of the anchor
     int64_t step = 0;   // to the next one
     int16_t add = 0;

@@ -16,6 +16,8 @@ class IExtrusionSink
     [[nodiscard]] virtual core::Status push(const uint64_t* ticks, uint32_t count, int8_t dir) = 0;
     // The run is over: a pause, a restart or nothing left to play.
     virtual void endRun() = 0;
+    // The stream restarted: what was taken is not to be played. Never waits.
+    virtual void abort() = 0;
 
   protected:
     ~IExtrusionSink() = default;

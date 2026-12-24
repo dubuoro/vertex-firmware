@@ -254,6 +254,19 @@ void test_step_start_prefills_every_buffer_then_refills_one_per_buffer_finished(
     TEST_ASSERT_EQUAL_UINT32(hal::STEP_BUFFER_COUNT + 3, filler.calls);
 }
 
+void test_the_start_tick_is_the_instant_of_start()
+{
+    host::FakeTickSource clock;
+    host::FakeStepOutput fake;
+    fake.setClock(clock);
+    hal::IStepOutput& out = fake;
+    CountingFiller filler;
+    clock.advance(core::Ticks(500));
+    TEST_ASSERT_EQUAL(Status::Ok, out.start(filler.filler()));
+    clock.advance(core::Ticks(100));
+    TEST_ASSERT_EQUAL_UINT64(500, out.startTick().count());
+}
+
 void test_step_abort_stops_the_fills_and_allows_a_new_start()
 {
     host::FakeStepOutput fake;
@@ -324,6 +337,7 @@ int main()
     RUN_TEST(test_reset_is_visible_to_the_test);
     RUN_TEST(test_step_start_prefills_every_buffer_then_refills_one_per_buffer_finished);
     RUN_TEST(test_step_abort_stops_the_fills_and_allows_a_new_start);
+    RUN_TEST(test_the_start_tick_is_the_instant_of_start);
     RUN_TEST(test_blob_unwritten_copy_reads_as_erased);
     RUN_TEST(test_blob_copies_are_independent_and_io_error_is_reported);
     RUN_TEST(test_blob_copy_index_out_of_range_asserts);

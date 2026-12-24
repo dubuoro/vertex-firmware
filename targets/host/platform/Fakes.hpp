@@ -302,6 +302,7 @@ class FakeStepOutput final : public hal::IStepOutput
             return core::Status::Rejected; // an abort came in during the start
         }
         filler_ = filler;
+        start_tick_ = clock_ != nullptr ? clock_->now() : core::Tick{};
         previous_ = 0;
         oldest_ = 0;
         fifo_ = {};
@@ -311,6 +312,8 @@ class FakeStepOutput final : public hal::IStepOutput
         return core::Status::Ok;
     }
     void abort() override { filler_ = {}; }
+    core::Tick startTick() const override { return start_tick_; }
+    void setClock(const hal::ITickSource& clock) { clock_ = &clock; }
     bool running() const override
     {
         if (during_running && filler_.fn != nullptr) {
@@ -368,6 +371,8 @@ class FakeStepOutput final : public hal::IStepOutput
         }
     }
 
+    const hal::ITickSource* clock_ = nullptr;
+    core::Tick start_tick_{};
     PinObserver* observer_ = nullptr;
     core::EstopLatch* stop_latch_ = nullptr;
     bool stop_cancels_ = false;

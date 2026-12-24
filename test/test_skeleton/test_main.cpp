@@ -72,6 +72,7 @@ struct ERecorder final : motion::IExtrusionSink
         return Status::Ok;
     }
     void endRun() override {}
+    void abort() override {}
 };
 
 constexpr uint32_t TOOL_AHEAD = 1000000; // the toolhead booted half a second earlier

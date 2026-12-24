@@ -201,6 +201,9 @@ core::Status StepOutput::start(hal::StepFiller filler)
         connectToLcd(STEP_Y, 1);
         connectToLcd(STEP_Z, 2);
         running_.store(true, std::memory_order_seq_cst);
+        if (clock_ != nullptr) {
+            start_tick_ = clock_->now(); // the first byte leaves with the next line
+        }
         lcd_ll_start(&LCD_CAM);
     }
     portEXIT_CRITICAL(&lock_);
