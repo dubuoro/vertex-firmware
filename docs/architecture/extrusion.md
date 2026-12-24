@@ -29,7 +29,10 @@ priority below SYNC and FOLLOW_UP:
 - **Heartbeat.** A frame without steps, every 5 ms while a run is on, so that the deadline of §4
   does not expire in a long segment.
 - **RESUME.** Clears a stop (§4). The main board sends one at the start of every run, before its
-  first anchor.
+  first anchor. A stream that is running keeps its queue: the steps of the run before, sent ahead,
+  are not yet all played.
+
+One frame goes the other way, `StreamStopped`, with the reason of a stop the toolhead made (§4).
 
 The main board sends each frame ahead of the first step it brings into play (60 ms in the spike); the
 toolhead keeps a queue of segments (32), places each anchor on its clock with its current map and
@@ -48,8 +51,12 @@ Every frame of the stream moves a deadline of `L4_TIMEOUT_MS` (20 ms) ahead. If 
 toolhead stops pulsing, discards its queue and ignores the stream until a RESUME; the end-of-run
 anchor takes the deadline off. A cable pulled, a silent main board and a restart of the main board
 all end this way, 19.95 ms after the last frame the toolhead received, with no step of the old
-queue played. The deadline is moved by a single store, not by a read-modify-write of a register
-shared with the step interrupt.
+queue played. The deadline is counted from the reception of the frame, by the task that handles
+it, and enforced by an interrupt: a task that stalls stops the extruder.
+
+The toolhead also stops, with the same effect, on a step due more than 100 us in the past, on a full
+queue and on an anchor with no locked map. Each of these and the deadline is told to the main board,
+which stops a print that extrudes; an e-stop and a reset are reported on their own.
 
 ## 5. The sink on the main board
 

@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <cstring>
 #include <functional>
+#include <vector>
 
 #include "vertex/core/EstopLatch.hpp"
 #include "vertex/core/MachineConfig.hpp"
@@ -23,6 +24,7 @@
 #include "vertex/hal/IDriverEnable.hpp"
 #include "vertex/hal/IEndStops.hpp"
 #include "vertex/hal/IStepOutput.hpp"
+#include "vertex/hal/IStepTimer.hpp"
 #include "vertex/hal/ITickSource.hpp"
 #include "vertex/hal/IWatchdog.hpp"
 #include "vertex/motion/StepLanes.hpp"
@@ -727,6 +729,62 @@ class FakeTmc2209Bus final : public hal::IDriverBus
     uint32_t failing_ = 0;
     core::EstopLatch* trip_ = nullptr;
     size_t silent_ = DRIVERS; // none
+};
+
+// The step timer of the toolhead: runUntil() is the interrupt, the earliest of the two first.
+class FakeStepTimer final : public hal::IStepTimer
+{
+  public:
+    void attach(hal::IStepClient& client) override { client_ = &client; }
+    void step(const hal::StepAt& at) override
+    {
+        if (during_step) {
+            during_step();
+        }
+        step_ = at;
+        stepping_ = true;
+    }
+    void stopSteps() override { stepping_ = false; }
+    void setDeadline(uint32_t tick) override
+    {
+        deadline_ = tick;
+        timing_ = true;
+    }
+    void clearDeadline() override { timing_ = false; }
+
+    void runUntil(uint32_t now)
+    {
+        for (;;) {
+            const bool step = stepping_ && !ahead(step_.tick, now);
+            const bool late = timing_ && !ahead(deadline_, now);
+            if (late && (!step || !ahead(deadline_, step_.tick))) {
+                timing_ = false;
+                client_->deadline();
+            } else if (step) {
+                stepping_ = false;
+                made.push_back(step_);
+                hal::StepAt next;
+                if (client_->nextStep(step_.tick, next)) {
+                    step_ = next;
+                    stepping_ = true;
+                }
+            } else {
+                return;
+            }
+        }
+    }
+
+    std::vector<hal::StepAt> made;
+    std::function<void()> during_step; // an interrupt that lands before step() arms
+
+  private:
+    static bool ahead(uint32_t a, uint32_t b) { return static_cast<int32_t>(a - b) > 0; }
+
+    hal::IStepClient* client_ = nullptr;
+    hal::StepAt step_;
+    uint32_t deadline_ = 0;
+    bool stepping_ = false;
+    bool timing_ = false;
 };
 
 } // namespace vertex::host

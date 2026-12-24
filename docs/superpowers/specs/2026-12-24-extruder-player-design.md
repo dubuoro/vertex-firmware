@@ -35,7 +35,8 @@ For a stop the toolhead makes while the link is up:
   stalled state task stops the extruder.
 - TIM2 counts ticks of 0.5 us, the unit of a segment. An anchor is placed on it with the map in
   force and resets the phase; the end-of-run anchor takes the deadline off.
-- RESUME empties the queue and clears a stop.
+- RESUME clears a stop. A stream that is running keeps its queue: emptying it would lose the steps of
+  the run before, sent up to 34 ms ahead.
 - The deadline, a latched e-stop and a reset stop the pulses and empty the queue.
 
 ## Report of a stop
