@@ -48,6 +48,26 @@ PlannedBlock popped()
 
 } // namespace
 
+void test_a_long_move_of_e_alone_does_not_stop_between_its_chunks()
+{
+    planner.init(config());
+    TEST_ASSERT_EQUAL(Status::Ok, add(0.0F, 0.0F, 0.0F, 20.0F));
+    TEST_ASSERT_EQUAL(Status::Ok, add(0.0F, 0.0F, 0.0F, 1.0F));
+    TEST_ASSERT_EQUAL_FLOAT(0.0F, popped().v_in);
+    for (uint32_t i = 0; i < 3; ++i) {
+        TEST_ASSERT_TRUE(popped().v_in > 29.0F);
+    }
+    TEST_ASSERT_EQUAL_FLOAT(0.0F, popped().v_in); // the next move starts from rest
+}
+
+// The floor of the path speed does not raise the extruder above its limit.
+void test_the_extruder_holds_its_speed_when_the_path_is_tiny_against_its_filament()
+{
+    planner.init(config());
+    TEST_ASSERT_EQUAL(Status::Ok, add(0.5F, 0.0F, 0.0F, 1250.0F));
+    TEST_ASSERT_TRUE(popped().block.nominal_v * (1250.0F / 0.5F) <= 30.01F);
+}
+
 void test_collinear_blocks_keep_the_speed()
 {
     planner.init(config());
@@ -501,6 +521,8 @@ void test_no_block_of_a_path_of_short_segments_is_shorter_than_the_minimum()
 int main()
 {
     UNITY_BEGIN();
+    RUN_TEST(test_a_long_move_of_e_alone_does_not_stop_between_its_chunks);
+    RUN_TEST(test_the_extruder_holds_its_speed_when_the_path_is_tiny_against_its_filament);
     RUN_TEST(test_collinear_blocks_keep_the_speed);
     RUN_TEST(test_reversal_stops);
     RUN_TEST(test_e_alone_is_a_move_with_the_limits_of_the_extruder);

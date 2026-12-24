@@ -28,5 +28,6 @@ timing of a part would exist twice and could diverge.
 - The lead of the sink over the play is the committed ring and a few buffers, about 34 ms computed
   from the constants, against 60 ms in the spike; it is to be measured (#65).
 - A change of flow between blocks is held by a jump speed, as the junction geometry does not see E.
-- A sink that stays full ends in a starved stream rather than in lost steps of E.
+- A sink that stays full holds the motion, which starves a moving stream, rather than losing steps
+  of E.
 - Each prepared part with E is copied for the motion context, which costs RAM.

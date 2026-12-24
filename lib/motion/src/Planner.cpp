@@ -82,7 +82,9 @@ core::Status Planner::addMove(const float target_mm[core::AXIS_COUNT], float e_d
     float length2 = 0.0F;
     bool axes_move = false;
     for (uint8_t a = 0; a < core::AXIS_COUNT; ++a) {
-        target[a] = static_cast<int32_t>(std::lround(target_mm[a] * steps_per_mm_[a]));
+        target[a] = std::isnan(target_mm[a]) // an axis to hold
+                        ? position_[a]
+                        : static_cast<int32_t>(std::lround(target_mm[a] * steps_per_mm_[a]));
         delta[a] = target[a] - position_[a];
         const float mm = static_cast<float>(delta[a]) / steps_per_mm_[a];
         length2 += mm * mm;
@@ -119,7 +121,7 @@ core::Status Planner::addMove(const float target_mm[core::AXIS_COUNT], float e_d
             moves = moves || part[a] != 0;
         }
         if (moves) {
-            push(part, feed_mm_s, e_ratio);
+            push(part, feed_mm_s, e_ratio, c > 1);
         }
     }
     for (uint8_t a = 0; a < core::AXIS_COUNT; ++a) {
@@ -128,7 +130,7 @@ core::Status Planner::addMove(const float target_mm[core::AXIS_COUNT], float e_d
     return core::Status::Ok;
 }
 
-void Planner::push(const int32_t delta[LANES], float feed_mm_s, float e_ratio)
+void Planner::push(const int32_t delta[LANES], float feed_mm_s, float e_ratio, bool follows)
 {
     Block b;
     for (uint8_t a = 0; a < LANES; ++a) {
@@ -182,6 +184,15 @@ void Planner::push(const int32_t delta[LANES], float feed_mm_s, float e_ratio)
     const float slowest = b.length_mm / MIN_BLOCK_S;
     b.nominal_v = b.nominal_v < slowest ? b.nominal_v : slowest;
     b.nominal_v = b.nominal_v < MIN_SPEED_MM_S ? MIN_SPEED_MM_S : b.nominal_v;
+    // Not the floor, though, over the extruder: a tiny path under much filament stays slower.
+    const float flow_limit = e_max_speed_ / magnitude(e_ratio);
+    if (e_ratio != 0.0F && b.nominal_v > flow_limit) {
+        b.nominal_v = flow_limit;
+    }
+    // The chunks of one move of E alone are one straight line.
+    if (e_alone && follows) {
+        b.max_entry_v2 = b.nominal_v * b.nominal_v;
+    }
     // cos is minus the dot product of the travel directions: -1 straight on, +1 a reversal.
     if (have_last_ && !e_alone) {
         float dot = 0.0F;

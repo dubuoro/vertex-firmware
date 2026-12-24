@@ -1,5 +1,6 @@
 #include "vertex/app/MainBoard.hpp"
 
+#include <cmath>
 #include <cstring>
 
 #include "vertex/app/config_validation.hpp"
@@ -390,9 +391,13 @@ core::Status MainBoard::startMove(const gcode::Command& command)
     if (length2 == 0.0F) {
         length2 = command.e_delta_mm * command.e_delta_mm; // of E alone: its filament is its length
     }
-    if (length2 > motion::Planner::MAX_LINE_MM * motion::Planner::MAX_LINE_MM) {
+    if (length2 > motion::Planner::MAX_LINE_MM * motion::Planner::MAX_LINE_MM ||
+        !(std::fabs(command.e_delta_mm) <= motion::Planner::MAX_LINE_MM)) {
         return core::Status::TravelLimitsRange;
     }
+    // A line without axis words holds the axes: after a homing that failed, the planner is not
+    // where position_mm_ says.
+    const float hold[core::AXIS_COUNT] = {NAN, NAN, NAN};
     if (!queued) {
         const core::Status drivers = checkDrivers();
         if (drivers != core::Status::Ok) {
@@ -407,7 +412,8 @@ core::Status MainBoard::startMove(const gcode::Command& command)
         }
         motion_claimed_ = true;
     }
-    const core::Status submitted = ports_.motion.submit(target, command.e_delta_mm, speed);
+    const core::Status submitted =
+        ports_.motion.submit(command.axis_mask != 0 ? target : hold, command.e_delta_mm, speed);
     if (submitted != core::Status::Ok) {
         releaseMotionIfStopped();
         return submitted;
@@ -1117,6 +1123,7 @@ void MainBoard::poll()
         ports_.drivers.disable();
         ports_.endstops.disarm();
         homing_.cancel();
+        ports_.motion.restart(); // the queue and the E not yet taken leave with it
         apply(core::Event::Estop);
         if (holding_) {
             dropHeld();

@@ -32,13 +32,13 @@ class Planner
     // Empties the queue and takes the position as zero.
     void init(const core::MachineConfig& config);
 
-    // Appends a move to an absolute position, feeding `e_delta_mm` of filament. The position is
-    // kept in steps, so short moves do not drift; E has no position here, and the fraction of a
-    // step is carried to the next move. Ok with nothing queued for a move under one step; Rejected,
-    // and nothing queued, when the move, split in blocks, does not fit. A move of E alone has the
-    // length of its filament, and starts and ends at rest.
-    // The limits of the job for the moves added after; zero leaves one as it is. They only lower
-    // what the configuration allows (configuration §4).
+    // An axis given as NaN is held where the planner has it. Appends a move to an absolute
+    // position, feeding `e_delta_mm` of filament. The position is kept in steps, so short moves do
+    // not drift; E has no position here, and the fraction of a step is carried to the next move. Ok
+    // with nothing queued for a move under one step; Rejected, and nothing queued, when the move,
+    // split in blocks, does not fit. A move of E alone has the length of its filament, and starts
+    // and ends at rest. The limits of the job for the moves added after; zero leaves one as it is.
+    // They only lower what the configuration allows (configuration §4).
     void setLimits(float velocity_mm_s, float accel_mm_s2);
     [[nodiscard]] core::Status addMove(const float target_mm[core::AXIS_COUNT], float e_delta_mm,
                                        float feed_mm_s);
@@ -73,7 +73,7 @@ class Planner
     bool popBrake(PlannedBlock& out);
     void consume();
     // `e_ratio` is the filament of each mm of path, 0 for a move of E alone.
-    void push(const int32_t delta[LANES], float feed_mm_s, float e_ratio);
+    void push(const int32_t delta[LANES], float feed_mm_s, float e_ratio, bool follows);
     void recalculate(uint32_t added);
 
     Block queue_[CAPACITY];

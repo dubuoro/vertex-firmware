@@ -39,8 +39,8 @@ class Motion
     // Before the other contexts run. The position is zero. With no sink, E is planned and dropped.
     void init(const core::MachineConfig& config, IExtrusionSink* sink = nullptr);
 
-    // State context. A move to an absolute position, mm, feeding `e_delta_mm` of filament. Rejected
-    // when the queue is full.
+    // State context. A move to an absolute position, mm (NaN holds an axis), feeding `e_delta_mm`
+    // of filament. Rejected when the queue is full.
     [[nodiscard]] core::Status submit(const float target_mm[core::AXIS_COUNT], float e_delta_mm,
                                       float feed_mm_s);
     // State context. The job limits, for the moves submitted after; zero leaves one as it is.

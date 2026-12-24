@@ -58,8 +58,8 @@ shared with the step interrupt.
   segment.
 - The interface has two operations: push a batch of at most 32 step times of one direction, in
   ticks of the step stream, and end a run (a pause, a restart or nothing left to play). A push
-  returns `Rejected` when there is no room and never blocks. A sink that stays full ends in a
-  starved stream, and no step is dropped on the way. An abort, which never waits and is safe to
+  returns `Rejected` when there is no room and never blocks. No step is dropped for a sink that stays
+  full: the motion waits for it, and a stream still moving then ends starved. An abort, which never waits and is safe to
   call from the stop path ([state](state.md) §4), comes with the link (#229).
 - The motion context computes the times from each prepared part and hands over none past where a
   pause asked at that moment would cut, so nothing sent is ever recalled

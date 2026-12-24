@@ -61,9 +61,13 @@ const uint8_t TOOL_IMAGE[TOOL_IMAGE_BYTES] = {0x00, 0x40, 0x00, 0x20, 0xC1, 0x28
 struct ERecorder final : motion::IExtrusionSink
 {
     int32_t steps = 0;
+    bool full = false;
 
     Status push(const uint64_t* /*ticks*/, uint32_t count, int8_t dir) override
     {
+        if (full) {
+            return Status::Rejected;
+        }
         steps += dir * static_cast<int32_t>(count);
         return Status::Ok;
     }
@@ -953,6 +957,51 @@ void test_many_absolute_extrusions_add_up_to_the_last_e()
     }
     finishMoves(rig);
     TEST_ASSERT_INT32_WITHIN(1, 2673, rig.extruded.steps); // 6.682 mm at 400 steps/mm
+}
+
+// The planner is left at the target of a homing that failed: a move of E alone holds the axes.
+void test_a_retraction_after_a_failed_homing_moves_no_axis()
+{
+    Rig rig;
+    rig.boot(false);
+    rig.endstops.place(0, 80'000); // 1000 mm, past the travel: the approach runs out
+    rig.console.type("G28 X");
+    rig.run(2); // the homing begins
+    finishMoves(rig);
+    TEST_ASSERT_EQUAL_UINT8(0, rig.main.facets().homed_mask);
+    TEST_ASSERT_TRUE(rig.steps.edges() > 0); // the approach ran out
+    const uint32_t edges = rig.steps.edges();
+    typeAndWait(rig, "G1 E-2 F1800");
+    finishMoves(rig);
+    TEST_ASSERT_EQUAL_UINT32(edges, rig.steps.edges());
+    TEST_ASSERT_EQUAL_INT32(-800, rig.extruded.steps);
+}
+
+void test_e_past_the_longest_line_is_refused_on_a_move_of_the_axes_too()
+{
+    Rig rig;
+    rig.boot();
+    for (const char* line : {"G1 X10 E2000 F600", "G1 X0.001 E-2000 F600"}) {
+        rig.console.type(line);
+        rig.run(1);
+        TEST_ASSERT_EQUAL_STRING_MESSAGE("!! travel", rig.console.lastOutput(), line);
+    }
+    TEST_ASSERT_EQUAL(core::Activity::None, rig.main.facets().activity);
+}
+
+void test_an_estop_drops_the_e_not_yet_taken()
+{
+    Rig rig;
+    rig.boot();
+    rig.extruded.full = true;
+    typeAndWait(rig, "G1 E5 F600");
+    rig.run(20);
+    rig.console.type("M112");
+    rig.run(2);
+    rig.extruded.full = false;
+    rig.run(20);
+    TEST_ASSERT_EQUAL(TopState::Estop, rig.main.state());
+    TEST_ASSERT_EQUAL_INT32(0, rig.extruded.steps);
 }
 
 } // namespace
@@ -2801,6 +2850,9 @@ int main()
     RUN_TEST(test_g4_is_answered_after_its_time_at_rest);
     RUN_TEST(test_m112_and_m25_act_while_a_line_is_held);
     RUN_TEST(test_a_retraction_before_homing_moves_only_e);
+    RUN_TEST(test_a_retraction_after_a_failed_homing_moves_no_axis);
+    RUN_TEST(test_e_past_the_longest_line_is_refused_on_a_move_of_the_axes_too);
+    RUN_TEST(test_an_estop_drops_the_e_not_yet_taken);
     RUN_TEST(test_a_held_line_extrudes_once);
     RUN_TEST(test_a_refused_line_leaves_e_where_it_was);
     RUN_TEST(test_g92_e0_and_the_modes_keep_the_total_exact);

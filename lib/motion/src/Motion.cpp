@@ -248,7 +248,8 @@ void Motion::service()
 
 bool Motion::prepare()
 {
-    // A sink that stays full ends in a starved stream, and no step of E is lost on the way.
+    // A sink that stays full is waited for, and no step of E is lost: a stream still moving
+    // starves.
     if (e_count_ == PARTS) {
         return false;
     }
