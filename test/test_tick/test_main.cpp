@@ -1,5 +1,6 @@
 // Host test of the time base (#33, ADR 0005): the Tick and Ticks types of core and the time map
 // of proto.
+#include <initializer_list>
 #include <type_traits>
 #include <unity.h>
 
@@ -116,6 +117,25 @@ void test_map_does_not_overflow_at_the_skew_limit_over_ten_hours()
     TEST_ASSERT_EQUAL_UINT64(TEN_HOURS + TEN_HOURS / 1000, map.toMain(Tick(TEN_HOURS)).count());
 }
 
+void test_the_map_goes_back_to_within_a_tick()
+{
+    constexpr uint64_t HOUR = 3600ULL * TICKS_PER_S;
+    for (int32_t skew : {24'000, -24'000, proto::TimeMap::MAX_SKEW_PPB}) {
+        proto::TimeMap map;
+        TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(Status::Ok),
+                                static_cast<uint8_t>(map.init(Tick(HOUR), Tick(7'000'000), skew)));
+        // Before the reference too: a time a little older than the last pair.
+        for (uint64_t at = HOUR - 1'000'000; at < 2 * HOUR; at += 33'333'331) {
+            const uint64_t back = map.toToolhead(map.toMain(Tick(at < HOUR ? HOUR : at))).count();
+            TEST_ASSERT_UINT64_WITHIN(1, at < HOUR ? HOUR : at, back);
+        }
+        TEST_ASSERT_UINT64_WITHIN(
+            1, HOUR - 2'000'000,
+            map.toToolhead(Tick(5'000'000)).count() +
+                static_cast<uint64_t>(-2'000'000LL * skew / (1'000'000'000 + skew)));
+    }
+}
+
 void test_a_skew_beyond_the_limit_is_refused()
 {
     proto::TimeMap map;
@@ -137,6 +157,7 @@ int main()
     RUN_TEST(test_map_does_not_accumulate_error_over_ten_hours);
     RUN_TEST(test_map_is_monotonic_for_either_sign_of_skew);
     RUN_TEST(test_map_does_not_overflow_at_the_skew_limit_over_ten_hours);
+    RUN_TEST(test_the_map_goes_back_to_within_a_tick);
     RUN_TEST(test_a_skew_beyond_the_limit_is_refused);
     return UNITY_END();
 }

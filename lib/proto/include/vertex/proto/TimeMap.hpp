@@ -38,6 +38,15 @@ class TimeMap
         return core::Tick(main_ref_.count() + dt + static_cast<uint64_t>(correction));
     }
 
+    // The inverse, to within a tick. A main time before main_ref is allowed, as long as the result
+    // is not before toolhead time zero.
+    constexpr core::Tick toToolhead(core::Tick main) const
+    {
+        const int64_t dm = static_cast<int64_t>(main.count() - main_ref_.count());
+        const int64_t dt = dm - dm * skew_ppb_ / (1'000'000'000 + skew_ppb_);
+        return core::Tick(toolhead_ref_.count() + static_cast<uint64_t>(dt));
+    }
+
   private:
     core::Tick toolhead_ref_;
     core::Tick main_ref_;
