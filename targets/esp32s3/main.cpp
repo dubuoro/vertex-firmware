@@ -106,6 +106,7 @@ extern "C" void app_main()
     VERTEX_ALWAYS_ASSERT(console.init() == Status::Ok);
     VERTEX_ALWAYS_ASSERT(driver_bus.init() == Status::Ok);
     can.setEstopTargets(latch, steps);
+    can.setClock(clock);
     VERTEX_ALWAYS_ASSERT(can.init() == Status::Ok);
     VERTEX_ALWAYS_ASSERT(steps.init() == Status::Ok);
     // Not asserted: without its partition the read fails and the board says so in ERROR.

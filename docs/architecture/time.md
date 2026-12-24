@@ -33,7 +33,9 @@ the core at 13,000 steps/s) and on the ESP32-S3 5 cycles more ([phase 0 report](
 - Each board counts its own ticks, free-running. No board adjusts its timer to the other.
 - The main board is the reference. The toolhead holds a linear map from the main board time to its
   own, `main = (1 + skew) * toolhead + offset`, estimated from pairs of timestamps exchanged over
-  CAN.
+  CAN: an alpha-beta filter on the offset and the skew, in integers
+  (`proto::ClockEstimator`), locked after 16 pairs. Once locked it drops a pair far from the
+  prediction, and starts over after 8 of them in a row; it also starts over when the link falls.
 - The map is applied in `proto`, once for each batch of steps and not for each step. The skew is
   fixed point (parts per billion), not `float`, so the conversion does not accumulate error. It is
   anchored at a pair of timestamps and computed from it each time, and the skew is refused beyond
@@ -58,8 +60,8 @@ In order, the cheapest first:
 
 ## 5. Not decided
 
-- A synchronisation period other than 100 ms, and the 0.5 us tick of §1 on the bench: the spike
-  counted 1 us ticks on the toolhead, because its estimate is in us.
+- A synchronisation period other than 100 ms. The estimate counts the 0.5 us ticks of §1; its error
+  on the two boards is not measured (the spike counted 1 us), and its gains are not tuned.
 - The bound for re-locking after a persistent step of the offset: the estimator in the spike
   starts over after 8 consecutive outliers (fixed in `4edcd76`), a value that is an assumption
   until a run of outliers is measured on a healthy link (#50, #19).

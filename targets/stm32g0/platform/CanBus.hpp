@@ -26,6 +26,10 @@ class CanBus final : public hal::ICanBus
 
     // Frames received into a full ring since boot, and lost (#110). An ESTOP has acted before that.
     uint32_t droppedFrames() const override { return received_.dropped(); }
+    bool takeTxTick(uint32_t& /*tick*/) override
+    {
+        return false;
+    } // the toolhead sends no stamped frame
 
     // Called by the FDCAN interrupt vector, and by nothing else.
     static void onInterrupt();

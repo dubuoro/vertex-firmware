@@ -149,6 +149,9 @@ void CanBus::onInterrupt()
         }
         hal::CanFrame frame;
         frame.id = header.Identifier;
+        // The reception, for the time map (time §3): TIM2 is the tick. Read for each frame, so
+        // that one that arrives while another is drained is not stamped before it came.
+        frame.rx_tick = TIM2->CNT;
         frame.dlc = static_cast<uint8_t>(header.DataLength);
         for (size_t i = 0; i < frame.data.size(); ++i) {
             frame.data[i] = data[i];

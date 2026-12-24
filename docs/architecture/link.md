@@ -10,15 +10,16 @@ Classic CAN 2.0B frames with 11-bit identifiers ([hardware](hardware.md) §1.3).
 each message and each direction, in order of arbitration priority: a lower value wins the bus. A
 frame whose identifier is known but whose length is not the message's is ignored.
 
-| Identifier | Message            | From     | Length | Payload                                                                                  |
-| ---------- | ------------------ | -------- | ------ | ---------------------------------------------------------------------------------------- |
-| `0x001`    | `ESTOP`            | either   | 1      | The reason, one byte of `EstopReason`                                                    |
-| `0x002`    | `RESET`            | main     | 0      | None                                                                                     |
-| `0x003`    | `SYNC`             | main     | 4      | Low 32 bits of the main board time, ticks                                                |
-| `0x010`    | `HELLO_MAIN`       | main     | 4      | The identifier of the firmware build                                                     |
-| `0x011`    | `HELLO_TOOLHEAD`   | toolhead | 5      | The identifier of the firmware build, the state of the toolhead (one byte of `TopState`) |
-| `0x020`    | `TOOLHEAD_DROPPED` | toolhead | 4      | Frames the receive ring of the toolhead refused since boot (§3)                          |
-| `0x3F0`    | `BOOT_REQUEST`     | main     | 1      | The byte `0x02`: enter the bootloader ([update](update.md) §2)                           |
+| Identifier | Message            | From     | Length | Payload                                                                                                                 |
+| ---------- | ------------------ | -------- | ------ | ----------------------------------------------------------------------------------------------------------------------- |
+| `0x001`    | `ESTOP`            | either   | 1      | The reason, one byte of `EstopReason`                                                                                   |
+| `0x002`    | `RESET`            | main     | 0      | None                                                                                                                    |
+| `0x003`    | `SYNC`             | main     | 5      | Low 32 bits of the main board time, ticks, and a sequence number                                                        |
+| `0x004`    | `FOLLOW_UP`        | main     | 5      | The main board tick at the transmit-done of the `SYNC` of the sequence number that follows it                           |
+| `0x010`    | `HELLO_MAIN`       | main     | 4      | The identifier of the firmware build                                                                                    |
+| `0x011`    | `HELLO_TOOLHEAD`   | toolhead | 5      | The identifier of the firmware build, the state of the toolhead (one byte of `TopState`; bit 7: the time map is locked) |
+| `0x020`    | `TOOLHEAD_DROPPED` | toolhead | 4      | Frames the receive ring of the toolhead refused since boot (§3)                                                         |
+| `0x3F0`    | `BOOT_REQUEST`     | main     | 1      | The byte `0x02`: enter the bootloader ([update](update.md) §2)                                                          |
 
 `0x3F0` is also the admin identifier of Katapult and carries, in the bench images alone, the bench
 commands to the toolhead, three bytes long ([conventions](conventions.md) §9). While the main board
@@ -26,7 +27,7 @@ updates the toolhead, the two also exchange the frames of Katapult ([update](upd
 message of this table but `BOOT_REQUEST` and `ESTOP`.
 
 Integers are little-endian. The extruder stream has identifiers of its own, below `SYNC`
-([extrusion](extrusion.md) §2).
+and `FOLLOW_UP` ([extrusion](extrusion.md) §2).
 
 ## 2. Handshake
 
@@ -58,7 +59,12 @@ equal in the two images of one checkout; it does not change with a document, a t
 
 The main board sends `SYNC` every 100 ms in `IDLE` and `ACTIVE`. The toolhead keeps the time of the
 last one and the link facet: `UP` on receipt, `DOWN` when 300 ms (three periods) pass without one
-([state](state.md) §5). The map of [time](time.md) §3 is estimated from the pairs of timestamps.
+([state](state.md) §5).
+
+The map of [time](time.md) §3 is estimated from the pairs of timestamps: the toolhead takes the tick
+at which it received a `SYNC`, and the `FOLLOW_UP` gives the main board tick at which that `SYNC`
+left. A `FOLLOW_UP` of another number makes no pair, and a link that falls drops the estimate. Each
+hello of the toolhead says whether the map is locked.
 
 The link facet of the main board follows the answers to its hello: `UP` while a `HELLO_TOOLHEAD` of
 its own build arrived in the last 300 ms, `DOWN` after that, with the state the toolhead had reported

@@ -74,16 +74,18 @@ struct ERecorder final : motion::IExtrusionSink
     void endRun() override {}
 };
 
+constexpr uint32_t TOOL_AHEAD = 1000000; // the toolhead booted half a second earlier
+
 // Both boards and everything they stand on. The main board is node a of the bus, the toolhead b.
 struct Rig
 {
     explicit Rig(uint32_t tool_version = VERSION, bool with_config = true,
                  uint32_t image_bytes = TOOL_IMAGE_BYTES)
-        : main_dog(clock), endstops(steps), tool_dog(clock),
+        : main_dog(clock), endstops(steps), tool_dog(tool_clock),
           main({clock, bus.a(), main_drivers, tmc, main_dog, main_reset, steps, store, console, web,
                 main_latch, interlock, motion, endstops, &extruded},
                {VERSION, core::Ticks(2'000'000), 110, {TOOL_IMAGE, image_bytes}}),
-          tool({clock, bus.b(), extruder, tool_dog, tool_reset, tool_boot, tool_latch},
+          tool({tool_clock, bus.b(), extruder, tool_dog, tool_reset, tool_boot, tool_latch},
                {tool_version, core::Ticks(2'000'000)})
     {
         if (with_config) {
@@ -91,6 +93,9 @@ struct Rig
             store.load(0, blob.data(), blob.size());
         }
         steps.watch(motion::stepLane(0));
+        tool_clock.advance(core::Ticks(TOOL_AHEAD));
+        bus.a().setClock(clock);
+        bus.b().setClock(tool_clock);
     }
 
     // One buffer of the ring: the interrupt fills it and wakes the motion task.
@@ -105,6 +110,7 @@ struct Rig
     void pass(bool poll_main = true)
     {
         clock.advance(core::Ticks(STEP));
+        tool_clock.advance(core::Ticks(STEP));
         drained_ += STEP;
         while (drained_ >= hal::STEP_BUFFER_BYTES) {
             buffer();
@@ -154,11 +160,11 @@ struct Rig
     {
         tool.~Toolhead();
         tool_dog.~FakeWatchdog();
-        new (&tool_dog) host::FakeWatchdog(clock);
+        new (&tool_dog) host::FakeWatchdog(tool_clock);
         tool_latch.~EstopLatch();
         new (&tool_latch) core::EstopLatch();
         new (&tool) toolhead::Toolhead(
-            {clock, bus.b(), extruder, tool_dog, tool_reset, tool_boot, tool_latch},
+            {tool_clock, bus.b(), extruder, tool_dog, tool_reset, tool_boot, tool_latch},
             {tool_version_, core::Ticks(2'000'000)});
         TEST_ASSERT_EQUAL(Status::Ok, tool.init());
     }
@@ -167,6 +173,7 @@ struct Rig
     uint32_t stops_heard = 0;
 
     host::FakeTickSource clock;
+    host::FakeTickSource tool_clock; // the toolhead counts from its own reset
     host::VirtualCanBus bus;
     host::FakeDriverEnable main_drivers;
     host::FakeTmc2209Bus tmc;
@@ -1050,6 +1057,92 @@ void test_an_estop_drops_the_e_not_yet_taken()
     TEST_ASSERT_EQUAL_INT32(0, rig.extruded.steps);
 }
 
+// Runs until both boards read the map as locked, for at most two seconds.
+void runUntilSynced(Rig& rig)
+{
+    const core::Tick until = rig.clock.now() + core::Ticks(4'000'000);
+    while (!rig.main.toolheadSynced() && rig.clock.now() < until) {
+        rig.run(1);
+    }
+    TEST_ASSERT_TRUE(rig.main.toolheadSynced());
+    TEST_ASSERT_TRUE(rig.tool.synced());
+}
+
+void test_the_toolhead_locks_to_the_main_board_clock()
+{
+    Rig rig;
+    rig.boot();
+    TEST_ASSERT_FALSE(rig.main.toolheadSynced());
+    TEST_ASSERT_FALSE(rig.tool.synced());
+    runUntilSynced(rig);
+}
+
+// The map the toolhead holds puts a main board time where its own clock will read it.
+void test_the_map_of_the_toolhead_matches_the_two_clocks()
+{
+    Rig rig;
+    rig.boot();
+    runUntilSynced(rig);
+    rig.run(400);
+    const proto::ClockEstimator& estimate = rig.tool.clockEstimate();
+    const uint32_t main_low = static_cast<uint32_t>(rig.clock.now().count());
+    const core::Tick local =
+        estimate.map().toToolhead(estimate.extend(main_low, rig.tool_clock.now()));
+    TEST_ASSERT_UINT64_WITHIN(2, rig.tool_clock.now().count(), local.count());
+}
+
+void test_a_restarted_toolhead_locks_again()
+{
+    Rig rig;
+    rig.boot();
+    runUntilSynced(rig);
+    rig.restartToolhead();
+    TEST_ASSERT_FALSE(rig.tool.synced());
+    rig.run(25);
+    TEST_ASSERT_FALSE(rig.main.toolheadSynced());
+    runUntilSynced(rig);
+}
+
+void test_a_lost_link_reads_unsynced()
+{
+    Rig rig;
+    rig.boot();
+    runUntilSynced(rig);
+    rig.bus.cut();
+    rig.run(100);
+    TEST_ASSERT_FALSE(rig.main.toolheadSynced());
+    TEST_ASSERT_FALSE(rig.tool.synced());
+}
+
+// The toolhead alone, the main board's frames made by hand.
+void test_only_a_follow_up_of_the_last_sync_makes_a_pair()
+{
+    Rig rig;
+    TEST_ASSERT_EQUAL(Status::Ok, rig.tool.init());
+    const auto pair = [&](uint8_t seq, uint8_t follow_seq, bool with_sync) {
+        rig.clock.advance(proto::SYNC_PERIOD);
+        rig.tool_clock.advance(proto::SYNC_PERIOD);
+        const uint32_t at = static_cast<uint32_t>(rig.clock.now().count());
+        if (with_sync) {
+            (void)rig.bus.a().send(proto::makeSync(rig.clock.now(), seq));
+        }
+        (void)rig.bus.a().send(proto::makeFollowUp(at, follow_seq));
+        rig.tool.poll();
+    };
+    for (uint8_t i = 0; i < 40; ++i) {
+        pair(i, static_cast<uint8_t>(i + 1U), true);  // of another SYNC
+        pair(i, static_cast<uint8_t>(i + 2U), false); // of a SYNC that was lost
+    }
+    TEST_ASSERT_FALSE(rig.tool.synced());
+    for (uint8_t i = 100; i < 115; ++i) {
+        pair(i, i, true);
+        pair(i, i, false); // twice: the SYNC is paired once
+    }
+    TEST_ASSERT_FALSE(rig.tool.synced());
+    pair(115, 115, true);
+    TEST_ASSERT_TRUE(rig.tool.synced());
+}
+
 } // namespace
 
 void test_both_boards_boot_to_idle_through_the_handshake()
@@ -1913,6 +2006,7 @@ void test_the_watchdogs_expire_without_polling_and_not_with_it()
     TEST_ASSERT_FALSE(rig.main_dog.expired());
     TEST_ASSERT_FALSE(rig.tool_dog.expired());
     rig.clock.advance(core::Ticks(2'000'000));
+    rig.tool_clock.advance(core::Ticks(2'000'000));
     TEST_ASSERT_TRUE(rig.main_dog.expired());
     TEST_ASSERT_TRUE(rig.tool_dog.expired());
 }
@@ -2803,6 +2897,11 @@ int main()
 {
     UNITY_BEGIN();
     RUN_TEST(test_both_boards_boot_to_idle_through_the_handshake);
+    RUN_TEST(test_the_toolhead_locks_to_the_main_board_clock);
+    RUN_TEST(test_the_map_of_the_toolhead_matches_the_two_clocks);
+    RUN_TEST(test_a_restarted_toolhead_locks_again);
+    RUN_TEST(test_a_lost_link_reads_unsynced);
+    RUN_TEST(test_only_a_follow_up_of_the_last_sync_makes_a_pair);
     RUN_TEST(test_without_a_toolhead_the_main_board_stays_in_init);
     RUN_TEST(test_a_boot_request_takes_the_toolhead_to_the_bootloader);
     RUN_TEST(test_a_version_mismatch_leaves_both_boards_in_error);

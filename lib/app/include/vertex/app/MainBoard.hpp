@@ -85,6 +85,8 @@ class MainBoard
     // nothing else may reset the board.
     bool updating() const { return update_.active() || update_.step() == UpdateStep::Done; }
     bool toolheadKnown() const { return toolhead_known_; }
+    // Whether the toolhead holds a map of this board's clock, as its last hello said (time §3).
+    bool toolheadSynced() const { return link_ == core::LinkState::Up && toolhead_synced_; }
     core::TopState toolheadState() const { return toolhead_state_; }
     const core::MachineConfig& config() const { return config_; }
     // Where the last accepted line ends.
@@ -136,6 +138,7 @@ class MainBoard
     void pollHoming();
     void advanceHoming();
     void sendPeriodic();
+    void sendFollowUp();
     void watchLink();
     void stopForToolhead();
     core::Status toolheadStatus() const;
@@ -168,6 +171,7 @@ class MainBoard
     core::Facets facets_{};
     core::LinkState link_ = core::LinkState::Down;
     bool toolhead_known_ = false;
+    bool toolhead_synced_ = false;
     core::Tick heard_{};     // the last hello of a toolhead of this build
     bool lost_said_ = false; // "toolhead link up" follows a loss that was said, alone
     core::TopState toolhead_state_ = core::TopState::Init;
@@ -175,6 +179,8 @@ class MainBoard
     bool config_ok_ = false;
     float position_mm_[core::AXIS_COUNT] = {0.0F, 0.0F, 0.0F};
     core::Tick next_send_{};
+    uint8_t sync_seq_ = 0;
+    bool follow_up_due_ = false; // the tick of the last SYNC is not sent yet
     core::Tick next_driver_read_{};
     bool driver_lost_ = false; // until the drivers are set up again
     uint8_t next_driver_ = 0;

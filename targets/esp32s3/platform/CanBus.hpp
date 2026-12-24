@@ -12,6 +12,7 @@
 #pragma GCC diagnostic pop
 #include "freertos/FreeRTOS.h"
 
+#include "Platform.hpp"
 #include "vertex/core/EstopLatch.hpp"
 #include "vertex/core/RamCode.hpp"
 #include "vertex/core/SpscRing.hpp"
@@ -38,6 +39,9 @@ class CanBus final : public hal::ICanBus
     hal::CanBusState state() const override;
     // Frames received into a full ring since boot, and lost (#88). An ESTOP has acted before that.
     uint32_t droppedFrames() const override { return received_.dropped(); }
+    [[nodiscard]] bool takeTxTick(uint32_t& tick) override;
+    // Before init(): the tick of a transmit-done is read from here (time §3).
+    void setClock(const TickSource& clock) { clock_ = &clock; }
     [[nodiscard]] core::Status recover() override;
     // For the halt notifier alone, from the other core, once the state task no longer sends
     // (core::HaltNotice). Once it returns Ok it is not called again: the driver keeps the frame.
@@ -93,6 +97,10 @@ class CanBus final : public hal::ICanBus
     core::SpscRing<hal::CanFrame, 32> received_;
     BaseType_t core_ = 0;
     volatile bool recovering_ = false;
+    const TickSource* clock_ = nullptr;
+    uint32_t tx_tick_ = 0; // under lock_, as the two below
+    bool stamped_ = false;
+    uint32_t stamp_slot_ = QUEUE_DEPTH; // of the last frame sent with stamp_tx; none at the depth
 #ifdef VERTEX_BENCH
     volatile uint32_t bench_reply_ = 0;
     volatile bool bench_reply_valid_ = false; // written after the value
