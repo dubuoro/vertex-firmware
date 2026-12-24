@@ -160,6 +160,12 @@ production images run none of it. A bench image has a build identifier of its ow
 the other board. CI builds and checks both. A bench image is not flashed
 for normal use.
 
+**After a flash of either board** `M115` is sent on the console and its `FIRMWARE_VERSION` compared
+with the identifier of the build: `FIRMWARE_NAME:Vertex FIRMWARE_VERSION:<8 digits>`. A production
+image prints the value of `.pio/generated/vertex_build_id.h`, a bench image that value with the top
+bit inverted (`dcad3d96` is printed `5cad3d96`). `M115` answers for the main board; `IDLE` after the
+reset says that the toolhead runs the same build ([link messages](link.md) §2).
+
 **What `library.json` does not do:** its `dependencies` do not isolate layers, since all
 libraries share one include path. Rank and the forbidden edges are enforced by
 `tools/check_layering.py`.
