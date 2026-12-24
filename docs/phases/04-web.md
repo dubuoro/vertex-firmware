@@ -275,7 +275,8 @@ the oldest, and three connections in a row were answered.
 - Which component writes on the boots that show writes is not confirmed.
 - The soak had little network traffic after its first 80 s, and no step count at the pins. Traffic
   of HTTP during motion and short segments were measured later (#176); a job from storage was not.
-- A network that is off at boot and turned on later, and a wrong password, were not tried: #190 is
-  open.
+- Run after the phase (#190), 2026-12-23, `-bench` images, a second access point: off at boot, one
+  `net join failed, reason 201` and the board in `IDLE`; turned on later, `net 192.168.0.100` with no
+  reset. With a wrong password, one `net join failed, reason 15`, the board in `IDLE` and answering.
 - The first join after a reset can fail with reason 208, and the web side waits for the retry: #202
   is open.
