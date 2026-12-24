@@ -5,8 +5,8 @@ Status: DONE
 ## Scope
 
 The XYZ motion of a sliced file runs on the machine from the serial console, so that the planner
-meets real G-code before the web interface and the job storage are built on it. The design is in
-`docs/superpowers/specs/2026-12-20-phase3-gcode-design.md`; the exit criteria are in `README.md`.
+meets real G-code before the web interface and the job storage are built on it. The exit criteria
+are in `README.md`.
 
 In scope: the parser for the commands a sliced file needs, the flow control of the console (one line
 held, `ok` when it is taken), the job limits of `M204` and `SET_VELOCITY_LIMIT` in order with the
@@ -197,7 +197,7 @@ or 40 ms (Y, Z) that fits in the ramp:
 
 ## Architecture changes
 
-None. No architecture document describes the command set; it is in the design spec of the phase.
+None. No architecture document describes the command set.
 
 ## Carried forward
 
