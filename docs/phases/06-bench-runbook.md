@@ -92,7 +92,9 @@ The limits are written in the issues before the run. "Last edge" is the last STE
 | Reset of the main     | Its reset in a move                 | D1 ends from 0 to 25 ms after D0                                   |
 | Reset of the toolhead | Its reset button in a move          | No step of D1 after the reset; D0 ends at most 400 ms after D1     |
 
-The move is `G1 X160 E40 F600`, after `G28 X`. After each case both boards are brought back to
+The move is `G1 X146.475 E28 F600`, after `G28 X`, and `F150` in the cases made by hand. It puts
+11,718 steps on each channel, which the limit of 100 us needs: with unequal counts the steps of the
+two axes are rounded at different places, and E stands up to one of its steps from X. After each case both boards are brought back to
 `IDLE` and X is homed again. The pin of a board in reset is not driven: an edge of D1 or D2 while
 the toolhead restarts is told from a step by its width.
 
