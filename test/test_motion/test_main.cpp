@@ -294,6 +294,192 @@ void test_a_pause_and_resume_keep_the_e_count()
     TEST_ASSERT_EQUAL_UINT32(2, r.ends);
 }
 
+// The net steps of E the sink has for ticks up to `at`.
+int32_t eAt(const Recorder& r, uint64_t at)
+{
+    int32_t n = 0;
+    for (size_t i = 0; i < r.ticks.size() && r.ticks[i] <= at; ++i) {
+        n += r.dirs[i];
+    }
+    return n;
+}
+
+// Rising, never closer than the extruder can step (500 mm/s at 80 steps/mm, 50 ticks).
+bool stepsApart(const Recorder& r)
+{
+    for (size_t i = 1; i < r.ticks.size(); ++i) {
+        if (r.ticks[i] < r.ticks[i - 1] + 50) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// As eTurn, and no step so late that the pins, a ring behind, have less than 10 ms of it.
+void advanceRun(Stream& s, const Recorder& r)
+{
+    for (uint32_t i = 0; i < 100'000 && !engine.idle(); ++i) {
+        const size_t before = r.ticks.size();
+        const uint64_t filled = s.ticks;
+        eTurn(s, r);
+        if (r.ticks.size() > before) {
+            TEST_ASSERT_TRUE(r.ticks[before] + motion::RING_TICKS >= filled + 20'000);
+        }
+    }
+    TEST_ASSERT_TRUE(engine.idle());
+}
+
+// X 100 mm and E 10 mm at 100 mm/s: in the cruise E leads by K times its speed, 80 steps at 0.1 s.
+void test_an_advance_leads_in_the_cruise_and_ends_on_the_exact_count()
+{
+    Recorder r;
+    engine.init(config(), &r);
+    TEST_ASSERT_EQUAL(Status::Ok, engine.setPressureAdvance(0.1F));
+    TEST_ASSERT_EQUAL(Status::Ok, feed(100.0F, 10.0F));
+    Stream s;
+    advanceRun(s, r);
+    TEST_ASSERT_EQUAL_UINT32(8000, s.edges[0].size());
+    for (const size_t x : {3000U, 4000U, 5000U}) {
+        TEST_ASSERT_INT32_WITHIN(2, static_cast<int32_t>(x / 10U) + 80, eAt(r, s.edges[0][x]));
+    }
+    TEST_ASSERT_EQUAL_INT32(800, eAt(r, UINT64_MAX));
+    TEST_ASSERT_TRUE(r.ticks.size() > 800); // the advance is taken back at the end
+    // The stream starts from 0: E, which leads the move, is as far from it as a move without one.
+    TEST_ASSERT_TRUE(r.ticks.front() >= FIRST_TICK);
+    TEST_ASSERT_TRUE(stepsApart(r));
+    TEST_ASSERT_EQUAL_UINT32(1, r.ends);
+}
+
+void test_an_advance_of_zero_leaves_the_times_of_e_as_they_were()
+{
+    Recorder plain;
+    engine.init(config(), &plain);
+    TEST_ASSERT_EQUAL(Status::Ok, feed(20.0F, 1.0F));
+    Stream a;
+    eRun(a, plain);
+    Recorder zero;
+    engine.init(config(), &zero);
+    TEST_ASSERT_EQUAL(Status::Ok, engine.setPressureAdvance(0.1F));
+    TEST_ASSERT_EQUAL(Status::Ok, engine.setPressureAdvance(0.0F));
+    TEST_ASSERT_EQUAL(Status::Ok, feed(20.0F, 1.0F));
+    Stream b;
+    eRun(b, zero);
+    TEST_ASSERT_EQUAL_size_t(plain.ticks.size(), zero.ticks.size());
+    TEST_ASSERT_EQUAL_UINT64_ARRAY(plain.ticks.data(), zero.ticks.data(), plain.ticks.size());
+}
+
+// A travel after an extrusion, at full speed through the junction, and a retraction after it.
+void test_an_advance_through_a_travel_and_a_retraction_keeps_the_count()
+{
+    Recorder r;
+    engine.init(config(), &r);
+    TEST_ASSERT_EQUAL(Status::Ok, engine.setPressureAdvance(0.1F));
+    TEST_ASSERT_EQUAL(Status::Ok, feed(50.0F, 5.0F));
+    TEST_ASSERT_EQUAL(Status::Ok, feed(100.0F, 0.0F));
+    TEST_ASSERT_EQUAL(Status::Ok, feed(100.0F, -2.0F));
+    Stream s;
+    advanceRun(s, r);
+    TEST_ASSERT_EQUAL_INT32(400 - 160, eAt(r, UINT64_MAX));
+    TEST_ASSERT_TRUE(stepsApart(r));
+}
+
+void test_an_advance_keeps_the_count_through_pauses()
+{
+    for (const uint32_t fills : {0U, 70U, 200U, 500U, 900U, 1900U}) {
+        Recorder r;
+        engine.init(config(), &r);
+        TEST_ASSERT_EQUAL(Status::Ok, engine.setPressureAdvance(0.1F));
+        TEST_ASSERT_EQUAL(Status::Ok, feed(100.0F, 10.0F));
+        Stream s;
+        pauseAfter(s, fills);
+        for (uint32_t i = 0; i < 200; ++i) {
+            eTurn(s, r);
+        }
+        if (engine.pauseState() == PauseState::Held) {
+            TEST_ASSERT_EQUAL(Status::Ok, engine.resume());
+        }
+        advanceRun(s, r);
+        TEST_ASSERT_EQUAL_INT32(800, eAt(r, UINT64_MAX));
+        TEST_ASSERT_TRUE(stepsApart(r));
+    }
+}
+
+// Many short blocks, and the advance set while the first move is under way.
+void test_an_advance_set_on_the_way_and_over_many_moves_keeps_the_count()
+{
+    Recorder r;
+    engine.init(config(), &r);
+    TEST_ASSERT_EQUAL(Status::Ok, feed(10.0F, 1.0F));
+    Stream s;
+    eTurn(s, r);
+    TEST_ASSERT_EQUAL(Status::Ok, engine.setPressureAdvance(0.05F));
+    for (int i = 1; i <= 20; ++i) {
+        TEST_ASSERT_EQUAL(Status::Ok, feed(10.0F + 0.2F * static_cast<float>(i), 0.025F));
+    }
+    advanceRun(s, r);
+    TEST_ASSERT_EQUAL_INT32(120, eAt(r, UINT64_MAX));
+    TEST_ASSERT_TRUE(stepsApart(r));
+}
+
+// At 30 mm/s a brake is short, and ends before the next move.
+Status slow(float x, float e)
+{
+    const float target[core::AXIS_COUNT] = {x, 0.0F, 0.0F};
+    return engine.submit(target, e, 30.0F);
+}
+
+// A pause while the advance is prepared and not yet followed: a full sink holds the hand-over.
+void test_a_pause_at_the_hand_over_to_the_advance_keeps_the_count()
+{
+    for (uint32_t fills = 600; fills <= 760; fills += 5) {
+        Recorder r;
+        engine.init(config(), &r);
+        TEST_ASSERT_EQUAL(Status::Ok, slow(10.0F, 1.0F));
+        TEST_ASSERT_EQUAL(Status::Ok, engine.setPressureAdvance(0.05F));
+        TEST_ASSERT_EQUAL(Status::Ok, slow(20.0F, 1.0F));
+        Stream s;
+        r.full = true;
+        pauseAfter(s, fills);
+        r.full = false;
+        for (uint32_t i = 0; i < 200; ++i) {
+            turn(s);
+        }
+        // Held: E is where X is, 1 mm of filament in 10, with nothing left for later.
+        TEST_ASSERT_INT32_WITHIN(2, static_cast<int32_t>(s.edges[0].size() / 10U),
+                                 eAt(r, UINT64_MAX));
+        if (engine.pauseState() == PauseState::Held) {
+            TEST_ASSERT_EQUAL(Status::Ok, engine.resume());
+        }
+        run(s);
+        TEST_ASSERT_EQUAL_INT32(160, eAt(r, UINT64_MAX));
+    }
+}
+
+// Short moves after the advance is set: E goes on through the hand-over, with no hole in it.
+void test_the_hand_over_to_the_advance_leaves_no_hole_in_e()
+{
+    Recorder r;
+    engine.init(config(), &r);
+    TEST_ASSERT_EQUAL(Status::Ok, feed(5.0F, 0.5F));
+    TEST_ASSERT_EQUAL(Status::Ok, feed(20.0F, 1.5F));
+    Stream s;
+    for (int i = 0; i < 10; ++i) {
+        eTurn(s, r);
+    }
+    // Short moves after the advance is set, taken at speed from the plain ones.
+    TEST_ASSERT_EQUAL(Status::Ok, engine.setPressureAdvance(0.001F));
+    for (int i = 1; i <= 25; ++i) {
+        TEST_ASSERT_EQUAL(Status::Ok, feed(20.0F + 0.2F * static_cast<float>(i), 0.02F));
+    }
+    advanceRun(s, r);
+    TEST_ASSERT_EQUAL_INT32(200, eAt(r, UINT64_MAX));
+    // 1 mm of filament in 10 of X, and an advance of one step: E never falls behind X.
+    for (size_t x = 100; x < s.edges[0].size(); x += 10) {
+        const int32_t lead = eAt(r, s.edges[0][x]) - static_cast<int32_t>(x / 10U);
+        TEST_ASSERT_TRUE(lead >= -3 && lead <= 4);
+    }
+}
+
 void test_a_full_sink_loses_no_step()
 {
     Recorder r;
@@ -942,6 +1128,13 @@ int main()
     RUN_TEST(test_e_of_a_move_reaches_the_sink_with_its_exact_count);
     RUN_TEST(test_e_alone_keeps_the_stream_busy_until_it_is_played);
     RUN_TEST(test_a_pause_and_resume_keep_the_e_count);
+    RUN_TEST(test_an_advance_leads_in_the_cruise_and_ends_on_the_exact_count);
+    RUN_TEST(test_an_advance_of_zero_leaves_the_times_of_e_as_they_were);
+    RUN_TEST(test_an_advance_through_a_travel_and_a_retraction_keeps_the_count);
+    RUN_TEST(test_an_advance_keeps_the_count_through_pauses);
+    RUN_TEST(test_an_advance_set_on_the_way_and_over_many_moves_keeps_the_count);
+    RUN_TEST(test_a_pause_at_the_hand_over_to_the_advance_keeps_the_count);
+    RUN_TEST(test_the_hand_over_to_the_advance_leaves_no_hole_in_e);
     RUN_TEST(test_a_full_sink_loses_no_step);
     RUN_TEST(test_a_restart_drops_what_was_not_pushed);
     RUN_TEST(test_no_sink_still_moves);

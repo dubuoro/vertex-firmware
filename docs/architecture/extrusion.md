@@ -77,6 +77,13 @@ after its setup also stops the extruder and is told, with a stream or without on
 - The motion context computes the times from each prepared part and hands over none past where a
   pause asked at that moment would cut, so nothing sent is ever recalled
   ([ADR 0026](../adr/0026-e-follows-the-block.md)). The lead over the play is about 34 ms.
+- With a pressure advance `K` in the job, E follows the mean of `E + K * dE/dt` over 40 ms centred
+  on each instant, weighted linearly to zero at the ends
+  ([ADR 0027](../adr/0027-pressure-advance-window.md)). The term is of the moves with XY and a
+  positive E. The steps are where that curve crosses them, found on samples 1 ms apart, no closer
+  than the extruder can step. From the first such part to the end of the run every part goes through
+  the window, and a stream that starts from rest starts 20 ms later. With `K` at 0 the steps are
+  those of the parts.
 - `app::ExtrusionStream` is the sink. The motion context only queues the steps: the CAN controller
   takes a frame from the core of the state task alone, so that task encodes, sends and keeps the
   heartbeat. Steps wait up to 10 ms to share a segment. The encoder is a pure function in `proto`,

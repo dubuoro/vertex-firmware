@@ -53,6 +53,7 @@ core::MachineConfig validConfig()
     c.extruder_max_speed_mm_s = 30.0F;
     c.extruder_max_accel_mm_s2 = 1000.0F;
     c.extruder_max_jump_mm_s = 5.0F;
+    c.pressure_advance_max_s = 0.1F;
     return c;
 }
 
@@ -3547,6 +3548,36 @@ void test_m24_that_finds_a_lost_driver_answers_the_held_line_too()
     TEST_ASSERT_EQUAL_STRING("!! driver", rig.console.lastOutput());
 }
 
+void test_a_pressure_advance_over_the_ceiling_is_limited_and_reported()
+{
+    Rig rig;
+    rig.boot();
+    rig.console.type("M900 K0.05");
+    rig.run(1);
+    TEST_ASSERT_FALSE(rig.console.wrote("// limited"));
+    TEST_ASSERT_EQUAL_STRING("ok", rig.console.lastOutput());
+    rig.console.type("SET_PRESSURE_ADVANCE ADVANCE=0.5");
+    rig.run(1);
+    TEST_ASSERT_TRUE(rig.console.wrote("// limited: ADVANCE"));
+    TEST_ASSERT_EQUAL_STRING("ok", rig.console.lastOutput());
+}
+
+// The advance of the line reaches the steps of E: they pass their count and come back.
+void test_an_extrusion_with_an_advance_reaches_the_toolhead_on_its_count()
+{
+    Rig rig;
+    rig.boot();
+    runUntilSynced(rig);
+    typeAndWait(rig, "M900 K0.1");
+    typeAndWait(rig, "G1 X20 E5 F6000");
+    finishMoves(rig);
+    rig.run(200);
+    TEST_ASSERT_EQUAL_INT32(2000, rig.extruded.steps);
+    TEST_ASSERT_TRUE(rig.extruded.taken.size() > 2000);
+    TEST_ASSERT_EQUAL_INT32(2000, madeSteps(rig));
+    TEST_ASSERT_EQUAL(TopState::Idle, rig.main.state());
+}
+
 void test_an_acceleration_under_the_floor_is_reported()
 {
     Rig rig;
@@ -3711,6 +3742,8 @@ int main()
     RUN_TEST(test_the_job_limits_apply_from_their_line_on_and_report_the_ceiling);
     RUN_TEST(test_m400_is_not_ok_on_a_stopped_board);
     RUN_TEST(test_m24_that_finds_a_lost_driver_answers_the_held_line_too);
+    RUN_TEST(test_a_pressure_advance_over_the_ceiling_is_limited_and_reported);
+    RUN_TEST(test_an_extrusion_with_an_advance_reaches_the_toolhead_on_its_count);
     RUN_TEST(test_an_acceleration_under_the_floor_is_reported);
     RUN_TEST(test_a_silent_toolhead_is_lost_at_300_ms_and_found_again);
     RUN_TEST(test_a_late_main_board_reads_the_answer_before_the_limit);

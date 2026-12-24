@@ -103,6 +103,10 @@ constexpr core::Status validateHeater(const core::HeaterConfig& h)
     if (!detail::positiveUpTo(c.extruder_max_accel_mm_s2, limits::ACCEL_MM_S2_MAX)) {
         return core::Status::AccelRange;
     }
+    // Seconds: past one, a number is not a pressure advance.
+    if (!(c.pressure_advance_max_s >= 0.0F && c.pressure_advance_max_s <= 1.0F)) {
+        return core::Status::SpeedRange;
+    }
     if (!detail::positiveUpTo(c.bed_max_temp_c, limits::BED_TEMP_C_MAX)) {
         return core::Status::BedMaxTempRange;
     }

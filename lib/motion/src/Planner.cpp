@@ -40,6 +40,7 @@ void Planner::init(const core::MachineConfig& config)
     front_lock_v2_ = 0.0F;
     job_velocity_ = 0.0F;
     job_accel_ = 0.0F;
+    advance_s_ = 0.0F;
     for (uint8_t a = 0; a < core::AXIS_COUNT; ++a) {
         const core::AxisConfig& axis = config.axes[a];
         position_[a] = 0;
@@ -146,6 +147,9 @@ void Planner::push(const int32_t delta[LANES], float feed_mm_s, float e_ratio, b
     const bool e_alone = length2 == 0.0F;
     b.nominal_v = feed_mm_s;
     b.accel = 0.0F;
+    b.smooth = advance_s_ > 0.0F;
+    const bool xy = delta[0] != 0 || delta[1] != 0;
+    b.advance_s = xy && e_ratio > 0.0F ? advance_s_ : 0.0F;
     if (e_alone) {
         // The job limits are of the axes: a retraction takes those of the extruder.
         b.length_mm = static_cast<float>(b.k_last[E_LANE]) / e_steps_per_mm_;

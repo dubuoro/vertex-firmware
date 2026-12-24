@@ -29,6 +29,8 @@ struct Block
     float accel = 0.0F;
     float max_entry_v2 = 0.0F;
     float entry_v2 = 0.0F;
+    float advance_s = 0.0F; // the pressure advance of its E
+    bool smooth = false;    // the job has an advance: E goes through the window
 
     float partLength() const { return (u_end - u_begin) * length_mm; }
 };
@@ -71,6 +73,18 @@ struct PartTiming
     uint8_t sh_a = 0;
     uint8_t sh_d = 0;
 };
+
+// The acceleration, the cruise and the deceleration of a part: how long, and from which distance
+// along it, mm, at which speed and acceleration.
+constexpr uint8_t PHASES = 3;
+struct Phase
+{
+    float seconds;
+    float s_mm;
+    float v;
+    float a;
+};
+void partPhases(const PlannedBlock& planned, Phase (&out)[PHASES]);
 
 // Float setup of a part: it runs in a task, never in the step interrupt (ADR 0002).
 void setupPart(PartTiming& part, const PlannedBlock& planned, uint64_t start_tick, int64_t frac_q);

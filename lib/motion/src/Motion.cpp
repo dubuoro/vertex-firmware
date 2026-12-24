@@ -11,6 +11,10 @@ namespace
 constexpr uint32_t BUFFER = static_cast<uint32_t>(hal::STEP_BUFFER_BYTES);
 constexpr uint64_t NEVER = UINT64_MAX;
 constexpr uint32_t DRAINED = static_cast<uint32_t>(hal::STEP_DRAIN_FILLS);
+constexpr uint32_t E_SAMPLE = 2'000; // ticks, 1 ms between samples of the smoothed E
+// Between the count and the position before a step: under 1, so that E at rest ends on its count,
+// and over a half, so that noise around one point makes no step there and back.
+constexpr float E_THRESHOLD = 0.75F;
 
 } // namespace
 
@@ -19,6 +23,8 @@ void Motion::init(const core::MachineConfig& config, IExtrusionSink* sink)
     sink_ = sink;
     e_run_ = false; // of the sink before this one
     planner_.init(config);
+    const float e_rate = config.extruder_max_speed_mm_s * config.extruder_steps_per_mm;
+    e_gap_ = e_rate > 0.0F ? static_cast<uint32_t>(static_cast<float>(TICK_HZ) / e_rate) : 0U;
     while (requests_.peek(0) != nullptr) {
         requests_.drop();
     }
@@ -69,6 +75,11 @@ void Motion::resetStream()
         sink_->abort(); // no end of the run: the stream it belongs to is gone
     }
     e_run_ = false;
+    advance_.reset();
+    e_smooth_ = false;
+    e_sent_ = 0;
+    e_last_ = 0;
+    e_from_ = 0;
     planning_.store(false);
     starved_.store(false);
     fills_.store(0);
@@ -99,6 +110,17 @@ core::Status Motion::setLimits(float velocity_mm_s, float accel_mm_s2)
     r.limits = true;
     r.velocity_mm_s = velocity_mm_s;
     r.accel_mm_s2 = accel_mm_s2;
+    return requests_.push(r) ? core::Status::Ok : core::Status::Rejected;
+}
+
+core::Status Motion::setPressureAdvance(float seconds)
+{
+    if (full()) {
+        return core::Status::Rejected;
+    }
+    Request r{};
+    r.advance = true;
+    r.advance_s = seconds;
     return requests_.push(r) ? core::Status::Ok : core::Status::Rejected;
 }
 
@@ -190,6 +212,8 @@ void Motion::takeRequests()
             restarts_.fetch_sub(1);
         } else if (r->limits) {
             planner_.setLimits(r->velocity_mm_s, r->accel_mm_s2);
+        } else if (r->advance) {
+            planner_.setPressureAdvance(r->advance_s);
         } else if (r->set_mask != 0) {
             planner_.setPosition(r->target_mm, r->set_mask);
         } else if (planner_.addMove(r->target_mm, r->e_delta_mm, r->feed_mm_s) !=
@@ -256,7 +280,7 @@ bool Motion::prepare()
     // starves.
     // shortcut: a brake of more than BRAKE_ROOM parts with the sink full still ends short; the
     // link to the toolhead decides what a sink that stays full means (#229).
-    if (e_count_ >= (braking_ ? PARTS : PARTS - BRAKE_ROOM)) {
+    if (e_count_ >= (braking_ ? PARTS : PARTS - BRAKE_ROOM) || (e_smooth_ && !advance_.room())) {
         return false;
     }
     PlannedBlock planned;
@@ -266,7 +290,11 @@ bool Motion::prepare()
     const uint64_t next_fill = static_cast<uint64_t>(fills_.load()) * BUFFER;
     // After a rest the stream has moved on: start in a buffer that is not being written, with one
     // to spare in case the interrupt runs between this read and the push.
-    const uint64_t earliest = next_fill + BUFFER + LEAD_TICKS;
+    // The window of a pressure advance moves E half of it before the part starts. An output not
+    // started yet plays from tick 0, so a whole ring is ahead of it.
+    const uint64_t window = planned.block.smooth ? EAdvance::HALF : 0U;
+    const uint64_t ahead = next_fill == 0 ? RING_TICKS : next_fill + BUFFER;
+    const uint64_t earliest = ahead + LEAD_TICKS + window;
     if (parts_.size() == 0 && cursor_tick_ < earliest) {
         cursor_tick_ = earliest;
         cursor_frac_q_ = 0;
@@ -289,9 +317,24 @@ bool Motion::prepare()
     }
     scratch_.epoch = epoch_;
     scheduleDir(scratch_, record); // before the part, so the interrupt never sees one without it
-    if (sink_ != nullptr && t.k_last[E_LANE] > t.k_first[E_LANE]) {
-        ePart(e_count_) = {t, t.k_first[E_LANE] + 1, NEVER};
-        ++e_count_;
+    if (sink_ != nullptr && planned.block.steps[E_LANE] != 0) {
+        advance_.add(planned, t.start_tick);
+        if (!e_smooth_ && t.k_last[E_LANE] > t.k_first[E_LANE]) {
+            if (planned.block.smooth && !smoothPartWaits()) {
+                // The window starts half of itself before this part: the parts before it hand
+                // nothing over past there, or past what a pause asked now would cut.
+                const uint64_t early = t.start_tick - EAdvance::HALF;
+                const uint64_t taken = static_cast<uint64_t>(fills_.load() + CUT_FILLS) * BUFFER;
+                e_from_ = early > taken ? early : taken;
+                for (uint32_t j = 0; j < e_count_; ++j) {
+                    if (!ePart(j).smooth && e_from_ < ePart(j).limit) {
+                        ePart(j).limit = e_from_;
+                    }
+                }
+            }
+            ePart(e_count_) = {t, t.k_first[E_LANE] + 1, NEVER, planned.block.smooth};
+            ++e_count_;
+        }
         e_pending_.store(true); // before the part, so idle() never sees neither
     }
     (void)parts_.push(scratch_); // room was checked by the caller
@@ -359,6 +402,7 @@ void Motion::cut()
         axis_free_tick_[a] = started ? at + PULSE_TICKS + DIR_HOLD_TICKS : 0;
     }
     // E was handed over no further than this cut, so nothing sent is past it.
+    advance_.cut(at);
     for (uint32_t j = 0; j < e_count_; ++j) {
         ePart(j).limit = at < ePart(j).limit ? at : ePart(j).limit;
     }
@@ -366,6 +410,14 @@ void Motion::cut()
     while (e_count_ > 0 &&
            stepTick(ePart(e_count_ - 1).timing, E_LANE, ePart(e_count_ - 1).k_next) >= at) {
         --e_count_;
+    }
+    // With the parts of the advance cut off, those before hand over to the cut again.
+    if (!e_smooth_ && !smoothPartWaits()) {
+        for (uint32_t j = 0; j < e_count_; ++j) {
+            if (ePart(j).limit == e_from_) {
+                ePart(j).limit = at;
+            }
+        }
     }
     planner_.brake(i, point.u, point.k, point.v);
     braking_ = true;
@@ -382,13 +434,32 @@ void Motion::cut()
     cut_epoch_.store(epoch_, std::memory_order_release);
 }
 
+bool Motion::smoothPartWaits()
+{
+    for (uint32_t j = 0; j < e_count_; ++j) {
+        if (ePart(j).smooth) {
+            return true;
+        }
+    }
+    return false;
+}
+
 // The times of the E steps, up to where a pause asked now would cut: the lead of the sink over the
 // play is that much, and nothing it took is ever recalled.
 void Motion::emitE()
 {
     const uint64_t horizon = static_cast<uint64_t>(fills_.load() + CUT_FILLS) * BUFFER;
-    while (e_count_ > 0) {
+    while (!e_smooth_ && e_count_ > 0) {
         EPart& p = ePart(0);
+        if (p.smooth) {
+            // The parts before are out: from here the profile is what is followed, and every part
+            // after is in it.
+            e_smooth_ = true;
+            e_time_ = e_from_ > e_last_ ? e_from_ : e_last_;
+            e_value_ = advance_.value(e_time_, e_sent_);
+            e_count_ = 0;
+            break;
+        }
         const int32_t last = p.timing.k_last[E_LANE];
         uint64_t ticks[E_BATCH];
         uint32_t n = 0;
@@ -412,6 +483,8 @@ void Motion::emitE()
                 return;
             }
             e_run_ = true;
+            e_sent_ += p.timing.dir[E_LANE] * static_cast<int32_t>(n);
+            e_last_ = ticks[n - 1U];
         }
         p.k_next = k;
         if (k > last) {
@@ -421,10 +494,81 @@ void Motion::emitE()
             return;
         }
     }
+    if (e_smooth_) {
+        emitSmooth(horizon);
+        return;
+    }
     e_pending_.store(false);
-    const bool over = braking_ ? planner_.stopped() && parts_.size() == 0
-                               : planner_.empty() && requests_.size() == 0;
-    if (over) {
+    if (eOver()) {
+        endERun();
+    }
+}
+
+// Nothing is left to prepare: E rests where the last part ends.
+bool Motion::eOver() const
+{
+    return braking_ ? planner_.stopped() && parts_.size() == 0
+                    : planner_.empty() && requests_.size() == 0;
+}
+
+// The steps of the smoothed profile, where it crosses them, sampled up to the horizon. The window
+// looks half of itself ahead: the parts are prepared a ring past the one being written, so that is
+// known. After a cut the profile ahead is another, and E goes from where it is to the new one.
+void Motion::emitSmooth(uint64_t horizon)
+{
+    const bool over = eOver();
+    uint64_t limit = horizon;
+    // A brake that has stopped is prepared to its end. With no room for more spans, what is past
+    // the last one is taken as rest.
+    const bool prepared = braking_ ? planner_.stopped() : over;
+    if (!prepared && advance_.room()) {
+        const uint64_t known = cursor_tick_ > EAdvance::HALF ? cursor_tick_ - EAdvance::HALF : 0;
+        limit = known < limit ? known : limit;
+    }
+    while (e_time_ < limit) {
+        const uint64_t next = limit - e_time_ > E_SAMPLE ? e_time_ + E_SAMPLE : limit;
+        const float value = advance_.value(next, e_sent_);
+        const int8_t dir = value < 0.0F ? -1 : 1;
+        const float from = static_cast<float>(dir) * e_value_;
+        const float to = static_cast<float>(dir) * value;
+        uint64_t ticks[E_BATCH];
+        uint32_t n = 0;
+        uint64_t last = e_last_;
+        while (n < E_BATCH && to >= static_cast<float>(n) + E_THRESHOLD) {
+            const float at = static_cast<float>(n) + E_THRESHOLD - from;
+            float share = to > from ? at / (to - from) : 0.0F;
+            share = share < 0.0F ? 0.0F : (share > 1.0F ? 1.0F : share);
+            uint64_t tick =
+                e_time_ + static_cast<uint64_t>(share * static_cast<float>(next - e_time_));
+            // A jump of the profile is taken no faster than the extruder can step.
+            tick = tick < last + e_gap_ ? last + e_gap_ : tick;
+            if (tick >= limit) {
+                break; // the rest of it at the next call: nothing is sent past the horizon
+            }
+            ticks[n++] = tick;
+            last = tick;
+        }
+        if (n > 0) {
+            if (sink_->push(ticks, n, dir) != core::Status::Ok) {
+                return;
+            }
+            e_run_ = true;
+            e_sent_ += dir * static_cast<int32_t>(n);
+            e_last_ = last;
+        }
+        const float taken = static_cast<float>(dir) * static_cast<float>(n);
+        if (n == E_BATCH && to - static_cast<float>(n) >= E_THRESHOLD) {
+            e_value_ -= taken; // the rest of this sample at the next turn of the loop
+            continue;
+        }
+        e_value_ = value - taken;
+        e_time_ = next;
+    }
+    advance_.forget(e_time_ > EAdvance::HALF ? e_time_ - EAdvance::HALF : 0);
+    if (over && e_time_ >= advance_.end() + EAdvance::HALF && e_value_ < E_THRESHOLD &&
+        e_value_ > -E_THRESHOLD) {
+        e_smooth_ = false;
+        e_pending_.store(false);
         endERun();
     }
 }

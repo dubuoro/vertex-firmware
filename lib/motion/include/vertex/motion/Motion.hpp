@@ -8,6 +8,7 @@
 #include "vertex/core/SpscRing.hpp"
 #include "vertex/core/Status.hpp"
 #include "vertex/hal/IStepOutput.hpp"
+#include "vertex/motion/EAdvance.hpp"
 #include "vertex/motion/IExtrusionSink.hpp"
 #include "vertex/motion/PartTiming.hpp"
 #include "vertex/motion/Planner.hpp"
@@ -45,6 +46,8 @@ class Motion
                                       float feed_mm_s);
     // State context. The job limits, for the moves submitted after; zero leaves one as it is.
     [[nodiscard]] core::Status setLimits(float velocity_mm_s, float accel_mm_s2);
+    // State context. The pressure advance, s, for the moves submitted after; 0 is none.
+    [[nodiscard]] core::Status setPressureAdvance(float seconds);
     // State context, with the output stopped only. The axes of `mask` are at these positions, mm,
     // for the moves submitted after. No step is put out.
     [[nodiscard]] core::Status setPosition(const float mm[core::AXIS_COUNT], uint8_t mask);
@@ -89,6 +92,8 @@ class Motion
         bool limits;      // the job limits, and no move
         float velocity_mm_s;
         float accel_mm_s2;
+        bool advance; // the pressure advance, and no move
+        float advance_s;
     };
     // The part itself from the motion context; the cursors are the interrupt's once published.
     struct Prepared
@@ -110,6 +115,7 @@ class Motion
         PartTiming timing;
         int32_t k_next;
         uint64_t limit;
+        bool smooth;
     };
     // What the motion context keeps of a part to set it up again at a cut, in step with the popped
     // blocks of the planner.
@@ -138,6 +144,9 @@ class Motion
     void finishBrake();
     EPart& ePart(uint32_t i) { return e_parts_[(e_head_ + i) % PARTS]; }
     void emitE();
+    bool smoothPartWaits(); // a part of a job with an advance, not followed yet
+    void emitSmooth(uint64_t horizon);
+    bool eOver() const;
     void endERun();
 
     Planner planner_;
@@ -187,6 +196,16 @@ class Motion
     uint32_t e_head_ = 0;
     uint32_t e_count_ = 0;
     bool e_run_ = false; // the sink has steps of a run that is not ended
+    // E with a pressure advance: from the first part of a job that has one to the end of the run,
+    // the steps are those of the smoothed profile and not of the parts.
+    EAdvance advance_;
+    bool e_smooth_ = false;
+    uint64_t e_from_ = 0;  // where the smoothed steps take over from those of the parts
+    uint64_t e_time_ = 0;  // of the last sample of the profile
+    float e_value_ = 0.0F; // there, in steps past e_sent_
+    int32_t e_sent_ = 0;   // the net steps the sink took since the restart
+    uint64_t e_last_ = 0;  // the tick of the last one
+    uint32_t e_gap_ = 0;   // the least between two, ticks
 
     // Step interrupt.
     uint8_t fill_dir_[core::AXIS_COUNT] = {};

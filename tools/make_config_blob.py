@@ -24,7 +24,7 @@ import zlib
 from pathlib import Path
 
 MAGIC = 0x43585456  # "VTXC"
-FORMAT_VERSION = 3
+FORMAT_VERSION = 4
 AXES = ("x", "y", "z")
 
 AXIS_FIELDS = (
@@ -37,7 +37,7 @@ HEATER_FIELDS = ("thermistor_beta", "thermistor_r25_ohm", "pid_kp", "pid_ki", "p
 BED_FIELDS = HEATER_FIELDS + ("max_temp_c",)
 EXTRUDER_FIELDS = (
     "steps_per_mm", "run_current_ma", "hold_current_ma", "max_speed_mm_s", "max_accel_mm_s2",
-    "max_jump_mm_s",
+    "max_jump_mm_s", "pressure_advance_max_s",
 )
 TOP_FIELDS = AXES + ("bed", "hotend", "extruder")
 
@@ -59,7 +59,7 @@ def encode(config: dict, sequence: int) -> bytes:
     # The limit of the bed follows its parameters, which is the order of the layout.
     payload += struct.pack("<6f", *_fields("bed", config["bed"], BED_FIELDS))
     payload += struct.pack("<5f", *_fields("hotend", config["hotend"], HEATER_FIELDS))
-    payload += struct.pack("<f2H3f", *_fields("extruder", config["extruder"], EXTRUDER_FIELDS))
+    payload += struct.pack("<f2H4f", *_fields("extruder", config["extruder"], EXTRUDER_FIELDS))
     body = struct.pack("<IHHI", MAGIC, FORMAT_VERSION, len(payload), sequence) + payload
     return body + struct.pack("<I", zlib.crc32(body))
 

@@ -33,6 +33,7 @@ MachineConfig valid()
     c.extruder_max_speed_mm_s = 30.0F;
     c.extruder_max_accel_mm_s2 = 1000.0F;
     c.extruder_max_jump_mm_s = 5.0F;
+    c.pressure_advance_max_s = 0.1F;
     return c;
 }
 

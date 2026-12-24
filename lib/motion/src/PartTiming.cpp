@@ -168,6 +168,16 @@ VERTEX_RAM_CODE int64_t rampTicks(uint64_t a, uint64_t b, int32_t i, uint64_t la
 
 } // namespace
 
+void partPhases(const PlannedBlock& planned, Phase (&out)[PHASES])
+{
+    const Block& b = planned.block;
+    const Trapezoid pr =
+        makeTrapezoid(b.partLength(), planned.v_in, b.nominal_v, planned.v_out, b.accel);
+    out[0] = {pr.t_acc, 0.0F, planned.v_in, b.accel};
+    out[1] = {pr.t_cru, pr.d_acc, pr.v_pk, 0.0F};
+    out[2] = {pr.t_dec, pr.d_acc + pr.d_cru, pr.v_pk, -b.accel};
+}
+
 void setupPart(PartTiming& p, const PlannedBlock& planned, uint64_t start_tick, int64_t frac_q)
 {
     const Block& b = planned.block;

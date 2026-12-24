@@ -30,6 +30,7 @@ enum class CommandType : uint8_t {
     ReportInfo,      // M115
     Limits,          // M204, SET_VELOCITY_LIMIT: a zero field leaves that limit as it is
     SpeedFactor,     // M220
+    PressureAdvance, // M900, SET_PRESSURE_ADVANCE
     SaveState,       // SAVE_GCODE_STATE: keep the distance mode and the feed
     RestoreState,    // RESTORE_GCODE_STATE: take back what was saved
     Ignored,         // temperature, fan and slicer lines; `name` says which
@@ -52,6 +53,7 @@ struct Command
     float velocity_mm_s = 0.0F;
     float accel_mm_s2 = 0.0F;
     float percent = 0.0F;
+    float advance_s = 0.0F;
     char name[NAME_CAPACITY] = {}; // the first word, upper case
 };
 
