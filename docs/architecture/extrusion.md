@@ -80,7 +80,8 @@ after its setup also stops the extruder and is told, with a stream or without on
 - With a pressure advance `K` in the job, E follows the mean of `E + K * dE/dt` over 40 ms centred
   on each instant, weighted linearly to zero at the ends
   ([ADR 0027](../adr/0027-pressure-advance-window.md)). The term is of the moves with XY and a
-  positive E. The steps are where that curve crosses them, found on samples 1 ms apart, no closer
+  positive E. The steps are where that curve crosses them, found on samples 4 ms apart
+  ([ADR 0028](../adr/0028-samples-of-the-advance.md)), no closer
   than the extruder can step. From the first such part to the end of the run every part goes through
   the window, and a stream that starts from rest starts 20 ms later. With `K` at 0 the steps are
   those of the parts.

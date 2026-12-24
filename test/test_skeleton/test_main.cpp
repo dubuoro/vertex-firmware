@@ -119,9 +119,9 @@ struct Rig
     // One pass of both state tasks, with the ring draining as real time passes.
     void pass(bool poll_main = true)
     {
-        clock.advance(core::Ticks(STEP));
-        tool_clock.advance(core::Ticks(STEP));
-        drained_ += STEP;
+        clock.advance(core::Ticks(step));
+        tool_clock.advance(core::Ticks(step));
+        drained_ += step;
         while (drained_ >= hal::STEP_BUFFER_BYTES) {
             buffer();
             drained_ -= hal::STEP_BUFFER_BYTES;
@@ -183,6 +183,7 @@ struct Rig
         TEST_ASSERT_EQUAL(Status::Ok, tool.init());
     }
 
+    uint32_t step = STEP; // ticks of a pass; the board's state task makes one a millisecond
     bool tool_mute = false;
     bool tool_stalled = false; // its state task does not run
     uint32_t stops_heard = 0;
@@ -3587,9 +3588,42 @@ void test_an_acceleration_under_the_floor_is_reported()
     TEST_ASSERT_TRUE(rig.console.wrote("// limited: ACCEL"));
 }
 
+// #248: a segment a millisecond while the speed of E changes filled the queue of the toolhead.
+void test_an_advance_through_reversals_leaves_the_toolhead_queue_half_free()
+{
+    Rig rig(VERSION, false);
+    const storage::BlobBytes blob = storage::writeBlob(benchConfig(), 1);
+    rig.store.load(0, blob.data(), blob.size());
+    rig.boot();
+    runUntilSynced(rig);
+    rig.step = 2'000;
+    typeAndWait(rig, "M83");
+    typeAndWait(rig, "M900 K0.1");
+    rig.tool.queueStats() = {};
+    // Strokes of 100 mm in segments of 0.5 mm, out and back twice.
+    int at = 0;
+    int dir = 1;
+    for (int i = 0; i < 800; ++i) {
+        at += dir;
+        dir = at == 200 || at == 0 ? -dir : dir;
+        char line[48];
+        std::snprintf(line, sizeof line, "G1 X%d.%d E0.025 F12000", at / 2, at % 2 * 5);
+        const size_t before = rig.console.answers();
+        rig.console.type(line);
+        for (uint32_t n = 0; n < 20'000 && rig.console.answers() == before; ++n) {
+            rig.run(1);
+        }
+        TEST_ASSERT_EQUAL_STRING_MESSAGE("ok", rig.console.lastOutput(), line);
+    }
+    finishMoves(rig);
+    TEST_ASSERT_LESS_OR_EQUAL_UINT32(toolhead::ExtruderPlayer::QUEUE / 2,
+                                     rig.tool.queueStats().max);
+}
+
 int main()
 {
     UNITY_BEGIN();
+    RUN_TEST(test_an_advance_through_reversals_leaves_the_toolhead_queue_half_free);
     RUN_TEST(test_the_toolhead_steps_at_the_times_of_the_plan);
     RUN_TEST(test_the_toolhead_makes_the_filament_of_a_file);
     RUN_TEST(test_two_runs_close_together_lose_no_step);
