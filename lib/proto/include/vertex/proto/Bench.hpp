@@ -37,12 +37,37 @@ enum class BenchCommand : uint8_t {
     ChopSpread,  // the drivers of the main board in spreadCycle (#125)
     ChopStealth, // and back in stealthChop
     WifiDrop,    // the board leaves the network and rejoins by itself (#187)
+    ThPass,      // the longest pass of the state task of the toolhead, then cleared (#167)
 };
 
 // Longest stall of each command, in ms: under the watchdog of the board that stalls (1 s on the
 // toolhead, 300 ms for the interrupt watchdog of the main board).
 constexpr uint32_t BENCH_MAX_STALL_MAIN_MS = 200;
 constexpr uint32_t BENCH_MAX_STALL_TOOLHEAD_MS = 800;
+
+// The longest interval between two marks since the last take(), in the unit of the marks.
+struct LongestGap
+{
+    void mark(uint32_t now)
+    {
+        if (marked_ && now - last_ > longest_) { // unsigned: right across a wrap
+            longest_ = now - last_;
+        }
+        last_ = now;
+        marked_ = true;
+    }
+    uint32_t take()
+    {
+        const uint32_t longest = longest_;
+        longest_ = 0;
+        return longest;
+    }
+
+  private:
+    uint32_t last_ = 0;
+    uint32_t longest_ = 0;
+    bool marked_ = false;
+};
 
 struct BenchLine
 {
@@ -167,6 +192,8 @@ inline core::Status parseBenchLine(const char* line, BenchLine& out)
         out = {BenchCommand::ThEstop, 0};
     } else if (n == 2 && detail::is(w[0], "th") && detail::is(w[1], "rx")) {
         out = {BenchCommand::ThRxDropped, 0};
+    } else if (n == 2 && detail::is(w[0], "th") && detail::is(w[1], "pass")) {
+        out = {BenchCommand::ThPass, 0};
     } else if (n == 2 && detail::is(w[0], "th") && detail::is(w[1], "boot")) {
         out = {BenchCommand::ThBoot, 0};
     } else if (n == 2 && detail::is(w[0], "th") && detail::is(w[1], "query")) {
@@ -186,7 +213,13 @@ inline core::Status parseBenchLine(const char* line, BenchLine& out)
 // The frame to the toolhead: inside the 0x001 to 0x3FF its filter takes, and over the identifiers
 // of the link. Data: the command, then the stall in ms, little endian.
 constexpr uint32_t BENCH_FRAME_ID = 0x3F0;
-enum class BenchToolheadCommand : uint8_t { Assert = 1, Stall = 2, RxDropped = 3, Estop = 4 };
+enum class BenchToolheadCommand : uint8_t {
+    Assert = 1,
+    Stall = 2,
+    RxDropped = 3,
+    Estop = 4,
+    Pass = 5
+};
 
 constexpr hal::CanFrame makeBenchFrame(BenchToolheadCommand command, uint32_t stall_ms)
 {

@@ -238,6 +238,27 @@ void test_the_reply_carries_the_count_and_is_neither_the_request_nor_a_link_mess
     TEST_ASSERT_FALSE(proto::isBenchReply(short_reply));
 }
 
+// #167: the measurement the watchdog of the toolhead is chosen from.
+void test_th_pass_asks_for_the_longest_pass_which_is_kept_until_taken()
+{
+    proto::BenchLine b;
+    TEST_ASSERT_EQUAL(core::Status::Ok, proto::parseBenchLine("!th pass", b));
+    TEST_ASSERT_EQUAL(proto::BenchCommand::ThPass, b.command);
+    TEST_ASSERT_EQUAL(core::Status::ParseError, proto::parseBenchLine("!th pass 5", b));
+
+    proto::LongestGap gap;
+    gap.mark(1'000); // the first mark has nothing before it
+    TEST_ASSERT_EQUAL_UINT32(0, gap.take());
+    gap.mark(1'010);
+    gap.mark(1'300);
+    gap.mark(1'320);
+    TEST_ASSERT_EQUAL_UINT32(290, gap.take());
+    gap.mark(0xFFFFFFF0U);
+    (void)gap.take();
+    gap.mark(0x10U); // the counter of the toolhead wraps
+    TEST_ASSERT_EQUAL_UINT32(0x20, gap.take());
+}
+
 // #95: one byte on the admin identifier of Katapult; the bench frame on it has three.
 void test_the_boot_request_is_one_byte_and_is_not_a_bench_frame()
 {
@@ -302,6 +323,7 @@ int main()
     RUN_TEST(test_the_bench_frame_carries_its_command_and_stall_and_is_not_a_link_message);
     RUN_TEST(test_th_rx_asks_the_toolhead_for_its_count_of_dropped_frames);
     RUN_TEST(test_the_reply_carries_the_count_and_is_neither_the_request_nor_a_link_message);
+    RUN_TEST(test_th_pass_asks_for_the_longest_pass_which_is_kept_until_taken);
     RUN_TEST(test_the_boot_request_is_one_byte_and_is_not_a_bench_frame);
     RUN_TEST(test_th_boot_and_th_query_ask_for_the_bootloader_and_for_its_answer);
     return UNITY_END();

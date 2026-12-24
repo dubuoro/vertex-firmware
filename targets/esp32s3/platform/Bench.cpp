@@ -241,23 +241,27 @@ void BenchConsole::run(const char* line)
         status =
             ports_.can.send(proto::makeBenchFrame(proto::BenchToolheadCommand::Stall, parsed.arg));
         break;
-    case proto::BenchCommand::ThRxDropped: {
+    case proto::BenchCommand::ThRxDropped:
+    case proto::BenchCommand::ThPass: {
         // The reply comes from the toolhead's loop, within a few ms. Waited for here, in the task
         // that is stalling the state task on purpose in the other commands.
         ports_.can.clearBenchReply();
-        status = ports_.can.send(proto::makeBenchFrame(proto::BenchToolheadCommand::RxDropped, 0));
-        uint32_t dropped = 0;
+        const bool pass = parsed.command == proto::BenchCommand::ThPass;
+        status = ports_.can.send(proto::makeBenchFrame(
+            pass ? proto::BenchToolheadCommand::Pass : proto::BenchToolheadCommand::RxDropped, 0));
+        uint32_t value = 0;
         for (uint32_t waited = 0; status == core::Status::Ok && waited < 30; ++waited) {
-            if (ports_.can.benchReply(dropped)) {
-                std::snprintf(text, sizeof text, "th rx dropped %u",
-                              static_cast<unsigned>(dropped));
+            if (ports_.can.benchReply(value)) {
+                // The pass comes in ticks of 0.5 us.
+                std::snprintf(text, sizeof text, pass ? "th pass %u us" : "th rx dropped %u",
+                              static_cast<unsigned>(pass ? (value + 1) / 2 : value));
                 inner_.writeLine(text);
                 return;
             }
             vTaskDelay(1);
         }
         if (status == core::Status::Ok) {
-            inner_.writeLine("th rx no reply");
+            inner_.writeLine(pass ? "th pass no reply" : "th rx no reply");
             return;
         }
         break;

@@ -212,6 +212,9 @@ namespace vertex::platform
 
 void benchPoll()
 {
+    // Called once a pass: the interval between two calls is a pass, in ticks (#167).
+    static proto::LongestGap passes;
+    passes.mark(TIM2->CNT);
     const uint32_t pending = bench_pending;
     if (pending == 0) {
         return;
@@ -224,6 +227,8 @@ void benchPoll()
     } else if (command == static_cast<uint32_t>(proto::BenchToolheadCommand::RxDropped)) {
         // A full transmit FIFO loses the answer; the main board asks again.
         (void)CanBus::instance_->send(proto::makeBenchReply(CanBus::instance_->droppedFrames()));
+    } else if (command == static_cast<uint32_t>(proto::BenchToolheadCommand::Pass)) {
+        (void)CanBus::instance_->send(proto::makeBenchReply(passes.take()));
     } else if (command == static_cast<uint32_t>(proto::BenchToolheadCommand::Estop)) {
         // As a protection of the toolhead would: the latch, and the state task sends the ESTOP.
         // The LED first: it is the mark that the analyser times the stop from (#210).
