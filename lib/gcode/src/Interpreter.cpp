@@ -3,7 +3,7 @@
 namespace vertex::gcode
 {
 
-core::Status Interpreter::apply(Command& command, const float (&position_mm)[AXES])
+core::Status Interpreter::apply(Command& command, const float (&position_mm)[AXES], float e_mm)
 {
     Modes& modes = modes_[source_];
     if (command.type == CommandType::SaveState) {
@@ -18,6 +18,10 @@ core::Status Interpreter::apply(Command& command, const float (&position_mm)[AXE
         modes.relative = false;
     } else if (command.type == CommandType::Relative) {
         modes.relative = true;
+    } else if (command.type == CommandType::ExtrudeAbsolute) {
+        modes.e_relative = false;
+    } else if (command.type == CommandType::ExtrudeRelative) {
+        modes.e_relative = true;
     } else if (command.type == CommandType::SpeedFactor) {
         factor_ = command.percent / 100.0F;
     }
@@ -33,6 +37,10 @@ core::Status Interpreter::apply(Command& command, const float (&position_mm)[AXE
     }
     if (command.type != CommandType::Move) {
         return core::Status::Ok;
+    }
+    if (command.has_e) {
+        const bool relative = modes.relative || modes.e_relative;
+        command.e_delta_mm = relative ? command.value_e : command.value_e - e_mm;
     }
     // A feed that is not positive is refused by the mover, and does not replace the last good one.
     if (command.has_feed && command.feed_mm_min > 0.0F) {

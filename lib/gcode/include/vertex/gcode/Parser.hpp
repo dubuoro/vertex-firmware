@@ -8,29 +8,31 @@ namespace vertex::gcode
 {
 
 enum class CommandType : uint8_t {
-    None,           // a blank line or a comment
-    Move,           // G0 or G1: a straight move of the axes named by axis_mask
-    EmergencyStop,  // M112
-    ToolheadReset,  // M999: restart a toolhead that is latched in ESTOP
-    ToolheadUpdate, // UPDATE_TOOLHEAD: write the image the main board carries (update §3)
-    Pause,          // M25: brake the move under way and hold the rest
-    Resume,         // M24: play what is held
-    SetPosition,    // M998: the axes named by axis_mask are at these positions
-    Home,           // G28: home the axes named by axis_mask, all of them when none is named
-    Absolute,       // G90
-    Relative,       // G91
-    SetOffset,      // G92: the position of the axes named by axis_mask is read as these
-    Accepted,       // G21, M82, M83: nothing to do
-    Dwell,          // G4: wait dwell_ms after the moves end
-    Finish,         // M400: answered when the moves have ended
-    MotorsOff,      // M84, M18
-    ReportPosition, // M114
-    ReportInfo,     // M115
-    Limits,         // M204, SET_VELOCITY_LIMIT: a zero field leaves that limit as it is
-    SpeedFactor,    // M220
-    SaveState,      // SAVE_GCODE_STATE: keep the distance mode and the feed
-    RestoreState,   // RESTORE_GCODE_STATE: take back what was saved
-    Ignored,        // temperature, fan and slicer lines; `name` says which
+    None,            // a blank line or a comment
+    Move,            // G0 or G1: a straight move of the axes named by axis_mask
+    EmergencyStop,   // M112
+    ToolheadReset,   // M999: restart a toolhead that is latched in ESTOP
+    ToolheadUpdate,  // UPDATE_TOOLHEAD: write the image the main board carries (update §3)
+    Pause,           // M25: brake the move under way and hold the rest
+    Resume,          // M24: play what is held
+    SetPosition,     // M998: the axes named by axis_mask are at these positions
+    Home,            // G28: home the axes named by axis_mask, all of them when none is named
+    Absolute,        // G90
+    Relative,        // G91
+    SetOffset,       // G92: the position of the axes named by axis_mask is read as these
+    Accepted,        // G21: nothing to do
+    ExtrudeAbsolute, // M82
+    ExtrudeRelative, // M83
+    Dwell,           // G4: wait dwell_ms after the moves end
+    Finish,          // M400: answered when the moves have ended
+    MotorsOff,       // M84, M18
+    ReportPosition,  // M114
+    ReportInfo,      // M115
+    Limits,          // M204, SET_VELOCITY_LIMIT: a zero field leaves that limit as it is
+    SpeedFactor,     // M220
+    SaveState,       // SAVE_GCODE_STATE: keep the distance mode and the feed
+    RestoreState,    // RESTORE_GCODE_STATE: take back what was saved
+    Ignored,         // temperature, fan and slicer lines; `name` says which
 };
 
 constexpr uint8_t AXES = 3;
@@ -43,7 +45,9 @@ struct Command
     float value_mm[AXES] = {0.0F, 0.0F, 0.0F};
     bool has_feed = false;
     float feed_mm_min = 0.0F;
-    bool has_e = false; // an E word was read and dropped
+    bool has_e = false;
+    float value_e = 0.0F;    // the E word as read
+    float e_delta_mm = 0.0F; // set by the interpreter on a move: the filament it feeds
     float dwell_ms = 0.0F;
     float velocity_mm_s = 0.0F;
     float accel_mm_s2 = 0.0F;

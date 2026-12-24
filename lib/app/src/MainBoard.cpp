@@ -888,7 +888,7 @@ void MainBoard::perform(gcode::Command command)
         break;
     case gcode::CommandType::Move:
         reportE(command);
-        (void)interpreter_.apply(command, position_mm_);
+        (void)interpreter_.apply(command, position_mm_, 0.0F);
         // A line of F or E alone moves nothing.
         if (command.axis_mask != 0) {
             status = startMove(command);
@@ -896,14 +896,16 @@ void MainBoard::perform(gcode::Command command)
         break;
     case gcode::CommandType::Absolute:
     case gcode::CommandType::Relative:
+    case gcode::CommandType::ExtrudeAbsolute:
+    case gcode::CommandType::ExtrudeRelative:
     case gcode::CommandType::SpeedFactor:
     case gcode::CommandType::SaveState:
     case gcode::CommandType::RestoreState:
-        status = interpreter_.apply(command, position_mm_);
+        status = interpreter_.apply(command, position_mm_, 0.0F);
         break;
     case gcode::CommandType::SetOffset:
         reportE(command);
-        (void)interpreter_.apply(command, position_mm_);
+        (void)interpreter_.apply(command, position_mm_, 0.0F);
         break;
     case gcode::CommandType::SetPosition:
         status = declarePosition(command);
