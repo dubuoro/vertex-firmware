@@ -13,6 +13,7 @@
 #include "vertex/hal/ITickSource.hpp"
 #include "vertex/hal/IWatchdog.hpp"
 #include "vertex/proto/ClockEstimator.hpp"
+#include "vertex/toolhead/ExtruderPlayer.hpp"
 
 namespace vertex::toolhead
 {
@@ -26,6 +27,7 @@ struct ToolheadPorts
     hal::IBoardReset& reset;
     hal::IBootloader& bootloader;
     core::EstopLatch& latch;
+    hal::IStepTimer& step_timer;
 };
 
 struct ToolheadSettings
@@ -59,10 +61,12 @@ class Toolhead
     void apply(core::Event event);
     void handleFrame(const hal::CanFrame& frame);
     void trySendEstop();
+    void reportStreamStop();
     void reportDropped(core::Tick now);
 
     ToolheadPorts ports_;
     ToolheadSettings settings_;
+    ExtruderPlayer player_;
     core::TopState state_ = core::TopState::Init;
     core::LinkState link_ = core::LinkState::Down;
     core::Tick last_sync_{};

@@ -13,7 +13,7 @@ constexpr core::Ticks REPORT_PERIOD(2'000'000); // 1 s
 } // namespace
 
 Toolhead::Toolhead(const ToolheadPorts& ports, const ToolheadSettings& settings)
-    : ports_(ports), settings_(settings)
+    : ports_(ports), settings_(settings), player_(ports.step_timer, ports.latch)
 {
 }
 
@@ -36,6 +36,7 @@ void Toolhead::estop(core::EstopReason reason)
 {
     ports_.latch.trip(reason);
     ports_.extruder.disable();
+    player_.halt();
     if (reason != core::EstopReason::Remote) {
         estop_notify_pending_ = true;
         trySendEstop();
@@ -47,6 +48,15 @@ void Toolhead::trySendEstop()
     if (ports_.can.send(proto::makeEstop(ports_.latch.reason())) == core::Status::Ok) {
         estop_notify_pending_ = false;
         estop_sent_ = true;
+    }
+}
+
+void Toolhead::reportStreamStop()
+{
+    proto::StreamStop reason{};
+    if (player_.owed(reason) &&
+        ports_.can.send(proto::makeStreamStopped(reason)) == core::Status::Ok) {
+        player_.reported();
     }
 }
 
@@ -66,6 +76,7 @@ void Toolhead::handleFrame(const hal::CanFrame& frame)
     case proto::MessageType::Estop:
         ports_.latch.trip(core::EstopReason::Remote);
         ports_.extruder.disable();
+        player_.halt();
         break;
     case proto::MessageType::Reset:
         // Only a latched ESTOP leaves by a reset, and the reset is this command (ADR 0012).
@@ -76,6 +87,7 @@ void Toolhead::handleFrame(const hal::CanFrame& frame)
     case proto::MessageType::BootRequest:
         if (mayEnterBootloader(state_)) {
             ports_.extruder.disable();
+            player_.halt();
             ports_.bootloader.enter();
         }
         break;
@@ -111,6 +123,14 @@ void Toolhead::handleFrame(const hal::CanFrame& frame)
             proto::makeHelloToolhead(settings_.firmware_version, state_, synced()));
         break;
     }
+    case proto::MessageType::Resume:
+    case proto::MessageType::StepAnchor:
+    case proto::MessageType::StepSegment:
+    case proto::MessageType::StepBeat:
+        if (!ports_.latch.tripped()) {
+            player_.frame(frame, clock_map_, ports_.clock.now());
+        }
+        break;
     default:
         break;
     }
@@ -145,6 +165,7 @@ void Toolhead::poll()
     }
     if (ports_.latch.tripped() && state_ != core::TopState::Estop) {
         ports_.extruder.disable();
+        player_.halt();
         apply(core::Event::Estop);
         if (ports_.latch.reason() != core::EstopReason::Remote && !estop_sent_) {
             estop_notify_pending_ = true;
@@ -153,6 +174,7 @@ void Toolhead::poll()
     if (estop_notify_pending_) {
         trySendEstop();
     }
+    reportStreamStop();
     reportDropped(now);
 }
 
