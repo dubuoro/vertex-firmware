@@ -11,7 +11,7 @@ namespace
 constexpr uint32_t BUFFER = static_cast<uint32_t>(hal::STEP_BUFFER_BYTES);
 constexpr uint64_t NEVER = UINT64_MAX;
 constexpr uint32_t DRAINED = static_cast<uint32_t>(hal::STEP_DRAIN_FILLS);
-constexpr uint32_t E_SAMPLE = 2'000; // ticks, 1 ms between samples of the smoothed E
+constexpr uint32_t E_SAMPLE = 8'000; // ticks, 4 ms between samples of the smoothed E (ADR 0028)
 // Between the count and the position before a step: under 1, so that E at rest ends on its count,
 // and over a half, so that noise around one point makes no step there and back.
 constexpr float E_THRESHOLD = 0.75F;
@@ -525,7 +525,10 @@ void Motion::emitSmooth(uint64_t horizon)
         const uint64_t known = cursor_tick_ > EAdvance::HALF ? cursor_tick_ - EAdvance::HALF : 0;
         limit = known < limit ? known : limit;
     }
-    while (e_time_ < limit) {
+    // Whole samples alone: each end of one is a change of speed that a segment of the stream has to
+    // follow. A shorter one is the last, which reaches past all that is left.
+    const bool last_one = prepared && limit >= advance_.end() + EAdvance::HALF;
+    while (e_time_ < limit && (limit - e_time_ >= E_SAMPLE || last_one)) {
         const uint64_t next = limit - e_time_ > E_SAMPLE ? e_time_ + E_SAMPLE : limit;
         const float value = advance_.value(next, e_sent_);
         const int8_t dir = value < 0.0F ? -1 : 1;

@@ -53,6 +53,9 @@ int main()
         {clock, can, extruder, watchdog, reset, bootloader, latch, step_timer, driver_bus},
         {vertex::core::BUILD_ID, WATCHDOG_TIMEOUT});
     VERTEX_ALWAYS_ASSERT(tool.init() == Status::Ok);
+#ifdef VERTEX_BENCH
+    can.setQueueStats(tool.queueStats());
+#endif
     // Last: the main board sends what queued up while this board was away in one burst, and the
     // start of the watchdog above is long enough for it to overflow the receive ring (#221).
     VERTEX_ALWAYS_ASSERT(can.init() == Status::Ok);

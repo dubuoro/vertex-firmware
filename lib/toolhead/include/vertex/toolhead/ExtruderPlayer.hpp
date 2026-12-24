@@ -8,6 +8,7 @@
 #include "vertex/core/Tick.hpp"
 #include "vertex/hal/ICanBus.hpp"
 #include "vertex/hal/IStepTimer.hpp"
+#include "vertex/proto/Bench.hpp"
 #include "vertex/proto/ClockEstimator.hpp"
 #include "vertex/proto/Messages.hpp"
 #include "vertex/proto/StepSegments.hpp"
@@ -44,6 +45,9 @@ class ExtruderPlayer final : public hal::IStepClient
     // Whether a step is armed.
     bool stepping() const { return armed_.load(); }
 
+    // State context: read and cleared by the bench.
+    proto::QueueStats& queueStats() { return stats_; }
+
     // Interrupt context.
     bool mayStep() const override { return !stopped_.load(); }
     bool nextStep(uint32_t now, hal::StepAt& out) override;
@@ -65,6 +69,7 @@ class ExtruderPlayer final : public hal::IStepClient
     const core::EstopLatch& latch_;
     core::SpscRing<Entry, QUEUE> queue_;
     proto::Replay replay_;
+    proto::QueueStats stats_;
     bool reverse_ = false;
     bool driver_ready_ = false;
     std::atomic<bool> stopped_{true}; // only a RESUME accepts the stream

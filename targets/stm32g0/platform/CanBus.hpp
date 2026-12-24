@@ -5,6 +5,7 @@
 #include "vertex/core/SpscRing.hpp"
 #include "vertex/hal/ICanBus.hpp"
 #include "vertex/hal/IDriverBus.hpp"
+#include "vertex/proto/Bench.hpp"
 
 namespace vertex::platform
 {
@@ -27,6 +28,7 @@ class CanBus final : public hal::ICanBus
 
 #ifdef VERTEX_BENCH
     void setDriverBus(hal::IDriverBus& bus) { driver_bus_ = &bus; }
+    void setQueueStats(proto::QueueStats& stats) { queue_stats_ = &stats; }
 #endif
     // Frames received into a full ring since boot, and lost (#110). An ESTOP has acted before that.
     uint32_t droppedFrames() const override { return received_.dropped(); }
@@ -47,6 +49,7 @@ class CanBus final : public hal::ICanBus
 #ifdef VERTEX_BENCH
     friend void benchPoll();
     hal::IDriverBus* driver_bus_ = nullptr;
+    proto::QueueStats* queue_stats_ = nullptr;
 #endif
 };
 

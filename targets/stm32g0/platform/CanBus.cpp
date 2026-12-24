@@ -235,6 +235,17 @@ void benchPoll()
         (void)CanBus::instance_->send(proto::makeBenchReply(CanBus::instance_->droppedFrames()));
     } else if (command == static_cast<uint32_t>(proto::BenchToolheadCommand::Pass)) {
         (void)CanBus::instance_->send(proto::makeBenchReply(passes.take()));
+    } else if (command == static_cast<uint32_t>(proto::BenchToolheadCommand::Queue)) {
+        proto::QueueStats* stats = CanBus::instance_->queue_stats_;
+        if (stats != nullptr) {
+            const uint32_t max = stats->max < 0xFFFFU ? stats->max : 0xFFFFU;
+            const uint32_t dry = stats->dry < 0xFFFFU ? stats->dry : 0xFFFFU;
+            // Kept for the next read if the reply finds no room on the bus.
+            if (CanBus::instance_->send(proto::makeBenchReply((max << 16U) | dry)) ==
+                core::Status::Ok) {
+                *stats = {};
+            }
+        }
     } else if (command == static_cast<uint32_t>(proto::BenchToolheadCommand::Driver)) {
         namespace t = proto::tmc2209;
         hal::IDriverBus* bus = CanBus::instance_->driver_bus_;

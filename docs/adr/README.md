@@ -33,3 +33,4 @@ decision supersedes it and says so in its `Status`.
 | [0025](0025-toolhead-leaves-a-mismatch.md)       | The toolhead leaves the ERROR of a mismatch on a hello of its own build                     | Accepted |
 | [0026](0026-e-follows-the-block.md)              | E follows each block of the plan, and leaves `motion` as step times                         | Accepted |
 | [0027](0027-pressure-advance-window.md)          | Pressure advance is smoothed, from parts already prepared                                   | Accepted |
+| [0028](0028-samples-of-the-advance.md)           | The smoothed E is sampled every 4 ms, in whole samples                                      | Accepted |

@@ -76,11 +76,13 @@ after its setup also stops the extruder and is told, with a stream or without on
   the motion waits for it, and a stream still moving then ends starved.
 - The motion context computes the times from each prepared part and hands over none past where a
   pause asked at that moment would cut, so nothing sent is ever recalled
-  ([ADR 0026](../adr/0026-e-follows-the-block.md)). The lead over the play is about 34 ms.
+  ([ADR 0026](../adr/0026-e-follows-the-block.md)). The lead over the play is about 34 ms, and
+  down to about 30 ms with a pressure advance.
 - With a pressure advance `K` in the job, E follows the mean of `E + K * dE/dt` over 40 ms centred
   on each instant, weighted linearly to zero at the ends
   ([ADR 0027](../adr/0027-pressure-advance-window.md)). The term is of the moves with XY and a
-  positive E. The steps are where that curve crosses them, found on samples 1 ms apart, no closer
+  positive E. The steps are where that curve crosses them, found on samples 4 ms apart
+  ([ADR 0028](../adr/0028-samples-of-the-advance.md)), no closer
   than the extruder can step. From the first such part to the end of the run every part goes through
   the window, and a stream that starts from rest starts 20 ms later. With `K` at 0 the steps are
   those of the parts.
@@ -101,4 +103,4 @@ after its setup also stops the extruder and is told, with a stream or without on
 - The depth of the queue of the toolhead against the lead and the heartbeat period, neither
   measured; a run longer than 11 s.
 - A step pulse made by the timer in hardware.
-- Whether a lead of about 34 ms is enough against the 60 ms of the spike (#65).
+- Whether a lead of 30 to 34 ms is enough against the 60 ms of the spike (#65).

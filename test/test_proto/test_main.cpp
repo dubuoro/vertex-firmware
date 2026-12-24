@@ -275,6 +275,9 @@ void test_th_pass_asks_for_the_longest_pass_which_is_kept_until_taken()
     TEST_ASSERT_EQUAL(core::Status::Ok, proto::parseBenchLine("!th pass", b));
     TEST_ASSERT_EQUAL(proto::BenchCommand::ThPass, b.command);
     TEST_ASSERT_EQUAL(core::Status::ParseError, proto::parseBenchLine("!th pass 5", b));
+    TEST_ASSERT_EQUAL(core::Status::Ok, proto::parseBenchLine("!th queue", b));
+    TEST_ASSERT_EQUAL(proto::BenchCommand::ThQueue, b.command);
+    TEST_ASSERT_EQUAL(core::Status::ParseError, proto::parseBenchLine("!th queue 5", b));
     TEST_ASSERT_EQUAL(core::Status::Ok, proto::parseBenchLine("!th drv", b));
     TEST_ASSERT_EQUAL(proto::BenchCommand::ThDriver, b.command);
 

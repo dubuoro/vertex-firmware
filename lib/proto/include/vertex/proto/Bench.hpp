@@ -38,6 +38,7 @@ enum class BenchCommand : uint8_t {
     ChopStealth, // and back in stealthChop
     WifiDrop,    // the board leaves the network and rejoins by itself (#187)
     ThPass,      // the longest pass of the state task of the toolhead, then cleared (#167)
+    ThQueue,     // the depth of the segment queue of the toolhead, then cleared (#65)
     ThDriver,    // the registers of the extruder driver, read back (#228)
 };
 
@@ -195,6 +196,8 @@ inline core::Status parseBenchLine(const char* line, BenchLine& out)
         out = {BenchCommand::ThRxDropped, 0};
     } else if (n == 2 && detail::is(w[0], "th") && detail::is(w[1], "pass")) {
         out = {BenchCommand::ThPass, 0};
+    } else if (n == 2 && detail::is(w[0], "th") && detail::is(w[1], "queue")) {
+        out = {BenchCommand::ThQueue, 0};
     } else if (n == 2 && detail::is(w[0], "th") && detail::is(w[1], "drv")) {
         out = {BenchCommand::ThDriver, 0};
     } else if (n == 2 && detail::is(w[0], "th") && detail::is(w[1], "boot")) {
@@ -213,6 +216,13 @@ inline core::Status parseBenchLine(const char* line, BenchLine& out)
     return core::Status::Ok;
 }
 
+// What the segment queue of the toolhead came to since the last read (#65).
+struct QueueStats
+{
+    uint32_t max = 0; // the most entries held after a push
+    uint32_t dry = 0; // the segments that arrived with no step left to make
+};
+
 // The frame to the toolhead: inside the 0x001 to 0x3FF its filter takes, and over the identifiers
 // of the link. Data: the command, then the stall in ms, little endian.
 constexpr uint32_t BENCH_FRAME_ID = 0x3F0;
@@ -222,7 +232,8 @@ enum class BenchToolheadCommand : uint8_t {
     RxDropped = 3,
     Estop = 4,
     Pass = 5,
-    Driver = 6 // answered with mres, CS_ACTUAL and GCONF, from the top: 8, 8 and 16 bits
+    Driver = 6, // answered with mres, CS_ACTUAL and GCONF, from the top: 8, 8 and 16 bits
+    Queue = 7   // answered with the QueueStats, max above dry, 16 bits each
 };
 
 constexpr hal::CanFrame makeBenchFrame(BenchToolheadCommand command, uint32_t stall_ms)

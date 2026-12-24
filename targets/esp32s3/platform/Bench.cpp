@@ -266,6 +266,26 @@ void BenchConsole::run(const char* line)
         }
         break;
     }
+    case proto::BenchCommand::ThQueue: {
+        ports_.can.clearBenchReply();
+        status = ports_.can.send(proto::makeBenchFrame(proto::BenchToolheadCommand::Queue, 0));
+        uint32_t value = 0;
+        for (uint32_t waited = 0; status == core::Status::Ok && waited < 30; ++waited) {
+            if (ports_.can.benchReply(value)) {
+                std::snprintf(text, sizeof text, "th queue max %u dry %u",
+                              static_cast<unsigned>(value >> 16U),
+                              static_cast<unsigned>(value & 0xFFFFU));
+                inner_.writeLine(text);
+                return;
+            }
+            vTaskDelay(1);
+        }
+        if (status == core::Status::Ok) {
+            inner_.writeLine("th queue no reply");
+            return;
+        }
+        break;
+    }
     case proto::BenchCommand::ThRxDropped:
     case proto::BenchCommand::ThPass: {
         // The reply comes from the toolhead's loop, within a few ms. Waited for here, in the task
