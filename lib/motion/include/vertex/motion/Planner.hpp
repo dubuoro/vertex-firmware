@@ -32,13 +32,16 @@ class Planner
     // Empties the queue and takes the position as zero.
     void init(const core::MachineConfig& config);
 
-    // Appends a move to an absolute position. The position is kept in steps, so short moves do not
-    // drift. Ok with nothing queued for a move under one step; Rejected, and nothing queued, when
-    // the move, split in blocks, does not fit.
+    // Appends a move to an absolute position, feeding `e_delta_mm` of filament. The position is
+    // kept in steps, so short moves do not drift; E has no position here, and the fraction of a
+    // step is carried to the next move. Ok with nothing queued for a move under one step; Rejected,
+    // and nothing queued, when the move, split in blocks, does not fit. A move of E alone has the
+    // length of its filament, and starts and ends at rest.
     // The limits of the job for the moves added after; zero leaves one as it is. They only lower
     // what the configuration allows (configuration §4).
     void setLimits(float velocity_mm_s, float accel_mm_s2);
-    [[nodiscard]] core::Status addMove(const float target_mm[core::AXIS_COUNT], float feed_mm_s);
+    [[nodiscard]] core::Status addMove(const float target_mm[core::AXIS_COUNT], float e_delta_mm,
+                                       float feed_mm_s);
 
     // The next block with its speeds fixed. The one after it keeps the entry speed it was given.
     // While braking, the next piece of the brake, or false once it has stopped.
@@ -56,7 +59,7 @@ class Planner
     // The queue goes back to popped block `from` (poppedCount() for the next one to pop). With `u`
     // above its u_begin, that block starts there and at the step counts `k`. pop() then brakes from
     // `v`, each block at its own acceleration, splitting the block where the speed reaches zero.
-    void brake(uint32_t from, float u, const int32_t k[core::AXIS_COUNT], float v);
+    void brake(uint32_t from, float u, const int32_t k[LANES], float v);
     bool stopped() const { return braking_ && brake_v_ == 0.0F; }
     // Leaves the brake and plans what is queued again from rest.
     void resume();
@@ -69,7 +72,8 @@ class Planner
     Block& slot(uint32_t i) { return queue_[(head_ + popped_ + i) % CAPACITY]; }
     bool popBrake(PlannedBlock& out);
     void consume();
-    void push(const int32_t delta[core::AXIS_COUNT], float feed_mm_s);
+    // `e_ratio` is the filament of each mm of path, 0 for a move of E alone.
+    void push(const int32_t delta[LANES], float feed_mm_s, float e_ratio);
     void recalculate(uint32_t added);
 
     Block queue_[CAPACITY];
@@ -87,6 +91,12 @@ class Planner
     float job_accel_ = 0.0F;
     float last_unit_[core::AXIS_COUNT] = {};
     float last_nominal_ = 0.0F;
+    float last_ratio_ = 0.0F;
+    float e_steps_per_mm_ = 0.0F;
+    float e_max_speed_ = 0.0F;
+    float e_max_accel_ = 0.0F;
+    float e_max_jump_ = 0.0F;
+    float e_rem_ = 0.0F; // steps of E asked for and not yet in a block, at most half of one
     bool have_last_ = false;
     float front_lock_v2_ = 0.0F; // the entry speed squared of the front block, fixed
 };

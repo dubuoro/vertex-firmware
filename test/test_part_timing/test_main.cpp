@@ -16,7 +16,7 @@ namespace
 {
 
 PlannedBlock block(int32_t x, int32_t y, int32_t z, float length, float v_in, float nominal,
-                   float v_out, float accel)
+                   float v_out, float accel, int32_t e = 0)
 {
     PlannedBlock pb;
     const int32_t steps[core::AXIS_COUNT] = {x, y, z};
@@ -24,6 +24,8 @@ PlannedBlock block(int32_t x, int32_t y, int32_t z, float length, float v_in, fl
         pb.block.steps[a] = steps[a];
         pb.block.k_last[a] = steps[a] < 0 ? -steps[a] : steps[a];
     }
+    pb.block.steps[motion::E_LANE] = e;
+    pb.block.k_last[motion::E_LANE] = e < 0 ? -e : e;
     pb.block.length_mm = length;
     pb.block.nominal_v = nominal;
     pb.block.accel = accel;
@@ -63,7 +65,7 @@ void checkAgainstIdeal(const PlannedBlock& pb, int64_t frac_q)
     PartTiming p;
     motion::setupPart(p, pb, START, frac_q);
     const float offset = static_cast<float>(frac_q) / 4294967296.0F;
-    for (uint8_t a = 0; a < core::AXIS_COUNT; ++a) {
+    for (uint8_t a = 0; a < motion::LANES; ++a) {
         const int32_t n = pb.block.k_last[a];
         uint64_t previous = 0;
         for (int32_t k = 1; k <= n; ++k) {
@@ -96,6 +98,15 @@ void test_trapezoid_matches_the_closed_form()
 void test_triangle_part()
 {
     checkAgainstIdeal(block(400, 200, 100, 5.0F, 0.0F, 500.0F, 0.0F, 1000.0F), 0);
+}
+
+void test_e_is_timed_like_an_axis()
+{
+    const PlannedBlock pb = block(400, 0, 0, 5.0F, 0.0F, 80.0F, 0.0F, 2000.0F, 150);
+    checkAgainstIdeal(pb, 0);
+    PartTiming p;
+    motion::setupPart(p, pb, 0, 0);
+    TEST_ASSERT_TRUE(motion::stepTick(p, motion::E_LANE, 150) <= (p.total_q >> 32U) + 1U);
 }
 
 void test_part_that_starts_mid_tick()
@@ -150,14 +161,14 @@ void test_integer_square_root_is_exact()
 // 1.6 mm each and 22.5 ms of cruise.
 void test_cut_of_a_part()
 {
-    const PlannedBlock pb = block(400, 200, 100, 5.0F, 0.0F, 80.0F, 0.0F, 2000.0F);
+    const PlannedBlock pb = block(400, 200, 100, 5.0F, 0.0F, 80.0F, 0.0F, 2000.0F, -150);
     PartTiming p;
     constexpr uint64_t START = 1'000'000;
     motion::setupPart(p, pb, START, 0);
     const uint64_t length = p.total_q >> 32U;
     for (uint64_t cut = START - 100; cut < START + length + 200; cut += 97) {
         const motion::CutPoint point = motion::cutPart(p, pb, cut);
-        for (uint8_t a = 0; a < core::AXIS_COUNT; ++a) {
+        for (uint8_t a = 0; a < motion::LANES; ++a) {
             int32_t want = 0;
             while (want < p.k_last[a] && motion::stepTick(p, a, want + 1) < cut) {
                 ++want;
@@ -181,6 +192,7 @@ int main()
     RUN_TEST(test_cruise_part_steps_are_evenly_spaced);
     RUN_TEST(test_trapezoid_matches_the_closed_form);
     RUN_TEST(test_triangle_part);
+    RUN_TEST(test_e_is_timed_like_an_axis);
     RUN_TEST(test_part_that_starts_mid_tick);
     RUN_TEST(test_duration_and_exit_speed);
     RUN_TEST(test_cut_of_a_part);

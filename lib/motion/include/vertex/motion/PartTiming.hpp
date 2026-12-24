@@ -9,13 +9,18 @@
 namespace vertex::motion
 {
 
-// A linear move in step space, or a part of it: steps k_first+1..k_last of each axis, the geometry
+// The lanes of a move: the axes, then the extruder. E is timed like an axis and is not part of the
+// geometry (ADR 0026).
+constexpr uint8_t E_LANE = core::AXIS_COUNT;
+constexpr uint8_t LANES = core::AXIS_COUNT + 1;
+
+// A linear move in step space, or a part of it: steps k_first+1..k_last of each lane, the geometry
 // from fraction u_begin to u_end of the whole move.
 struct Block
 {
-    int32_t steps[core::AXIS_COUNT] = {};
-    int32_t k_first[core::AXIS_COUNT] = {};
-    int32_t k_last[core::AXIS_COUNT] = {};
+    int32_t steps[LANES] = {};
+    int32_t k_first[LANES] = {};
+    int32_t k_last[LANES] = {};
     float u_begin = 0.0F;
     float u_end = 1.0F;
     float length_mm = 0.0F; // of the whole move
@@ -46,19 +51,19 @@ struct PartTiming
     uint64_t end_tick = 0; // set by the caller from advanceCursor
     bool ends_moving = false;
 
-    int32_t k_first[core::AXIS_COUNT] = {};
-    int32_t k_last[core::AXIS_COUNT] = {};
-    int8_t dir[core::AXIS_COUNT] = {};
-    int32_t ka_last[core::AXIS_COUNT] = {}; // the last step of the acceleration
-    int32_t kc_last[core::AXIS_COUNT] = {}; // the last step of the cruise
-    int32_t kca[core::AXIS_COUNT] = {};
-    int32_t kef[core::AXIS_COUNT] = {};
-    uint64_t a_a[core::AXIS_COUNT] = {};
-    uint64_t b_a[core::AXIS_COUNT] = {};
-    uint64_t a_d[core::AXIS_COUNT] = {};
-    uint64_t b_d[core::AXIS_COUNT] = {};
-    uint64_t pc_q[core::AXIS_COUNT] = {};
-    uint64_t cru_q[core::AXIS_COUNT] = {};
+    int32_t k_first[LANES] = {};
+    int32_t k_last[LANES] = {};
+    int8_t dir[LANES] = {};
+    int32_t ka_last[LANES] = {}; // the last step of the acceleration
+    int32_t kc_last[LANES] = {}; // the last step of the cruise
+    int32_t kca[LANES] = {};
+    int32_t kef[LANES] = {};
+    uint64_t a_a[LANES] = {};
+    uint64_t b_a[LANES] = {};
+    uint64_t a_d[LANES] = {};
+    uint64_t b_d[LANES] = {};
+    uint64_t pc_q[LANES] = {};
+    uint64_t cru_q[LANES] = {};
     uint64_t lam_a = 0;
     uint64_t lam_d = 0;
     uint64_t g_a = 0;
@@ -81,9 +86,9 @@ VERTEX_RAM_CODE uint32_t isqrt64(uint64_t x);
 // Where a part is at a tick, for a pause that cuts it there.
 struct CutPoint
 {
-    int32_t k[core::AXIS_COUNT]; // the last step of each axis whose tick is before the cut
-    float u;                     // the fraction of the block reached
-    float v;                     // the speed there, mm/s
+    int32_t k[LANES]; // the last step of each lane whose tick is before the cut
+    float u;          // the fraction of the block reached
+    float v;          // the speed there, mm/s
 };
 // Task context. `planned` is what `part` was set up from.
 CutPoint cutPart(const PartTiming& part, const PlannedBlock& planned, uint64_t cut_tick);

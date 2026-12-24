@@ -48,6 +48,13 @@ void Planner::init(const core::MachineConfig& config)
         max_speed_[a] = axis.max_speed_mm_s < rate ? axis.max_speed_mm_s : rate;
         max_accel_[a] = axis.max_accel_mm_s2;
     }
+    e_steps_per_mm_ = config.extruder_steps_per_mm;
+    const float e_rate = MAX_STEP_RATE / e_steps_per_mm_;
+    e_max_speed_ =
+        config.extruder_max_speed_mm_s < e_rate ? config.extruder_max_speed_mm_s : e_rate;
+    e_max_accel_ = config.extruder_max_accel_mm_s2;
+    e_max_jump_ = config.extruder_max_jump_mm_s;
+    e_rem_ = 0.0F;
 }
 
 void Planner::setPosition(const float mm[core::AXIS_COUNT], uint8_t mask)
@@ -67,42 +74,52 @@ void Planner::setLimits(float velocity_mm_s, float accel_mm_s2)
     }
 }
 
-core::Status Planner::addMove(const float target_mm[core::AXIS_COUNT], float feed_mm_s)
+core::Status Planner::addMove(const float target_mm[core::AXIS_COUNT], float e_delta_mm,
+                              float feed_mm_s)
 {
     int32_t target[core::AXIS_COUNT];
-    int32_t delta[core::AXIS_COUNT];
+    int32_t delta[LANES];
     float length2 = 0.0F;
-    bool any = false;
+    bool axes_move = false;
     for (uint8_t a = 0; a < core::AXIS_COUNT; ++a) {
         target[a] = static_cast<int32_t>(std::lround(target_mm[a] * steps_per_mm_[a]));
         delta[a] = target[a] - position_[a];
         const float mm = static_cast<float>(delta[a]) / steps_per_mm_[a];
         length2 += mm * mm;
-        any = any || delta[a] != 0;
+        axes_move = axes_move || delta[a] != 0;
     }
-    if (!any) {
+    // Without E asked for, the fraction carried stays: a half step must not round into one.
+    const float e_exact = e_delta_mm * e_steps_per_mm_ + e_rem_;
+    delta[E_LANE] = e_delta_mm == 0.0F ? 0 : static_cast<int32_t>(std::lround(e_exact));
+    const float e_rem = e_delta_mm == 0.0F ? e_rem_ : e_exact - static_cast<float>(delta[E_LANE]);
+    if (!axes_move && delta[E_LANE] == 0) {
+        e_rem_ = e_rem;
         return core::Status::Ok;
     }
+    const float length = axes_move ? std::sqrt(length2)
+                                   : magnitude(static_cast<float>(delta[E_LANE])) / e_steps_per_mm_;
     // A long move is cut into equal chunks in step space, at integer points, so the sums are
     // exact. The chunks are collinear: the junction rule lets them run at full speed.
-    const float chunks_f = std::ceil(std::sqrt(length2) / MAX_BLOCK_MM);
+    const float chunks_f = std::ceil(length / MAX_BLOCK_MM);
     // Rejected here is "not now" for a line within MAX_LINE_MM; the caller refuses a longer one.
     if (chunks_f > static_cast<float>(CAPACITY - popped_ - count_)) {
         return core::Status::Rejected;
     }
+    e_rem_ = e_rem;
+    const float e_ratio = axes_move ? e_delta_mm / length : 0.0F;
     const int64_t chunks = chunks_f < 1.0F ? 1 : static_cast<int64_t>(chunks_f);
-    int32_t done[core::AXIS_COUNT] = {};
+    int32_t done[LANES] = {};
     for (int64_t c = 1; c <= chunks; ++c) {
-        int32_t part[core::AXIS_COUNT];
+        int32_t part[LANES];
         bool moves = false;
-        for (uint8_t a = 0; a < core::AXIS_COUNT; ++a) {
+        for (uint8_t a = 0; a < LANES; ++a) {
             const int32_t upto = static_cast<int32_t>(static_cast<int64_t>(delta[a]) * c / chunks);
             part[a] = upto - done[a];
             done[a] = upto;
             moves = moves || part[a] != 0;
         }
         if (moves) {
-            push(part, feed_mm_s);
+            push(part, feed_mm_s, e_ratio);
         }
     }
     for (uint8_t a = 0; a < core::AXIS_COUNT; ++a) {
@@ -111,36 +128,54 @@ core::Status Planner::addMove(const float target_mm[core::AXIS_COUNT], float fee
     return core::Status::Ok;
 }
 
-void Planner::push(const int32_t delta[core::AXIS_COUNT], float feed_mm_s)
+void Planner::push(const int32_t delta[LANES], float feed_mm_s, float e_ratio)
 {
     Block b;
+    for (uint8_t a = 0; a < LANES; ++a) {
+        b.steps[a] = delta[a];
+        b.k_last[a] = delta[a] < 0 ? -delta[a] : delta[a];
+    }
     float mm[core::AXIS_COUNT];
     float length2 = 0.0F;
     for (uint8_t a = 0; a < core::AXIS_COUNT; ++a) {
-        b.steps[a] = delta[a];
-        b.k_last[a] = delta[a] < 0 ? -delta[a] : delta[a];
         mm[a] = static_cast<float>(delta[a]) / steps_per_mm_[a];
         length2 += mm[a] * mm[a];
     }
-    b.length_mm = std::sqrt(length2);
-    // Each moving axis bounds the path by its own limit over its share of the path.
+    const bool e_alone = length2 == 0.0F;
     b.nominal_v = feed_mm_s;
     b.accel = 0.0F;
-    for (uint8_t a = 0; a < core::AXIS_COUNT; ++a) {
-        b.unit[a] = mm[a] / b.length_mm;
-        const float share = magnitude(b.unit[a]);
-        if (share > 0.0F) {
-            const float speed = max_speed_[a] / share;
-            const float accel = max_accel_[a] / share;
-            b.nominal_v = speed < b.nominal_v ? speed : b.nominal_v;
-            b.accel = b.accel == 0.0F || accel < b.accel ? accel : b.accel;
+    if (e_alone) {
+        // The job limits are of the axes: a retraction takes those of the extruder.
+        b.length_mm = static_cast<float>(b.k_last[E_LANE]) / e_steps_per_mm_;
+        b.nominal_v = e_max_speed_ < b.nominal_v ? e_max_speed_ : b.nominal_v;
+        b.accel = e_max_accel_;
+    } else {
+        b.length_mm = std::sqrt(length2);
+        // Each moving axis bounds the path by its own limit over its share of the path.
+        for (uint8_t a = 0; a < core::AXIS_COUNT; ++a) {
+            b.unit[a] = mm[a] / b.length_mm;
+            const float share = magnitude(b.unit[a]);
+            if (share > 0.0F) {
+                const float speed = max_speed_[a] / share;
+                const float accel = max_accel_[a] / share;
+                b.nominal_v = speed < b.nominal_v ? speed : b.nominal_v;
+                b.accel = b.accel == 0.0F || accel < b.accel ? accel : b.accel;
+            }
         }
-    }
-    if (job_velocity_ > 0.0F && job_velocity_ < b.nominal_v) {
-        b.nominal_v = job_velocity_;
-    }
-    if (job_accel_ > 0.0F && job_accel_ < b.accel) {
-        b.accel = job_accel_;
+        if (job_velocity_ > 0.0F && job_velocity_ < b.nominal_v) {
+            b.nominal_v = job_velocity_;
+        }
+        if (job_accel_ > 0.0F && job_accel_ < b.accel) {
+            b.accel = job_accel_;
+        }
+        // And the extruder, by its limit over its filament in each mm of path.
+        const float flow = magnitude(e_ratio);
+        if (flow > 0.0F) {
+            const float speed = e_max_speed_ / flow;
+            const float accel = e_max_accel_ / flow;
+            b.nominal_v = speed < b.nominal_v ? speed : b.nominal_v;
+            b.accel = accel < b.accel ? accel : b.accel;
+        }
     }
     // A segment shorter than the speed would cross in MIN_BLOCK_S is taken slower, so that the
     // parts prepared ahead last long enough for a late pass of the motion task (#130).
@@ -148,7 +183,7 @@ void Planner::push(const int32_t delta[core::AXIS_COUNT], float feed_mm_s)
     b.nominal_v = b.nominal_v < slowest ? b.nominal_v : slowest;
     b.nominal_v = b.nominal_v < MIN_SPEED_MM_S ? MIN_SPEED_MM_S : b.nominal_v;
     // cos is minus the dot product of the travel directions: -1 straight on, +1 a reversal.
-    if (have_last_) {
+    if (have_last_ && !e_alone) {
         float dot = 0.0F;
         for (uint8_t a = 0; a < core::AXIS_COUNT; ++a) {
             dot += last_unit_[a] * b.unit[a];
@@ -166,6 +201,12 @@ void Planner::push(const int32_t delta[core::AXIS_COUNT], float feed_mm_s)
                 room < 1.0e-6F ? cap : b.accel * JUNCTION_DEVIATION_MM * sin_half / room;
             b.max_entry_v2 = v2 < cap ? v2 : cap;
         }
+        // The extruder takes a change of flow at once, so the corner is held to its jump.
+        const float change = magnitude(e_ratio - last_ratio_);
+        if (change > 0.0F) {
+            const float v = e_max_jump_ / change;
+            b.max_entry_v2 = v * v < b.max_entry_v2 ? v * v : b.max_entry_v2;
+        }
     }
     slot(count_) = b;
     ++count_;
@@ -174,7 +215,8 @@ void Planner::push(const int32_t delta[core::AXIS_COUNT], float feed_mm_s)
         last_unit_[a] = b.unit[a];
     }
     last_nominal_ = b.nominal_v;
-    have_last_ = true;
+    last_ratio_ = e_ratio;
+    have_last_ = !e_alone; // the move after one of E alone starts from rest, as it does
     if (pending_ >= PASS_EVERY || count_ < PASS_ALWAYS_BELOW) {
         recalculate(pending_);
         pending_ = 0;
@@ -266,7 +308,7 @@ bool Planner::popBrake(PlannedBlock& out)
     // The stop falls inside the block: it is split at whole steps, and the slot keeps the rest.
     const float u = b.u_begin + distance / b.length_mm;
     bool rest = false;
-    for (uint8_t a = 0; a < core::AXIS_COUNT; ++a) {
+    for (uint8_t a = 0; a < LANES; ++a) {
         const int32_t n = b.steps[a] < 0 ? -b.steps[a] : b.steps[a];
         int32_t k = static_cast<int32_t>(std::floor(static_cast<float>(n) * u));
         k = k < b.k_first[a] ? b.k_first[a] : (k > b.k_last[a] ? b.k_last[a] : k);
@@ -279,7 +321,7 @@ bool Planner::popBrake(PlannedBlock& out)
         return true;
     }
     b.u_begin = u;
-    for (uint8_t a = 0; a < core::AXIS_COUNT; ++a) {
+    for (uint8_t a = 0; a < LANES; ++a) {
         b.k_first[a] = out.block.k_last[a];
     }
     return true;
@@ -302,7 +344,7 @@ void Planner::release(uint32_t n)
     popped_ -= n;
 }
 
-void Planner::brake(uint32_t from, float u, const int32_t k[core::AXIS_COUNT], float v)
+void Planner::brake(uint32_t from, float u, const int32_t k[LANES], float v)
 {
     count_ += popped_ - from;
     popped_ = from;
@@ -314,7 +356,7 @@ void Planner::brake(uint32_t from, float u, const int32_t k[core::AXIS_COUNT], f
     }
     Block& b = slot(0);
     b.u_begin = u > b.u_begin ? u : b.u_begin;
-    for (uint8_t a = 0; a < core::AXIS_COUNT; ++a) {
+    for (uint8_t a = 0; a < LANES; ++a) {
         b.k_first[a] = k[a] > b.k_first[a] ? k[a] : b.k_first[a];
     }
 }

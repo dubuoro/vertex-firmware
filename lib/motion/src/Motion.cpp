@@ -181,7 +181,7 @@ void Motion::takeRequests()
             planner_.setLimits(r->velocity_mm_s, r->accel_mm_s2);
         } else if (r->set_mask != 0) {
             planner_.setPosition(r->target_mm, r->set_mask);
-        } else if (planner_.addMove(r->target_mm, r->feed_mm_s) != core::Status::Ok) {
+        } else if (planner_.addMove(r->target_mm, 0.0F, r->feed_mm_s) != core::Status::Ok) {
             // The planner is full. A move stays at the head until there is room, unless a restart
             // is behind it: then the blocks are dropped anyway.
             if (!restartQueued()) {

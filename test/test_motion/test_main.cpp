@@ -93,7 +93,7 @@ std::vector<uint64_t> ideal(const std::vector<std::array<float, 3>>& path, uint8
 {
     reference.init(config());
     for (const auto& p : path) {
-        TEST_ASSERT_EQUAL(Status::Ok, reference.addMove(p.data(), feed));
+        TEST_ASSERT_EQUAL(Status::Ok, reference.addMove(p.data(), 0.0F, feed));
     }
     std::vector<uint64_t> ticks;
     uint64_t cursor = FIRST_TICK;
