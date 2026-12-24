@@ -1,6 +1,6 @@
 # Phase 5: CAN and toolhead
 
-Status: IN PROGRESS
+Status: DONE
 
 ## Scope
 
@@ -139,11 +139,20 @@ In the review, before the bench:
 - A line read in the pass where the link ran out was accepted and then stopped by an e-stop, with the
   board at rest (#209).
 
-## Deferred
+## Architecture changes (deltas applied to docs/architecture/)
 
+- `link.md`: the toolhead hello, the link facet of the main board, the toolhead unavailable, the
+  report of dropped frames and the exit of a mismatch.
+- `update.md`: the update from the main board, its order and the rules for the host.
+- `safety.md`: the stop across the link and its times, and the watchdog of the toolhead at 100 ms.
+
+## Carried forward
+
+- Questions of the toolhead spike that are not exit criteria: where the configuration of the
+  toolhead is stored, the option bytes, a loss of power inside the write of the stub and the
+  footprint with the thermal and extrusion code (#24).
 - The toolhead refuses one or two frames at each boot, cause not determined (#221).
 - The longest pass is measured again with the extruder and the heaters in the loop (phases 6 and 7).
-
 - A reset of the main board inside a command leaves the bootloader deaf until the power of the
   toolhead is cut, as accepted in [ADR 0010](../adr/0010-toolhead-update.md). One run was made.
 - A toolhead that resets and answers again within 300 ms is not seen (#209, phase 6).
