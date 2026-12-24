@@ -269,7 +269,8 @@ StepOutput::FillStats StepOutput::fillStats() const
             gap_cycles_.load(std::memory_order_relaxed) / per_us,
             longest_cycles_.load(std::memory_order_relaxed) / per_us,
             fill_cycles_.load(std::memory_order_relaxed) / per_us,
-            service_cycles_.load(std::memory_order_relaxed) / per_us};
+            service_cycles_.load(std::memory_order_relaxed) / per_us,
+            longest_pass_cycles_.load(std::memory_order_relaxed) / per_us};
 }
 #endif
 
