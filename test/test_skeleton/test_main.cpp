@@ -1430,6 +1430,98 @@ void test_an_estop_stops_the_steps()
 }
 
 // The second output has its own origin, and the steps of E follow it.
+// Every stop of a move stops the extruder (#231). No step of the stopped run is made afterwards.
+void expectNoMoreSteps(Rig& rig)
+{
+    const size_t made = rig.tool_steps.made.size();
+    rig.run(300);
+    TEST_ASSERT_EQUAL_size_t(made, rig.tool_steps.made.size());
+}
+
+void test_a_toolhead_that_restarts_in_an_extrusion_stops_the_move()
+{
+    Rig rig;
+    rig.boot();
+    runUntilSynced(rig);
+    rig.console.type("G1 E50 F600");
+    runUntilStepping(rig);
+    rig.restartToolhead();
+    rig.run(30); // well inside the link timeout
+    TEST_ASSERT_EQUAL(TopState::Estop, rig.main.state());
+    // The new toolhead has no map of the clock yet, which stops a move that extrudes (#237).
+    TEST_ASSERT_TRUE(rig.console.wrote("toolhead not synced"));
+    expectNoMoreSteps(rig);
+}
+
+void test_a_toolhead_that_restarts_outside_an_extrusion_stops_nothing()
+{
+    Rig rig;
+    rig.boot();
+    runUntilSynced(rig);
+    rig.console.type("G1 X10 F600");
+    rig.run(20);
+    rig.restartToolhead();
+    finishMoves(rig);
+    TEST_ASSERT_EQUAL(TopState::Idle, rig.main.state());
+}
+
+void test_a_pause_holds_the_extruder_and_resume_makes_the_rest()
+{
+    Rig rig;
+    rig.boot();
+    runUntilSynced(rig);
+    rig.console.type("G1 E10 F600");
+    runUntilStepping(rig);
+    rig.console.type("M25");
+    rig.run(100);
+    TEST_ASSERT_TRUE(madeSteps(rig) > 0 && madeSteps(rig) < 4000);
+    expectNoMoreSteps(rig);
+    rig.console.type("M24");
+    finishMoves(rig);
+    rig.run(100);
+    TEST_ASSERT_EQUAL_INT32(4000, madeSteps(rig));
+}
+
+void test_a_toolhead_estop_stops_the_extruder()
+{
+    Rig rig;
+    rig.boot();
+    runUntilSynced(rig);
+    rig.console.type("G1 E50 F600");
+    runUntilStepping(rig);
+    rig.tool.estop(EstopReason::Console);
+    expectNoMoreSteps(rig);
+    TEST_ASSERT_EQUAL(TopState::Estop, rig.main.state());
+}
+
+void test_a_cable_cut_stops_the_extruder_and_back_it_stays_stopped()
+{
+    Rig rig;
+    rig.boot();
+    runUntilSynced(rig);
+    rig.console.type("G1 E50 F600");
+    runUntilStepping(rig);
+    rig.bus.cut();
+    rig.run(5); // past the deadline of 20 ms
+    expectNoMoreSteps(rig);
+    rig.bus.restore(); // what each controller kept leaves now
+    expectNoMoreSteps(rig);
+}
+
+void test_a_main_board_that_goes_silent_stops_the_extruder()
+{
+    Rig rig;
+    rig.boot();
+    runUntilSynced(rig);
+    rig.console.type("G1 E50 F600");
+    runUntilStepping(rig);
+    rig.run(5, false); // as a reset of the main board: nothing more is sent
+    const size_t made = rig.tool_steps.made.size();
+    rig.run(100, false);
+    TEST_ASSERT_EQUAL_size_t(made, rig.tool_steps.made.size());
+    TEST_ASSERT_FALSE(rig.extruder.enabled()); // the link timed out
+}
+
 void test_a_second_move_after_a_rest_keeps_the_times_of_the_plan()
 {
     Rig rig;
@@ -3371,6 +3463,12 @@ int main()
     RUN_TEST(test_two_runs_close_together_lose_no_step);
     RUN_TEST(test_a_stalled_toolhead_stops_and_reports);
     RUN_TEST(test_an_estop_stops_the_steps);
+    RUN_TEST(test_a_toolhead_that_restarts_in_an_extrusion_stops_the_move);
+    RUN_TEST(test_a_toolhead_that_restarts_outside_an_extrusion_stops_nothing);
+    RUN_TEST(test_a_pause_holds_the_extruder_and_resume_makes_the_rest);
+    RUN_TEST(test_a_toolhead_estop_stops_the_extruder);
+    RUN_TEST(test_a_cable_cut_stops_the_extruder_and_back_it_stays_stopped);
+    RUN_TEST(test_a_main_board_that_goes_silent_stops_the_extruder);
     RUN_TEST(test_a_second_move_after_a_rest_keeps_the_times_of_the_plan);
     RUN_TEST(test_a_stopped_extruder_stops_a_move_that_extrudes);
     RUN_TEST(test_a_stopped_extruder_outside_a_move_is_only_said);
