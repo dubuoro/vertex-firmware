@@ -3,13 +3,14 @@
 Phases are ordered by the risk they retire, not by how visible the output is. A report is
 append-only history: what was built, measured, and broke, and which architecture text changed.
 
-| Phase | Name                | Goal                                                 | Report                              |
-| ----- | ------------------- | ---------------------------------------------------- | ----------------------------------- |
-| 0     | Spikes              | Retire the largest risks with measured experiments   | [00-spikes](00-spikes.md)           |
-| 1     | Foundations and CI  | The base every later phase builds on, and its checks | [01-foundations](01-foundations.md) |
-| 2     | Motion XYZ          | Coordinated, pausable, homed motion on the machine   | [02-motion-xyz](02-motion-xyz.md)   |
-| 3     | G-code and commands | Sliced files run from the serial console             | [03-gcode](03-gcode.md)             |
-| 4     | Web interface       | HTTP and WebSocket with motion running               | [04-web](04-web.md)                 |
+| Phase | Name                | Goal                                                 | Report                                |
+| ----- | ------------------- | ---------------------------------------------------- | ------------------------------------- |
+| 0     | Spikes              | Retire the largest risks with measured experiments   | [00-spikes](00-spikes.md)             |
+| 1     | Foundations and CI  | The base every later phase builds on, and its checks | [01-foundations](01-foundations.md)   |
+| 2     | Motion XYZ          | Coordinated, pausable, homed motion on the machine   | [02-motion-xyz](02-motion-xyz.md)     |
+| 3     | G-code and commands | Sliced files run from the serial console             | [03-gcode](03-gcode.md)               |
+| 4     | Web interface       | HTTP and WebSocket with motion running               | [04-web](04-web.md)                   |
+| 5     | CAN and toolhead    | The link between the boards, its faults and update   | [05-can-toolhead](05-can-toolhead.md) |
 
 ## Plan
 
@@ -25,7 +26,7 @@ for it.
 | 2     | Motion XYZ              | Planner, lookahead, pause and resume, homing, e-stop and watchdog                             | Done     |
 | 3     | G-code and commands     | Parser for G-code and Klipper-style extended commands, serial console                         | Done     |
 | 4     | Web interface           | HTTP and WebSocket: status, jog, command console, with motion running                         | Done     |
-| 5     | CAN and toolhead        | `proto`, TWAI to EBB42 link, toolhead image, its watchdog and e-stop                          | Open     |
+| 5     | CAN and toolhead        | `proto`, TWAI to EBB42 link, toolhead image, its watchdog and e-stop                          | Done     |
 | 6     | Extrusion               | Extruder steps over CAN, synchronised with XYZ, pressure advance                              | Proposed |
 | 7     | Thermal and safety      | Thermal protection and control on both boards, heaters enabled                                | Proposed |
 | 8     | Storage and jobs        | SD card, config and state persistence, job execution, upload                                  | Proposed |
