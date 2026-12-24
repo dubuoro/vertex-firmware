@@ -14,8 +14,10 @@ constexpr uint32_t DRAINED = static_cast<uint32_t>(hal::STEP_DRAIN_FILLS);
 
 } // namespace
 
-void Motion::init(const core::MachineConfig& config)
+void Motion::init(const core::MachineConfig& config, IExtrusionSink* sink)
 {
+    sink_ = sink;
+    e_run_ = false; // of the sink before this one
     planner_.init(config);
     while (requests_.peek(0) != nullptr) {
         requests_.drop();
@@ -60,13 +62,18 @@ void Motion::resetStream()
     braking_ = false;
     cut_epoch_.store(0);
     cut_fill_.store(0);
+    e_head_ = 0;
+    e_count_ = 0;
+    e_pending_.store(false);
+    endERun();
     planning_.store(false);
     starved_.store(false);
     fills_.store(0);
     quiet_fills_.store(DRAINED);
 }
 
-core::Status Motion::submit(const float target_mm[core::AXIS_COUNT], float feed_mm_s)
+core::Status Motion::submit(const float target_mm[core::AXIS_COUNT], float e_delta_mm,
+                            float feed_mm_s)
 {
     if (requests_.size() >= REQUESTS) {
         return core::Status::Rejected;
@@ -75,6 +82,7 @@ core::Status Motion::submit(const float target_mm[core::AXIS_COUNT], float feed_
     for (uint8_t a = 0; a < core::AXIS_COUNT; ++a) {
         r.target_mm[a] = target_mm[a];
     }
+    r.e_delta_mm = e_delta_mm;
     r.feed_mm_s = feed_mm_s;
     return requests_.push(r) ? core::Status::Ok : core::Status::Rejected;
 }
@@ -153,7 +161,7 @@ bool Motion::idle() const
 {
     // In the order the work moves: request, planner, part, pulses.
     return pause_state_.load() == PauseState::None && requests_.size() == 0 && !planning_.load() &&
-           parts_.size() == 0 && quiet_fills_.load() >= DRAINED;
+           parts_.size() == 0 && !e_pending_.load() && quiet_fills_.load() >= DRAINED;
 }
 
 bool Motion::starved() const
@@ -181,7 +189,8 @@ void Motion::takeRequests()
             planner_.setLimits(r->velocity_mm_s, r->accel_mm_s2);
         } else if (r->set_mask != 0) {
             planner_.setPosition(r->target_mm, r->set_mask);
-        } else if (planner_.addMove(r->target_mm, r->feed_mm_s) != core::Status::Ok) {
+        } else if (planner_.addMove(r->target_mm, r->e_delta_mm, r->feed_mm_s) !=
+                   core::Status::Ok) {
             // The planner is full. A move stays at the head until there is room, unless a restart
             // is behind it: then the blocks are dropped anyway.
             if (!restartQueued()) {
@@ -215,6 +224,7 @@ void Motion::service()
     if (!braking_) {
         releaseIssued();
     }
+    emitE(); // first: the entries it frees are room for the parts below
     // Parts are prepared up to one ring past the one being written; later ones stay in the
     // planner, where their speeds can still rise.
     for (;;) {
@@ -228,6 +238,7 @@ void Motion::service()
             break;
         }
     }
+    emitE();
     // The state before the requests: a pause asked over a resume not yet taken is not this brake's.
     if (braking_ && planner_.stopped() && parts_.size() == 0 &&
         pause_state_.load() == PauseState::Braking && asked_.load() == 0) {
@@ -238,6 +249,13 @@ void Motion::service()
 
 bool Motion::prepare()
 {
+    // A sink that stays full is waited for, and no step of E is lost: a stream still moving
+    // starves.
+    // shortcut: a brake of more than BRAKE_ROOM parts with the sink full still ends short; the
+    // link to the toolhead decides what a sink that stays full means (#229).
+    if (e_count_ >= (braking_ ? PARTS : PARTS - BRAKE_ROOM)) {
+        return false;
+    }
     PlannedBlock planned;
     if (!planner_.pop(planned)) {
         return false;
@@ -268,7 +286,12 @@ bool Motion::prepare()
     }
     scratch_.epoch = epoch_;
     scheduleDir(scratch_, record); // before the part, so the interrupt never sees one without it
-    (void)parts_.push(scratch_);   // room was checked by the caller
+    if (sink_ != nullptr && t.k_last[E_LANE] > t.k_first[E_LANE]) {
+        ePart(e_count_) = {t, t.k_first[E_LANE] + 1, NEVER};
+        ++e_count_;
+        e_pending_.store(true); // before the part, so idle() never sees neither
+    }
+    (void)parts_.push(scratch_); // room was checked by the caller
     if (!braking_) {
         issued(issued_count_) = record; // a brake is never cut again
         ++issued_count_;
@@ -332,6 +355,15 @@ void Motion::cut()
         plan_dir_[a] = level;
         axis_free_tick_[a] = started ? at + PULSE_TICKS + DIR_HOLD_TICKS : 0;
     }
+    // E was handed over no further than this cut, so nothing sent is past it.
+    for (uint32_t j = 0; j < e_count_; ++j) {
+        ePart(j).limit = at < ePart(j).limit ? at : ePart(j).limit;
+    }
+    // The parts wholly past the cut leave now: the brake needs their room.
+    while (e_count_ > 0 &&
+           stepTick(ePart(e_count_ - 1).timing, E_LANE, ePart(e_count_ - 1).k_next) >= at) {
+        --e_count_;
+    }
     planner_.brake(i, point.u, point.k, point.v);
     braking_ = true;
     issued_count_ = 0;
@@ -345,6 +377,61 @@ void Motion::cut()
     }
     cut_fill_.store(cut_fill, std::memory_order_relaxed);
     cut_epoch_.store(epoch_, std::memory_order_release);
+}
+
+// The times of the E steps, up to where a pause asked now would cut: the lead of the sink over the
+// play is that much, and nothing it took is ever recalled.
+void Motion::emitE()
+{
+    const uint64_t horizon = static_cast<uint64_t>(fills_.load() + CUT_FILLS) * BUFFER;
+    while (e_count_ > 0) {
+        EPart& p = ePart(0);
+        const int32_t last = p.timing.k_last[E_LANE];
+        uint64_t ticks[E_BATCH];
+        uint32_t n = 0;
+        int32_t k = p.k_next;
+        bool waits = false;
+        while (k <= last && n < E_BATCH) {
+            const uint64_t tick = stepTick(p.timing, E_LANE, k);
+            if (tick >= p.limit) {
+                k = last + 1; // cut off by a pause
+                break;
+            }
+            if (tick >= horizon) {
+                waits = true;
+                break;
+            }
+            ticks[n++] = tick;
+            ++k;
+        }
+        if (n > 0) {
+            if (sink_->push(ticks, n, p.timing.dir[E_LANE]) != core::Status::Ok) {
+                return;
+            }
+            e_run_ = true;
+        }
+        p.k_next = k;
+        if (k > last) {
+            e_head_ = (e_head_ + 1U) % PARTS;
+            --e_count_;
+        } else if (waits) {
+            return;
+        }
+    }
+    e_pending_.store(false);
+    const bool over = braking_ ? planner_.stopped() && parts_.size() == 0
+                               : planner_.empty() && requests_.size() == 0;
+    if (over) {
+        endERun();
+    }
+}
+
+void Motion::endERun()
+{
+    if (e_run_) {
+        e_run_ = false;
+        sink_->endRun();
+    }
 }
 
 // The interrupt has put out the whole brake.
@@ -465,6 +552,11 @@ void Motion::fill(uint8_t* buffer)
         Prepared& p = *parts_.peek(i);
         // By the time as computed: a step pushed later still counts as before the cut.
         const uint64_t limit = p.epoch < epoch ? cut : NEVER;
+        // E has no lane here, and the stream is not quiet while it is still to be played.
+        if (p.timing.k_last[E_LANE] > p.timing.k_first[E_LANE] &&
+            p.timing.start_tick < (limit < b1 ? limit : b1)) {
+            pulsed = true;
+        }
         for (uint8_t a = 0; a < core::AXIS_COUNT; ++a) {
             const uint8_t step_bit = stepLane(a);
             while (p.k_next[a] <= p.timing.k_last[a] && p.next_tick[a] < limit) {

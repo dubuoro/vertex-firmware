@@ -144,11 +144,12 @@ void test_a_failed_parse_leaves_no_command_behind()
     TEST_ASSERT_EQUAL(CommandType::None, c.type);
 }
 
-void test_e_is_read_and_dropped()
+void test_e_is_read_with_its_value()
 {
     Command c;
     TEST_ASSERT_EQUAL(Status::Ok, parseLine("G1 X1 E.03341", c));
     TEST_ASSERT_TRUE(c.has_e);
+    TEST_ASSERT_EQUAL_FLOAT(0.03341F, c.value_e);
     TEST_ASSERT_EQUAL(Status::Ok, parseLine("G1 E-.8 F2100", c));
     TEST_ASSERT_EQUAL_UINT8(0, c.axis_mask);
     TEST_ASSERT_EQUAL(Status::Ok, parseLine("G92 E0", c));
@@ -164,8 +165,8 @@ void test_the_modes_the_waits_and_the_reports()
         CommandType type;
     } cases[] = {
         {"G90", CommandType::Absolute},        {"G91", CommandType::Relative},
-        {"G21", CommandType::Accepted},        {"M82", CommandType::Accepted},
-        {"M83", CommandType::Accepted},        {"M400", CommandType::Finish},
+        {"G21", CommandType::Accepted},        {"M82", CommandType::ExtrudeAbsolute},
+        {"M83", CommandType::ExtrudeRelative}, {"M400", CommandType::Finish},
         {"M84", CommandType::MotorsOff},       {"M18 X Y E", CommandType::MotorsOff},
         {"M114", CommandType::ReportPosition}, {"M115", CommandType::ReportInfo},
     };
@@ -247,11 +248,12 @@ void test_temperature_fan_and_slicer_lines_are_ignored_by_name()
     TEST_ASSERT_EQUAL_STRING("M104", c.name);
 }
 
-Command run(gcode::Interpreter& interpreter, const char* line, const float (&at)[3])
+Command run(gcode::Interpreter& interpreter, const char* line, const float (&at)[3],
+            float e_mm = 0.0F)
 {
     Command c;
     TEST_ASSERT_EQUAL_MESSAGE(Status::Ok, parseLine(line, c), line);
-    interpreter.apply(c, at);
+    interpreter.apply(c, at, e_mm);
     return c;
 }
 
@@ -288,6 +290,26 @@ void test_relative_mode_and_the_offset_give_machine_targets()
     TEST_ASSERT_EQUAL_FLOAT(25.0F, run(in, "G1 Y5", at).value_mm[1]);
 }
 
+void test_the_delta_of_e_follows_m82_m83_and_g91()
+{
+    gcode::Interpreter in;
+    const float at[3] = {};
+    const auto delta = [&](const char* line) { return run(in, line, at, 10.0F).e_delta_mm; };
+    TEST_ASSERT_EQUAL_FLOAT(2.0F, delta("G1 E12")); // absolute from the start
+    (void)delta("M83");
+    TEST_ASSERT_EQUAL_FLOAT(12.0F, delta("G1 E12"));
+    (void)delta("SAVE_GCODE_STATE");
+    (void)delta("M82");
+    TEST_ASSERT_EQUAL_FLOAT(2.0F, delta("G1 E12"));
+    (void)delta("RESTORE_GCODE_STATE");
+    TEST_ASSERT_EQUAL_FLOAT(12.0F, delta("G1 E12"));
+    (void)delta("M82");
+    (void)delta("G91"); // relative coordinates take E with them
+    TEST_ASSERT_EQUAL_FLOAT(12.0F, delta("G1 E12"));
+    (void)delta("G90");
+    TEST_ASSERT_EQUAL_FLOAT(0.0F, delta("G1 X1")); // no E word
+}
+
 void test_a_code_needs_no_space_and_may_have_leading_zeros()
 {
     Command c;
@@ -317,7 +339,8 @@ int main()
     RUN_TEST(test_unsupported_words_are_named_as_such);
     RUN_TEST(test_malformed_lines_are_parse_errors);
     RUN_TEST(test_a_failed_parse_leaves_no_command_behind);
-    RUN_TEST(test_e_is_read_and_dropped);
+    RUN_TEST(test_e_is_read_with_its_value);
+    RUN_TEST(test_the_delta_of_e_follows_m82_m83_and_g91);
     RUN_TEST(test_the_modes_the_waits_and_the_reports);
     RUN_TEST(test_g4_waits_p_milliseconds_or_s_seconds);
     RUN_TEST(test_job_limits_and_the_speed_factor);

@@ -1,5 +1,6 @@
 #include "vertex/app/MainBoard.hpp"
 
+#include <cmath>
 #include <cstring>
 
 #include "vertex/app/config_validation.hpp"
@@ -126,7 +127,7 @@ core::Status MainBoard::init()
         apply(core::Event::InitFail);
         return status;
     }
-    ports_.motion.init(config_);
+    ports_.motion.init(config_, ports_.extrusion);
     config_ok_ = true;
     return core::Status::Ok;
 }
@@ -355,7 +356,7 @@ core::Status MainBoard::startMove(const gcode::Command& command)
     if (toolhead != core::Status::Ok) {
         return toolhead;
     }
-    if (command.axis_mask == 0) {
+    if (command.axis_mask == 0 && command.e_delta_mm == 0.0F) {
         return core::Status::Unsupported;
     }
     if (!command.has_feed) {
@@ -387,9 +388,16 @@ core::Status MainBoard::startMove(const gcode::Command& command)
         const float delta = target[axis] - position_mm_[axis];
         length2 += delta * delta;
     }
-    if (length2 > motion::Planner::MAX_LINE_MM * motion::Planner::MAX_LINE_MM) {
+    if (length2 == 0.0F) {
+        length2 = command.e_delta_mm * command.e_delta_mm; // of E alone: its filament is its length
+    }
+    if (length2 > motion::Planner::MAX_LINE_MM * motion::Planner::MAX_LINE_MM ||
+        !(std::fabs(command.e_delta_mm) <= motion::Planner::MAX_LINE_MM)) {
         return core::Status::TravelLimitsRange;
     }
+    // A line without axis words holds the axes: after a homing that failed, the planner is not
+    // where position_mm_ says.
+    const float hold[core::AXIS_COUNT] = {NAN, NAN, NAN};
     if (!queued) {
         const core::Status drivers = checkDrivers();
         if (drivers != core::Status::Ok) {
@@ -404,7 +412,8 @@ core::Status MainBoard::startMove(const gcode::Command& command)
         }
         motion_claimed_ = true;
     }
-    const core::Status submitted = ports_.motion.submit(target, speed);
+    const core::Status submitted =
+        ports_.motion.submit(command.axis_mask != 0 ? target : hold, command.e_delta_mm, speed);
     if (submitted != core::Status::Ok) {
         releaseMotionIfStopped();
         return submitted;
@@ -417,6 +426,7 @@ core::Status MainBoard::startMove(const gcode::Command& command)
     for (uint8_t axis = 0; axis < core::AXIS_COUNT; ++axis) {
         position_mm_[axis] = target[axis];
     }
+    e_mm_ += command.e_delta_mm;
     return core::Status::Ok;
 }
 
@@ -754,7 +764,7 @@ void MainBoard::advanceHoming()
         target[axis] = leg.target_mm;
         core::Status status = ports_.motion.setPosition(at, (1U << core::AXIS_COUNT) - 1U);
         if (status == core::Status::Ok) {
-            status = ports_.motion.submit(target, leg.feed_mm_s);
+            status = ports_.motion.submit(target, 0.0F, leg.feed_mm_s);
         }
         if (status != core::Status::Ok) {
             dropHeld();
@@ -828,10 +838,13 @@ void MainBoard::runLine(const char* line, hal::IConsole& from)
     }
     // While a line waits, only what stops or restarts the motion passes it, and the modes of the
     // console that does not wait, which are its own.
-    const bool own_modes = reply_ != held_by_ && (command.type == gcode::CommandType::Absolute ||
-                                                  command.type == gcode::CommandType::Relative ||
-                                                  command.type == gcode::CommandType::SaveState ||
-                                                  command.type == gcode::CommandType::RestoreState);
+    const bool own_modes =
+        reply_ != held_by_ && (command.type == gcode::CommandType::Absolute ||
+                               command.type == gcode::CommandType::Relative ||
+                               command.type == gcode::CommandType::ExtrudeAbsolute ||
+                               command.type == gcode::CommandType::ExtrudeRelative ||
+                               command.type == gcode::CommandType::SaveState ||
+                               command.type == gcode::CommandType::RestoreState);
     if (holding_ && !own_modes && command.type != gcode::CommandType::EmergencyStop &&
         command.type != gcode::CommandType::Pause && command.type != gcode::CommandType::Resume) {
         reply("!! busy");
@@ -887,23 +900,26 @@ void MainBoard::perform(gcode::Command command)
         estop(core::EstopReason::Console);
         break;
     case gcode::CommandType::Move:
-        reportE(command);
-        (void)interpreter_.apply(command, position_mm_);
-        // A line of F or E alone moves nothing.
-        if (command.axis_mask != 0) {
+        (void)interpreter_.apply(command, position_mm_, e_mm_);
+        // A line of F alone moves nothing.
+        if (command.axis_mask != 0 || command.e_delta_mm != 0.0F) {
             status = startMove(command);
         }
         break;
     case gcode::CommandType::Absolute:
     case gcode::CommandType::Relative:
+    case gcode::CommandType::ExtrudeAbsolute:
+    case gcode::CommandType::ExtrudeRelative:
     case gcode::CommandType::SpeedFactor:
     case gcode::CommandType::SaveState:
     case gcode::CommandType::RestoreState:
-        status = interpreter_.apply(command, position_mm_);
+        status = interpreter_.apply(command, position_mm_, e_mm_);
         break;
     case gcode::CommandType::SetOffset:
-        reportE(command);
-        (void)interpreter_.apply(command, position_mm_);
+        (void)interpreter_.apply(command, position_mm_, e_mm_);
+        if (command.has_e) {
+            e_mm_ = command.value_e;
+        }
         break;
     case gcode::CommandType::SetPosition:
         status = declarePosition(command);
@@ -1013,14 +1029,6 @@ void MainBoard::reportIgnored(const char* word)
     reply(text);
 }
 
-void MainBoard::reportE(const gcode::Command& command)
-{
-    if (command.has_e && !e_reported_) {
-        reportIgnored("E"); // once: a sliced file has one on almost every line
-        e_reported_ = true;
-    }
-}
-
 // The planner holds each axis at its configured limit whatever is asked; a request above the higher
 // of X and Y, the axes these lines are written for, is reported (ADR 0012).
 core::Status MainBoard::setLimits(const gcode::Command& command)
@@ -1118,6 +1126,7 @@ void MainBoard::poll()
         ports_.drivers.disable();
         ports_.endstops.disarm();
         homing_.cancel();
+        ports_.motion.restart(); // the queue and the E not yet taken leave with it
         apply(core::Event::Estop);
         if (holding_) {
             dropHeld();

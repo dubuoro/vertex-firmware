@@ -196,7 +196,7 @@ void setupPart(PartTiming& p, const PlannedBlock& planned, uint64_t start_tick, 
     const float wa = len > 0.0F ? pr.d_acc / len : 0.0F;
     const float wc = len > 0.0F ? (pr.d_acc + pr.d_cru) / len : 0.0F;
 
-    for (uint8_t a = 0; a < core::AXIS_COUNT; ++a) {
+    for (uint8_t a = 0; a < LANES; ++a) {
         const int32_t n = b.steps[a] < 0 ? -b.steps[a] : b.steps[a];
         p.dir[a] = static_cast<int8_t>(b.steps[a] > 0 ? 1 : (b.steps[a] < 0 ? -1 : 0));
         p.k_first[a] = b.k_first[a];
@@ -262,7 +262,7 @@ CutPoint cutPart(const PartTiming& p, const PlannedBlock& planned, uint64_t cut_
     const Block& b = planned.block;
     CutPoint out{};
     // The steps counted by the times the interrupt uses, so that both agree on every one.
-    for (uint8_t a = 0; a < core::AXIS_COUNT; ++a) {
+    for (uint8_t a = 0; a < LANES; ++a) {
         int32_t lo = p.k_first[a];
         int32_t hi = p.k_last[a];
         while (lo < hi) {

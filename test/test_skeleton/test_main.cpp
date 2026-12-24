@@ -48,11 +48,31 @@ core::MachineConfig validConfig()
     c.extruder_steps_per_mm = 400.0F;
     c.extruder_run_current_ma = 600;
     c.extruder_hold_current_ma = 300;
+    c.extruder_max_speed_mm_s = 30.0F;
+    c.extruder_max_accel_mm_s2 = 1000.0F;
+    c.extruder_max_jump_mm_s = 5.0F;
     return c;
 }
 
 constexpr uint32_t TOOL_IMAGE_BYTES = 600;
 const uint8_t TOOL_IMAGE[TOOL_IMAGE_BYTES] = {0x00, 0x40, 0x00, 0x20, 0xC1, 0x28, 0x00, 0x08};
+
+// The steps of E that left `motion`, signed.
+struct ERecorder final : motion::IExtrusionSink
+{
+    int32_t steps = 0;
+    bool full = false;
+
+    Status push(const uint64_t* /*ticks*/, uint32_t count, int8_t dir) override
+    {
+        if (full) {
+            return Status::Rejected;
+        }
+        steps += dir * static_cast<int32_t>(count);
+        return Status::Ok;
+    }
+    void endRun() override {}
+};
 
 // Both boards and everything they stand on. The main board is node a of the bus, the toolhead b.
 struct Rig
@@ -61,7 +81,7 @@ struct Rig
                  uint32_t image_bytes = TOOL_IMAGE_BYTES)
         : main_dog(clock), endstops(steps), tool_dog(clock),
           main({clock, bus.a(), main_drivers, tmc, main_dog, main_reset, steps, store, console, web,
-                main_latch, interlock, motion, endstops},
+                main_latch, interlock, motion, endstops, &extruded},
                {VERSION, core::Ticks(2'000'000), 110, {TOOL_IMAGE, image_bytes}}),
           tool({clock, bus.b(), extruder, tool_dog, tool_reset, tool_boot, tool_latch},
                {tool_version, core::Ticks(2'000'000)})
@@ -170,6 +190,7 @@ struct Rig
     uint32_t tool_version_ = VERSION;
     size_t drained_ = 0;
     bool serve = true; // false: the motion task never runs
+    ERecorder extruded;
 };
 
 // The toolhead seen as its bootloader takes it from the bus: the main board runs alone beside it.
@@ -800,6 +821,51 @@ void test_a_circle_file_returns_to_where_it_started_and_puts_out_its_steps()
     checkReference("circle", counter);
 }
 
+// The filament a file asks for, in mm, signed: its own reading of M82, M83, G90, G91 and G92.
+float fileE(const char* path)
+{
+    std::FILE* file = std::fopen(path, "rb");
+    TEST_ASSERT_NOT_NULL_MESSAGE(file, path);
+    char line[256];
+    bool relative = false;
+    bool e_relative = false;
+    float e = 0.0F;
+    double total = 0.0;
+    while (std::fgets(line, sizeof line, file) != nullptr) {
+        line[std::strcspn(line, ";\r\n")] = '\0';
+        const bool move = std::strncmp(line, "G0 ", 3) == 0 || std::strncmp(line, "G1 ", 3) == 0;
+        if (std::strncmp(line, "M82", 3) == 0 || std::strncmp(line, "M83", 3) == 0) {
+            e_relative = line[2] == '3';
+        } else if (std::strncmp(line, "G90", 3) == 0 || std::strncmp(line, "G91", 3) == 0) {
+            relative = line[2] == '1';
+        }
+        const char* word = std::strstr(line, " E");
+        if (word == nullptr) {
+            continue;
+        }
+        const float value = std::strtof(word + 2, nullptr);
+        if (std::strncmp(line, "G92", 3) == 0) {
+            e = value;
+        } else if (move) {
+            const float delta = relative || e_relative ? value : value - e;
+            e += delta;
+            total += static_cast<double>(delta);
+        }
+    }
+    std::fclose(file);
+    return static_cast<float>(total);
+}
+
+void test_an_extrusion_file_puts_out_the_filament_it_asks_for()
+{
+    Rig rig;
+    rig.boot();
+    StepCounter counter(validConfig());
+    runFile("test/data/extrusion.gcode", rig, counter);
+    TEST_ASSERT_EQUAL_FLOAT(5.0F, fileE("test/data/extrusion.gcode"));
+    TEST_ASSERT_INT32_WITHIN(1, 2000, rig.extruded.steps); // 400 steps/mm
+}
+
 // A sliced file, which is not in the repository: VERTEX_SLICED_FILE names it and
 // VERTEX_SLICED_REFERENCE, if set, is where the counts are written for `vertex-bench compare`. The
 // file has no G28: the homing of a run on the bench is not in the count, it is made before.
@@ -819,6 +885,8 @@ void test_a_sliced_file_runs_to_its_end_and_puts_out_its_steps()
     char text[256];
     const size_t size = referenceText(counter, text, sizeof text);
     std::printf("steps %s", text);
+    TEST_ASSERT_INT32_WITHIN(1, std::lround(fileE(path) * config.extruder_steps_per_mm),
+                             rig.extruded.steps);
     std::printf("position um %ld %ld %ld\n", std::lround(rig.main.position(0) * 1000.0F),
                 std::lround(rig.main.position(1) * 1000.0F),
                 std::lround(rig.main.position(2) * 1000.0F));
@@ -829,6 +897,157 @@ void test_a_sliced_file_runs_to_its_end_and_puts_out_its_steps()
         std::fwrite(text, 1, size, file);
         std::fclose(file);
     }
+}
+
+// Types a line, gives it time until it is answered "ok", as a sender does.
+void typeAndWait(Rig& rig, const char* line)
+{
+    const size_t before = rig.console.answers();
+    rig.console.type(line);
+    for (uint32_t i = 0; i < 20'000 && rig.console.answers() == before; ++i) {
+        rig.run(1);
+    }
+    TEST_ASSERT_EQUAL_STRING_MESSAGE("ok", rig.console.lastOutput(), line);
+}
+
+void finishMoves(Rig& rig)
+{
+    for (uint32_t i = 0;
+         i < 20'000 && (rig.main.facets().activity != core::Activity::None || rig.steps.running());
+         ++i) {
+        rig.run(1);
+    }
+    TEST_ASSERT_EQUAL(TopState::Idle, rig.main.state());
+}
+
+void test_a_retraction_before_homing_moves_only_e()
+{
+    Rig rig;
+    rig.boot(false);
+    typeAndWait(rig, "G1 E-2 F1800");
+    rig.run(1);
+    TEST_ASSERT_EQUAL(core::Activity::Moving, rig.main.facets().activity);
+    finishMoves(rig);
+    TEST_ASSERT_EQUAL_INT32(-800, rig.extruded.steps);
+    TEST_ASSERT_EQUAL_UINT32(0, rig.steps.edges());
+}
+
+void test_a_held_line_extrudes_once()
+{
+    Rig rig;
+    rig.boot();
+    char line[32];
+    for (uint32_t i = 0; i <= motion::Motion::REQUESTS; ++i) {
+        const size_t before = rig.console.answers();
+        std::snprintf(line, sizeof line, "G1 X%u E%u.5 F600", static_cast<unsigned>(i % 2),
+                      static_cast<unsigned>(i));
+        rig.console.type(line);
+        rig.main.poll();
+        if (i == motion::Motion::REQUESTS) {
+            TEST_ASSERT_EQUAL_MESSAGE(before, rig.console.answers(), "the last line is held");
+        }
+    }
+    for (uint32_t i = 0; i < 20'000 && rig.console.answers() <= motion::Motion::REQUESTS; ++i) {
+        rig.run(1);
+    }
+    finishMoves(rig);
+    TEST_ASSERT_EQUAL_INT32(32 * 400 + 200, rig.extruded.steps);
+}
+
+void test_a_refused_line_leaves_e_where_it_was()
+{
+    Rig rig;
+    rig.boot();
+    rig.console.type("G1 X500 E5 F600");
+    rig.run(1);
+    TEST_ASSERT_EQUAL_STRING("!! travel", rig.console.lastOutput());
+    typeAndWait(rig, "G1 E1 F600");
+    finishMoves(rig);
+    TEST_ASSERT_EQUAL_INT32(400, rig.extruded.steps);
+}
+
+void test_g92_e0_and_the_modes_keep_the_total_exact()
+{
+    Rig rig;
+    rig.boot();
+    for (const char* line : {"M82", "G1 E1 F600", "G92 E0", "G1 E1", "M83", "G1 E1"}) {
+        typeAndWait(rig, line);
+    }
+    finishMoves(rig);
+    TEST_ASSERT_EQUAL_INT32(1200, rig.extruded.steps);
+}
+
+void test_an_e_move_longer_than_a_line_is_refused()
+{
+    Rig rig;
+    rig.boot();
+    rig.console.type("G1 E2000 F600");
+    rig.run(1);
+    TEST_ASSERT_EQUAL_STRING("!! travel", rig.console.lastOutput());
+    TEST_ASSERT_EQUAL(core::Activity::None, rig.main.facets().activity);
+    TEST_ASSERT_EQUAL_INT32(0, rig.extruded.steps);
+}
+
+// As a sliced file: absolute E, short segments, each a fraction of a step off.
+void test_many_absolute_extrusions_add_up_to_the_last_e()
+{
+    Rig rig;
+    rig.boot();
+    typeAndWait(rig, "M82");
+    char line[48];
+    for (uint32_t i = 1; i <= 200; ++i) {
+        std::snprintf(line, sizeof line, "G1 X%u.%u E%.5f F3000", static_cast<unsigned>(i / 10),
+                      static_cast<unsigned>(i % 10),
+                      static_cast<double>(0.03341F * static_cast<float>(i)));
+        typeAndWait(rig, line);
+    }
+    finishMoves(rig);
+    TEST_ASSERT_INT32_WITHIN(1, 2673, rig.extruded.steps); // 6.682 mm at 400 steps/mm
+}
+
+// The planner is left at the target of a homing that failed: a move of E alone holds the axes.
+void test_a_retraction_after_a_failed_homing_moves_no_axis()
+{
+    Rig rig;
+    rig.boot(false);
+    rig.endstops.place(0, 80'000); // 1000 mm, past the travel: the approach runs out
+    rig.console.type("G28 X");
+    rig.run(2); // the homing begins
+    finishMoves(rig);
+    TEST_ASSERT_EQUAL_UINT8(0, rig.main.facets().homed_mask);
+    TEST_ASSERT_TRUE(rig.steps.edges() > 0); // the approach ran out
+    const uint32_t edges = rig.steps.edges();
+    typeAndWait(rig, "G1 E-2 F1800");
+    finishMoves(rig);
+    TEST_ASSERT_EQUAL_UINT32(edges, rig.steps.edges());
+    TEST_ASSERT_EQUAL_INT32(-800, rig.extruded.steps);
+}
+
+void test_e_past_the_longest_line_is_refused_on_a_move_of_the_axes_too()
+{
+    Rig rig;
+    rig.boot();
+    for (const char* line : {"G1 X10 E2000 F600", "G1 X0.001 E-2000 F600"}) {
+        rig.console.type(line);
+        rig.run(1);
+        TEST_ASSERT_EQUAL_STRING_MESSAGE("!! travel", rig.console.lastOutput(), line);
+    }
+    TEST_ASSERT_EQUAL(core::Activity::None, rig.main.facets().activity);
+}
+
+void test_an_estop_drops_the_e_not_yet_taken()
+{
+    Rig rig;
+    rig.boot();
+    rig.extruded.full = true;
+    typeAndWait(rig, "G1 E5 F600");
+    rig.run(20);
+    rig.console.type("M112");
+    rig.run(2);
+    rig.extruded.full = false;
+    rig.run(20);
+    TEST_ASSERT_EQUAL(TopState::Estop, rig.main.state());
+    TEST_ASSERT_EQUAL_INT32(0, rig.extruded.steps);
 }
 
 } // namespace
@@ -1149,9 +1368,11 @@ void test_the_modes_of_a_console_change_while_the_other_one_waits()
     rig.console.type("G1 X10 F600");
     rig.console.type("M400"); // held
     rig.run(1);
-    rig.web.type("RESTORE_GCODE_STATE");
-    rig.run(1);
-    TEST_ASSERT_EQUAL_STRING("ok", rig.web.lastOutput());
+    for (const char* mode : {"RESTORE_GCODE_STATE", "M83", "M82"}) {
+        rig.web.type(mode);
+        rig.run(1);
+        TEST_ASSERT_EQUAL_STRING_MESSAGE("ok", rig.web.lastOutput(), mode);
+    }
     rig.web.type("G1 X1 F600"); // anything else still waits its turn
     rig.run(1);
     TEST_ASSERT_EQUAL_STRING("!! busy", rig.web.lastOutput());
@@ -2489,7 +2710,6 @@ void test_the_modes_and_the_offset_move_the_machine_to_the_right_place()
     rig.run(1);
     TEST_ASSERT_EQUAL_STRING("ok", rig.console.lastOutput());
     TEST_ASSERT_TRUE(rig.console.wrote("X:6.000 Y:0.000 Z:0.000"));
-    TEST_ASSERT_TRUE(rig.console.wrote("// ignored: E"));
     TEST_ASSERT_EQUAL_UINT32(1280, rig.steps.edges());
 }
 
@@ -2677,6 +2897,16 @@ int main()
     RUN_TEST(test_m400_is_answered_when_the_moves_have_ended);
     RUN_TEST(test_g4_is_answered_after_its_time_at_rest);
     RUN_TEST(test_m112_and_m25_act_while_a_line_is_held);
+    RUN_TEST(test_an_extrusion_file_puts_out_the_filament_it_asks_for);
+    RUN_TEST(test_a_retraction_before_homing_moves_only_e);
+    RUN_TEST(test_a_retraction_after_a_failed_homing_moves_no_axis);
+    RUN_TEST(test_e_past_the_longest_line_is_refused_on_a_move_of_the_axes_too);
+    RUN_TEST(test_an_estop_drops_the_e_not_yet_taken);
+    RUN_TEST(test_a_held_line_extrudes_once);
+    RUN_TEST(test_a_refused_line_leaves_e_where_it_was);
+    RUN_TEST(test_g92_e0_and_the_modes_keep_the_total_exact);
+    RUN_TEST(test_an_e_move_longer_than_a_line_is_refused);
+    RUN_TEST(test_many_absolute_extrusions_add_up_to_the_last_e);
     RUN_TEST(test_a_stop_inside_a_pass_answers_the_held_line_as_a_stop);
     RUN_TEST(test_the_modes_and_the_offset_move_the_machine_to_the_right_place);
     RUN_TEST(test_ignored_and_report_lines_are_answered);

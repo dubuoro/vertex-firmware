@@ -41,6 +41,9 @@ struct MachineConfig
     float extruder_steps_per_mm;
     uint16_t extruder_run_current_ma;
     uint16_t extruder_hold_current_ma;
+    float extruder_max_speed_mm_s; // of filament, as the two below
+    float extruder_max_accel_mm_s2;
+    float extruder_max_jump_mm_s; // the most its speed changes at a junction
 };
 
 } // namespace vertex::core

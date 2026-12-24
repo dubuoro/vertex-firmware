@@ -31,3 +31,4 @@ decision supersedes it and says so in its `Status`.
 | [0023](0023-a-move-needs-the-toolhead.md)        | A move needs the toolhead: stopped with it gone, refused at rest                            | Accepted |
 | [0024](0024-toolhead-dropped-frames.md)          | The dropped frames of the toolhead have a message of their own                              | Accepted |
 | [0025](0025-toolhead-leaves-a-mismatch.md)       | The toolhead leaves the ERROR of a mismatch on a hello of its own build                     | Accepted |
+| [0026](0026-e-follows-the-block.md)              | E follows each block of the plan, and leaves `motion` as step times                         | Accepted |

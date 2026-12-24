@@ -12,7 +12,8 @@ One `MachineConfig` for the whole machine, main board and toolhead:
   acceleration, driver run and hold current (RMS, the hold at most the run), and the homing speeds
   (fast and slow) and retract distance;
 - thermal: thermistor parameters, PID parameters and the temperature limits of the bed;
-- toolhead: thermistor and PID parameters, extruder steps per millimetre, run and hold current.
+- toolhead: thermistor and PID parameters, extruder steps per millimetre, run and hold current,
+  and the maximum speed, acceleration and speed change at a junction of the extruder.
 
 The steps per millimetre are those of the 1/16 microstep on every axis: `INIT` sets it on each driver
 over its UART ([hardware](hardware.md) §1.2), and `IRUN` and `IHOLD` are converted from the two

@@ -92,8 +92,8 @@ constexpr Code CODES[] = {
     {"M24", CommandType::Resume},
     {"M25", CommandType::Pause},
     {"M73", CommandType::Ignored},
-    {"M82", CommandType::Accepted},
-    {"M83", CommandType::Accepted},
+    {"M82", CommandType::ExtrudeAbsolute},
+    {"M83", CommandType::ExtrudeRelative},
     {"M84", CommandType::MotorsOff},
     {"M104", CommandType::Ignored},
     {"M105", CommandType::Ignored},
@@ -216,6 +216,7 @@ core::Status parseWords(const char* p, Command& out)
             out.value_mm[axis] = number;
         } else if (letter == 'E' && (type == CommandType::Move || type == CommandType::SetOffset)) {
             out.has_e = true;
+            out.value_e = number;
         } else if (letter == 'F' && type == CommandType::Move) {
             out.has_feed = true;
             out.feed_mm_min = number;

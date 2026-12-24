@@ -44,6 +44,7 @@ struct MainBoardPorts
     core::FlashInterlock& interlock;
     motion::Motion& motion; // its service() runs in the context the root gives it
     hal::IEndStops& endstops;
+    motion::IExtrusionSink* extrusion = nullptr; // none until the link carries E (#229)
 };
 
 struct MainBoardSettings
@@ -111,7 +112,6 @@ class MainBoard
     void reportPosition();
     void reportInfo();
     [[nodiscard]] core::Status setLimits(const gcode::Command& command);
-    void reportE(const gcode::Command& command);
     [[nodiscard]] core::Status startMove(const gcode::Command& command);
     [[nodiscard]] core::Status declarePosition(const gcode::Command& command);
     [[nodiscard]] core::Status startHoming(const gcode::Command& command);
@@ -163,7 +163,7 @@ class MainBoard
     bool holding_ = false;
     bool dwelling_ = false; // held_ is a G4 whose time is running
     core::Tick dwell_end_{};
-    bool e_reported_ = false;
+    float e_mm_ = 0.0F; // the E the file reads where the last accepted line ends
     core::TopState state_ = core::TopState::Init;
     core::Facets facets_{};
     core::LinkState link_ = core::LinkState::Down;

@@ -17,9 +17,9 @@ class Interpreter
     // Whose modes the next apply() reads and changes. Below SOURCES.
     void select(uint8_t source) { source_ = source; }
     // Applies a mode change, or turns a Move into machine mm and a feed. `position_mm` is where the
-    // line before ends, in machine mm. Other commands pass unchanged. A restore with nothing
-    // saved is refused.
-    core::Status apply(Command& command, const float (&position_mm)[AXES]);
+    // line before ends, in machine mm, and `e_mm` the E the file reads there: the interpreter keeps
+    // no E position. Other commands pass unchanged. A restore with nothing saved is refused.
+    core::Status apply(Command& command, const float (&position_mm)[AXES], float e_mm);
     // Homing or M998 declared the machine position of these axes: their offset is over.
     void clearOffset(uint8_t axis_mask);
     // Machine position minus the position the file reads.
@@ -29,6 +29,7 @@ class Interpreter
     struct Modes
     {
         bool relative = false;
+        bool e_relative = false;  // M83; G91 makes E relative too
         float feed_mm_min = 0.0F; // none until a line gives one
     };
     Modes modes_[SOURCES]{};
