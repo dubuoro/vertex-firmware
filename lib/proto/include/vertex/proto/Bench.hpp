@@ -40,8 +40,8 @@ enum class BenchCommand : uint8_t {
     ThPass,      // the longest pass of the state task of the toolhead, then cleared (#167)
 };
 
-// Longest stall of each command, in ms: under the watchdog of the board that stalls (1 s on the
-// toolhead, 300 ms for the interrupt watchdog of the main board).
+// Longest stall of each command, in ms. The main board's is under its interrupt watchdog of 300 ms;
+// the toolhead's goes past its watchdog of 100 ms, to see the reset.
 constexpr uint32_t BENCH_MAX_STALL_MAIN_MS = 200;
 constexpr uint32_t BENCH_MAX_STALL_TOOLHEAD_MS = 800;
 

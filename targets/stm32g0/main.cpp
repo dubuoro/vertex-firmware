@@ -12,9 +12,9 @@ namespace
 
 using vertex::core::Status;
 
-// TODO(#167): the timeout is not chosen; this is the second that the phase 0 spikes ran with, in
-// ticks.
-constexpr vertex::core::Ticks WATCHDOG_TIMEOUT(2'000'000);
+// 100 ms, in ticks: the longest pass measured was 54 us, with a limit of 10 ms (#167). Measured
+// with no heater, ADC or extruder in the loop, so again in phases 6 and 7.
+constexpr vertex::core::Ticks WATCHDOG_TIMEOUT(200'000);
 
 } // namespace
 
