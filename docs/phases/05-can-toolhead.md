@@ -139,6 +139,13 @@ In the review, before the bench:
 - A line read in the pass where the link ran out was accepted and then stopped by an e-stop, with the
   board at rest (#209).
 
+After the phase was closed:
+
+- The toolhead refused one or two frames at each boot (#221). The CAN was started before the
+  watchdog, and the burst queued in the main board arrived while the start of the watchdog was
+  waited for. The CAN is now started last. Bench, 2026-12-23, `-bench` images, build `2c41ddff`:
+  no frame refused in five resets by `!th stall 200`.
+
 ## Architecture changes (deltas applied to docs/architecture/)
 
 - `link.md`: the toolhead hello, the link facet of the main board, the toolhead unavailable, the
@@ -151,7 +158,6 @@ In the review, before the bench:
 - Questions of the toolhead spike that are not exit criteria: where the configuration of the
   toolhead is stored, the option bytes, a loss of power inside the write of the stub and the
   footprint with the thermal and extrusion code (#24).
-- The toolhead refuses one or two frames at each boot, cause not determined (#221).
 - The longest pass is measured again with the extruder and the heaters in the loop (phases 6 and 7).
 - A reset of the main board inside a command leaves the bootloader deaf until the power of the
   toolhead is cut, as accepted in [ADR 0010](../adr/0010-toolhead-update.md). One run was made.
