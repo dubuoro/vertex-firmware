@@ -176,10 +176,9 @@ struct Rig
         new (&tool_dog) host::FakeWatchdog(tool_clock);
         tool_latch.~EstopLatch();
         new (&tool_latch) core::EstopLatch();
-        new (&tool) toolhead::Toolhead(
-            {tool_clock, bus.b(), extruder, tool_dog, tool_reset, tool_boot, tool_latch,
-             tool_steps},
-            {tool_version_, core::Ticks(2'000'000)});
+        new (&tool) toolhead::Toolhead({tool_clock, bus.b(), extruder, tool_dog, tool_reset,
+                                        tool_boot, tool_latch, tool_steps},
+                                       {tool_version_, core::Ticks(2'000'000)});
         TEST_ASSERT_EQUAL(Status::Ok, tool.init());
     }
 
@@ -1452,8 +1451,8 @@ void test_a_second_move_after_a_rest_keeps_the_times_of_the_plan()
 
 void sayStop(Rig& rig)
 {
-    TEST_ASSERT_EQUAL(Status::Ok, rig.bus.b().send(proto::makeStreamStopped(
-                                      proto::StreamStop::LateStep)));
+    TEST_ASSERT_EQUAL(Status::Ok,
+                      rig.bus.b().send(proto::makeStreamStopped(proto::StreamStop::LateStep)));
     rig.run(2);
 }
 

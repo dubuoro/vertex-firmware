@@ -51,6 +51,7 @@ emptying would lose them. The design doc and `extrusion` are corrected in Task 2
 ### Task 2: the player
 
 **Files:**
+
 - Create `lib/hal/include/vertex/hal/IStepTimer.hpp`, `lib/toolhead/include/vertex/toolhead/ExtruderPlayer.hpp`, `lib/toolhead/src/ExtruderPlayer.cpp`, `test/test_extruder_player/test_main.cpp`
 - Modify `targets/host/platform/Fakes.hpp` (`FakeStepTimer`), the design doc, `docs/architecture/extrusion.md` §2 and §4
 
