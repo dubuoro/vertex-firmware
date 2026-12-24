@@ -296,6 +296,9 @@ void MainBoard::stopForStream(proto::StreamStop reason)
     if (ports_.latch.tripped()) {
         return; // the stop is why, or has made the report of no use
     }
+    if (driver_lost_ && reason == proto::StreamStop::Deadline) {
+        return; // the move was dropped for the driver, which was said: the stream just ceased
+    }
     const char* text = "!! toolhead stopped the extruder: deadline";
     switch (reason) {
     case proto::StreamStop::Deadline:

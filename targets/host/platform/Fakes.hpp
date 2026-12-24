@@ -743,6 +743,9 @@ class FakeStepTimer final : public hal::IStepTimer
         }
         step_ = at;
         stepping_ = true;
+        if (after_step) {
+            after_step();
+        }
     }
     void stopSteps() override { stepping_ = false; }
     void setDeadline(uint32_t tick) override
@@ -762,6 +765,9 @@ class FakeStepTimer final : public hal::IStepTimer
                 client_->deadline();
             } else if (step) {
                 stepping_ = false;
+                if (!client_->mayStep()) {
+                    continue;
+                }
                 made.push_back(step_);
                 hal::StepAt next;
                 if (client_->nextStep(step_.tick, next)) {
@@ -776,6 +782,7 @@ class FakeStepTimer final : public hal::IStepTimer
 
     std::vector<hal::StepAt> made;
     std::function<void()> during_step; // an interrupt that lands before step() arms
+    std::function<void()> after_step;  // and one that lands once it has armed
 
   private:
     static bool ahead(uint32_t a, uint32_t b) { return static_cast<int32_t>(a - b) > 0; }

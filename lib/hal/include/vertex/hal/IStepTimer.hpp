@@ -16,6 +16,8 @@ struct StepAt
 class IStepClient
 {
   public:
+    // Asked before the pulse of the armed step: false when a stop came after it was armed.
+    virtual bool mayStep() const = 0;
     // The armed step was just made. False: no step is armed.
     virtual bool nextStep(uint32_t now, StepAt& out) = 0;
     virtual void deadline() = 0;

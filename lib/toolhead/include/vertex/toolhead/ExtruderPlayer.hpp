@@ -39,6 +39,7 @@ class ExtruderPlayer final : public hal::IStepClient
     void reported() { report_.store(0); }
 
     // Interrupt context.
+    bool mayStep() const override { return !stopped_.load(); }
     bool nextStep(uint32_t now, hal::StepAt& out) override;
     void deadline() override { fail(proto::StreamStop::Deadline); }
 

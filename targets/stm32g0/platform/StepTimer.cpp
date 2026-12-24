@@ -123,6 +123,9 @@ void StepTimer::onInterrupt()
     if ((TIM2->SR & TIM2->DIER & TIM_SR_CC1IF) != 0U) {
         TIM2->DIER &= ~TIM_DIER_CC1IE; // one step is armed at most
         TIM2->SR = ~TIM_SR_CC1IF;
+        if (!timer.client_->mayStep()) {
+            return; // the deadline came while this step was being armed
+        }
         setStep(true);
         hal::StepAt next;
         if (timer.client_->nextStep(TIM2->CNT, next)) {

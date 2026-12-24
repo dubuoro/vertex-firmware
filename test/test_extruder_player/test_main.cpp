@@ -231,6 +231,18 @@ void test_a_deadline_before_the_arming_leaves_no_step()
     TEST_ASSERT_EQUAL_size_t(0, rig.timer.made.size());
 }
 
+// The deadline lands between the choice of the step and its arming, and the step is already due.
+void test_a_stop_before_the_arming_lets_no_due_step_pulse()
+{
+    Rig rig;
+    rig.take(proto::makeResume());
+    rig.anchor(NOW - 100);
+    rig.timer.during_step = [&rig] { rig.player.deadline(); };
+    rig.timer.after_step = [&rig] { rig.run(NOW); }; // the compare fires at once
+    rig.segment(10);
+    TEST_ASSERT_EQUAL_size_t(0, rig.timer.made.size());
+}
+
 } // namespace
 
 void setUp() {}
@@ -252,5 +264,6 @@ int main()
     RUN_TEST(test_an_anchor_without_a_locked_map_stops);
     RUN_TEST(test_a_halt_or_a_latch_stops_with_no_report);
     RUN_TEST(test_a_deadline_before_the_arming_leaves_no_step);
+    RUN_TEST(test_a_stop_before_the_arming_lets_no_due_step_pulse);
     return UNITY_END();
 }

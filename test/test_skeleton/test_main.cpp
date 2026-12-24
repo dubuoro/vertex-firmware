@@ -3018,6 +3018,24 @@ void test_a_driver_lost_inside_a_move_stops_it()
     }
 }
 
+// The toolhead stops at its deadline, as it should: the reason was already given.
+void test_a_move_dropped_for_a_lost_driver_says_only_the_driver()
+{
+    Rig rig;
+    rig.boot();
+    runUntilSynced(rig);
+    std::vector<proto::StreamStop> stops;
+    hearStops(rig, stops);
+    rig.console.type("G1 E50 F600");
+    runUntilStepping(rig);
+    rig.tmc.powerCycle(1);
+    rig.run(100);
+    TEST_ASSERT_EQUAL(TopState::Idle, rig.main.state());
+    TEST_ASSERT_EQUAL_size_t(1, stops.size()); // the toolhead did report it
+    TEST_ASSERT_TRUE(rig.console.wrote("!! driver"));
+    TEST_ASSERT_FALSE(rig.console.wrote("toolhead stopped the extruder: deadline"));
+}
+
 void test_a_held_move_is_dropped_when_a_driver_is_lost()
 {
     Rig rig;
@@ -3337,6 +3355,7 @@ int main()
     RUN_TEST(test_a_driver_lost_during_a_move_is_reported_at_its_end);
     RUN_TEST(test_a_paused_move_is_dropped_when_a_driver_was_lost);
     RUN_TEST(test_a_driver_lost_inside_a_move_stops_it);
+    RUN_TEST(test_a_move_dropped_for_a_lost_driver_says_only_the_driver);
     RUN_TEST(test_a_held_move_is_dropped_when_a_driver_is_lost);
     RUN_TEST(test_g28_homes_an_axis_to_within_a_step_of_its_switch);
     RUN_TEST(test_a_switch_that_fires_before_the_start_puts_no_stream_out);
