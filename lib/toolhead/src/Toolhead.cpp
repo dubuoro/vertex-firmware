@@ -18,7 +18,8 @@ constexpr uint16_t SENSE_MILLIOHM = 110; // of the board (hardware §1)
 namespace
 {
 // A sustained overrun must not fill the bus and the console with its count.
-constexpr core::Ticks REPORT_PERIOD(2'000'000); // 1 s
+constexpr core::Ticks REPORT_PERIOD(2'000'000);    // 1 s
+constexpr core::Ticks DRIVER_READ_PERIOD(200'000); // 100 ms, as on the main board
 } // namespace
 
 Toolhead::Toolhead(const ToolheadPorts& ports, const ToolheadSettings& settings)
@@ -67,13 +68,18 @@ void Toolhead::applyDriver(const hal::CanFrame& frame)
 {
     const uint16_t run_ma = proto::driverRunMa(frame);
     const uint16_t hold_ma = proto::driverHoldMa(frame);
-    if ((!driver_ready_ || run_ma != run_ma_ || hold_ma != hold_ma_) && !player_.stepping()) {
+    // A lost driver is set up again only once the main board has stopped for it: otherwise this
+    // message would bring the extruder back into the print (#241).
+    driver_lost_ = driver_lost_ && proto::driverEnabled(frame);
+    if (!driver_lost_ && (!driver_ready_ || run_ma != run_ma_ || hold_ma != hold_ma_) &&
+        !player_.stepping()) {
         ports_.extruder.disable();
         driver_ready_ = proto::tmc2209::configure(ports_.driver_bus, DRIVER_ADDRESS, run_ma,
                                                   hold_ma, SENSE_MILLIOHM) == core::Status::Ok;
         run_ma_ = run_ma;
         hold_ma_ = hold_ma;
         player_.driverReady(driver_ready_);
+        driver_misses_ = 0;
     }
     // With the link down nothing would time the enable out.
     if (driver_ready_ && proto::driverEnabled(frame) && link_ == core::LinkState::Up &&
@@ -85,6 +91,31 @@ void Toolhead::applyDriver(const hal::CanFrame& frame)
     } else {
         ports_.extruder.disable();
     }
+}
+
+// One try a pass: a silent driver must not hold the task for longer than one transfer, and the
+// stream has a deadline of 20 ms. Three in a row, as on the main board, are a loss and not noise.
+void Toolhead::watchDriver(core::Tick now)
+{
+    if (!driver_ready_ || ports_.latch.tripped() || now < next_driver_read_) {
+        return;
+    }
+    namespace tmc = proto::tmc2209;
+    uint32_t gstat = 0;
+    const bool answered = tmc::readRegister(ports_.driver_bus, DRIVER_ADDRESS, tmc::REG_GSTAT,
+                                            gstat) == core::Status::Ok;
+    if (!answered && ++driver_misses_ < tmc::GSTAT_TRIES) {
+        return; // again at the next pass
+    }
+    if (answered && (gstat & (tmc::GSTAT_RESET | tmc::GSTAT_DRV_ERR)) == 0) {
+        driver_misses_ = 0;
+        next_driver_read_ = now + DRIVER_READ_PERIOD;
+        return;
+    }
+    ports_.extruder.disable();
+    driver_ready_ = false;
+    driver_lost_ = true;
+    player_.driverLost();
 }
 
 void Toolhead::reportStreamStop()
@@ -185,6 +216,9 @@ void Toolhead::poll()
         // The frame on the wire at a bus-off is lost without a report: a stop already handed to
         // the controller is owed again.
         estop_notify_pending_ = estop_notify_pending_ || estop_sent_;
+        if (driver_lost_) {
+            player_.driverLost();
+        }
         (void)ports_.can.recover();
     }
     hal::CanFrame frame;
@@ -214,6 +248,7 @@ void Toolhead::poll()
     if (estop_notify_pending_) {
         trySendEstop();
     }
+    watchDriver(now);
     reportStreamStop();
     reportDropped(now);
 }

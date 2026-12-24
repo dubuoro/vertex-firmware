@@ -1641,6 +1641,107 @@ void test_a_current_over_the_full_scale_writes_nothing_and_never_enables()
     TEST_ASSERT_FALSE(rig.extruder.enabled());
 }
 
+// The three ways a driver is lost, on the toolhead, with a move that extrudes under way (#241).
+void test_a_toolhead_driver_lost_in_a_move_stops_it_with_no_estop()
+{
+    for (int how = 0; how < 3; ++how) {
+        Rig rig;
+        rig.boot();
+        runUntilSynced(rig);
+        rig.console.type("G1 E50 F600");
+        runUntilStepping(rig);
+        if (how == 0) {
+            rig.tool_tmc.powerCycle(0);
+        } else if (how == 1) {
+            rig.tool_tmc.fault(0);
+        } else {
+            rig.tool_tmc.silence(0);
+        }
+        rig.run(150);
+        TEST_ASSERT_EQUAL(TopState::Idle, rig.main.state());
+        TEST_ASSERT_TRUE(rig.console.wrote("!! toolhead driver lost"));
+        TEST_ASSERT_TRUE(rig.web.wrote("!! toolhead driver lost"));
+        TEST_ASSERT_FALSE(rig.main_drivers.enabled());
+        TEST_ASSERT_FALSE(rig.extruder.enabled());
+        TEST_ASSERT_EQUAL_UINT8(0, rig.main.facets().homed_mask);
+        TEST_ASSERT_FALSE(rig.steps.running());
+        expectNoMoreSteps(rig);
+    }
+}
+
+void test_a_toolhead_driver_lost_at_rest_refuses_moves_until_m998()
+{
+    Rig rig;
+    rig.boot();
+    runUntilSynced(rig);
+    typeAndWait(rig, "G1 E1 F600");
+    finishMoves(rig);
+    rig.tool_tmc.powerCycle(0);
+    rig.run(150);
+    TEST_ASSERT_TRUE(rig.console.wrote("!! toolhead driver lost"));
+    rig.console.type("G28 X");
+    rig.run(2);
+    TEST_ASSERT_EQUAL_STRING("!! driver", rig.console.lastOutput());
+    rig.console.type("M998 X0");
+    rig.run(150);
+    TEST_ASSERT_EQUAL_UINT32(proto::tmc2209::MRES_16, rig.tool_tmc.mres(0));
+    const size_t made = rig.tool_steps.made.size();
+    typeAndWait(rig, "G1 E5 F600");
+    finishMoves(rig);
+    rig.run(100);
+    TEST_ASSERT_TRUE(rig.extruder.enabled());
+    TEST_ASSERT_TRUE(rig.tool_steps.made.size() > made);
+}
+
+// The main board says nothing here: what it says of its drivers is sent by hand.
+void test_a_lost_toolhead_driver_is_not_set_up_while_the_drivers_are_enabled()
+{
+    Rig rig;
+    rig.boot();
+    runUntilSynced(rig);
+    rig.console.type("G1 X10 F600");
+    rig.run(20);
+    finishMoves(rig);
+    TEST_ASSERT_TRUE(rig.extruder.enabled());
+    rig.tool_tmc.powerCycle(0);
+    rig.run(150, false);
+    const uint32_t writes = rig.tool_tmc.ifcnt(0);
+    TEST_ASSERT_EQUAL(Status::Ok, rig.bus.a().send(proto::makeDriver(600, 300, true)));
+    rig.pass(false);
+    TEST_ASSERT_EQUAL_UINT32(writes, rig.tool_tmc.ifcnt(0));
+    TEST_ASSERT_FALSE(rig.extruder.enabled());
+    TEST_ASSERT_EQUAL(Status::Ok, rig.bus.a().send(proto::makeDriver(600, 300, false)));
+    rig.pass(false);
+    TEST_ASSERT_EQUAL_UINT32(proto::tmc2209::MRES_16, rig.tool_tmc.mres(0));
+}
+
+void test_a_lost_driver_report_lost_in_a_bus_off_is_sent_again()
+{
+    Rig rig;
+    rig.boot();
+    runUntilSynced(rig);
+    rig.console.type("G1 X10 F600");
+    rig.run(20);
+    finishMoves(rig);
+    rig.tool_tmc.powerCycle(0);
+    rig.bus.b().loseNextFrame();
+    rig.run(150, false); // the report is the one frame of the toolhead here
+    rig.bus.b().forceState(hal::CanBusState::BusOff);
+    rig.run(10);
+    TEST_ASSERT_TRUE(rig.console.wrote("!! toolhead driver lost"));
+}
+
+void test_noise_on_the_toolhead_driver_is_not_a_loss()
+{
+    Rig rig;
+    rig.boot();
+    runUntilSynced(rig);
+    rig.run(150);
+    rig.tool_tmc.failTransfers(2);
+    rig.run(150);
+    TEST_ASSERT_FALSE(rig.console.wrote("!! toolhead driver lost"));
+}
+
 void test_an_extrusion_with_no_driver_set_up_stops_the_move()
 {
     Rig rig;
@@ -3477,6 +3578,11 @@ int main()
     RUN_TEST(test_the_extruder_is_enabled_with_the_drivers_of_the_main_board);
     RUN_TEST(test_a_toolhead_driver_that_does_not_answer_is_not_enabled_until_it_does);
     RUN_TEST(test_a_current_over_the_full_scale_writes_nothing_and_never_enables);
+    RUN_TEST(test_a_toolhead_driver_lost_in_a_move_stops_it_with_no_estop);
+    RUN_TEST(test_a_toolhead_driver_lost_at_rest_refuses_moves_until_m998);
+    RUN_TEST(test_a_lost_toolhead_driver_is_not_set_up_while_the_drivers_are_enabled);
+    RUN_TEST(test_a_lost_driver_report_lost_in_a_bus_off_is_sent_again);
+    RUN_TEST(test_noise_on_the_toolhead_driver_is_not_a_loss);
     RUN_TEST(test_an_extrusion_with_no_driver_set_up_stops_the_move);
     RUN_TEST(test_a_link_that_goes_down_disables_the_extruder);
     RUN_TEST(test_the_extruder_is_not_enabled_with_the_link_down);

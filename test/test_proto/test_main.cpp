@@ -363,8 +363,9 @@ void test_the_frames_of_the_stream_round_trip()
 void test_a_stream_stop_carries_its_reason()
 {
     using proto::StreamStop;
-    for (const StreamStop r : {StreamStop::Deadline, StreamStop::LateStep, StreamStop::QueueFull,
-                               StreamStop::MapNotLocked, StreamStop::NoDriver}) {
+    for (const StreamStop r :
+         {StreamStop::Deadline, StreamStop::LateStep, StreamStop::QueueFull,
+          StreamStop::MapNotLocked, StreamStop::NoDriver, StreamStop::DriverLost}) {
         const hal::CanFrame f = proto::makeStreamStopped(r);
         TEST_ASSERT_TRUE(proto::classify(f) == MessageType::StreamStopped);
         TEST_ASSERT_TRUE(proto::streamStopOf(f) == r);
@@ -372,7 +373,7 @@ void test_a_stream_stop_carries_its_reason()
     hal::CanFrame bad = proto::makeStreamStopped(StreamStop::Deadline);
     bad.data[0] = 0;
     TEST_ASSERT_TRUE(proto::classify(bad) == MessageType::Unknown);
-    bad.data[0] = 6;
+    bad.data[0] = 7;
     TEST_ASSERT_TRUE(proto::classify(bad) == MessageType::Unknown);
     bad.data[0] = 1;
     bad.dlc = 0;

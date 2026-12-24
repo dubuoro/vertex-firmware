@@ -79,6 +79,12 @@ with the link down. An e-stop, a reset, the request for the bootloader and a lin
 disable it. The main board refuses at boot a current that the sense resistor cannot give. A stream
 that reaches a driver that is not set up is refused ([extrusion](extrusion.md) §4).
 
+While it is set up and the latch is not set, the toolhead asks the driver for `GSTAT` every 100 ms,
+moving or at rest. One that restarted or shut itself down is lost at once, one that does not answer
+after three tries, one a pass of the state task. A lost driver is disabled, stops the stream and is
+told to the main board, which treats it as one of its own ([state](state.md) §3). It is not set up
+again while `DRIVER` says that the drivers of the main board are enabled.
+
 The limits of the thermal protection (maximum temperature, runaway time) are compiled into the
 toolhead and the handshake cannot relax them (non-negotiable 3).
 

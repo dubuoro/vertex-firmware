@@ -14,9 +14,20 @@ void ExtruderPlayer::stop()
 void ExtruderPlayer::fail(proto::StreamStop reason)
 {
     if (!stopped_.load()) {
-        report_.store(static_cast<uint8_t>(reason));
+        // A loss of the driver that still waits for the bus is not replaced by what follows it.
+        if (report_.load() != static_cast<uint8_t>(proto::StreamStop::DriverLost)) {
+            report_.store(static_cast<uint8_t>(reason));
+        }
         stop();
     }
+}
+
+void ExtruderPlayer::driverLost()
+{
+    driver_ready_ = false;
+    // Stopped first: an interrupt of the stream must not put its own reason over this one.
+    stop();
+    report_.store(static_cast<uint8_t>(proto::StreamStop::DriverLost));
 }
 
 bool ExtruderPlayer::owed(proto::StreamStop& reason) const

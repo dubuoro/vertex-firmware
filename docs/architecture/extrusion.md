@@ -57,7 +57,9 @@ it, and enforced by an interrupt: a task that stalls stops the extruder.
 The toolhead also stops, with the same effect, on a step due more than 100 us in the past, on a full
 queue, on an anchor with no locked map and on an anchor or a segment with the driver not set up
 ([configuration](configuration.md) §5). Each of these and the deadline is told to the main board,
-which stops a print that extrudes; an e-stop and a reset are reported on their own.
+which stops a print that extrudes; an e-stop and a reset are reported on their own. A driver lost
+after its setup also stops the extruder and is told, with a stream or without one
+([configuration](configuration.md) §5).
 
 ## 5. The sink on the main board
 
