@@ -350,10 +350,10 @@ void BenchConsole::run(const char* line)
         const platform::StepOutput::FillStats stats = ports_.steps.fillStats();
         ports_.steps.resetFillStats();
         std::snprintf(text, sizeof text,
-                      "fills %u longest %u us fill %u us service %u us gap %u us",
+                      "fills %u longest %u us fill %u us service %u us gap %u us pass %u us",
                       static_cast<unsigned>(stats.fills), static_cast<unsigned>(stats.longest_us),
                       static_cast<unsigned>(stats.fill_us), static_cast<unsigned>(stats.service_us),
-                      static_cast<unsigned>(stats.gap_us));
+                      static_cast<unsigned>(stats.gap_us), static_cast<unsigned>(stats.pass_us));
         inner_.writeLine(text);
         return;
     }

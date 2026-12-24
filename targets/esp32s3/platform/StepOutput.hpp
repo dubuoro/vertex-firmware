@@ -63,6 +63,7 @@ class StepOutput final : public hal::IStepOutput
         uint32_t longest_us; // the longest fill of a buffer
         uint32_t fill_us;    // of all the fills
         uint32_t service_us; // in the motion task, without the fills that interrupted it
+        uint32_t pass_us;    // the longest pass of the motion task, counted the same way
     };
     // shortcut: the sums are in CPU cycles and wrap after 17 s of busy time; reset with `!fill`.
     void resetFillStats()
@@ -72,11 +73,18 @@ class StepOutput final : public hal::IStepOutput
         longest_cycles_.store(0, std::memory_order_relaxed);
         fill_cycles_.store(0, std::memory_order_relaxed);
         service_cycles_.store(0, std::memory_order_relaxed);
+        longest_pass_cycles_.store(0, std::memory_order_relaxed);
     }
     FillStats fillStats() const;
     uint32_t fillCycles() const { return fill_cycles_.load(std::memory_order_relaxed); }
     // The motion task's alone.
-    void countService(uint32_t cycles) { service_cycles_.fetch_add(cycles); }
+    void countService(uint32_t cycles)
+    {
+        service_cycles_.fetch_add(cycles);
+        if (cycles > longest_pass_cycles_.load(std::memory_order_relaxed)) {
+            longest_pass_cycles_.store(cycles, std::memory_order_relaxed);
+        }
+    }
 #endif
 
   private:
@@ -109,6 +117,7 @@ class StepOutput final : public hal::IStepOutput
     std::atomic<uint32_t> longest_cycles_{0};
     std::atomic<uint32_t> fill_cycles_{0};
     std::atomic<uint32_t> service_cycles_{0};
+    std::atomic<uint32_t> longest_pass_cycles_{0};
 #endif
 };
 
