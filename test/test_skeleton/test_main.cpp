@@ -48,6 +48,9 @@ core::MachineConfig validConfig()
     c.extruder_steps_per_mm = 400.0F;
     c.extruder_run_current_ma = 600;
     c.extruder_hold_current_ma = 300;
+    c.extruder_max_speed_mm_s = 30.0F;
+    c.extruder_max_accel_mm_s2 = 1000.0F;
+    c.extruder_max_jump_mm_s = 5.0F;
     return c;
 }
 

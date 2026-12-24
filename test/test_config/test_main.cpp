@@ -30,6 +30,9 @@ MachineConfig valid()
     c.extruder_steps_per_mm = 400.0F;
     c.extruder_run_current_ma = 600;
     c.extruder_hold_current_ma = 300;
+    c.extruder_max_speed_mm_s = 30.0F;
+    c.extruder_max_accel_mm_s2 = 1000.0F;
+    c.extruder_max_jump_mm_s = 5.0F;
     return c;
 }
 
@@ -43,6 +46,19 @@ void expect(Status want, const MachineConfig& c)
 void test_valid_configuration_is_accepted()
 {
     expect(Status::Ok, valid());
+}
+
+void test_the_extruder_limits_are_checked()
+{
+    MachineConfig c = valid();
+    c.extruder_max_speed_mm_s = 0.0F;
+    expect(Status::SpeedRange, c);
+    c = valid();
+    c.extruder_max_accel_mm_s2 = 0.0F;
+    expect(Status::AccelRange, c);
+    c = valid();
+    c.extruder_max_jump_mm_s = c.extruder_max_speed_mm_s + 1.0F;
+    expect(Status::SpeedRange, c);
 }
 
 void test_each_out_of_range_value_has_its_own_status()
@@ -153,6 +169,7 @@ int main()
 {
     UNITY_BEGIN();
     RUN_TEST(test_valid_configuration_is_accepted);
+    RUN_TEST(test_the_extruder_limits_are_checked);
     RUN_TEST(test_each_out_of_range_value_has_its_own_status);
     RUN_TEST(test_range_limits_are_inclusive_and_nan_is_refused);
     RUN_TEST(test_an_inverted_travel_is_refused);

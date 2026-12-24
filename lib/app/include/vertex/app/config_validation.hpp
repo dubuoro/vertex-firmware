@@ -96,6 +96,13 @@ constexpr core::Status validateHeater(const core::HeaterConfig& h)
     if (!detail::validCurrents(c.extruder_run_current_ma, c.extruder_hold_current_ma)) {
         return core::Status::CurrentRange;
     }
+    if (!detail::positiveUpTo(c.extruder_max_speed_mm_s, limits::SPEED_MM_S_MAX) ||
+        !detail::positiveUpTo(c.extruder_max_jump_mm_s, c.extruder_max_speed_mm_s)) {
+        return core::Status::SpeedRange;
+    }
+    if (!detail::positiveUpTo(c.extruder_max_accel_mm_s2, limits::ACCEL_MM_S2_MAX)) {
+        return core::Status::AccelRange;
+    }
     if (!detail::positiveUpTo(c.bed_max_temp_c, limits::BED_TEMP_C_MAX)) {
         return core::Status::BedMaxTempRange;
     }

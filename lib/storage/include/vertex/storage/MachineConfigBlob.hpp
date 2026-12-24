@@ -18,16 +18,16 @@ namespace vertex::storage
 // with the CRC over every byte before it. Two copies are kept and the newer valid one is used, so a
 // power cut during a write leaves the other copy whole.
 constexpr uint32_t BLOB_MAGIC = 0x4358'5456U; // "VTXC"
-constexpr uint16_t FORMAT_VERSION = 2;
+constexpr uint16_t FORMAT_VERSION = 3;
 constexpr size_t HEADER_SIZE = 12;
 constexpr size_t AXIS_BYTES = 37;
 constexpr size_t HEATER_BYTES = 20;
-constexpr size_t PAYLOAD_SIZE = core::AXIS_COUNT * AXIS_BYTES + 2 * HEATER_BYTES + 12;
+constexpr size_t PAYLOAD_SIZE = core::AXIS_COUNT * AXIS_BYTES + 2 * HEATER_BYTES + 24;
 constexpr size_t BLOB_SIZE = HEADER_SIZE + PAYLOAD_SIZE + 4;
 
 using BlobBytes = std::array<uint8_t, BLOB_SIZE>;
 
-static_assert(PAYLOAD_SIZE == 163 && BLOB_SIZE == 179,
+static_assert(PAYLOAD_SIZE == 175 && BLOB_SIZE == 191,
               "a change of the layout is a new FORMAT_VERSION");
 
 namespace detail
@@ -123,6 +123,9 @@ inline size_t encodePayload(const core::MachineConfig& c, uint8_t* out)
     w.f32(c.extruder_steps_per_mm);
     w.u16(c.extruder_run_current_ma);
     w.u16(c.extruder_hold_current_ma);
+    w.f32(c.extruder_max_speed_mm_s);
+    w.f32(c.extruder_max_accel_mm_s2);
+    w.f32(c.extruder_max_jump_mm_s);
     return static_cast<size_t>(w.p - out);
 }
 
@@ -148,6 +151,9 @@ inline void decodePayload(const uint8_t* in, core::MachineConfig& c)
     c.extruder_steps_per_mm = r.f32();
     c.extruder_run_current_ma = r.u16();
     c.extruder_hold_current_ma = r.u16();
+    c.extruder_max_speed_mm_s = r.f32();
+    c.extruder_max_accel_mm_s2 = r.f32();
+    c.extruder_max_jump_mm_s = r.f32();
 }
 
 inline BlobBytes writeBlob(const core::MachineConfig& config, uint32_t sequence)
