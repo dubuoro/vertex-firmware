@@ -42,7 +42,7 @@ while a flash write has the cache off.
 | The toolhead gone or stopped       | The state task: link `DOWN`, or `ESTOP` or `ERROR` reported       | With a move or a homing: `estop(LinkLost)`, or `estop(Remote)` for a reported state                   |
 | A failed assertion                 | The assertion handler                                             | Drivers, latch, abort, then a halt with the watchdogs fed ([ADR 0015](../adr/0015-assertion-halt.md)) |
 
-A lost driver is not an e-stop: the move, if there is one, is stopped without braking and dropped,
+A lost driver, of either board, is not an e-stop: the move, if there is one, is stopped without braking and dropped,
 the axes lose their mark, and `DRIVER_ENABLE` goes high until a move is taken after `M998`
 ([state](state.md) §3). There is no physical e-stop input
 on the built board ([hardware](hardware.md)).

@@ -308,9 +308,19 @@ void MainBoard::stopForStream(proto::StreamStop reason)
     if (driver_lost_ && reason == proto::StreamStop::Deadline) {
         return; // the move was dropped for the driver, which was said: the stream just ceased
     }
+    // As a lost driver of this board (safety §2): no e-stop, and at rest too (#241).
+    if (reason == proto::StreamStop::DriverLost) {
+        driverLost();
+        if (underway()) {
+            endMove();
+        }
+        notify("!! toolhead driver lost");
+        return;
+    }
     const char* text = "!! toolhead stopped the extruder: deadline";
     switch (reason) {
     case proto::StreamStop::Deadline:
+    case proto::StreamStop::DriverLost: // handled above
         break;
     case proto::StreamStop::LateStep:
         text = "!! toolhead stopped the extruder: late step";

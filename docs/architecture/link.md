@@ -54,6 +54,8 @@ equal in the two images of one checkout; it does not change with a document, a t
   mismatch applies `clear` on a `HELLO_MAIN` of its own build and goes to `IDLE`
   ([ADR 0025](../adr/0025-toolhead-leaves-a-mismatch.md)). Otherwise the states past `INIT` only
   answer a `HELLO`.
+- `STREAM_STOPPED` carries the reason in one byte: 1 deadline, 2 late step, 3 queue full, 4 map not
+  locked, 5 driver not set up, 6 driver lost.
 - Of the values of the toolhead configuration ([configuration](configuration.md) §5), the currents of
   the extruder driver travel in `DRIVER`, which the main board sends in `IDLE` and `ACTIVE` after
   each `SYNC` and at once when it enables or disables its drivers. The toolhead enables its own with

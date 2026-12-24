@@ -19,6 +19,13 @@ void ExtruderPlayer::fail(proto::StreamStop reason)
     }
 }
 
+void ExtruderPlayer::driverLost()
+{
+    driver_ready_ = false;
+    report_.store(static_cast<uint8_t>(proto::StreamStop::DriverLost));
+    stop();
+}
+
 bool ExtruderPlayer::owed(proto::StreamStop& reason) const
 {
     const uint8_t held = report_.load();

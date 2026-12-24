@@ -64,6 +64,7 @@ class Toolhead
     void handleFrame(const hal::CanFrame& frame);
     void trySendEstop();
     void applyDriver(const hal::CanFrame& frame);
+    void watchDriver(core::Tick now);
     void reportStreamStop();
     void reportDropped(core::Tick now);
 
@@ -86,6 +87,10 @@ class Toolhead
     bool driver_ready_ = false; // set up with the currents below
     uint16_t run_ma_ = 0;
     uint16_t hold_ma_ = 0;
+    bool driver_lost_ = false;    // until the main board has its drivers off
+    bool driver_said_on_ = false; // the enable flag of the last DRIVER
+    core::Tick next_driver_read_{};
+    uint32_t driver_misses_ = 0; // reads of GSTAT in a row with no good reply
 };
 
 } // namespace vertex::toolhead

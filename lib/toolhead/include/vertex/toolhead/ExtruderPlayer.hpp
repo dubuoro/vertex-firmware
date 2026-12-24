@@ -39,6 +39,8 @@ class ExtruderPlayer final : public hal::IStepClient
     void reported() { report_.store(0); }
     // State context: whether the driver is set up. Without it a stream is refused.
     void driverReady(bool ready) { driver_ready_ = ready; }
+    // The driver was lost after its setup: a stop to report, whether or not a stream was running.
+    void driverLost();
     // Whether a step is armed.
     bool stepping() const { return armed_.load(); }
 

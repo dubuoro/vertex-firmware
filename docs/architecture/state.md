@@ -78,6 +78,9 @@ again until `M998` configures the drivers, and the next move enables them. A los
 marks. A driver back from a lost supply starts at its reset current, and gets it until it is asked,
 up to 300 ms; a loss and return shorter than that also moves its axis at a coarser microstep.
 
+The driver of the extruder is watched by the toolhead ([configuration](configuration.md) §5). Its
+loss is handled as one of these, at rest too, and reported with `!! toolhead driver lost`.
+
 Lines come from two consoles, the serial one and the one of the web, and each is answered on the
 console it came from; a line that answers no command, such as a failed homing, goes to both. The
 distance mode (`G90`, `G91`) and the feed belong to the console, with one slot each for

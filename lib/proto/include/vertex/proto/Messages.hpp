@@ -164,7 +164,14 @@ constexpr hal::CanFrame makeStepSegment(const Segment& s)
 
 // Why the toolhead stopped the extruder with the link up (extrusion §4). An e-stop and a reset are
 // reported already and have no reason here.
-enum class StreamStop : uint8_t { Deadline = 1, LateStep, QueueFull, MapNotLocked, NoDriver };
+enum class StreamStop : uint8_t {
+    Deadline = 1,
+    LateStep,
+    QueueFull,
+    MapNotLocked,
+    NoDriver,
+    DriverLost
+};
 
 constexpr hal::CanFrame makeStreamStopped(StreamStop reason)
 {
@@ -252,7 +259,7 @@ constexpr MessageType classify(const hal::CanFrame& f)
         return f.dlc == 0 ? MessageType::StepBeat : MessageType::Unknown;
     case static_cast<uint32_t>(MessageId::StreamStopped):
         return f.dlc == 1 && f.data[0] >= static_cast<uint8_t>(StreamStop::Deadline) &&
-                       f.data[0] <= static_cast<uint8_t>(StreamStop::NoDriver)
+                       f.data[0] <= static_cast<uint8_t>(StreamStop::DriverLost)
                    ? MessageType::StreamStopped
                    : MessageType::Unknown;
     case static_cast<uint32_t>(MessageId::HelloMain):
