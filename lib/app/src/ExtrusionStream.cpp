@@ -47,8 +47,12 @@ void ExtrusionStream::abort()
     epoch_.store(epoch_.load(std::memory_order_relaxed) + 1U, std::memory_order_release);
 }
 
+// A run that is dropped still owes the toolhead its end: without it the deadline there expires.
 void ExtrusionStream::clear()
 {
+    end_owed_ = end_owed_ || run_ ||
+                (waiting_ && proto::classify(frame_) == proto::MessageType::StepAnchor &&
+                 proto::anchorEnd(frame_));
     count_ = 0;
     turned_ = false;
     ended_ = false;
@@ -67,6 +71,7 @@ void ExtrusionStream::start(core::Tick at)
 void ExtrusionStream::halt()
 {
     clear();
+    end_owed_ = false; // a halt is part of a stop
     started_ = false;
     while (queue_.peek(0) != nullptr) {
         queue_.drop();
@@ -132,6 +137,11 @@ void ExtrusionStream::anchor(hal::CanFrame& out)
 
 bool ExtrusionStream::build(core::Tick now, hal::CanFrame& out)
 {
+    if (end_owed_) {
+        end_owed_ = false;
+        out = proto::makeStepAnchor(0, true); // the toolhead reads no time in an end
+        return true;
+    }
     if (count_ == 0 && ended_) {
         ended_ = false;
         if (run_) {

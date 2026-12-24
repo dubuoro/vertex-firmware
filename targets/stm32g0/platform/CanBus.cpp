@@ -99,6 +99,7 @@ core::Status CanBus::init()
         return core::Status::IoError;
     }
     SET_BIT(FDCAN2->ILE, FDCAN_ILE_EINT0);
+    HAL_NVIC_SetPriority(TIM16_FDCAN_IT0_IRQn, 1, 0); // below the step interrupt
     HAL_NVIC_EnableIRQ(TIM16_FDCAN_IT0_IRQn);
     return core::Status::Ok;
 }

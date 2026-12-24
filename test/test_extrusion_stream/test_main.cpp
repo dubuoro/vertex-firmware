@@ -216,6 +216,50 @@ void test_a_refused_frame_leaves_in_order()
     }
 }
 
+// A run dropped without its end would leave the toolhead to stop at its deadline and report it.
+void test_an_aborted_run_sends_its_end()
+{
+    Rig rig;
+    rig.stream.start(core::Tick(START));
+    push(rig, FIRST, 154, 32);
+    rig.run(30);
+    rig.stream.abort();
+    rig.run(5);
+    TEST_ASSERT_TRUE(proto::classify(rig.got.back().frame) == proto::MessageType::StepAnchor);
+    TEST_ASSERT_TRUE(proto::anchorEnd(rig.got.back().frame));
+}
+
+void test_a_start_with_the_end_waiting_sends_it()
+{
+    Rig rig;
+    rig.stream.start(core::Tick(START));
+    push(rig, FIRST, 154, 32);
+    rig.run(30);
+    rig.bus.cut();
+    rig.run(60); // the heartbeats fill the controller
+    rig.stream.endRun();
+    rig.run(5);
+    rig.stream.start(core::Tick(START + 1'000'000));
+    rig.bus.restore();
+    rig.run(10);
+    TEST_ASSERT_EQUAL_UINT32(1, play(rig.got).ends);
+    TEST_ASSERT_TRUE(proto::anchorEnd(rig.got.back().frame));
+}
+
+void test_a_halt_sends_nothing()
+{
+    Rig rig;
+    rig.stream.start(core::Tick(START));
+    push(rig, FIRST, 154, 32);
+    rig.run(30);
+    rig.stream.halt();
+    const size_t sent = rig.got.size();
+    rig.run(30);
+    rig.stream.start(core::Tick(START + 1'000'000));
+    rig.run(30);
+    TEST_ASSERT_EQUAL_size_t(sent, rig.got.size());
+}
+
 void test_a_full_queue_rejects_and_still_takes_the_end()
 {
     Rig rig;
@@ -363,6 +407,9 @@ int main()
     RUN_TEST(test_a_long_run_is_re_anchored_every_100_ms);
     RUN_TEST(test_the_heartbeat_keeps_a_quiet_run);
     RUN_TEST(test_a_refused_frame_leaves_in_order);
+    RUN_TEST(test_an_aborted_run_sends_its_end);
+    RUN_TEST(test_a_start_with_the_end_waiting_sends_it);
+    RUN_TEST(test_a_halt_sends_nothing);
     RUN_TEST(test_a_full_queue_rejects_and_still_takes_the_end);
     RUN_TEST(test_short_runs_one_after_another_are_not_late);
     RUN_TEST(test_the_design_rate_is_kept_up_with);

@@ -69,6 +69,7 @@ class ExtrusionStream final : public motion::IExtrusionSink
     core::Tick sent_at_{};
     hal::CanFrame frame_; // built and not yet accepted by the controller
     bool waiting_ = false;
+    bool end_owed_ = false; // a run was dropped with the toolhead still in it
 };
 
 } // namespace vertex::app

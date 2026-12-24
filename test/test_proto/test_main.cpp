@@ -358,10 +358,30 @@ void test_the_frames_of_the_stream_round_trip()
     TEST_ASSERT_TRUE(classify(wrong) == MessageType::Unknown);
 }
 
+void test_a_stream_stop_carries_its_reason()
+{
+    using proto::StreamStop;
+    for (const StreamStop r : {StreamStop::Deadline, StreamStop::LateStep, StreamStop::QueueFull,
+                               StreamStop::MapNotLocked}) {
+        const hal::CanFrame f = proto::makeStreamStopped(r);
+        TEST_ASSERT_TRUE(proto::classify(f) == MessageType::StreamStopped);
+        TEST_ASSERT_TRUE(proto::streamStopOf(f) == r);
+    }
+    hal::CanFrame bad = proto::makeStreamStopped(StreamStop::Deadline);
+    bad.data[0] = 0;
+    TEST_ASSERT_TRUE(proto::classify(bad) == MessageType::Unknown);
+    bad.data[0] = 5;
+    TEST_ASSERT_TRUE(proto::classify(bad) == MessageType::Unknown);
+    bad.data[0] = 1;
+    bad.dlc = 0;
+    TEST_ASSERT_TRUE(proto::classify(bad) == MessageType::Unknown);
+}
+
 int main()
 {
     UNITY_BEGIN();
     RUN_TEST(test_the_frames_of_the_stream_round_trip);
+    RUN_TEST(test_a_stream_stop_carries_its_reason);
     RUN_TEST(test_ids_are_in_priority_order);
     RUN_TEST(test_every_message_classifies_as_itself);
     RUN_TEST(test_the_interrupt_predicate_accepts_only_a_whole_estop);

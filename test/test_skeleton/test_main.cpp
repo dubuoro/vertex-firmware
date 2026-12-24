@@ -66,6 +66,7 @@ struct ERecorder final : motion::IExtrusionSink
     app::ExtrusionStream& stream;
     int32_t steps = 0;
     bool full = false;
+    std::vector<uint64_t> taken; // the stream ticks, as pushed
 
     Status push(const uint64_t* ticks, uint32_t count, int8_t dir) override
     {
@@ -73,6 +74,7 @@ struct ERecorder final : motion::IExtrusionSink
             return Status::Rejected;
         }
         steps += dir * static_cast<int32_t>(count);
+        taken.insert(taken.end(), ticks, ticks + count);
         return Status::Ok;
     }
     void endRun() override { stream.endRun(); }
@@ -90,7 +92,8 @@ struct Rig
           main({clock, bus.a(), main_drivers, tmc, main_dog, main_reset, steps, store, console, web,
                 main_latch, interlock, motion, endstops, &extruded, &stream},
                {VERSION, core::Ticks(2'000'000), 110, {TOOL_IMAGE, image_bytes}}),
-          tool({tool_clock, bus.b(), extruder, tool_dog, tool_reset, tool_boot, tool_latch},
+          tool({tool_clock, bus.b(), extruder, tool_dog, tool_reset, tool_boot, tool_latch,
+                tool_steps},
                {tool_version, core::Ticks(2'000'000)})
     {
         if (with_config) {
@@ -127,6 +130,10 @@ struct Rig
         }
         if (poll_main) {
             main.poll();
+        }
+        tool_steps.runUntil(static_cast<uint32_t>(tool_clock.now().count())); // its interrupt
+        if (tool_stalled) {
+            return;
         }
         if (!tool_mute) {
             tool.poll();
@@ -169,13 +176,14 @@ struct Rig
         new (&tool_dog) host::FakeWatchdog(tool_clock);
         tool_latch.~EstopLatch();
         new (&tool_latch) core::EstopLatch();
-        new (&tool) toolhead::Toolhead(
-            {tool_clock, bus.b(), extruder, tool_dog, tool_reset, tool_boot, tool_latch},
-            {tool_version_, core::Ticks(2'000'000)});
+        new (&tool) toolhead::Toolhead({tool_clock, bus.b(), extruder, tool_dog, tool_reset,
+                                        tool_boot, tool_latch, tool_steps},
+                                       {tool_version_, core::Ticks(2'000'000)});
         TEST_ASSERT_EQUAL(Status::Ok, tool.init());
     }
 
     bool tool_mute = false;
+    bool tool_stalled = false; // its state task does not run
     uint32_t stops_heard = 0;
 
     host::FakeTickSource clock;
@@ -198,6 +206,7 @@ struct Rig
     host::FakeBoardReset tool_reset;
     host::FakeBootloader tool_boot;
     core::EstopLatch tool_latch;
+    host::FakeStepTimer tool_steps;
     app::MainBoard main;
     toolhead::Toolhead tool;
     uint32_t tool_version_ = VERSION;
@@ -1302,6 +1311,186 @@ void test_a_lost_map_leaves_a_move_with_no_e_running()
 
 } // namespace
 
+// The steps the toolhead made, signed.
+int32_t madeSteps(const Rig& rig)
+{
+    int32_t n = 0;
+    for (const hal::StepAt& s : rig.tool_steps.made) {
+        n += s.reverse ? -1 : 1;
+    }
+    return n;
+}
+
+// The reasons of the stops the toolhead reports, as the main board hears them.
+void hearStops(Rig& rig, std::vector<proto::StreamStop>& stops)
+{
+    rig.bus.b().on_delivered = [&stops](const hal::CanFrame& f) {
+        if (proto::classify(f) == proto::MessageType::StreamStopped) {
+            stops.push_back(proto::streamStopOf(f));
+        }
+    };
+}
+
+void runUntilStepping(Rig& rig)
+{
+    for (uint32_t i = 0; i < 2'000 && rig.tool_steps.made.size() < 100; ++i) {
+        rig.run(1);
+    }
+    TEST_ASSERT_TRUE(rig.tool_steps.made.size() >= 100);
+}
+
+void test_the_toolhead_steps_at_the_times_of_the_plan()
+{
+    Rig rig;
+    rig.boot();
+    runUntilSynced(rig);
+    typeAndWait(rig, "G1 E5 F600");
+    finishMoves(rig);
+    rig.run(100);
+    TEST_ASSERT_EQUAL_size_t(rig.extruded.taken.size(), rig.tool_steps.made.size());
+    TEST_ASSERT_EQUAL_INT32(2000, madeSteps(rig));
+    const uint32_t start = static_cast<uint32_t>(rig.steps.startTick().count());
+    for (size_t i = 0; i < rig.tool_steps.made.size(); ++i) {
+        const uint32_t main = rig.tool_steps.made[i].tick - TOOL_AHEAD; // the two clocks agree
+        TEST_ASSERT_UINT32_WITHIN(20, start + static_cast<uint32_t>(rig.extruded.taken[i]), main);
+    }
+}
+
+void test_the_toolhead_makes_the_filament_of_a_file()
+{
+    Rig rig;
+    rig.boot();
+    runUntilSynced(rig);
+    StepCounter counter(validConfig());
+    runFile("test/data/extrusion.gcode", rig, counter);
+    rig.run(100);
+    TEST_ASSERT_INT32_WITHIN(1, 2000, madeSteps(rig));
+}
+
+void test_two_runs_close_together_lose_no_step()
+{
+    Rig rig;
+    rig.boot();
+    runUntilSynced(rig);
+    uint32_t resumes = 0;
+    rig.bus.a().on_delivered = [&resumes](const hal::CanFrame& f) {
+        resumes += proto::classify(f) == proto::MessageType::Resume ? 1U : 0U;
+    };
+    typeAndWait(rig, "G1 E1 F600");
+    for (uint32_t i = 0; i < 2'000 && rig.extruded.steps < 400; ++i) {
+        rig.run(1);
+    }
+    rig.run(1); // a pass is 10 ms: the sink has sent, the toolhead has steps left
+    TEST_ASSERT_TRUE(madeSteps(rig) < 400);
+    typeAndWait(rig, "G1 E2 F600");
+    finishMoves(rig);
+    rig.run(100);
+    TEST_ASSERT_EQUAL_UINT32(2, resumes);
+    TEST_ASSERT_EQUAL_INT32(800, madeSteps(rig));
+}
+
+void test_a_stalled_toolhead_stops_and_reports()
+{
+    Rig rig;
+    rig.boot();
+    runUntilSynced(rig);
+    std::vector<proto::StreamStop> stops;
+    hearStops(rig, stops);
+    rig.console.type("G1 E50 F600");
+    runUntilStepping(rig);
+    rig.tool_stalled = true;
+    const core::Tick until = rig.tool_clock.now() + core::Ticks(60'000); // 30 ms
+    while (rig.tool_clock.now() < until) {
+        rig.run(1);
+    }
+    const size_t made = rig.tool_steps.made.size();
+    rig.tool_stalled = false;
+    rig.run(200);
+    TEST_ASSERT_EQUAL_size_t(made, rig.tool_steps.made.size());
+    TEST_ASSERT_EQUAL_size_t(1, stops.size());
+    TEST_ASSERT_TRUE(stops[0] == proto::StreamStop::Deadline);
+}
+
+void test_an_estop_stops_the_steps()
+{
+    Rig rig;
+    rig.boot();
+    runUntilSynced(rig);
+    std::vector<proto::StreamStop> stops;
+    hearStops(rig, stops);
+    rig.console.type("G1 E50 F600");
+    runUntilStepping(rig);
+    rig.console.type("M112");
+    rig.run(2);
+    const size_t made = rig.tool_steps.made.size();
+    rig.run(200);
+    TEST_ASSERT_EQUAL_size_t(made, rig.tool_steps.made.size());
+    TEST_ASSERT_TRUE(stops.empty());
+}
+
+// The second output has its own origin, and the steps of E follow it.
+void test_a_second_move_after_a_rest_keeps_the_times_of_the_plan()
+{
+    Rig rig;
+    rig.boot();
+    runUntilSynced(rig);
+    typeAndWait(rig, "G1 E5 F600");
+    finishMoves(rig);
+    rig.run(100);
+    const size_t first = rig.tool_steps.made.size();
+    typeAndWait(rig, "G1 E10 F600");
+    finishMoves(rig);
+    rig.run(100);
+    TEST_ASSERT_EQUAL_INT32(4000, madeSteps(rig));
+    const uint32_t start = static_cast<uint32_t>(rig.steps.startTick().count());
+    for (size_t i = first; i < rig.tool_steps.made.size(); ++i) {
+        const uint32_t main = rig.tool_steps.made[i].tick - TOOL_AHEAD;
+        TEST_ASSERT_UINT32_WITHIN(20, start + static_cast<uint32_t>(rig.extruded.taken[i]), main);
+    }
+}
+
+void sayStop(Rig& rig)
+{
+    TEST_ASSERT_EQUAL(Status::Ok,
+                      rig.bus.b().send(proto::makeStreamStopped(proto::StreamStop::LateStep)));
+    rig.run(2);
+}
+
+void test_a_stopped_extruder_stops_a_move_that_extrudes()
+{
+    Rig rig;
+    rig.boot();
+    runUntilSynced(rig);
+    rig.console.type("G1 E50 F600");
+    rig.run(20);
+    sayStop(rig);
+    TEST_ASSERT_EQUAL(TopState::Estop, rig.main.state());
+    TEST_ASSERT_TRUE(rig.console.wrote("!! toolhead stopped the extruder: late step"));
+    TEST_ASSERT_TRUE(rig.web.wrote("!! toolhead stopped the extruder: late step"));
+}
+
+void test_a_stopped_extruder_outside_a_move_is_only_said()
+{
+    Rig rig;
+    rig.boot();
+    runUntilSynced(rig);
+    typeAndWait(rig, "G1 E1 F600"); // an extrusion that is over is not a move under way
+    finishMoves(rig);
+    sayStop(rig);
+    TEST_ASSERT_EQUAL(TopState::Idle, rig.main.state());
+    TEST_ASSERT_TRUE(rig.console.wrote("toolhead stopped the extruder: late step"));
+}
+
+void test_a_stopped_extruder_after_an_estop_says_nothing()
+{
+    Rig rig;
+    rig.boot();
+    rig.console.type("M112");
+    rig.run(2);
+    sayStop(rig);
+    TEST_ASSERT_FALSE(rig.console.wrote("toolhead stopped the extruder: late step"));
+}
+
 void test_both_boards_boot_to_idle_through_the_handshake()
 {
     Rig rig;
@@ -1704,7 +1893,8 @@ void test_the_toolhead_reads_its_clock_at_every_pass_with_no_main_board()
     host::FakeBoardReset reset;
     host::FakeBootloader boot;
     core::EstopLatch latch;
-    toolhead::Toolhead tool({clock, bus.b(), extruder, watchdog, reset, boot, latch},
+    host::FakeStepTimer timer;
+    toolhead::Toolhead tool({clock, bus.b(), extruder, watchdog, reset, boot, latch, timer},
                             {VERSION, core::Ticks(2'000'000)});
     TEST_ASSERT_EQUAL(Status::Ok, tool.init());
     for (uint32_t pass = 0; pass < 3; ++pass) {
@@ -2828,6 +3018,24 @@ void test_a_driver_lost_inside_a_move_stops_it()
     }
 }
 
+// The toolhead stops at its deadline, as it should: the reason was already given.
+void test_a_move_dropped_for_a_lost_driver_says_only_the_driver()
+{
+    Rig rig;
+    rig.boot();
+    runUntilSynced(rig);
+    std::vector<proto::StreamStop> stops;
+    hearStops(rig, stops);
+    rig.console.type("G1 E50 F600");
+    runUntilStepping(rig);
+    rig.tmc.powerCycle(1);
+    rig.run(100);
+    TEST_ASSERT_EQUAL(TopState::Idle, rig.main.state());
+    TEST_ASSERT_EQUAL_size_t(1, stops.size()); // the toolhead did report it
+    TEST_ASSERT_TRUE(rig.console.wrote("!! driver"));
+    TEST_ASSERT_FALSE(rig.console.wrote("toolhead stopped the extruder: deadline"));
+}
+
 void test_a_held_move_is_dropped_when_a_driver_is_lost()
 {
     Rig rig;
@@ -3054,6 +3262,15 @@ void test_an_acceleration_under_the_floor_is_reported()
 int main()
 {
     UNITY_BEGIN();
+    RUN_TEST(test_the_toolhead_steps_at_the_times_of_the_plan);
+    RUN_TEST(test_the_toolhead_makes_the_filament_of_a_file);
+    RUN_TEST(test_two_runs_close_together_lose_no_step);
+    RUN_TEST(test_a_stalled_toolhead_stops_and_reports);
+    RUN_TEST(test_an_estop_stops_the_steps);
+    RUN_TEST(test_a_second_move_after_a_rest_keeps_the_times_of_the_plan);
+    RUN_TEST(test_a_stopped_extruder_stops_a_move_that_extrudes);
+    RUN_TEST(test_a_stopped_extruder_outside_a_move_is_only_said);
+    RUN_TEST(test_a_stopped_extruder_after_an_estop_says_nothing);
     RUN_TEST(test_both_boards_boot_to_idle_through_the_handshake);
     RUN_TEST(test_a_lost_map_stops_a_move_that_extrudes);
     RUN_TEST(test_a_lost_map_leaves_a_move_with_no_e_running);
@@ -3138,6 +3355,7 @@ int main()
     RUN_TEST(test_a_driver_lost_during_a_move_is_reported_at_its_end);
     RUN_TEST(test_a_paused_move_is_dropped_when_a_driver_was_lost);
     RUN_TEST(test_a_driver_lost_inside_a_move_stops_it);
+    RUN_TEST(test_a_move_dropped_for_a_lost_driver_says_only_the_driver);
     RUN_TEST(test_a_held_move_is_dropped_when_a_driver_is_lost);
     RUN_TEST(test_g28_homes_an_axis_to_within_a_step_of_its_switch);
     RUN_TEST(test_a_switch_that_fires_before_the_start_puts_no_stream_out);

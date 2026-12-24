@@ -21,6 +21,7 @@ enum class MessageId : uint16_t {
     StepAnchor = 0x006,
     StepSegment = 0x007,
     StepBeat = 0x008,
+    StreamStopped = 0x009, // toolhead to main board (extrusion section 4)
     HelloMain = 0x010,
     HelloToolhead = 0x011,
     ToolheadDropped = 0x020,
@@ -37,6 +38,7 @@ enum class MessageType : uint8_t {
     StepAnchor,
     StepSegment,
     StepBeat,
+    StreamStopped,
     HelloMain,
     HelloToolhead,
     ToolheadDropped,
@@ -158,6 +160,19 @@ constexpr hal::CanFrame makeStepSegment(const Segment& s)
     return f;
 }
 
+// Why the toolhead stopped the extruder with the link up (extrusion §4). An e-stop and a reset are
+// reported already and have no reason here.
+enum class StreamStop : uint8_t { Deadline = 1, LateStep, QueueFull, MapNotLocked };
+
+constexpr hal::CanFrame makeStreamStopped(StreamStop reason)
+{
+    hal::CanFrame f;
+    f.id = static_cast<uint32_t>(MessageId::StreamStopped);
+    f.dlc = 1;
+    f.data[0] = static_cast<uint8_t>(reason);
+    return f;
+}
+
 // The version handshake (link §2): each board sends the identifier of its firmware build, and
 // only equal identifiers go on. This is the form of the main board's hello.
 constexpr hal::CanFrame makeHello(MessageId id, uint32_t firmware_version)
@@ -218,6 +233,11 @@ constexpr MessageType classify(const hal::CanFrame& f)
         return f.dlc == 8 ? MessageType::StepSegment : MessageType::Unknown;
     case static_cast<uint32_t>(MessageId::StepBeat):
         return f.dlc == 0 ? MessageType::StepBeat : MessageType::Unknown;
+    case static_cast<uint32_t>(MessageId::StreamStopped):
+        return f.dlc == 1 && f.data[0] >= static_cast<uint8_t>(StreamStop::Deadline) &&
+                       f.data[0] <= static_cast<uint8_t>(StreamStop::MapNotLocked)
+                   ? MessageType::StreamStopped
+                   : MessageType::Unknown;
     case static_cast<uint32_t>(MessageId::HelloMain):
         return f.dlc == 4 ? MessageType::HelloMain : MessageType::Unknown;
     case static_cast<uint32_t>(MessageId::HelloToolhead):
@@ -264,6 +284,12 @@ constexpr uint8_t followUpSeq(const hal::CanFrame& f)
 constexpr uint32_t followUpTick(const hal::CanFrame& f)
 {
     return helloVersion(f);
+}
+
+// Of a frame that classify() took for a stop of the stream.
+constexpr StreamStop streamStopOf(const hal::CanFrame& f)
+{
+    return static_cast<StreamStop>(f.data[0]);
 }
 
 // Of a frame that classify() took for an anchor.

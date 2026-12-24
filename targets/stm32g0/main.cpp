@@ -2,6 +2,7 @@
 // toolhead::Toolhead by reference and runs its state task, which is all that runs.
 #include "platform/CanBus.hpp"
 #include "platform/Platform.hpp"
+#include "platform/StepTimer.hpp"
 #include "vertex/core/BuildId.hpp"
 #include "vertex/core/assertion.hpp"
 #include "vertex/toolhead/StatusLed.hpp"
@@ -34,6 +35,8 @@ int main()
 
     static platform::TickSource clock;
     VERTEX_ALWAYS_ASSERT(clock.init() == Status::Ok);
+    static platform::StepTimer step_timer;
+    VERTEX_ALWAYS_ASSERT(step_timer.init() == Status::Ok);
     static vertex::core::EstopLatch latch;
     static platform::CanBus can;
     can.setEstopLatch(latch);
@@ -42,7 +45,7 @@ int main()
     static platform::Bootloader bootloader;
 
     static vertex::toolhead::Toolhead tool(
-        {clock, can, extruder, watchdog, reset, bootloader, latch},
+        {clock, can, extruder, watchdog, reset, bootloader, latch, step_timer},
         {vertex::core::BUILD_ID, WATCHDOG_TIMEOUT});
     VERTEX_ALWAYS_ASSERT(tool.init() == Status::Ok);
     // Last: the main board sends what queued up while this board was away in one burst, and the
