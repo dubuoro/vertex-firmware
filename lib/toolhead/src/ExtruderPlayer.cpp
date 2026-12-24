@@ -74,11 +74,16 @@ void ExtruderPlayer::frame(const hal::CanFrame& f, const proto::ClockEstimator& 
 
 void ExtruderPlayer::arm(uint32_t now)
 {
-    hal::StepAt first;
-    if (armed_.load() || !nextStep(now, first)) {
+    if (armed_.load()) {
         return;
     }
-    armed_.store(true); // before the timer: the step may be made at once
+    // Set first: the deadline may stop the player at any point from here, and what its stop()
+    // clears must not be set again after it.
+    armed_.store(true);
+    hal::StepAt first;
+    if (!nextStep(now, first)) {
+        return; // which has cleared it
+    }
     timer_.step(first);
     if (stopped_.load()) {
         timer_.stopSteps(); // the deadline came in between
