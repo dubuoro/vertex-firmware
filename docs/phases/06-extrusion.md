@@ -156,4 +156,4 @@ On the bench:
 - The residual of the clock map on the two boards is not measured, so the unlock at 20 us stands on
   no measurement (#237).
 - The motor current of the extruder and a run with filament are not measured.
-- A brake of more than 8 parts with the sink full still ends short (`Motion.cpp`).
+- A brake of more than 8 parts with the sink full still ends short (#250).
