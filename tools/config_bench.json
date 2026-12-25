@@ -47,6 +47,10 @@
     "max_jump_mm_s": 5.0,
     "pressure_advance_max_s": 0.1
   },
+  "part_fan": {
+    "min_duty": 0.0,
+    "kick_ms": 100
+  },
   "bed": {
     "thermistor_beta": 3950.0,
     "thermistor_r25_ohm": 100000.0,

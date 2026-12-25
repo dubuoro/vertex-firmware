@@ -401,6 +401,7 @@ void MainBoard::sendPeriodic()
         ++sync_seq_;
         follow_up_due_ = true;
         driver_due_ = true;
+        fan_due_ = true;
         // The answer to this is how the toolhead is seen after the handshake: one that restarted
         // is in INIT and takes it as its own, one that is latched says so (#98). Best effort: a
         // full queue loses one, the next period asks again.
@@ -438,6 +439,26 @@ void MainBoard::sendDriver()
         core::Status::Ok) {
         driver_due_ = false;
         driver_said_on_ = on;
+    }
+}
+
+// The duty of the move under way: after each SYNC, and at once when it changes. A board in ESTOP
+// says nothing: its toolhead cuts the fan itself.
+void MainBoard::sendFan()
+{
+    if (!config_ok_ || updating() ||
+        (state_ != core::TopState::Idle && state_ != core::TopState::Active)) {
+        return;
+    }
+    const uint8_t duty = ports_.motion.fan();
+    if (!fan_due_ && duty == fan_said_) {
+        return;
+    }
+    const uint8_t min_duty = static_cast<uint8_t>(config_.part_fan_min_duty * 255.0F + 0.5F);
+    if (ports_.can.send(proto::makeFan(duty, min_duty, config_.part_fan_kick_ms)) ==
+        core::Status::Ok) {
+        fan_due_ = false;
+        fan_said_ = duty;
     }
 }
 
@@ -1021,6 +1042,7 @@ bool MainBoard::mustWait(const gcode::Command& command) const
         return homing() || (moving() && ports_.motion.full());
     case gcode::CommandType::Limits:
     case gcode::CommandType::PressureAdvance:
+    case gcode::CommandType::Fan:
         return homing() || ports_.motion.full(); // queued with the moves it applies after
     case gcode::CommandType::Finish:
     case gcode::CommandType::Dwell:
@@ -1108,6 +1130,10 @@ void MainBoard::perform(gcode::Command command)
         break;
     case gcode::CommandType::ReportInfo:
         reportInfo();
+        break;
+    case gcode::CommandType::Fan:
+        status = ports_.latch.tripped() ? core::Status::Rejected
+                                        : ports_.motion.setFan(command.fan_duty);
         break;
     case gcode::CommandType::Ignored:
         reportIgnored(command.name);
@@ -1314,6 +1340,7 @@ void MainBoard::poll()
         ports_.stream->poll(ports_.clock.now(), ports_.can); // after SYNC, which goes first
     }
     sendDriver(); // after what moved or stopped the drivers in this pass
+    sendFan();
     pollUpdate();
     pollDrivers();
     pollMotionBeat();

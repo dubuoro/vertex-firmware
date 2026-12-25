@@ -43,6 +43,9 @@ class Planner
     // The pressure advance, s, of the moves added after. It goes to those with XY motion and a
     // positive E.
     void setPressureAdvance(float seconds) { advance_s_ = seconds; }
+    // The duty of the part cooler for the moves added after.
+    void setFan(uint8_t duty) { fan_ = duty; }
+    uint8_t fan() const { return fan_; }
     [[nodiscard]] core::Status addMove(const float target_mm[core::AXIS_COUNT], float e_delta_mm,
                                        float feed_mm_s);
 
@@ -93,6 +96,7 @@ class Planner
     float job_velocity_ = 0.0F; // none until a line sets one
     float job_accel_ = 0.0F;
     float advance_s_ = 0.0F;
+    uint8_t fan_ = 0;
     float last_unit_[core::AXIS_COUNT] = {};
     float last_nominal_ = 0.0F;
     float last_ratio_ = 0.0F;

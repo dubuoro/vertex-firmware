@@ -97,8 +97,8 @@ constexpr Code CODES[] = {
     {"M84", CommandType::MotorsOff},
     {"M104", CommandType::Ignored},
     {"M105", CommandType::Ignored},
-    {"M106", CommandType::Ignored},
-    {"M107", CommandType::Ignored},
+    {"M106", CommandType::Fan},
+    {"M107", CommandType::Fan},
     {"M109", CommandType::Ignored},
     {"M112", CommandType::EmergencyStop},
     {"M114", CommandType::ReportPosition},
@@ -213,6 +213,33 @@ core::Status parsePressureAdvance(const char* p, Command& out)
     if (!found) {
         out.type = CommandType::Ignored; // a line that only sets the window, which is fixed
     }
+    return core::Status::Ok;
+}
+
+// M106 and M107. There is one part cooler, P0: a line for another fan must not drive it.
+core::Status parseFan(const char* p, Command& out)
+{
+    const bool off = same(out.name, "M107");
+    float duty = off ? 0.0F : 255.0F;
+    float index = 0.0F;
+    while (*p != '\0' && *p != ';') {
+        if (isSpace(*p)) {
+            ++p;
+            continue;
+        }
+        const char letter = upper(*p++);
+        float number = 0.0F;
+        if ((letter != 'P' && (letter != 'S' || off)) || !parseNumber(p, number) ||
+            !(number >= 0.0F)) {
+            return core::Status::ParseError;
+        }
+        (letter == 'P' ? index : duty) = number;
+    }
+    if (index != 0.0F) {
+        out.type = CommandType::Ignored;
+        return core::Status::Ok;
+    }
+    out.fan_duty = static_cast<uint8_t>(duty < 255.0F ? duty + 0.5F : 255.0F);
     return core::Status::Ok;
 }
 
@@ -331,6 +358,9 @@ core::Status parse(const char* p, Command& out)
             }
             if (same(code.name, "SET_PRESSURE_ADVANCE")) {
                 return parsePressureAdvance(p, out);
+            }
+            if (code.type == CommandType::Fan) {
+                return parseFan(p, out);
             }
             return same(code.name, "SET_VELOCITY_LIMIT") ? parseVelocityLimit(p, out)
                                                          : parseWords(p, out);

@@ -13,13 +13,13 @@ import make_config_blob as maker
 
 # The bytes of test/test_blob for the same values: the two sides of one layout.
 EXPECTED = (
-    "565458430400b300010000000000a042000000000000005c430000964300803b"
+    "565458430500b900010000000000a042000000000000005c430000964300803b"
     "457003b8010000c8410000a040000080400000a042000000000000005c430000"
     "964300803b457003b8010000c8410000a040000080400000a042000000000000"
     "005c430000964300803b457003b8010000c8410000a0400000804000e0764500"
     "50c3470000a0410000803f0000c8420000dc4200e076450050c3470000a04100"
-    "00803f0000c8420000c84358022c010000f04100007a440000a040cdcccc3df4"
-    "72c3aa"
+    "00803f0000c8420000c84358022c010000f04100007a440000a040cdcccc3dcd"
+    "cc4c3e6400760036c6"
 )
 
 BENCH = Path(__file__).resolve().parents[1] / "config_bench.json"
@@ -35,7 +35,7 @@ def sample():
             "steps_per_mm": 400.0, "run_current_ma": 600, "hold_current_ma": 300,
             "max_speed_mm_s": 30.0, "max_accel_mm_s2": 1000.0, "max_jump_mm_s": 5.0,
             "pressure_advance_max_s": 0.1,
-        },
+        }, "part_fan": {"min_duty": 0.2, "kick_ms": 100},
     }
 
 
@@ -74,7 +74,7 @@ class EncodeTest(unittest.TestCase):
         self.assertIn("make_config_blob:", output.getvalue())
 
     def test_the_bench_file_has_exactly_the_fields(self):
-        self.assertEqual(len(maker.encode(json.loads(BENCH.read_text(encoding="utf-8")), 1)), 195)
+        self.assertEqual(len(maker.encode(json.loads(BENCH.read_text(encoding="utf-8")), 1)), 201)
 
 
 if __name__ == "__main__":

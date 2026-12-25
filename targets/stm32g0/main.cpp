@@ -35,6 +35,10 @@ int main()
 
     static platform::HeaterSensor sensor;
     VERTEX_ALWAYS_ASSERT(sensor.init() == Status::Ok);
+    static platform::Fan hotend_fan(platform::Fan::Pin::Pa0);
+    VERTEX_ALWAYS_ASSERT(hotend_fan.init() == Status::Ok);
+    static platform::Fan part_fan(platform::Fan::Pin::Pa1);
+    VERTEX_ALWAYS_ASSERT(part_fan.init() == Status::Ok);
     static platform::TickSource clock;
     VERTEX_ALWAYS_ASSERT(clock.init() == Status::Ok);
     static platform::StepTimer step_timer;
@@ -53,7 +57,8 @@ int main()
     static platform::Bootloader bootloader;
 
     static vertex::toolhead::Toolhead tool({clock, can, extruder, watchdog, reset, bootloader,
-                                            latch, step_timer, driver_bus, sensor, heater},
+                                            latch, step_timer, driver_bus, sensor, heater, part_fan,
+                                            hotend_fan},
                                            {vertex::core::BUILD_ID, WATCHDOG_TIMEOUT});
     VERTEX_ALWAYS_ASSERT(tool.init() == Status::Ok);
 #ifdef VERTEX_BENCH

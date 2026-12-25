@@ -45,6 +45,8 @@ struct MachineConfig
     float extruder_max_accel_mm_s2;
     float extruder_max_jump_mm_s; // the most its speed changes at a junction
     float pressure_advance_max_s; // the most a job may set; 0 allows none
+    float part_fan_min_duty;      // 0 to 1: a lower duty that is not 0 is raised to it
+    uint16_t part_fan_kick_ms;    // full duty for this long at a start from rest
 };
 
 } // namespace vertex::core

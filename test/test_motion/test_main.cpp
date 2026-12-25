@@ -1104,6 +1104,101 @@ void test_no_allocation_in_service_or_fill()
     TEST_ASSERT_EQUAL_UINT32(0, heap_trap::violations());
 }
 
+namespace
+{
+
+// X 10 mm is 800 steps. Turns until the fan is `duty` and says how far X had come by then.
+size_t stepsWhenFanIs(Stream& s, uint8_t duty)
+{
+    for (uint32_t i = 0; i < 20'000 && engine.fan() != duty; ++i) {
+        turn(s);
+    }
+    TEST_ASSERT_EQUAL_UINT8(duty, engine.fan());
+    return s.edges[0].size();
+}
+
+void test_a_fan_asked_at_rest_is_published_at_once()
+{
+    engine.init(config());
+    TEST_ASSERT_EQUAL_UINT8(0, engine.fan());
+    TEST_ASSERT_EQUAL(Status::Ok, engine.setFan(200));
+    engine.service();
+    TEST_ASSERT_EQUAL_UINT8(200, engine.fan());
+}
+
+void test_a_fan_takes_effect_with_the_move_it_precedes()
+{
+    engine.init(config());
+    TEST_ASSERT_EQUAL(Status::Ok, submit(10.0F, 0.0F, 0.0F));
+    TEST_ASSERT_EQUAL(Status::Ok, engine.setFan(255));
+    TEST_ASSERT_EQUAL(Status::Ok, submit(20.0F, 0.0F, 0.0F));
+    Stream s;
+    const size_t at = stepsWhenFanIs(s, 255);
+    TEST_ASSERT_INT_WITHIN(80, 800, static_cast<int>(at));
+}
+
+void test_a_fan_asked_after_the_last_move_waits_for_its_end()
+{
+    engine.init(config());
+    TEST_ASSERT_EQUAL(Status::Ok, submit(10.0F, 0.0F, 0.0F));
+    TEST_ASSERT_EQUAL(Status::Ok, engine.setFan(90));
+    Stream s;
+    TEST_ASSERT_TRUE(stepsWhenFanIs(s, 90) >= 720);
+}
+
+void test_a_fan_asked_during_a_pause_acts_and_the_held_moves_keep_theirs()
+{
+    engine.init(config());
+    TEST_ASSERT_EQUAL(Status::Ok, engine.setFan(10));
+    TEST_ASSERT_EQUAL(Status::Ok, submit(10.0F, 0.0F, 0.0F));
+    TEST_ASSERT_EQUAL(Status::Ok, engine.setFan(99));
+    TEST_ASSERT_EQUAL(Status::Ok, submit(20.0F, 0.0F, 0.0F));
+    Stream s;
+    pauseAfter(s, 100);
+    TEST_ASSERT_TRUE(engine.pauseState() == PauseState::Held);
+    TEST_ASSERT_EQUAL_UINT8(10, engine.fan()); // not the value of a move still to be played
+    TEST_ASSERT_EQUAL(Status::Ok, engine.setFan(50));
+    turn(s);
+    TEST_ASSERT_EQUAL_UINT8(50, engine.fan());
+    TEST_ASSERT_EQUAL(Status::Ok, engine.resume());
+    TEST_ASSERT_INT_WITHIN(80, 800, static_cast<int>(stepsWhenFanIs(s, 99)));
+}
+
+// A pause script sends M25 and M106 in one pass: the request is taken while the move still brakes.
+void test_a_fan_asked_right_after_a_pause_acts()
+{
+    engine.init(config());
+    TEST_ASSERT_EQUAL(Status::Ok, engine.setFan(200));
+    TEST_ASSERT_EQUAL(Status::Ok, submit(10.0F, 0.0F, 0.0F));
+    Stream s;
+    for (uint32_t i = 0; i < 100; ++i) {
+        turn(s);
+    }
+    engine.pause();
+    TEST_ASSERT_EQUAL(Status::Ok, engine.setFan(0));
+    for (uint32_t i = 0; i < 10'000 && engine.pauseState() == PauseState::Braking; ++i) {
+        turn(s);
+    }
+    TEST_ASSERT_TRUE(engine.pauseState() == PauseState::Held);
+    TEST_ASSERT_EQUAL_UINT8(0, engine.fan());
+}
+
+// What a restart drops is not played, and what was last asked stands.
+void test_a_restart_publishes_what_was_last_asked()
+{
+    engine.init(config());
+    TEST_ASSERT_EQUAL(Status::Ok, submit(10.0F, 0.0F, 0.0F));
+    TEST_ASSERT_EQUAL(Status::Ok, engine.setFan(77));
+    TEST_ASSERT_EQUAL(Status::Ok, submit(20.0F, 0.0F, 0.0F));
+    Stream s;
+    pauseAfter(s, 100);
+    engine.restart();
+    engine.service();
+    TEST_ASSERT_EQUAL_UINT8(77, engine.fan());
+}
+
+} // namespace
+
 int main()
 {
     UNITY_BEGIN();
@@ -1151,5 +1246,11 @@ int main()
     RUN_TEST(test_a_pause_before_the_first_part_keeps_the_lead);
     RUN_TEST(test_ready_waits_for_a_pause_to_be_carried_out);
     RUN_TEST(test_requests_between_two_turns_of_the_motion_task);
+    RUN_TEST(test_a_fan_asked_at_rest_is_published_at_once);
+    RUN_TEST(test_a_fan_takes_effect_with_the_move_it_precedes);
+    RUN_TEST(test_a_fan_asked_after_the_last_move_waits_for_its_end);
+    RUN_TEST(test_a_fan_asked_during_a_pause_acts_and_the_held_moves_keep_theirs);
+    RUN_TEST(test_a_restart_publishes_what_was_last_asked);
+    RUN_TEST(test_a_fan_asked_right_after_a_pause_acts);
     return UNITY_END();
 }

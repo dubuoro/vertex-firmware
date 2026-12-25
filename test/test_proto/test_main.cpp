@@ -412,9 +412,23 @@ void test_the_driver_message_carries_the_currents_and_the_enable()
     TEST_ASSERT_TRUE(proto::classify(bad) == MessageType::Unknown);
 }
 
+void test_the_fan_message_carries_the_duty_the_minimum_and_the_kick()
+{
+    const hal::CanFrame f = proto::makeFan(128, 51, 300);
+    TEST_ASSERT_EQUAL_UINT32(0x013, f.id);
+    TEST_ASSERT_TRUE(proto::classify(f) == MessageType::Fan);
+    TEST_ASSERT_EQUAL_UINT8(128, proto::fanDuty(f));
+    TEST_ASSERT_EQUAL_UINT8(51, proto::fanMinDuty(f));
+    TEST_ASSERT_EQUAL_UINT16(300, proto::fanKickMs(f));
+    hal::CanFrame bad = f;
+    bad.dlc = 3;
+    TEST_ASSERT_TRUE(proto::classify(bad) == MessageType::Unknown);
+}
+
 int main()
 {
     UNITY_BEGIN();
+    RUN_TEST(test_the_fan_message_carries_the_duty_the_minimum_and_the_kick);
     RUN_TEST(test_the_frames_of_the_stream_round_trip);
     RUN_TEST(test_a_stream_stop_carries_its_reason);
     RUN_TEST(test_the_driver_message_carries_the_currents_and_the_enable);

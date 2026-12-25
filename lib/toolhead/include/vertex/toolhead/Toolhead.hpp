@@ -11,6 +11,7 @@
 #include "vertex/hal/ICanBus.hpp"
 #include "vertex/hal/IDriverBus.hpp"
 #include "vertex/hal/IDriverEnable.hpp"
+#include "vertex/hal/IFan.hpp"
 #include "vertex/hal/IHeater.hpp"
 #include "vertex/hal/IHeaterSensor.hpp"
 #include "vertex/hal/ITickSource.hpp"
@@ -36,6 +37,8 @@ struct ToolheadPorts
     hal::IDriverBus& driver_bus; // the UART of the extruder driver
     hal::IHeaterSensor& sensor;  // the thermistor of the hotend
     hal::IHeater& heater;
+    hal::IFan& part_fan;
+    hal::IFan& hotend_fan;
 };
 
 struct ToolheadSettings
@@ -77,7 +80,8 @@ class Toolhead
     void applyEnable();
     void watchDriver(core::Tick now);
     void watchHeater(core::Tick now);
-    void cutOutputs(); // the extruder driver and the heater
+    void runPartFan(core::Tick now);
+    void cutOutputs(); // the extruder driver, the heater and the part cooler
     void reportStreamStop();
     void reportDropped(core::Tick now);
 
@@ -87,6 +91,11 @@ class Toolhead
     thermal::HeaterProtection protection_{thermal::Limits{}};
     float heater_target_c_ = 0.0f;
     core::Tick next_sample_{};
+    uint8_t fan_wanted_ = 0; // of the last FAN, and its two values of the configuration
+    uint8_t fan_min_ = 0;
+    uint16_t fan_kick_ms_ = 0;
+    bool fan_turning_ = false;
+    core::Tick fan_kick_end_{};
     core::TopState state_ = core::TopState::Init;
     core::LinkState link_ = core::LinkState::Down;
     core::Tick last_sync_{};

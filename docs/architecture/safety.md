@@ -12,11 +12,16 @@ image.
 | Board      | Safe state                                                                            |
 | ---------- | ------------------------------------------------------------------------------------- |
 | Main board | `DRIVER_ENABLE` high (drivers off), `STEP` low on the three axes, bed heater gate low |
-| Toolhead   | Hotend heater off, extruder driver disabled                                           |
+| Toolhead   | Hotend heater off, extruder driver disabled, part cooler off                          |
 
 The bed heater is not connected until phase 7, and the firmware does not configure its output
 before then. The hotend heater output of the toolhead has a 10 kOhm pull-down on the board, so it is
 off from reset.
+
+The hotend fan is not part of the safe state: it runs above 50 °C until the hotend is under 45 °C,
+and whenever the thermistor gives no temperature, latched or not and with or without the main
+board. Both fan outputs are set low at `init()`; their level while the board is in reset was not
+measured.
 
 Once a board is in `ESTOP` only a reset of the board leaves it ([state](state.md) §3). The latch that
 holds it only goes from false to true, lives in DRAM and is set from interrupts, so the stop does not

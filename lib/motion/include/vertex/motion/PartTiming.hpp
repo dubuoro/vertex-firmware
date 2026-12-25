@@ -31,6 +31,7 @@ struct Block
     float entry_v2 = 0.0F;
     float advance_s = 0.0F; // the pressure advance of its E
     bool smooth = false;    // the job has an advance: E goes through the window
+    uint8_t fan = 0;        // the duty of the part cooler while it plays
 
     float partLength() const { return (u_end - u_begin) * length_mm; }
 };
