@@ -3932,6 +3932,37 @@ void test_the_cooldown_cancels_an_m109_that_still_waits_for_the_moves()
     TEST_ASSERT_EQUAL_UINT8(0, rig.main.hotendTarget());
 }
 
+// No room is colder than such a target: the wait would not end.
+void test_m109_does_not_wait_for_a_target_under_the_floor()
+{
+    static Rig rig;
+    bootWithReading(rig);
+    TEST_ASSERT_EQUAL_STRING("ok", answer(rig, "M109 S20"));
+    TEST_ASSERT_EQUAL_UINT8(20, rig.main.hotendTarget());
+}
+
+void test_the_cooldown_and_the_report_pass_any_line_that_waits()
+{
+    static Rig rig;
+    bootWithReading(rig);
+    TEST_ASSERT_EQUAL_STRING("ok", answer(rig, "M104 S100"));
+    (void)answer(rig, "G4 S5");
+    TEST_ASSERT_EQUAL_STRING("ok T:26.4 /100.0", answer(rig, "M105"));
+    TEST_ASSERT_EQUAL_STRING("ok", answer(rig, "TURN_OFF_HEATERS"));
+    TEST_ASSERT_EQUAL_UINT8(0, rig.main.hotendTarget());
+}
+
+void test_a_lost_driver_during_m109_clears_the_target()
+{
+    static Rig rig;
+    bootWithReading(rig);
+    (void)answer(rig, "M109 S100");
+    rig.tmc.powerCycle(0);
+    rig.run(passesFor(rig, 1.0f));
+    TEST_ASSERT_TRUE(rig.console.wrote("hotend target cleared"));
+    TEST_ASSERT_EQUAL_UINT8(0, rig.main.hotendTarget());
+}
+
 void expectThermalStop(Rig& rig, EstopReason reason, const char* said)
 {
     rig.run(3);
@@ -4430,6 +4461,9 @@ int main()
     RUN_TEST(test_m109_holds_the_line_until_the_temperature);
     RUN_TEST(test_the_wait_of_m109_ends_with_the_target_or_a_stop);
     RUN_TEST(test_the_cooldown_cancels_an_m109_that_still_waits_for_the_moves);
+    RUN_TEST(test_m109_does_not_wait_for_a_target_under_the_floor);
+    RUN_TEST(test_the_cooldown_and_the_report_pass_any_line_that_waits);
+    RUN_TEST(test_a_lost_driver_during_m109_clears_the_target);
     RUN_TEST(test_an_open_hotend_sensor_stops_both_boards);
     RUN_TEST(test_a_failed_read_of_the_hotend_is_a_sensor_fault);
     RUN_TEST(test_an_over_temperature_stops_both_boards);

@@ -111,7 +111,7 @@ X and Y, an acceleration below 50 mm/s² and an advance above the configured max
 | Command                  | Words                        | Behaviour                                                                                |
 | ------------------------ | ---------------------------- | ---------------------------------------------------------------------------------------- |
 | `M104`                   | `T0 S`                       | Set the hotend target, 0 without `S`. It acts when read, ahead of the moves still queued |
-| `M109`                   | `T0 S`                       | Set it after the moves end; answered within 2 °C of it, at once for 0                    |
+| `M109`                   | `T0 S`                       | Set it after the moves end; answered within 2 °C of it, at once under 50 °C              |
 | `M105`                   | `T0`                         | `ok T:200.1 /200.0`, and `ok` alone with no reading                                      |
 | `M140`, `M190`           | `S R`                        | There is no bed: a target above 0 is `!! no bed`, 0 is ignored                           |
 | `SET_HEATER_TEMPERATURE` | `HEATER=extruder`, `TARGET=` | As `M104`                                                                                |

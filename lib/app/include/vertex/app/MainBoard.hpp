@@ -176,6 +176,8 @@ class MainBoard
     static constexpr core::Ticks MOTION_BEAT_LIMIT{40'000}; // 20 ms of 0.5 us ticks
     static constexpr core::Ticks HOTEND_STALE{4'000'000};   // 2 s, four reports
     static constexpr float HOTEND_REACHED_C = 2.0F;         // the band that ends an M109
+    // shortcut: a target under this is not waited for, as a warm room never cools to it.
+    static constexpr uint8_t HOTEND_WAIT_MIN_C = 50;
 
     MainBoardPorts ports_;
     MainBoardSettings settings_;

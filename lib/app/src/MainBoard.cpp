@@ -194,6 +194,9 @@ core::Status MainBoard::configureDrivers()
 // stays energised until all are set up again (#155).
 void MainBoard::driverLost()
 {
+    if (heating_) {
+        dropHotendTarget(); // the sender of the M109 stops, and nobody is left to print
+    }
     dropHeld();
     ports_.drivers.disable();
     facets_.homed_mask = 0;
@@ -1122,13 +1125,11 @@ void MainBoard::runLine(const char* line, hal::IConsole& from)
                                command.type == gcode::CommandType::ExtrudeRelative ||
                                command.type == gcode::CommandType::SaveState ||
                                command.type == gcode::CommandType::RestoreState);
-    // A wait for a temperature lets the report and the way out of it pass.
-    const bool past_heating = holding_ && held_.type == gcode::CommandType::HotendWait &&
-                              (command.type == gcode::CommandType::ReportTemp ||
-                               command.type == gcode::CommandType::HeatersOff);
-    if (holding_ && !own_modes && !past_heating &&
-        command.type != gcode::CommandType::EmergencyStop &&
-        command.type != gcode::CommandType::Pause && command.type != gcode::CommandType::Resume) {
+    // The report and the way out of the heat pass any line that waits.
+    if (holding_ && !own_modes && command.type != gcode::CommandType::EmergencyStop &&
+        command.type != gcode::CommandType::Pause && command.type != gcode::CommandType::Resume &&
+        command.type != gcode::CommandType::ReportTemp &&
+        command.type != gcode::CommandType::HeatersOff) {
         reply("!! busy");
         return;
     }
@@ -1259,7 +1260,7 @@ void MainBoard::perform(gcode::Command command)
         break;
     case gcode::CommandType::HotendWait:
         status = setHotend(command.celsius);
-        if (status == core::Status::Ok && hotend_c_ != 0) {
+        if (status == core::Status::Ok && hotend_c_ >= HOTEND_WAIT_MIN_C) {
             held_ = command;
             held_by_ = reply_;
             holding_ = true;
@@ -1275,6 +1276,10 @@ void MainBoard::perform(gcode::Command command)
         if (holding_ && held_.type == gcode::CommandType::HotendWait) {
             heating_ = true;
             awaited_c_ = UINT8_MAX;
+        }
+        // Nor does an M104 that waits for a homing heat after this.
+        if (holding_ && held_.type == gcode::CommandType::HotendTarget) {
+            held_.celsius = 0.0F;
         }
         break;
     case gcode::CommandType::ReportTemp:
