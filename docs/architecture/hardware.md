@@ -115,7 +115,8 @@ pins that exist follow the package.
 
 - The fans are driven at 100 Hz, PA0 by LPTIM1_OUT and PA1 by TIM15_CH1N, both AF5 (DS13560
   table 13): TIM2, which the two pins also reach, is the time base. The firmware takes PA0 as the
-  hotend fan and PA1 as the part cooler. Which connector each pin drives was not measured (#260).
+  part cooler and PA1 as the hotend fan, as the sample configurations of BTT and Klipper for this
+  board do. Which connector each pin drives was not measured (#260).
 - The board has two CAN peripherals and uses the second. FDCAN1 is what most documents show; the
   wrong peripheral looks like a dead bus with every voltage correct.
 - The LED shares PA13 with SWDIO: free over DFU, a conflict with a probe attached. It lights with the
