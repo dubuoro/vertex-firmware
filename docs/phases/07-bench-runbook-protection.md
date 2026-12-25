@@ -1,28 +1,35 @@
 # Phase 7 bench runbook: protection of the hotend
 
 Verifies #258 and #68. Flashing needs approval. **The hotend heater is disconnected for the whole
-run**, and its thermistor too: resistors on PA3 stand in for it. The board's 4.7 kOhm pull-up stays.
+run**, and its thermistor too: 99 kOhm between PA3 and ground at the thermistor connector stands in
+for it. The board's 4.7 kOhm pull-up stays.
 
 ## Setup
 
 - Both boards on the `-bench` images of the same commit.
-- Analyser: PB13 at the heater terminal, and the sensor side of the resistor on PA3.
-- Motor supply off unless a step below needs the drivers.
+- Analyser D0: the end of the 99 kOhm that goes into the PA3 pin of the connector. D1: PD3 on the
+  RGB header, the mirror of the gate. Ground to the board.
+- **Nothing of the analyser on the heater terminal**: it is at the supply voltage.
+- A short or the 300 Ohm is touched **across** the 99 kOhm, which stays: removed first, the board
+  sees an open sensor.
+
+## Levels
+
+D0 is high with 99 kOhm (about 3.15 V) and with the sensor open while the probe is on the pin. It is
+low with a short, with 300 Ohm and, on the pulled end of the resistor, once that end is out. D1 is
+high while the gate is on.
 
 ## Steps
 
-After a step that ends in a stop both boards are reset: the main board first, then `M999` for the toolhead.
+After a step that ends in a stop both boards are reset: the main board first, then `M999` for the
+toolhead. `!th heat 100` gives 20 s before the runaway stop, and the fault is made within them.
 
-| Step | PA3 to ground         | Command        | Expected                                             |
-| ---- | --------------------- | -------------- | ---------------------------------------------------- |
-| 1    | 99 kOhm               | none           | No stop for 60 s, PB13 low                           |
-| 2    | 99 kOhm, then open    | none           | Stop, `hotend sensor`                                |
-| 3    | 99 kOhm, then short   | none           | Stop, `hotend sensor`                                |
-| 4    | 99 kOhm, then 300 Ohm | none           | Stop, `hotend over temperature`                      |
-| 5    | 99 kOhm               | `!th heat 200` | PB13 high; after 20 s, `hotend runaway` and PB13 low |
-| 6    | 99 kOhm, then open    | `!th heat 100` | PB13 low within 100 ms of the change                 |
-| 7    | 99 kOhm               | `!th heat 100` | `M112`: PB13 low                                     |
-| 8    | 99 kOhm               | `!th heat 100` | CAN cable pulled: PB13 low within 310 ms             |
-
-For steps 2 to 4 and 6 the time is read from the edge on PA3 to the fall of PB13; with PB13 already
-low, from the stop seen on the console, which is not a measurement of the 100 ms.
+| Step | Command        | Action on PA3         | Expected                                     |
+| ---- | -------------- | --------------------- | -------------------------------------------- |
+| 1    | none           | none, for 60 s        | No stop, D1 low                              |
+| 2    | `!th heat 200` | none                  | D1 high for 20 s, then low: `hotend runaway` |
+| 3    | `!th heat 100` | pull the resistor out | D0 falls, D1 falls within 100 ms: `sensor`   |
+| 4    | `!th heat 100` | short across          | D0 falls, D1 falls within 100 ms: `sensor`   |
+| 5    | `!th heat 100` | 300 Ohm across        | D0 falls, D1 falls within 100 ms: `over`     |
+| 6    | `!th heat 100` | none, then `M112`     | D1 falls                                     |
+| 7    | `!th heat 100` | none, pull CAN cable  | D1 falls; the time is not measured here      |

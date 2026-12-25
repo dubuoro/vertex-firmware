@@ -124,7 +124,8 @@ pins that exist follow the package.
   STEP, reach no header, so a mirror on one of those pins stands in for them. The socket of PB7, PB6
   and PB5 is unused and poor for the analyser.
 - The pins of the headers have no function in the firmware. The bench image drives PB3 as a mirror
-  of the LED and PB4 as a mirror of the extruder STEP.
+  of the LED, PB4 as a mirror of the extruder STEP and PD3 as a mirror of the
+  hotend gate PB13. The heater terminal is at the supply voltage: an analyser is not put on it.
 - At 418.5 steps/mm the design rate of the extruder, 13,000 steps/s at 1/16 microstep, is 31 mm/s of
   filament; 1/8 microstep gives the same speed at half the step rate.
 - The Cortex-M0+ has no FPU; every float operation is emulated in software.
