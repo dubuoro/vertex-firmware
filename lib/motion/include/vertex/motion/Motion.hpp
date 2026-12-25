@@ -48,6 +48,11 @@ class Motion
     [[nodiscard]] core::Status setLimits(float velocity_mm_s, float accel_mm_s2);
     // State context. The pressure advance, s, for the moves submitted after; 0 is none.
     [[nodiscard]] core::Status setPressureAdvance(float seconds);
+    // State context. The duty of the part cooler, 0 to 255, for the moves submitted after.
+    [[nodiscard]] core::Status setFan(uint8_t duty);
+    // Any context. The duty of the part cooler now: that of the move the stream is in, or the
+    // last one asked with nothing left to play.
+    uint8_t fan() const { return fan_.load(std::memory_order_relaxed); }
     // State context, with the output stopped only. The axes of `mask` are at these positions, mm,
     // for the moves submitted after. No step is put out.
     [[nodiscard]] core::Status setPosition(const float mm[core::AXIS_COUNT], uint8_t mask);
@@ -94,6 +99,8 @@ class Motion
         float accel_mm_s2;
         bool advance; // the pressure advance, and no move
         float advance_s;
+        bool fan; // the duty of the part cooler, and no move
+        uint8_t fan_duty;
     };
     // The part itself from the motion context; the cursors are the interrupt's once published.
     struct Prepared
@@ -140,6 +147,8 @@ class Motion
     void scheduleDir(const Prepared& part, Issued& issued);
     Issued& issued(uint32_t i) { return issued_[(issued_head_ + i) % PARTS]; }
     void releaseIssued();
+    void publishFan(uint8_t duty);
+    void followFan();
     void cut();
     void finishBrake();
     EPart& ePart(uint32_t i) { return e_parts_[(e_head_ + i) % PARTS]; }
@@ -161,6 +170,8 @@ class Motion
     std::atomic<bool> e_pending_{false};   // E steps not yet taken by the sink
     std::atomic<uint32_t> fills_{0};       // buffers filled or being filled since the restart
     std::atomic<uint32_t> quiet_fills_{0}; // the last ones without a pulse
+
+    std::atomic<uint8_t> fan_{0}; // one writer: the motion context
 
     // The pause: asked by the state context, carried out by the motion context.
     std::atomic<PauseState> pause_state_{PauseState::None};
@@ -192,6 +203,11 @@ class Motion
     uint32_t epoch_ = 0;
     bool braking_ = false;
     IExtrusionSink* sink_ = nullptr;
+    // The duty of the last part prepared, which is published when the stream reaches its start.
+    uint8_t fan_tag_ = 0;
+    uint8_t fan_before_ = 0; // the one before it, for a pause that cuts that part off
+    uint64_t fan_tick_ = 0;
+    bool fan_waits_ = false;
     EPart e_parts_[PARTS] = {};
     uint32_t e_head_ = 0;
     uint32_t e_count_ = 0;

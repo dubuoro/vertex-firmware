@@ -33,6 +33,7 @@ void Motion::init(const core::MachineConfig& config, IExtrusionSink* sink)
     asked_.store(0);
     cutting_.store(false);
     last_pause_ticks_.store(0);
+    publishFan(0);
     for (uint8_t a = 0; a < core::AXIS_COUNT; ++a) {
         invert_[a] = config.axes[a].invert_direction;
     }
@@ -64,6 +65,7 @@ void Motion::resetStream()
     issued_head_ = 0;
     issued_count_ = 0;
     released_v_out_ = 0.0F;
+    fan_waits_ = false;
     epoch_ = 0;
     braking_ = false;
     cut_epoch_.store(0);
@@ -121,6 +123,17 @@ core::Status Motion::setPressureAdvance(float seconds)
     Request r{};
     r.advance = true;
     r.advance_s = seconds;
+    return requests_.push(r) ? core::Status::Ok : core::Status::Rejected;
+}
+
+core::Status Motion::setFan(uint8_t duty)
+{
+    if (full()) {
+        return core::Status::Rejected;
+    }
+    Request r{};
+    r.fan = true;
+    r.fan_duty = duty;
     return requests_.push(r) ? core::Status::Ok : core::Status::Rejected;
 }
 
@@ -214,6 +227,12 @@ void Motion::takeRequests()
             planner_.setLimits(r->velocity_mm_s, r->accel_mm_s2);
         } else if (r->advance) {
             planner_.setPressureAdvance(r->advance_s);
+        } else if (r->fan) {
+            planner_.setFan(r->fan_duty);
+            // Nothing plays while a move is held: a change asked then is for now.
+            if (pause_state_.load() == PauseState::Held) {
+                publishFan(r->fan_duty);
+            }
         } else if (r->set_mask != 0) {
             planner_.setPosition(r->target_mm, r->set_mask);
         } else if (planner_.addMove(r->target_mm, r->e_delta_mm, r->feed_mm_s) !=
@@ -272,6 +291,25 @@ void Motion::service()
         finishBrake();
     }
     planning_.store(!planner_.empty());
+    followFan();
+}
+
+void Motion::publishFan(uint8_t duty)
+{
+    fan_.store(duty, std::memory_order_relaxed);
+}
+
+void Motion::followFan()
+{
+    // With nothing left to play, what was last asked stands: an M107 after the last move acts.
+    if (planner_.empty() && requests_.size() == 0 && parts_.size() == 0 && restarts_.load() == 0) {
+        fan_tag_ = planner_.fan();
+        fan_waits_ = false;
+        publishFan(fan_tag_);
+    } else if (fan_waits_ && static_cast<uint64_t>(fills_.load()) * BUFFER >= fan_tick_) {
+        fan_waits_ = false;
+        publishFan(fan_tag_);
+    }
 }
 
 bool Motion::prepare()
@@ -310,6 +348,15 @@ bool Motion::prepare()
     record.end_tick = cursor_tick_;
     last_start_ = scratch_.timing.start_tick;
     const PartTiming& t = scratch_.timing;
+    if (planned.block.fan != fan_tag_) {
+        if (fan_waits_) {
+            publishFan(fan_tag_); // two changes within the lead: the first one is not held back
+        }
+        fan_before_ = fan_tag_;
+        fan_tag_ = planned.block.fan;
+        fan_tick_ = t.start_tick;
+        fan_waits_ = true;
+    }
     for (uint8_t a = 0; a < core::AXIS_COUNT; ++a) {
         scratch_.k_next[a] = t.k_first[a] + 1;
         scratch_.next_tick[a] =
@@ -400,6 +447,11 @@ void Motion::cut()
         }
         plan_dir_[a] = level;
         axis_free_tick_[a] = started ? at + PULSE_TICKS + DIR_HOLD_TICKS : 0;
+    }
+    // A change that waits for a part now cut off is found again when its block is prepared again.
+    if (fan_waits_ && fan_tick_ >= at) {
+        fan_tag_ = fan_before_;
+        fan_waits_ = false;
     }
     // E was handed over no further than this cut, so nothing sent is past it.
     advance_.cut(at);
