@@ -253,13 +253,31 @@ void test_the_two_lines_of_a_pressure_advance()
     }
 }
 
+void test_the_two_lines_of_the_part_cooler()
+{
+    const std::pair<const char*, int> lines[] = {
+        {"M106 S255", 255},  {"M106", 255},   {"M106 S0", 0},    {"M106 S127.5", 128},
+        {"M106 S300", 255},  {"M106 P0 S51", 51}, {"M107", 0},   {"M107 P0", 0},
+    };
+    Command c;
+    for (const auto& line : lines) {
+        TEST_ASSERT_EQUAL_MESSAGE(Status::Ok, parseLine(line.first, c), line.first);
+        TEST_ASSERT_EQUAL_MESSAGE(CommandType::Fan, c.type, line.first);
+        TEST_ASSERT_EQUAL_MESSAGE(line.second, c.fan_duty, line.first);
+    }
+    TEST_ASSERT_EQUAL(Status::ParseError, parseLine("M106 S-1", c));
+    // There is one part cooler: a line for another fan must not drive it.
+    for (const char* line : {"M106 P2 S255", "M107 P1"}) {
+        TEST_ASSERT_EQUAL_MESSAGE(Status::Ok, parseLine(line, c), line);
+        TEST_ASSERT_EQUAL_MESSAGE(CommandType::Ignored, c.type, line);
+    }
+}
+
 void test_temperature_fan_and_slicer_lines_are_ignored_by_name()
 {
     const char* const lines[] = {
         "M104 S200",
         "M105",
-        "M106 S255",
-        "M107",
         "M109 S200",
         "M140 S60",
         "M190 S60",
@@ -373,6 +391,7 @@ int main()
     RUN_TEST(test_g4_waits_p_milliseconds_or_s_seconds);
     RUN_TEST(test_job_limits_and_the_speed_factor);
     RUN_TEST(test_the_two_lines_of_a_pressure_advance);
+    RUN_TEST(test_the_two_lines_of_the_part_cooler);
     RUN_TEST(test_temperature_fan_and_slicer_lines_are_ignored_by_name);
     RUN_TEST(test_the_state_commands_are_read_without_their_words);
     RUN_TEST(test_the_feed_is_modal_and_scaled_by_the_speed_factor);

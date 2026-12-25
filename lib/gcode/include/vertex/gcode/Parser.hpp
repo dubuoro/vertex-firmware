@@ -33,7 +33,8 @@ enum class CommandType : uint8_t {
     PressureAdvance, // M900, SET_PRESSURE_ADVANCE
     SaveState,       // SAVE_GCODE_STATE: keep the distance mode and the feed
     RestoreState,    // RESTORE_GCODE_STATE: take back what was saved
-    Ignored,         // temperature, fan and slicer lines; `name` says which
+    Fan,             // M106, M107: the duty of the part cooler in fan_duty
+    Ignored,         // temperature and slicer lines; `name` says which
 };
 
 constexpr uint8_t AXES = 3;
@@ -54,6 +55,7 @@ struct Command
     float accel_mm_s2 = 0.0F;
     float percent = 0.0F;
     float advance_s = 0.0F;
+    uint8_t fan_duty = 0; // 0 to 255
     char name[NAME_CAPACITY] = {}; // the first word, upper case
 };
 

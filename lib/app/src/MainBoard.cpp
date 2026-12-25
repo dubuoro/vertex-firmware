@@ -1109,6 +1109,7 @@ void MainBoard::perform(gcode::Command command)
     case gcode::CommandType::ReportInfo:
         reportInfo();
         break;
+    case gcode::CommandType::Fan:
     case gcode::CommandType::Ignored:
         reportIgnored(command.name);
         break;
