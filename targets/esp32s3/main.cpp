@@ -78,6 +78,11 @@ vertex::web::Snapshot snapshotOf(const vertex::app::MainBoard& board)
     out.hotend_c = hotend.celsius;
     out.hotend_power = hotend.power;
     out.hotend_target_c = static_cast<float>(board.hotendTarget());
+    const auto bed = board.bedReading();
+    out.bed_c = bed.celsius;
+    out.bed_power = bed.power;
+    out.bed_target_c = board.bedTarget();
+    out.bed_max_target_c = board.bedHighestTarget();
     return out;
 }
 
