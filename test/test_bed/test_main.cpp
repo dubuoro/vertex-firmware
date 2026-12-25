@@ -100,6 +100,42 @@ void test_a_tripped_latch_leaves_the_pin_low()
     TEST_ASSERT_FALSE(rig.heater.on());
 }
 
+// A heater whose switching is met by a stop, as by an interrupt between the check and the pin.
+class TrippingHeater final : public hal::IHeater
+{
+  public:
+    explicit TrippingHeater(core::EstopLatch& latch) : latch_(latch) {}
+    void set(bool on) override
+    {
+        on_ = on;
+        if (on) {
+            latch_.trip(core::EstopReason::Console);
+        }
+    }
+    void off() override { on_ = false; }
+    bool on() const override { return on_; }
+
+  private:
+    core::EstopLatch& latch_;
+    bool on_ = false;
+};
+
+void test_a_stop_as_the_pin_rises_leaves_it_low()
+{
+    host::FakeHeaterSensor sensor;
+    core::EstopLatch latch;
+    TrippingHeater heater{latch};
+    app::BedHeater bed{sensor, heater, latch};
+    bed.configure(CONFIG, 110.0f);
+    sensor.count = thermal::countAt(25.0f, BED);
+    ok(bed.setTarget(60.0f));
+    for (int i = 1; i <= 100 && !latch.tripped(); ++i) {
+        (void)bed.poll(core::Tick(uint64_t(i) * 20000U));
+    }
+    TEST_ASSERT_TRUE(latch.tripped()); // the duty did switch the pin
+    TEST_ASSERT_FALSE(heater.on());
+}
+
 void test_a_failed_read_is_a_sensor_fault_with_the_pin_low()
 {
     Rig rig;
@@ -141,6 +177,7 @@ int main()
     RUN_TEST(test_holds_60_within_1_for_10_min_with_overshoot_at_most_3);
     RUN_TEST(test_target_over_the_highest_is_refused);
     RUN_TEST(test_a_tripped_latch_leaves_the_pin_low);
+    RUN_TEST(test_a_stop_as_the_pin_rises_leaves_it_low);
     RUN_TEST(test_a_failed_read_is_a_sensor_fault_with_the_pin_low);
     RUN_TEST(test_the_reading_is_the_mean_of_500_ms);
     RUN_TEST(test_off_clears_the_target_and_the_pin);

@@ -3880,6 +3880,7 @@ void test_an_estop_turns_the_bed_off()
     rig.run(passesFor(rig, 0.3f));
     TEST_ASSERT_FALSE(rig.bed_heater.on());
     TEST_ASSERT_EQUAL_FLOAT(0.0f, rig.main.bedTarget());
+    TEST_ASSERT_TRUE(rig.console.wrote("bed target cleared"));
 }
 
 void test_a_bed_sensor_fault_is_an_estop()

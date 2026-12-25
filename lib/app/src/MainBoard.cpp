@@ -227,7 +227,7 @@ void MainBoard::estop(core::EstopReason reason)
     ports_.latch.trip(reason);
     stopOutput();
     ports_.drivers.disable();
-    bed_.off();
+    ports_.bed_heater.off(); // the target is dropped, and said, by poll()
     if (reason != core::EstopReason::Remote) {
         estop_notify_pending_ = true;
         trySendEstop();

@@ -128,9 +128,10 @@ the motion claim and the flash claim exclude each other ([ADR 0014](../adr/0014-
   rising edges with `DRIVER_ENABLE` low, 3 to 7 ms after it fell, in seven cases; Y showed some later.
   Whether a driver counts any of these edges was not determined, and the shaft on X was not seen to
   move.
-- **The heater gate floats high after a reset, and a hardware PWM on it survives the reset.** The
-  heaters are disconnected until phase 7, where the gate is designed: it has to be in a defined state
-  at reset and no PWM may survive one (#168).
+- **The gate of the bed at a reset was not measured with the MOSFET module connected** (#168). The
+  main board has no pull-down on GPIO 38, which was read high with nothing driving it; the module has
+  one. The duty of the bed is made in software, so no PWM survives a reset. The bed stays
+  disconnected until the gate is measured.
 - **The protection of the hotend ran on the board with a resistor for the sensor** (#258); its 100 ms
   were not measured. With the hotend connected the control (#261) held 200 °C between 199.7 and
   200.4 °C for over 5 minutes after a peak of 204.5 °C, and peaked at 233.6 °C for a target of
