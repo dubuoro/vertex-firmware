@@ -35,10 +35,10 @@ int main()
 
     static platform::HeaterSensor sensor;
     VERTEX_ALWAYS_ASSERT(sensor.init() == Status::Ok);
-    static platform::Fan hotend_fan(platform::Fan::Pin::Pa0);
-    VERTEX_ALWAYS_ASSERT(hotend_fan.init() == Status::Ok);
-    static platform::Fan part_fan(platform::Fan::Pin::Pa1);
+    static platform::Fan part_fan(platform::Fan::Pin::Pa0);
     VERTEX_ALWAYS_ASSERT(part_fan.init() == Status::Ok);
+    static platform::Fan hotend_fan(platform::Fan::Pin::Pa1);
+    VERTEX_ALWAYS_ASSERT(hotend_fan.init() == Status::Ok);
     static platform::TickSource clock;
     VERTEX_ALWAYS_ASSERT(clock.init() == Status::Ok);
     static platform::StepTimer step_timer;
