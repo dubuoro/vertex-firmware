@@ -1,0 +1,148 @@
+// Host test of the control and protection of the bed heater (#262), against a simulated bed.
+#include <unity.h>
+
+#include "../../targets/host/platform/Fakes.hpp"
+#include "vertex/app/BedHeater.hpp"
+#include "vertex/thermal/HeaterProtection.hpp"
+
+using namespace vertex;
+using thermal::Fault;
+
+void setUp() {}
+void tearDown() {}
+
+namespace
+{
+
+constexpr thermal::Thermistor BED{3950.0f, 100000.0f, 33000.0f};
+constexpr core::HeaterConfig CONFIG{3950.0f, 100000.0f, 20.0f, 1.0f, 100.0f};
+
+struct Rig
+{
+    host::FakeHeaterSensor sensor;
+    host::FakeHeater heater;
+    core::EstopLatch latch;
+    app::BedHeater bed{sensor, heater, latch};
+    uint64_t ticks = 0;
+    // 1 K/s at full duty; at full duty it settles 85 degC over the room.
+    float degrees = 25.0f;
+    float peak = 25.0f;
+    float lowest = 1000.0f;
+
+    Rig()
+    {
+        bed.configure(CONFIG, 110.0f);
+        sensor.count = thermal::countAt(degrees, BED);
+    }
+    // One pass of 10 ms.
+    Fault pass()
+    {
+        ticks += 20000;
+        const Fault fault = bed.poll(core::Tick(ticks));
+        degrees += 0.01f * ((heater.on() ? 1.0f : 0.0f) - (degrees - 25.0f) / 85.0f);
+        sensor.count = thermal::countAt(degrees, BED);
+        peak = degrees > peak ? degrees : peak;
+        lowest = degrees < lowest ? degrees : lowest;
+        return fault;
+    }
+    Fault run(float seconds)
+    {
+        Fault fault = Fault::None;
+        for (int i = 0; fault == Fault::None && i < static_cast<int>(seconds * 100.0f); ++i) {
+            fault = pass();
+        }
+        return fault;
+    }
+};
+
+void is(Fault expected, Fault got)
+{
+    TEST_ASSERT_EQUAL(static_cast<int>(expected), static_cast<int>(got));
+}
+
+void ok(core::Status status)
+{
+    TEST_ASSERT_EQUAL(static_cast<int>(core::Status::Ok), static_cast<int>(status));
+}
+
+} // namespace
+
+void test_holds_60_within_1_for_10_min_with_overshoot_at_most_3()
+{
+    Rig rig;
+    ok(rig.bed.setTarget(60.0f));
+    is(Fault::None, rig.run(300.0f));
+    TEST_ASSERT_TRUE(rig.peak <= 63.0f);
+    rig.peak = rig.degrees;
+    rig.lowest = rig.degrees;
+    is(Fault::None, rig.run(600.0f));
+    TEST_ASSERT_TRUE(rig.lowest >= 59.0f && rig.peak <= 61.0f);
+}
+
+void test_target_over_the_highest_is_refused()
+{
+    Rig rig;
+    TEST_ASSERT_EQUAL_FLOAT(100.0f, rig.bed.highestTarget());
+    ok(rig.bed.setTarget(100.0f));
+    TEST_ASSERT_EQUAL(static_cast<int>(core::Status::BedTargetRange),
+                      static_cast<int>(rig.bed.setTarget(100.5f)));
+    TEST_ASSERT_EQUAL_FLOAT(100.0f, rig.bed.target());
+}
+
+void test_a_tripped_latch_leaves_the_pin_low()
+{
+    Rig rig;
+    ok(rig.bed.setTarget(60.0f));
+    is(Fault::None, rig.run(1.0f));
+    TEST_ASSERT_TRUE(rig.heater.on());
+    rig.latch.trip(core::EstopReason::Console);
+    (void)rig.pass();
+    TEST_ASSERT_FALSE(rig.heater.on());
+}
+
+void test_a_failed_read_is_a_sensor_fault_with_the_pin_low()
+{
+    Rig rig;
+    ok(rig.bed.setTarget(60.0f));
+    is(Fault::None, rig.run(1.0f));
+    rig.sensor.fail = true;
+    is(Fault::Sensor, rig.pass());
+    TEST_ASSERT_FALSE(rig.heater.on());
+    TEST_ASSERT_FALSE(rig.bed.reading().known);
+}
+
+void test_the_reading_is_the_mean_of_500_ms()
+{
+    Rig rig;
+    for (int i = 1; i <= 100; ++i) {
+        rig.sensor.count = i % 2 == 0 ? 1759 : 1700;
+        (void)rig.bed.poll(core::Tick(uint64_t(i) * 20000U));
+    }
+    const float mean = (thermal::celsius(1759, BED) + thermal::celsius(1700, BED)) / 2.0f;
+    TEST_ASSERT_TRUE(rig.bed.reading().known);
+    TEST_ASSERT_FLOAT_WITHIN(0.1f, mean, rig.bed.reading().celsius);
+}
+
+void test_off_clears_the_target_and_the_pin()
+{
+    Rig rig;
+    ok(rig.bed.setTarget(60.0f));
+    is(Fault::None, rig.run(1.0f));
+    rig.bed.off();
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, rig.bed.target());
+    TEST_ASSERT_FALSE(rig.heater.on());
+    is(Fault::None, rig.run(1.0f));
+    TEST_ASSERT_FALSE(rig.heater.on());
+}
+
+int main()
+{
+    UNITY_BEGIN();
+    RUN_TEST(test_holds_60_within_1_for_10_min_with_overshoot_at_most_3);
+    RUN_TEST(test_target_over_the_highest_is_refused);
+    RUN_TEST(test_a_tripped_latch_leaves_the_pin_low);
+    RUN_TEST(test_a_failed_read_is_a_sensor_fault_with_the_pin_low);
+    RUN_TEST(test_the_reading_is_the_mean_of_500_ms);
+    RUN_TEST(test_off_clears_the_target_and_the_pin);
+    return UNITY_END();
+}
