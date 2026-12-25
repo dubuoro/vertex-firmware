@@ -24,15 +24,17 @@ int main()
     namespace platform = vertex::platform;
 
     platform::takeVectorTable();
-    // First: the extruder driver off.
-    // PB13, the heater gate, is not configured before phase 7: the 10 kOhm pull-down of the board
-    // holds it low (hardware §2).
+    // First: the extruder driver and the heater off.
+    static platform::Heater heater;
+    VERTEX_ALWAYS_ASSERT(heater.init() == Status::Ok);
     static platform::ExtruderEnable extruder;
     VERTEX_ALWAYS_ASSERT(extruder.init() == Status::Ok);
     static platform::StatusLed led;
     VERTEX_ALWAYS_ASSERT(led.init() == Status::Ok);
     VERTEX_ALWAYS_ASSERT(platform::initClocks() == Status::Ok);
 
+    static platform::HeaterSensor sensor;
+    VERTEX_ALWAYS_ASSERT(sensor.init() == Status::Ok);
     static platform::TickSource clock;
     VERTEX_ALWAYS_ASSERT(clock.init() == Status::Ok);
     static platform::StepTimer step_timer;
@@ -49,9 +51,9 @@ int main()
     static platform::BoardReset reset;
     static platform::Bootloader bootloader;
 
-    static vertex::toolhead::Toolhead tool(
-        {clock, can, extruder, watchdog, reset, bootloader, latch, step_timer, driver_bus},
-        {vertex::core::BUILD_ID, WATCHDOG_TIMEOUT});
+    static vertex::toolhead::Toolhead tool({clock, can, extruder, watchdog, reset, bootloader,
+                                            latch, step_timer, driver_bus, sensor, heater},
+                                           {vertex::core::BUILD_ID, WATCHDOG_TIMEOUT});
     VERTEX_ALWAYS_ASSERT(tool.init() == Status::Ok);
 #ifdef VERTEX_BENCH
     can.setQueueStats(tool.queueStats());
@@ -66,6 +68,9 @@ int main()
         // After the LED: a stall ends at the next poll(), which takes a queued ESTOP, and not at a
         // write of the state from before the stall over the LED that the interrupt lit.
         platform::benchPoll();
+        if (uint32_t celsius = 0; platform::takeBenchHeat(celsius)) {
+            tool.setHeaterTarget(static_cast<float>(celsius));
+        }
 #endif
     }
 }

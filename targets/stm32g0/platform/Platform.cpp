@@ -20,8 +20,10 @@ namespace
 
 constexpr uint32_t TICK_HZ = 2000000; // time §1
 constexpr uint32_t TICKS_PER_MS = TICK_HZ / 1000;
-constexpr uint32_t ENABLE_PIN = 2; // PD2 (hardware §2)
-constexpr uint32_t LED_PIN = 13;   // PA13 (hardware §2)
+constexpr uint32_t ENABLE_PIN = 2;     // PD2 (hardware §2)
+constexpr uint32_t HEATER_PIN = 13;    // PB13
+constexpr uint32_t THERMISTOR_PIN = 3; // PA3
+constexpr uint32_t LED_PIN = 13;       // PA13 (hardware §2)
 #ifdef VERTEX_BENCH
 // PA13 reaches no header, so the bench image repeats it on PB3 (I2C SCL) for the analyser.
 constexpr uint32_t LED_MIRROR_PIN = 3;
@@ -87,6 +89,84 @@ void feedWatchdogNow()
 void disableExtruderNow()
 {
     GPIOD->BSRR = 1U << ENABLE_PIN; // high is disabled
+}
+
+void heaterOffNow()
+{
+    GPIOB->BSRR = 1U << (16U + HEATER_PIN);
+}
+
+core::Status Heater::init()
+{
+    RCC->IOPENR |= RCC_IOPENR_GPIOBEN;
+    (void)RCC->IOPENR;
+    heaterOffNow(); // the level before the mode
+    GPIOB->MODER = (GPIOB->MODER & ~(3U << (2U * HEATER_PIN))) | (1U << (2U * HEATER_PIN));
+    return core::Status::Ok;
+}
+
+void Heater::set(bool on)
+{
+    if (on) {
+        GPIOB->BSRR = 1U << HEATER_PIN;
+        on_.store(true, std::memory_order_relaxed);
+    } else {
+        off();
+    }
+}
+
+void Heater::off()
+{
+    heaterOffNow();
+    on_.store(false, std::memory_order_relaxed);
+}
+
+namespace
+{
+ADC_HandleTypeDef adc;
+constexpr uint32_t ADC_TIMEOUT_MS = 2; // a conversion takes about 11 us
+} // namespace
+
+core::Status HeaterSensor::init()
+{
+    __HAL_RCC_ADC_CLK_ENABLE();
+    RCC->IOPENR |= RCC_IOPENR_GPIOAEN;
+    (void)RCC->IOPENR;
+    GPIOA->MODER |= 3U << (2U * THERMISTOR_PIN); // analog
+    adc.Instance = ADC1;
+    adc.Init.ClockPrescaler = ADC_CLOCK_SYNC_PCLK_DIV4; // 16 MHz
+    adc.Init.Resolution = ADC_RESOLUTION_12B;
+    adc.Init.DataAlign = ADC_DATAALIGN_RIGHT;
+    adc.Init.ScanConvMode = ADC_SCAN_SEQ_FIXED;
+    adc.Init.EOCSelection = ADC_EOC_SINGLE_CONV;
+    adc.Init.ExternalTrigConv = ADC_SOFTWARE_START;
+    adc.Init.ExternalTrigConvEdge = ADC_EXTERNALTRIGCONVEDGE_NONE;
+    adc.Init.Overrun = ADC_OVR_DATA_PRESERVED;
+    adc.Init.SamplingTimeCommon1 = ADC_SAMPLETIME_160CYCLES_5; // a 4.7 kOhm source
+    adc.Init.SamplingTimeCommon2 = ADC_SAMPLETIME_160CYCLES_5;
+    adc.Init.TriggerFrequencyMode = ADC_TRIGGER_FREQ_HIGH;
+    if (HAL_ADC_Init(&adc) != HAL_OK || HAL_ADCEx_Calibration_Start(&adc) != HAL_OK) {
+        return core::Status::IoError;
+    }
+    ADC_ChannelConfTypeDef channel{};
+    channel.Channel = ADC_CHANNEL_3;
+    channel.Rank = ADC_REGULAR_RANK_1;
+    channel.SamplingTime = ADC_SAMPLINGTIME_COMMON_1;
+    return HAL_ADC_ConfigChannel(&adc, &channel) == HAL_OK ? core::Status::Ok
+                                                           : core::Status::IoError;
+}
+
+core::Status HeaterSensor::read(uint16_t& count)
+{
+    core::Status status = core::Status::IoError;
+    if (HAL_ADC_Start(&adc) == HAL_OK) {
+        if (HAL_ADC_PollForConversion(&adc, ADC_TIMEOUT_MS) == HAL_OK) {
+            count = static_cast<uint16_t>(HAL_ADC_GetValue(&adc));
+            status = core::Status::Ok;
+        }
+        (void)HAL_ADC_Stop(&adc);
+    }
+    return status;
 }
 
 core::Status ExtruderEnable::init()
