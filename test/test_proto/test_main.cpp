@@ -228,7 +228,7 @@ void test_a_bad_bench_line_is_refused_and_a_long_stall_is_rejected()
     TEST_ASSERT_EQUAL(core::Status::Rejected, proto::parseBenchLine("!dry 201", b));
     TEST_ASSERT_EQUAL(core::Status::Rejected, proto::parseBenchLine("!estop-rx 201", b));
     TEST_ASSERT_EQUAL(core::Status::Rejected, proto::parseBenchLine("!th stall 801", b));
-    TEST_ASSERT_EQUAL(core::Status::Rejected, proto::parseBenchLine("!th heat 251", b));
+    TEST_ASSERT_EQUAL(core::Status::Rejected, proto::parseBenchLine("!th heat 246", b));
     TEST_ASSERT_EQUAL(core::Status::ParseError, proto::parseBenchLine("!th heat", b));
 }
 
@@ -425,9 +425,25 @@ void test_the_fan_message_carries_the_duty_the_minimum_and_the_kick()
     TEST_ASSERT_TRUE(proto::classify(bad) == MessageType::Unknown);
 }
 
+void test_the_heat_message_carries_the_target_and_the_gains()
+{
+    const hal::CanFrame f = proto::makeHeat(245, 20.5f, 0.0f, 1000.0f);
+    TEST_ASSERT_EQUAL_UINT32(0x014, f.id);
+    TEST_ASSERT_TRUE(proto::classify(f) == MessageType::Heat);
+    TEST_ASSERT_EQUAL_UINT8(245, proto::heatCelsius(f));
+    TEST_ASSERT_EQUAL_FLOAT(20.5f, proto::heatKp(f));
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, proto::heatKi(f));
+    TEST_ASSERT_EQUAL_FLOAT(1000.0f, proto::heatKd(f));
+    TEST_ASSERT_FLOAT_WITHIN(1.0f / 128.0f, 1.08f, proto::heatKi(proto::makeHeat(0, 0, 1.08f, 0)));
+    hal::CanFrame bad = f;
+    bad.dlc = 6;
+    TEST_ASSERT_TRUE(proto::classify(bad) == MessageType::Unknown);
+}
+
 int main()
 {
     UNITY_BEGIN();
+    RUN_TEST(test_the_heat_message_carries_the_target_and_the_gains);
     RUN_TEST(test_the_fan_message_carries_the_duty_the_minimum_and_the_kick);
     RUN_TEST(test_the_frames_of_the_stream_round_trip);
     RUN_TEST(test_a_stream_stop_carries_its_reason);

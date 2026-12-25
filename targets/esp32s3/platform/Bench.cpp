@@ -118,7 +118,20 @@ const char* statusText(core::Status status)
     if (status == core::Status::ParseError) {
         return "!! parse"; // as MainBoard says it: a typo is not a failure of the board
     }
-    return status == core::Status::Rejected ? "!! rejected" : "!! failed";
+    switch (status) {
+    case core::Status::Rejected:
+        return "!! rejected";
+    case core::Status::ToolheadLinkDown: // of `!th heat`, as MainBoard says them
+        return "!! toolhead link down";
+    case core::Status::ToolheadEstop:
+        return "!! toolhead in estop";
+    case core::Status::ToolheadError:
+        return "!! toolhead in error";
+    case core::Status::ToolheadNotSynced:
+        return "!! toolhead not synced";
+    default:
+        return "!! failed";
+    }
 }
 
 } // namespace
@@ -242,8 +255,9 @@ void BenchConsole::run(const char* line)
             ports_.can.send(proto::makeBenchFrame(proto::BenchToolheadCommand::Stall, parsed.arg));
         break;
     case proto::BenchCommand::ThHeat:
-        status =
-            ports_.can.send(proto::makeBenchFrame(proto::BenchToolheadCommand::Heat, parsed.arg));
+        status = board_ == nullptr
+                     ? core::Status::Rejected
+                     : board_->setHotendTarget(static_cast<uint8_t>(parsed.arg)); // parsed to 245
         break;
     case proto::BenchCommand::ThDriver: {
         ports_.can.clearBenchReply();

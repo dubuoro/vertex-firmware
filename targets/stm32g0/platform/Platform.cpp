@@ -286,7 +286,7 @@ core::Status HeaterSensor::read(uint16_t& count)
     // The limits of thermal::Limits: at or under the over-temperature, or an open sensor.
     if (status != core::Status::Ok) {
         last_bad_ = FAILED;
-    } else if (count <= 273 || count >= 4076) {
+    } else if (count <= 255 || count >= 4076) {
         last_bad_ = count;
     }
 #endif

@@ -36,3 +36,4 @@ decision supersedes it and says so in its `Status`.
 | [0028](0028-samples-of-the-advance.md)           | The smoothed E is sampled every 4 ms, in whole samples                                      | Accepted |
 | [0029](0029-main-board-says-it-is-starting.md)   | The main board says it is starting, and a heating toolhead stops on it                      | Accepted |
 | [0030](0030-fan-follows-the-move.md)             | The part cooler follows the move it is written before                                       | Accepted |
+| [0031](0031-hotend-target-over-the-link.md)      | The hotend target repeats over the link, and its duty is made in software                   | Accepted |

@@ -40,7 +40,7 @@ enum class BenchCommand : uint8_t {
     ThPass,      // the longest pass of the state task of the toolhead, then cleared (#167)
     ThQueue,     // the depth of the segment queue of the toolhead, then cleared (#65)
     ThDriver,    // the registers of the extruder driver, read back (#228)
-    ThHeat,      // a hotend target of `arg` degC, 0 off, for the protection run (#258)
+    ThHeat,      // a hotend target of `arg` degC, 0 off, held by the control (#261)
     ThAdc,       // the count of the hotend sensor now, and the last one out of range (#258)
 };
 
@@ -48,7 +48,7 @@ enum class BenchCommand : uint8_t {
 // the toolhead's goes past its watchdog of 100 ms, to see the reset.
 constexpr uint32_t BENCH_MAX_STALL_MAIN_MS = 200;
 constexpr uint32_t BENCH_MAX_STALL_TOOLHEAD_MS = 800;
-constexpr uint32_t BENCH_MAX_HEAT_C = 250; // the over-temperature of the toolhead
+constexpr uint32_t BENCH_MAX_HEAT_C = 245; // the highest target of the hotend (ADR 0031)
 
 // The longest interval between two marks since the last take(), in the unit of the marks.
 struct LongestGap
@@ -245,7 +245,6 @@ enum class BenchToolheadCommand : uint8_t {
     Pass = 5,
     Driver = 6, // answered with mres, CS_ACTUAL and GCONF, from the top: 8, 8 and 16 bits
     Queue = 7,  // answered with the QueueStats, max above dry, 16 bits each
-    Heat = 8,   // the hotend target in degC, in the place of the stall
     Adc = 9     // answered with the last count out of range above the count now, 16 bits each
 };
 

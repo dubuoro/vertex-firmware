@@ -18,7 +18,7 @@ enum class Fault : uint8_t {
 
 struct Limits
 {
-    uint16_t over_count = 273;           // at or under: 250 degC and over
+    uint16_t over_count = 255;           // at or under: 255 degC and over
     uint16_t open_count = 4076;          // at or over: no sensor
     uint16_t short_count = 20;           // at or under: no real sensor reads this
     float rise_c = 2.0f;                 // the gain asked for in each rise_period while heating

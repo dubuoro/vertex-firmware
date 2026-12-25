@@ -91,10 +91,15 @@ after three tries, one a pass of the state task. A lost driver is disabled, stop
 told to the main board, which treats it as one of its own ([state](state.md) §3). It is not set up
 again while `DRIVER` says that the drivers of the main board are enabled.
 
+The gains of the hotend travel with its target in `HEAT`, on the scale of Klipper (an output of 255
+is the full duty). The thermistor of the hotend is compiled into the toolhead: the values of its
+parameters in the blob are not sent.
+
 The limits of the thermal protection (maximum temperature, runaway time) are compiled into the
 toolhead and the handshake cannot relax them (non-negotiable 3).
 
 ## 6. Not decided
 
 - Where the toolhead keeps its safe defaults and the layout of its flash (#24).
-- The messages that carry the toolhead values other than the currents of the extruder driver.
+- The messages that carry the toolhead values other than the currents of the extruder driver, the
+  values of the part cooler and the gains of the hotend.

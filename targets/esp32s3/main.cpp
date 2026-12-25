@@ -142,6 +142,9 @@ extern "C" void app_main()
                                          WATCHDOG_TIMEOUT,
                                          DRIVER_SENSE_MILLIOHM,
                                          {VERTEX_TOOLHEAD_IMAGE, sizeof VERTEX_TOOLHEAD_IMAGE}});
+#ifdef VERTEX_BENCH
+    bench_console.setBoard(board);
+#endif
 
     char line[96];
 #ifdef VERTEX_BENCH

@@ -38,9 +38,6 @@ FDCAN_HandleTypeDef controller;
 // The command of the last bench frame: the command in the high half, the stall in ms in the low.
 // Written by the interrupt, taken by benchPoll().
 volatile uint32_t bench_pending = 0;
-// The target of the last `Heat`, for main() to take. benchPoll() and main() are one task.
-uint32_t bench_heat_c = 0;
-bool bench_heat_new = false;
 #endif
 
 } // namespace
@@ -220,14 +217,6 @@ extern "C" void TIM16_FDCAN_IT0_IRQHandler()
 namespace vertex::platform
 {
 
-bool takeBenchHeat(uint32_t& celsius)
-{
-    const bool taken = bench_heat_new;
-    bench_heat_new = false;
-    celsius = bench_heat_c;
-    return taken;
-}
-
 void benchPoll()
 {
     // Called once a pass: the interval between two calls is a pass, in ticks (#167).
@@ -292,9 +281,6 @@ void benchPoll()
             }
             (void)CanBus::instance_->send(proto::makeBenchReply((bad << 16U) | count));
         }
-    } else if (command == static_cast<uint32_t>(proto::BenchToolheadCommand::Heat)) {
-        bench_heat_c = pending & 0xFFFFU;
-        bench_heat_new = true;
     } else if (command == static_cast<uint32_t>(proto::BenchToolheadCommand::Stall)) {
         const uint32_t start = HAL_GetTick();
         while (HAL_GetTick() - start < (pending & 0xFFFFU)) {
