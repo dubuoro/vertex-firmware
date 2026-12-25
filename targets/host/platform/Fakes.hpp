@@ -23,6 +23,7 @@
 #include "vertex/hal/IDriverBus.hpp"
 #include "vertex/hal/IDriverEnable.hpp"
 #include "vertex/hal/IEndStops.hpp"
+#include "vertex/hal/IFan.hpp"
 #include "vertex/hal/IHeater.hpp"
 #include "vertex/hal/IHeaterSensor.hpp"
 #include "vertex/hal/IStepOutput.hpp"
@@ -256,6 +257,16 @@ class FakeHeater final : public hal::IHeater
 
   private:
     bool on_ = false; // off from reset
+};
+
+class FakeFan final : public hal::IFan
+{
+  public:
+    void set(uint8_t duty) override { duty_ = duty; }
+    uint8_t duty() const override { return duty_; }
+
+  private:
+    uint8_t duty_ = 0; // off from reset
 };
 
 // The watchdog counts on the fake clock; expired() is what would be a reset on hardware.

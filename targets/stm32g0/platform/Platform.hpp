@@ -9,6 +9,7 @@
 #include "vertex/hal/IBootloader.hpp"
 #include "vertex/hal/IDriverBus.hpp"
 #include "vertex/hal/IDriverEnable.hpp"
+#include "vertex/hal/IFan.hpp"
 #include "vertex/hal/IHeater.hpp"
 #include "vertex/hal/IHeaterSensor.hpp"
 #include "vertex/hal/ITickSource.hpp"
@@ -65,6 +66,23 @@ class Heater final : public hal::IHeater
 
   private:
     std::atomic<bool> on_{false};
+};
+
+// The two fan outputs (hardware §2) at 100 Hz: PA0 by LPTIM1, PA1 by TIM15, as TIM2, which both
+// pins also reach, is the time base.
+class Fan final : public hal::IFan
+{
+  public:
+    enum class Pin : uint8_t { Pa0, Pa1 };
+    explicit Fan(Pin pin) : pin_(pin) {}
+    // Makes the pin an output, low, and starts its timer. After the clocks.
+    [[nodiscard]] core::Status init();
+    void set(uint8_t duty) override;
+    uint8_t duty() const override { return duty_; }
+
+  private:
+    Pin pin_;
+    uint8_t duty_ = 0;
 };
 
 // The hotend thermistor on PA3, channel 3 of ADC1 (hardware §2), one conversion for each read.

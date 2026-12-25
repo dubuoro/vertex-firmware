@@ -94,7 +94,7 @@ struct Rig
                 main_latch, interlock, motion, endstops, &extruded, &stream},
                {VERSION, core::Ticks(2'000'000), 110, {TOOL_IMAGE, image_bytes}}),
           tool({tool_clock, bus.b(), extruder, tool_dog, tool_reset, tool_boot, tool_latch,
-                tool_steps, tool_tmc, tool_sensor, tool_heater},
+                tool_steps, tool_tmc, tool_sensor, tool_heater, tool_part_fan, tool_hotend_fan},
                {tool_version, core::Ticks(2'000'000)})
     {
         if (with_config) {
@@ -180,10 +180,10 @@ struct Rig
         new (&tool_dog) host::FakeWatchdog(tool_clock);
         tool_latch.~EstopLatch();
         new (&tool_latch) core::EstopLatch();
-        new (&tool)
-            toolhead::Toolhead({tool_clock, bus.b(), extruder, tool_dog, tool_reset, tool_boot,
-                                tool_latch, tool_steps, tool_tmc, tool_sensor, tool_heater},
-                               {tool_version_, core::Ticks(2'000'000)});
+        new (&tool) toolhead::Toolhead({tool_clock, bus.b(), extruder, tool_dog, tool_reset,
+                                        tool_boot, tool_latch, tool_steps, tool_tmc, tool_sensor,
+                                        tool_heater, tool_part_fan, tool_hotend_fan},
+                                       {tool_version_, core::Ticks(2'000'000)});
         TEST_ASSERT_EQUAL(Status::Ok, tool.init());
     }
 
@@ -217,6 +217,8 @@ struct Rig
     host::FakeTmc2209Bus tool_tmc;
     host::FakeHeaterSensor tool_sensor;
     host::FakeHeater tool_heater;
+    host::FakeFan tool_part_fan;
+    host::FakeFan tool_hotend_fan;
     app::MainBoard main;
     toolhead::Toolhead tool;
     uint32_t tool_version_ = VERSION;
@@ -1741,6 +1743,133 @@ void test_a_lost_toolhead_driver_is_not_set_up_while_the_drivers_are_enabled()
     TEST_ASSERT_EQUAL_UINT32(proto::tmc2209::MRES_16, rig.tool_tmc.mres(0));
 }
 
+// A toolhead alone, with the test as its main board.
+struct FanRig
+{
+    host::FakeTickSource clock;
+    host::VirtualCanBus bus;
+    host::FakeDriverEnable extruder;
+    host::FakeWatchdog watchdog{clock};
+    host::FakeBoardReset reset;
+    host::FakeBootloader boot;
+    core::EstopLatch latch;
+    host::FakeStepTimer timer;
+    host::FakeTmc2209Bus tmc;
+    host::FakeHeaterSensor sensor;
+    host::FakeHeater heater;
+    host::FakeFan part;
+    host::FakeFan hotend;
+    toolhead::Toolhead tool{{clock, bus.b(), extruder, watchdog, reset, boot, latch, timer, tmc,
+                             sensor, heater, part, hotend},
+                            {VERSION, core::Ticks(2'000'000)}};
+
+    FanRig()
+    {
+        bus.a().setClock(clock);
+        bus.b().setClock(clock);
+        clock.advance(core::Ticks(TOOL_AHEAD));
+        TEST_ASSERT_EQUAL(Status::Ok, tool.init());
+    }
+    void say(const hal::CanFrame& frame) { TEST_ASSERT_EQUAL(Status::Ok, bus.a().send(frame)); }
+    // `ms` passes of a millisecond, with a SYNC every 100 ms while the main board is heard.
+    void run(uint32_t ms, bool heard = true)
+    {
+        for (uint32_t i = 0; i < ms; ++i) {
+            if (heard && passes_++ % 100U == 0) {
+                say(proto::makeSync(clock.now()));
+            }
+            clock.advance(core::Ticks(2'000));
+            tool.poll();
+        }
+    }
+    uint32_t passes_ = 0;
+};
+
+void test_the_part_cooler_is_kicked_at_a_start_from_rest_only()
+{
+    FanRig rig;
+    rig.run(2);
+    TEST_ASSERT_EQUAL_UINT8(0, rig.part.duty());
+    rig.say(proto::makeFan(100, 0, 300));
+    rig.run(1);
+    TEST_ASSERT_EQUAL_UINT8(255, rig.part.duty());
+    rig.run(290);
+    TEST_ASSERT_EQUAL_UINT8(255, rig.part.duty());
+    rig.run(20);
+    TEST_ASSERT_EQUAL_UINT8(100, rig.part.duty());
+    rig.say(proto::makeFan(200, 0, 300)); // turning: no kick
+    rig.run(1);
+    TEST_ASSERT_EQUAL_UINT8(200, rig.part.duty());
+    rig.say(proto::makeFan(0, 0, 300));
+    rig.run(1);
+    TEST_ASSERT_EQUAL_UINT8(0, rig.part.duty());
+    rig.say(proto::makeFan(10, 51, 300));
+    rig.run(1);
+    TEST_ASSERT_EQUAL_UINT8(255, rig.part.duty());
+    rig.run(310);
+    TEST_ASSERT_EQUAL_UINT8(51, rig.part.duty()); // raised to the minimum
+}
+
+void test_a_lost_link_and_a_stop_turn_the_part_cooler_off()
+{
+    FanRig rig;
+    rig.run(2);
+    rig.say(proto::makeFan(100, 0, 0));
+    rig.run(2);
+    TEST_ASSERT_EQUAL_UINT8(100, rig.part.duty());
+    rig.run(310, false);
+    TEST_ASSERT_EQUAL_UINT8(0, rig.part.duty());
+    rig.run(10); // the link back brings no fan: the main board has to say it again
+    TEST_ASSERT_EQUAL_UINT8(0, rig.part.duty());
+    rig.say(proto::makeFan(100, 0, 0));
+    rig.run(2);
+    rig.say(proto::makeEstop(core::EstopReason::Console));
+    rig.run(2);
+    TEST_ASSERT_EQUAL_UINT8(0, rig.part.duty());
+    rig.say(proto::makeFan(100, 0, 0));
+    rig.run(2);
+    TEST_ASSERT_EQUAL_UINT8(0, rig.part.duty());
+}
+
+void test_the_hotend_fan_follows_the_temperature_with_no_main_board()
+{
+    FanRig rig; // never a SYNC
+    rig.run(20, false);
+    TEST_ASSERT_EQUAL_UINT8(0, rig.hotend.duty()); // 3900 counts, 26 degC
+    rig.sensor.count = 3400;                       // 71 degC
+    rig.run(20, false);
+    TEST_ASSERT_EQUAL_UINT8(255, rig.hotend.duty());
+    rig.sensor.count = 3666; // 47 degC: still on
+    rig.run(20, false);
+    TEST_ASSERT_EQUAL_UINT8(255, rig.hotend.duty());
+    rig.sensor.count = 3900;
+    rig.run(20, false);
+    TEST_ASSERT_EQUAL_UINT8(0, rig.hotend.duty());
+    rig.sensor.count = 3666; // and not yet on at it
+    rig.run(20, false);
+    TEST_ASSERT_EQUAL_UINT8(0, rig.hotend.duty());
+}
+
+// A stop for a sensor leaves the fan on, and a latched toolhead goes on reading the hotend.
+void test_the_hotend_fan_runs_latched_and_without_a_reading()
+{
+    FanRig rig;
+    rig.run(2);
+    rig.sensor.fail = true;
+    rig.run(20);
+    TEST_ASSERT_TRUE(rig.latch.tripped());
+    TEST_ASSERT_EQUAL_UINT8(255, rig.hotend.duty());
+    rig.sensor.fail = false;
+    rig.run(20);
+    TEST_ASSERT_EQUAL_UINT8(0, rig.hotend.duty());
+    rig.sensor.count = 3400;
+    rig.run(20);
+    TEST_ASSERT_EQUAL_UINT8(255, rig.hotend.duty());
+    rig.sensor.count = 10; // shorted
+    rig.run(20);
+    TEST_ASSERT_EQUAL_UINT8(255, rig.hotend.duty());
+}
+
 // The duty of the last FAN that reached the toolhead in `passes`, or -1 with none.
 int fanSaid(Rig& rig, uint32_t passes)
 {
@@ -2252,9 +2381,10 @@ void test_the_toolhead_reads_its_clock_at_every_pass_with_no_main_board()
     host::FakeTmc2209Bus tmc;
     host::FakeHeaterSensor sensor;
     host::FakeHeater heater;
-    toolhead::Toolhead tool(
-        {clock, bus.b(), extruder, watchdog, reset, boot, latch, timer, tmc, sensor, heater},
-        {VERSION, core::Ticks(2'000'000)});
+    host::FakeFan fan;
+    toolhead::Toolhead tool({clock, bus.b(), extruder, watchdog, reset, boot, latch, timer, tmc,
+                             sensor, heater, fan, fan},
+                            {VERSION, core::Ticks(2'000'000)});
     TEST_ASSERT_EQUAL(Status::Ok, tool.init());
     for (uint32_t pass = 0; pass < 3; ++pass) {
         const uint32_t before = clock.reads();
@@ -4056,6 +4186,10 @@ int main()
     RUN_TEST(test_a_hotend_that_does_not_warm_stops_both_boards);
     RUN_TEST(test_the_fan_of_a_job_is_told_to_the_toolhead);
     RUN_TEST(test_a_stop_says_no_fan);
+    RUN_TEST(test_the_part_cooler_is_kicked_at_a_start_from_rest_only);
+    RUN_TEST(test_a_lost_link_and_a_stop_turn_the_part_cooler_off);
+    RUN_TEST(test_the_hotend_fan_follows_the_temperature_with_no_main_board);
+    RUN_TEST(test_the_hotend_fan_runs_latched_and_without_a_reading);
     RUN_TEST(test_every_stop_turns_the_heater_off);
     RUN_TEST(test_a_lost_link_cuts_the_heater);
     RUN_TEST(test_no_heat_before_the_handshake_or_in_error);

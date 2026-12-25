@@ -21,6 +21,10 @@ namespace
 constexpr core::Ticks REPORT_PERIOD(2'000'000);    // 1 s
 constexpr core::Ticks DRIVER_READ_PERIOD(200'000); // 100 ms, as on the main board
 constexpr core::Ticks HEATER_PERIOD(20'000);       // 10 ms
+constexpr uint32_t TICKS_PER_MS = 2'000;
+// The hotend fan: what the heat break needs, whatever the print does.
+constexpr float FAN_ON_C = 50.0f;
+constexpr float FAN_OFF_C = 45.0f;
 } // namespace
 
 Toolhead::Toolhead(const ToolheadPorts& ports, const ToolheadSettings& settings)
@@ -58,6 +62,27 @@ void Toolhead::cutOutputs()
 {
     ports_.extruder.disable();
     ports_.heater.off();
+    fan_wanted_ = 0; // until the main board says it again
+    fan_turning_ = false;
+    ports_.part_fan.set(0);
+}
+
+// The duty of the last FAN, raised to the minimum, after a kick of full duty when it starts from
+// rest.
+void Toolhead::runPartFan(core::Tick now)
+{
+    uint8_t duty = link_ == core::LinkState::Up && !ports_.latch.tripped() ? fan_wanted_ : 0U;
+    if (duty == 0) {
+        fan_turning_ = false;
+        ports_.part_fan.set(0);
+        return;
+    }
+    duty = duty < fan_min_ ? fan_min_ : duty;
+    if (!fan_turning_) {
+        fan_turning_ = true;
+        fan_kick_end_ = now + core::Ticks(fan_kick_ms_ * TICKS_PER_MS);
+    }
+    ports_.part_fan.set(now < fan_kick_end_ ? uint8_t{255} : duty);
 }
 
 void Toolhead::setHeaterTarget(float celsius)
@@ -67,20 +92,35 @@ void Toolhead::setHeaterTarget(float celsius)
     heater_target_c_ = ports_.latch.tripped() || !may_heat ? 0.0f : celsius;
 }
 
-// The sensor is watched whether or not the hotend heats (#258).
+// The sensor is watched whether or not the hotend heats (#258), and latched too, for the fan.
 void Toolhead::watchHeater(core::Tick now)
 {
     if (ports_.latch.tripped()) {
         ports_.heater.off();
-        return;
     }
     if (now < next_sample_) {
         return;
     }
     next_sample_ = now + HEATER_PERIOD;
     uint16_t count = 0;
+    const bool read = ports_.sensor.read(count) == core::Status::Ok;
+    // With no reading that can be a temperature the hotend may be hot: the fan runs.
+    const thermal::Limits limits{};
+    if (!read || count <= limits.short_count || count >= limits.open_count) {
+        ports_.hotend_fan.set(255);
+    } else {
+        const float celsius = thermal::celsius(count);
+        if (celsius > FAN_ON_C) {
+            ports_.hotend_fan.set(255);
+        } else if (celsius < FAN_OFF_C) {
+            ports_.hotend_fan.set(0);
+        }
+    }
+    if (ports_.latch.tripped()) {
+        return;
+    }
     thermal::Fault fault = thermal::Fault::Sensor; // a sensor that is not read is a fault
-    if (ports_.sensor.read(count) == core::Status::Ok) {
+    if (read) {
         fault = protection_.sample(count, heater_target_c_, now);
     }
     switch (fault) {
@@ -271,6 +311,11 @@ void Toolhead::handleFrame(const hal::CanFrame& frame)
     case proto::MessageType::Driver:
         applyDriver(frame);
         break;
+    case proto::MessageType::Fan:
+        fan_wanted_ = proto::fanDuty(frame);
+        fan_min_ = proto::fanMinDuty(frame);
+        fan_kick_ms_ = proto::fanKickMs(frame);
+        break;
     case proto::MessageType::Resume:
     case proto::MessageType::StepAnchor:
     case proto::MessageType::StepSegment:
@@ -308,6 +353,7 @@ void Toolhead::poll()
         !(now - last_sync_ < HEATER_LINK_TIMEOUT)) {
         link_ = core::LinkState::Down;
         ports_.extruder.disable();
+        fan_wanted_ = 0;
         clock_map_ = {}; // whatever comes back may count from another zero
         sync_waits_ = false;
     }
@@ -336,6 +382,7 @@ void Toolhead::poll()
     watchDriver(now);
     stepDriverSetup();
     watchHeater(now);
+    runPartFan(now);
     reportStreamStop();
     reportDropped(now);
 }
