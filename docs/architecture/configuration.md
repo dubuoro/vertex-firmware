@@ -95,7 +95,11 @@ The gains of the hotend travel with its target in `HEAT`, on the scale of Klippe
 is the full duty). The thermistor of the hotend is compiled into the toolhead: the values of its
 parameters in the blob are not sent.
 
-The limits of the thermal protection (maximum temperature, runaway time) are compiled into the
+The thermistor parameters and the gains of the bed are used by the main board; its pull-up is
+compiled in. `max_temp_c` of the bed is the temperature that stops the board, and the highest target
+accepted is 10 °C under it.
+
+The limits of the thermal protection of the hotend (maximum temperature, runaway time) are compiled into the
 toolhead and the handshake cannot relax them (non-negotiable 3).
 
 ## 6. Not decided

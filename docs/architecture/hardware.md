@@ -20,29 +20,29 @@ none is recorded.
 | MCU module | ESP32-S3-N16R8: 16 MB flash, 8 MB octal PSRAM | Verified |
 | Drivers    | 3 x TMC2209 (X, Y, Z), one shared enable line | Verified |
 | Driver bus | Single-wire UART shared by the three drivers  | Verified |
-| Bed heater | External MOSFET, gate on GPIO 38              | Verified |
+| Bed heater | AOD4184 MOSFET module, gate on GPIO 38        | Verified |
 | CAN        | SN65HVD230 transceiver module on GPIO 14 / 21 | Verified |
 
 ### 1.1 Pinout
 
-| Signal                    | GPIO              | Notes                                                         |
-| ------------------------- | ----------------- | ------------------------------------------------------------- |
-| STEP_X / DIR_X            | 15 / 16           | Grouped per driver                                            |
-| STEP_Y / DIR_Y            | 6 / 7             |                                                               |
-| STEP_Z / DIR_Z            | 4 / 5             |                                                               |
-| DRIVER_ENABLE             | 8                 | One line for all three drivers, active low, no pull-up        |
-| TMC_UART_TX               | 18                | To `PDN_UART` through 1 kOhm                                  |
-| TMC_UART_RX               | 17                | To `PDN_UART` directly                                        |
-| TOOLHEAD_CONSOLE_RX       | 9                 | Receives the toolhead's debug console line                    |
-| TOOLHEAD_CONSOLE_TX_PARK  | 10                | Parks the unused transmitter of that UART off the shared line |
-| X_MIN / Y_MIN             | 11 / 12           | Normally closed to ground; DIAG is not used for homing        |
-| Z_MIN                     | 13                | Normally closed to ground, or a probe                         |
-| CAN_TX / CAN_RX           | 14 / 21           | To the SN65HVD230 transceiver module                          |
-| BED_HEATER                | 38                | External MOSFET gate, no pull-down                            |
-| BED_THERM                 | 1                 | ADC1                                                          |
-| NEOPIXEL                  | 48                | Status indicator                                              |
-| SD SCK / MISO / MOSI / CS | 39 / 40 / 41 / 42 | SPI                                                           |
-| USB D- / D+               | 19 / 20           | Console, flashing                                             |
+| Signal                    | GPIO              | Notes                                                                 |
+| ------------------------- | ----------------- | --------------------------------------------------------------------- |
+| STEP_X / DIR_X            | 15 / 16           | Grouped per driver                                                    |
+| STEP_Y / DIR_Y            | 6 / 7             |                                                                       |
+| STEP_Z / DIR_Z            | 4 / 5             |                                                                       |
+| DRIVER_ENABLE             | 8                 | One line for all three drivers, active low, no pull-up                |
+| TMC_UART_TX               | 18                | To `PDN_UART` through 1 kOhm                                          |
+| TMC_UART_RX               | 17                | To `PDN_UART` directly                                                |
+| TOOLHEAD_CONSOLE_RX       | 9                 | Receives the toolhead's debug console line                            |
+| TOOLHEAD_CONSOLE_TX_PARK  | 10                | Parks the unused transmitter of that UART off the shared line         |
+| X_MIN / Y_MIN             | 11 / 12           | Normally closed to ground; DIAG is not used for homing                |
+| Z_MIN                     | 13                | Normally closed to ground, or a probe                                 |
+| CAN_TX / CAN_RX           | 14 / 21           | To the SN65HVD230 transceiver module                                  |
+| BED_HEATER                | 38                | Gate of the MOSFET module, high is on; no pull-down on the main board |
+| BED_THERM                 | 1                 | ADC1: NTC 100 kOhm B3950 to ground, 33 kOhm pull-up to 3.3 V          |
+| NEOPIXEL                  | 48                | Status indicator                                                      |
+| SD SCK / MISO / MOSI / CS | 39 / 40 / 41 / 42 | SPI                                                                   |
+| USB D- / D+               | 19 / 20           | Console, flashing                                                     |
 
 Status of the whole table: Verified. Free: GPIO 2 (ADC1), 43, 44. GPIO 43 and 44 are UART0 and
 stay free so a serial fallback exists. GPIO 2 is the marker output of the phase 0 spikes. GPIO 9 and
@@ -58,6 +58,8 @@ and are free for another purpose if one is needed.
   power off): both float before initialisation and after a reset. With nothing driving it the gate read high on the
   logic analyser and DRIVER_ENABLE read low. It was decided that neither resistor is added for now; both can be
   added later.
+- The MOSFET module of the bed has a pull-down of its own on its input. The level of GPIO 38 at reset
+  with the module connected was not measured (#168).
 - The driver UART has a 1 kOhm series resistor on TX and RX on the node directly. A single
   open-drain wire does not work: the ESP32's pull-up loses to three `PDN_UART` pull-downs.
 - The three drivers start in the microstep their MS1 and MS2 pins give, which is X 1/8, Y 1/32 and Z

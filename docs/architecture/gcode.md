@@ -37,7 +37,8 @@ come before the `ok`.
 | `!! toolhead not synced`    | A move with `E` before the toolhead has the time of the main board                                             |
 | `!! hotend target over 245` | A hotend target above the highest accepted                                                                     |
 | `!! hotend target changed`  | The target `M109` waited for was changed or dropped                                                            |
-| `!! no bed`                 | A bed target above 0                                                                                           |
+| `!! bed target too high`    | A bed target above the highest accepted                                                                        |
+| `!! bed target changed`     | The target `M190` waited for was changed or dropped                                                            |
 | `!! estop`                  | The line that waited was dropped by an e-stop                                                                  |
 | `!! error`                  | Any other failure                                                                                              |
 
@@ -108,17 +109,19 @@ X and Y, an acceleration below 50 mm/s² and an advance above the configured max
 
 ### 3.5 Temperature
 
-| Command                  | Words                        | Behaviour                                                                                |
-| ------------------------ | ---------------------------- | ---------------------------------------------------------------------------------------- |
-| `M104`                   | `T0 S`                       | Set the hotend target, 0 without `S`. It acts when read, ahead of the moves still queued |
-| `M109`                   | `T0 S`                       | Set it after the moves end; answered within 2 °C of it, at once under 50 °C              |
-| `M105`                   | `T0`                         | `ok T:200.1 /200.0`, and `ok` alone with no reading                                      |
-| `M140`, `M190`           | `S R`                        | There is no bed: a target above 0 is `!! no bed`, 0 is ignored                           |
-| `SET_HEATER_TEMPERATURE` | `HEATER=extruder`, `TARGET=` | As `M104`                                                                                |
-| `TURN_OFF_HEATERS`       | not read                     | Hotend target 0                                                                          |
+| Command                  | Words                | Behaviour                                                                                |
+| ------------------------ | -------------------- | ---------------------------------------------------------------------------------------- |
+| `M104`                   | `T0 S`               | Set the hotend target, 0 without `S`. It acts when read, ahead of the moves still queued |
+| `M109`                   | `T0 S`               | Set it after the moves end; answered within 2 °C of it, at once under 50 °C              |
+| `M105`                   | `T0`                 | `ok T:200.1 /200.0 B:60.0 /60.0`, without the part of a heater with no reading           |
+| `M140`                   | `S R`                | Set the bed target, 0 without a value. It acts when read                                 |
+| `M190`                   | `S R`                | Set it after the moves end; answered within 2 °C of it, at once under 35 °C              |
+| `SET_HEATER_TEMPERATURE` | `HEATER=`, `TARGET=` | As `M104` with `HEATER=extruder`, as `M140` with `heater_bed`                            |
+| `TURN_OFF_HEATERS`       | not read             | Both targets 0                                                                           |
 
-A target above 0 needs the toolhead up, synchronised and out of `ESTOP` and `ERROR`. A tool other
-than `T0` and a heater other than `extruder` are `!! unsupported`.
+A target above 0 needs the toolhead up and out of `ESTOP` and `ERROR`, and that of the hotend needs
+it synchronised too. A bed target above 0 is `!! rejected` while flash is being written. A tool other
+than `T0` and a heater other than `extruder` and `heater_bed` are `!! unsupported`.
 
 ### 3.6 Ignored
 
