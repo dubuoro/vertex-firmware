@@ -113,7 +113,8 @@ constexpr core::Ticks UPDATE_RESET_DELAY{200'000}; // 100 ms
 } // namespace
 
 MainBoard::MainBoard(const MainBoardPorts& ports, const MainBoardSettings& settings)
-    : ports_(ports), settings_(settings), update_(ports.can, ports.clock), reply_(&ports.console),
+    : ports_(ports), settings_(settings),
+      bed_(ports.bed_sensor, ports.bed_heater, ports.latch), update_(ports.can, ports.clock), reply_(&ports.console),
       held_by_(&ports.console)
 {
 }
@@ -171,6 +172,7 @@ core::Status MainBoard::init()
         return status;
     }
     ports_.motion.init(config_, ports_.extrusion);
+    bed_.configure(config_.bed, config_.bed_max_temp_c);
     config_ok_ = true;
     return core::Status::Ok;
 }
@@ -195,7 +197,7 @@ core::Status MainBoard::configureDrivers()
 void MainBoard::driverLost()
 {
     if (heating_) {
-        dropHotendTarget(); // the sender of the M109 stops, and nobody is left to print
+        dropHeatTargets(); // the sender of the M109 stops, and nobody is left to print
     }
     dropHeld();
     ports_.drivers.disable();
@@ -226,6 +228,7 @@ void MainBoard::estop(core::EstopReason reason)
     ports_.latch.trip(reason);
     stopOutput();
     ports_.drivers.disable();
+    bed_.off();
     if (reason != core::EstopReason::Remote) {
         estop_notify_pending_ = true;
         trySendEstop();
@@ -262,7 +265,7 @@ void MainBoard::handleFrame(const hal::CanFrame& frame)
             toolhead_state_ = proto::helloState(frame);
             // A map that was locked and is not: the toolhead restarted, or lost the pairs.
             if (toolhead_synced_ && !proto::helloSynced(frame)) {
-                dropHotendTarget();
+                dropHeatTargets();
             }
             toolhead_synced_ = proto::helloSynced(frame);
             heard_ = ports_.clock.now();
@@ -565,8 +568,72 @@ void MainBoard::sendHeat()
 }
 
 // A target the board drops by itself is said, or the cold hotend looks like a fault of its own.
-void MainBoard::dropHotendTarget()
+core::Status MainBoard::setBedTarget(float celsius)
 {
+    if (celsius > 0.0F) {
+        const bool running = state_ == core::TopState::Idle || state_ == core::TopState::Active;
+        if (!running || ports_.latch.tripped() || updating()) {
+            return core::Status::Rejected;
+        }
+        // A link that falls clears the target, so none is taken without one.
+        if (toolheadStatus() != core::Status::Ok) {
+            return toolheadStatus();
+        }
+        // No flash write while it heats: one stops both cores for longer than the watch of the
+        // state task allows (ADR 0014).
+        const core::Status claimed = claimMotion();
+        if (claimed != core::Status::Ok) {
+            return claimed;
+        }
+    }
+    const core::Status status = bed_.setTarget(celsius);
+    releaseMotionIfStopped();
+    return status;
+}
+
+core::Status MainBoard::claimMotion()
+{
+    if (!motion_claimed_) {
+        if (ports_.interlock.claimMotion() != core::Status::Ok) {
+            return core::Status::Rejected;
+        }
+        motion_claimed_ = true;
+    }
+    return core::Status::Ok;
+}
+
+void MainBoard::pollBed()
+{
+    if (!config_ok_) {
+        return;
+    }
+    const thermal::Fault fault = bed_.poll(ports_.clock.now());
+    core::EstopReason reason = core::EstopReason::ThermalSensor;
+    const char* text = "!! bed sensor";
+    switch (fault) {
+    case thermal::Fault::None:
+        return;
+    case thermal::Fault::Sensor:
+        break;
+    case thermal::Fault::OverTemp:
+        reason = core::EstopReason::ThermalOverTemp;
+        text = "!! bed over temperature";
+        break;
+    case thermal::Fault::Runaway:
+        reason = core::EstopReason::ThermalRunaway;
+        text = "!! bed runaway";
+        break;
+    }
+    notify(text);
+    estop(reason);
+}
+
+void MainBoard::dropHeatTargets()
+{
+    if (bed_.target() > 0.0F) {
+        bed_.off();
+        notify("bed target cleared");
+    }
     if (hotend_c_ != 0) {
         hotend_c_ = 0;
         notify("hotend target cleared");
@@ -664,10 +731,9 @@ core::Status MainBoard::startMove(const gcode::Command& command)
     // The only path that leads to the stream (ADR 0014): a flash write in progress refuses it,
     // and the sender repeats the line.
     if (!queued) {
-        if (ports_.interlock.claimMotion() != core::Status::Ok) {
+        if (claimMotion() != core::Status::Ok) {
             return core::Status::Rejected;
         }
-        motion_claimed_ = true;
     }
     const core::Status submitted =
         ports_.motion.submit(command.axis_mask != 0 ? target : hold, command.e_delta_mm, speed);
@@ -748,11 +814,10 @@ core::Status MainBoard::startHoming(const gcode::Command& command)
     if (begun != core::Status::Ok) {
         return begun;
     }
-    if (ports_.interlock.claimMotion() != core::Status::Ok) {
+    if (claimMotion() != core::Status::Ok) {
         homing_.cancel();
         return core::Status::Rejected;
     }
-    motion_claimed_ = true;
     facets_.homed_mask = static_cast<uint8_t>(facets_.homed_mask & ~command.axis_mask);
     state_ = next;
     facets_.activity = core::Activity::Homing;
@@ -1070,7 +1135,7 @@ void MainBoard::finishMoveIfDone()
 // interrupt releases nothing.
 void MainBoard::releaseMotionIfStopped()
 {
-    if (motion_claimed_ && !underway() && !ports_.steps.running()) {
+    if (motion_claimed_ && !underway() && !ports_.steps.running() && !(bed_.target() > 0.0F)) {
         ports_.interlock.releaseMotion();
         motion_claimed_ = false;
     }
@@ -1476,6 +1541,7 @@ void MainBoard::poll()
     while (ports_.web_console.readLine(line, sizeof line)) {
         runLine(line, ports_.web_console);
     }
+    pollBed();              // before the latch is looked at: its fault is a stop of this pass
     startStreamWhenReady(); // before the latch is looked at: a stop from an interrupt is seen
     if (ports_.latch.tripped() && state_ != core::TopState::Estop) {
         // Whatever tripped it, the hardware is stopped before the state is written.
@@ -1508,7 +1574,7 @@ void MainBoard::poll()
     sendDriver(); // after what moved or stopped the drivers in this pass
     // A target does not outlast a stop, nor a toolhead that cannot take it.
     if (ports_.latch.tripped() || updating() || toolheadStatus() != core::Status::Ok) {
-        dropHotendTarget();
+        dropHeatTargets();
     }
     sendFan();
     sendHeat();
