@@ -453,6 +453,50 @@ void test_pause_and_resume_pass_a_script_under_way()
     TEST_ASSERT_EQUAL_STRING("G28", rig.machine.lines[3]);
 }
 
+void test_the_hotend_is_shown()
+{
+    Rig rig;
+    rig.machine.snapshot.hotend_c = 200.5F;
+    rig.machine.snapshot.hotend_target_c = 210.0F;
+    rig.machine.snapshot.hotend_power = 0.5F;
+    rig.call("printer.objects.query",
+             "{\"objects\":{\"extruder\":null,\"heaters\":null,\"configfile\":null}}");
+    ASSERT_HOLDS(rig.sink.last(),
+                 "\"extruder\":{\"temperature\":200.500,\"target\":210.000,\"power\":0.500}");
+    ASSERT_HOLDS(rig.sink.last(), "\"available_heaters\":[\"extruder\"]");
+    ASSERT_HOLDS(rig.sink.last(), "\"available_sensors\":[\"extruder\"]");
+    ASSERT_HOLDS(rig.sink.last(), "\"extruder\":{\"min_temp\":0,\"max_temp\":245}");
+}
+
+// The board lets M105 and TURN_OFF_HEATERS pass an M109 that waits, so the browser must too.
+void test_the_report_and_the_cooldown_pass_an_m109()
+{
+    Rig rig;
+    rig.script("M109 S200");
+    rig.script("M105");
+    ASSERT_HOLDS(rig.sink.last(), "\"result\":\"ok\"");
+    rig.machine.say("ok T:26.4 /200.0");
+    rig.poll();
+    ASSERT_HOLDS(rig.sink.last(), "ok T:26.4 /200.0");
+    rig.script("TURN_OFF_HEATERS");
+    TEST_ASSERT_EQUAL_STRING("TURN_OFF_HEATERS", rig.machine.lines[2]);
+    rig.machine.say("ok");
+    rig.machine.say("!! hotend target changed");
+    rig.poll();
+    ASSERT_HOLDS(rig.sink.last(), "!! hotend target changed");
+}
+
+// An M105 of a script of its own answers with its temperatures and ends it.
+void test_an_m105_script_ends_at_its_report()
+{
+    Rig rig;
+    rig.script("M105");
+    rig.machine.say("ok T:26.4 /0.0");
+    rig.poll();
+    ASSERT_HOLDS(rig.sink.before(), "ok T:26.4 /0.0");
+    ASSERT_HOLDS(rig.sink.last(), "\"result\":\"ok\"");
+}
+
 void test_a_long_comment_does_not_refuse_the_script()
 {
     Rig rig;
@@ -604,6 +648,9 @@ int main()
     RUN_TEST(test_a_stop_is_found_in_a_script_that_is_refused);
     RUN_TEST(test_a_client_that_goes_away_leaves_the_modes_restored);
     RUN_TEST(test_pause_and_resume_pass_a_script_under_way);
+    RUN_TEST(test_the_hotend_is_shown);
+    RUN_TEST(test_the_report_and_the_cooldown_pass_an_m109);
+    RUN_TEST(test_an_m105_script_ends_at_its_report);
     RUN_TEST(test_a_long_comment_does_not_refuse_the_script);
     RUN_TEST(test_an_error_already_waiting_is_not_the_new_script_s);
     RUN_TEST(test_a_script_with_a_long_id_is_answered);

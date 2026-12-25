@@ -3666,9 +3666,9 @@ void test_ignored_and_report_lines_are_answered()
 {
     Rig rig;
     rig.boot();
-    rig.console.type("M109 S200");
+    rig.console.type("M73 P1");
     rig.run(1);
-    TEST_ASSERT_TRUE(rig.console.wrote("// ignored: M109"));
+    TEST_ASSERT_TRUE(rig.console.wrote("// ignored: M73"));
     TEST_ASSERT_EQUAL_STRING("ok", rig.console.lastOutput());
     rig.console.type("M115");
     rig.run(1);
@@ -3825,6 +3825,142 @@ void setTarget(Rig& rig, uint8_t celsius)
         rig.pass();
     }
     TEST_ASSERT_EQUAL(Status::Ok, rig.main.setHotendTarget(celsius));
+}
+
+void test_the_toolhead_reports_the_temperature_and_the_report_goes_stale()
+{
+    static Rig rig;
+    TEST_ASSERT_FALSE(rig.main.hotendReading().known);
+    rig.boot();
+    rig.run(passesFor(rig, 0.6f));
+    TEST_ASSERT_TRUE(rig.main.hotendReading().known);
+    TEST_ASSERT_FLOAT_WITHIN(1.0f, 26.4f, rig.main.hotendReading().celsius);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, rig.main.hotendReading().power);
+    rig.tool_stalled = true;
+    rig.run(passesFor(rig, 2.1f));
+    TEST_ASSERT_FALSE(rig.main.hotendReading().known);
+}
+
+// Types a line and returns what the console said last, after `passes`.
+const char* answer(Rig& rig, const char* line, uint32_t passes = 3)
+{
+    rig.console.type(line);
+    rig.run(passes);
+    return rig.console.lastOutput();
+}
+
+void bootWithReading(Rig& rig)
+{
+    rig.boot();
+    runUntilSynced(rig);
+    rig.run(passesFor(rig, 0.6f));
+}
+
+void test_m104_sets_the_target_and_m105_reports_it()
+{
+    static Rig rig;
+    bootWithReading(rig);
+    TEST_ASSERT_EQUAL_STRING("ok T:26.4 /0.0", answer(rig, "M105"));
+    TEST_ASSERT_EQUAL_STRING("ok", answer(rig, "M104 S200.4"));
+    TEST_ASSERT_EQUAL_UINT8(200, rig.main.hotendTarget());
+    TEST_ASSERT_EQUAL_STRING("ok T:26.4 /200.0", answer(rig, "M105"));
+    TEST_ASSERT_EQUAL_STRING("!! hotend target over 245", answer(rig, "M104 S300"));
+    TEST_ASSERT_EQUAL_STRING("!! hotend target over 245", answer(rig, "M104 S1000"));
+    TEST_ASSERT_EQUAL_UINT8(200, rig.main.hotendTarget());
+    TEST_ASSERT_EQUAL_STRING("ok", answer(rig, "TURN_OFF_HEATERS"));
+    TEST_ASSERT_EQUAL_UINT8(0, rig.main.hotendTarget());
+    rig.tool_stalled = true;
+    rig.run(passesFor(rig, 2.1f));
+    TEST_ASSERT_EQUAL_STRING("ok", answer(rig, "M105")); // no reading
+}
+
+void test_a_bed_target_is_refused_and_a_zero_is_ignored()
+{
+    static Rig rig;
+    bootWithReading(rig);
+    TEST_ASSERT_EQUAL_STRING("!! no bed", answer(rig, "M140 S60"));
+    TEST_ASSERT_EQUAL_STRING("!! no bed", answer(rig, "M190 S60"));
+    TEST_ASSERT_EQUAL_STRING("ok", answer(rig, "M140 S0"));
+    TEST_ASSERT_TRUE(rig.console.wrote("// ignored: M140"));
+}
+
+void test_m109_holds_the_line_until_the_temperature()
+{
+    static Rig rig;
+    bootWithReading(rig);
+    const size_t before = rig.console.answers();
+    (void)answer(rig, "M109 S100", passesFor(rig, 1.0f));
+    TEST_ASSERT_EQUAL(before, rig.console.answers()); // still cold
+    TEST_ASSERT_EQUAL_UINT8(100, rig.main.hotendTarget());
+    TEST_ASSERT_EQUAL_STRING("!! busy", answer(rig, "M104 S50"));
+    TEST_ASSERT_EQUAL_STRING("ok T:26.4 /100.0", answer(rig, "M105"));
+    rig.tool_sensor.count = 2450; // about 100 degC
+    rig.run(passesFor(rig, 0.6f));
+    TEST_ASSERT_FLOAT_WITHIN(2.0f, 100.0f, rig.main.hotendReading().celsius);
+    TEST_ASSERT_EQUAL_STRING("ok", rig.console.lastOutput());
+    TEST_ASSERT_EQUAL_STRING("ok", answer(rig, "M109 S0"));
+}
+
+void test_the_wait_of_m109_ends_with_the_target_or_a_stop()
+{
+    static Rig rig;
+    bootWithReading(rig);
+    (void)answer(rig, "M109 S100");
+    rig.console.type("TURN_OFF_HEATERS");
+    rig.run(3);
+    TEST_ASSERT_TRUE(rig.console.wrote("!! hotend target changed"));
+    TEST_ASSERT_EQUAL_STRING("ok", answer(rig, "M104 S0")); // the console is free again
+    (void)answer(rig, "M109 S100");
+    (void)answer(rig, "M112", 5);
+    TEST_ASSERT_TRUE(rig.console.wrote("!! estop"));
+    TEST_ASSERT_EQUAL_UINT8(0, rig.main.hotendTarget());
+}
+
+void test_the_cooldown_cancels_an_m109_that_still_waits_for_the_moves()
+{
+    static Rig rig;
+    bootWithReading(rig);
+    rig.console.type("G1 X10 F600");
+    rig.run(3);
+    (void)answer(rig, "M109 S100");
+    TEST_ASSERT_EQUAL_STRING("ok T:26.4 /0.0", answer(rig, "M105"));
+    const size_t before = rig.console.answers();
+    (void)answer(rig, "TURN_OFF_HEATERS");
+    TEST_ASSERT_EQUAL(before + 2, rig.console.answers()); // its ok, then the end of the M109
+    TEST_ASSERT_EQUAL_STRING("!! hotend target changed", rig.console.lastOutput());
+    rig.run(passesFor(rig, 2.0f));
+    TEST_ASSERT_EQUAL_UINT8(0, rig.main.hotendTarget());
+}
+
+// No room is colder than such a target: the wait would not end.
+void test_m109_does_not_wait_for_a_target_under_the_floor()
+{
+    static Rig rig;
+    bootWithReading(rig);
+    TEST_ASSERT_EQUAL_STRING("ok", answer(rig, "M109 S20"));
+    TEST_ASSERT_EQUAL_UINT8(20, rig.main.hotendTarget());
+}
+
+void test_the_cooldown_and_the_report_pass_any_line_that_waits()
+{
+    static Rig rig;
+    bootWithReading(rig);
+    TEST_ASSERT_EQUAL_STRING("ok", answer(rig, "M104 S100"));
+    (void)answer(rig, "G4 S5");
+    TEST_ASSERT_EQUAL_STRING("ok T:26.4 /100.0", answer(rig, "M105"));
+    TEST_ASSERT_EQUAL_STRING("ok", answer(rig, "TURN_OFF_HEATERS"));
+    TEST_ASSERT_EQUAL_UINT8(0, rig.main.hotendTarget());
+}
+
+void test_a_lost_driver_during_m109_clears_the_target()
+{
+    static Rig rig;
+    bootWithReading(rig);
+    (void)answer(rig, "M109 S100");
+    rig.tmc.powerCycle(0);
+    rig.run(passesFor(rig, 1.0f));
+    TEST_ASSERT_TRUE(rig.console.wrote("hotend target cleared"));
+    TEST_ASSERT_EQUAL_UINT8(0, rig.main.hotendTarget());
 }
 
 void expectThermalStop(Rig& rig, EstopReason reason, const char* said)
@@ -4319,6 +4455,15 @@ int main()
     RUN_TEST(test_a_stop_with_a_full_queue_reaches_the_toolhead_once_the_wires_are_back);
     RUN_TEST(test_a_circle_file_returns_to_where_it_started_and_puts_out_its_steps);
     RUN_TEST(test_a_sliced_file_runs_to_its_end_and_puts_out_its_steps);
+    RUN_TEST(test_the_toolhead_reports_the_temperature_and_the_report_goes_stale);
+    RUN_TEST(test_m104_sets_the_target_and_m105_reports_it);
+    RUN_TEST(test_a_bed_target_is_refused_and_a_zero_is_ignored);
+    RUN_TEST(test_m109_holds_the_line_until_the_temperature);
+    RUN_TEST(test_the_wait_of_m109_ends_with_the_target_or_a_stop);
+    RUN_TEST(test_the_cooldown_cancels_an_m109_that_still_waits_for_the_moves);
+    RUN_TEST(test_m109_does_not_wait_for_a_target_under_the_floor);
+    RUN_TEST(test_the_cooldown_and_the_report_pass_any_line_that_waits);
+    RUN_TEST(test_a_lost_driver_during_m109_clears_the_target);
     RUN_TEST(test_an_open_hotend_sensor_stops_both_boards);
     RUN_TEST(test_a_failed_read_of_the_hotend_is_a_sensor_fault);
     RUN_TEST(test_an_over_temperature_stops_both_boards);

@@ -86,6 +86,7 @@ class Toolhead
     void cutOutputs(); // the extruder driver, the heater and the part cooler
     void reportStreamStop();
     void reportDropped(core::Tick now);
+    void reportTemp(core::Tick now);
 
     ToolheadPorts ports_;
     ToolheadSettings settings_;
@@ -100,6 +101,9 @@ class Toolhead
     float celsius_sum_ = 0.0f; // of the readings since the last period of the PID
     uint8_t celsius_count_ = 0;
     core::Tick next_sample_{};
+    float celsius_ = 0.0f; // of the last reading, when it can be a temperature
+    bool celsius_valid_ = false;
+    core::Tick next_temp_{};
     uint8_t fan_wanted_ = 0; // of the last FAN, and its two values of the configuration
     uint8_t fan_min_ = 0;
     uint16_t fan_kick_ms_ = 0;

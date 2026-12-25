@@ -22,6 +22,9 @@ struct Snapshot
     float axis_maximum[AXES] = {};
     float max_velocity = 0.0F;
     float max_accel = 0.0F;
+    float hotend_c = 0.0F; // 0 with no reading
+    float hotend_target_c = 0.0F;
+    float hotend_power = 0.0F; // the duty of the heater, 0 to 1
 };
 
 // The machine as the web layer sees it, implemented by the composition root. No call blocks.

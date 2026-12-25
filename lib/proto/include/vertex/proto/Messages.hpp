@@ -28,6 +28,7 @@ enum class MessageId : uint16_t {
     Driver = 0x012, // main board to toolhead: the setup of the extruder driver
     Fan = 0x013,    // main board to toolhead: the part cooler
     Heat = 0x014,   // main board to toolhead: the target of the hotend and its gains (ADR 0031)
+    Temp = 0x015,   // toolhead to main board: the temperature of the hotend and its duty
     ToolheadDropped = 0x020,
     BootRequest = 0x3F0, // the admin identifier of Katapult (update section 2)
 };
@@ -51,6 +52,7 @@ enum class MessageType : uint8_t {
     MainBoot,
     Fan,
     Heat,
+    Temp,
 };
 
 // The SYNC period: also the heartbeat of the link (state §5).
@@ -282,6 +284,32 @@ constexpr float heatKd(const hal::CanFrame& f)
     return heatGain(f, 2);
 }
 
+// The hotend as the toolhead reads it: the temperature in steps of 0.1 degC and the duty of the
+// heater, of 255.
+constexpr hal::CanFrame makeTemp(float celsius, uint8_t duty)
+{
+    const auto tenths = static_cast<uint16_t>(
+        static_cast<int16_t>(celsius * 10.0f + (celsius < 0.0f ? -0.5f : 0.5f)));
+    hal::CanFrame f;
+    f.id = static_cast<uint32_t>(MessageId::Temp);
+    f.dlc = 3;
+    f.data[0] = static_cast<uint8_t>(tenths & 0xFFU);
+    f.data[1] = static_cast<uint8_t>(tenths >> 8U);
+    f.data[2] = duty;
+    return f;
+}
+
+constexpr float tempCelsius(const hal::CanFrame& f)
+{
+    const auto tenths = static_cast<int16_t>(f.data[0] | (f.data[1] << 8U));
+    return static_cast<float>(tenths) / 10.0f;
+}
+
+constexpr uint8_t tempDuty(const hal::CanFrame& f)
+{
+    return f.data[2];
+}
+
 // The version handshake (link §2): each board sends the identifier of its firmware build, and
 // only equal identifiers go on. This is the form of the main board's hello.
 constexpr hal::CanFrame makeHello(MessageId id, uint32_t firmware_version)
@@ -364,6 +392,8 @@ constexpr MessageType classify(const hal::CanFrame& f)
         return f.dlc == 4 ? MessageType::Fan : MessageType::Unknown;
     case static_cast<uint32_t>(MessageId::Heat):
         return f.dlc == 7 ? MessageType::Heat : MessageType::Unknown;
+    case static_cast<uint32_t>(MessageId::Temp):
+        return f.dlc == 3 ? MessageType::Temp : MessageType::Unknown;
     case static_cast<uint32_t>(MessageId::BootRequest):
         return f.dlc == 1 && f.data[0] == BOOT_REQUEST_COMMAND ? MessageType::BootRequest
                                                                : MessageType::Unknown;

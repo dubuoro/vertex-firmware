@@ -95,16 +95,16 @@ constexpr Code CODES[] = {
     {"M82", CommandType::ExtrudeAbsolute},
     {"M83", CommandType::ExtrudeRelative},
     {"M84", CommandType::MotorsOff},
-    {"M104", CommandType::Ignored},
-    {"M105", CommandType::Ignored},
+    {"M104", CommandType::HotendTarget},
+    {"M105", CommandType::ReportTemp},
     {"M106", CommandType::Fan},
     {"M107", CommandType::Fan},
-    {"M109", CommandType::Ignored},
+    {"M109", CommandType::HotendWait},
     {"M112", CommandType::EmergencyStop},
     {"M114", CommandType::ReportPosition},
     {"M115", CommandType::ReportInfo},
-    {"M140", CommandType::Ignored},
-    {"M190", CommandType::Ignored},
+    {"M140", CommandType::BedTarget},
+    {"M190", CommandType::BedTarget},
     {"M204", CommandType::Limits},
     {"M220", CommandType::SpeedFactor},
     {"M221", CommandType::Ignored}, // the extruder is not in this phase
@@ -113,6 +113,8 @@ constexpr Code CODES[] = {
     {"M998", CommandType::SetPosition},
     {"M999", CommandType::ToolheadReset},
     {"SET_VELOCITY_LIMIT", CommandType::Limits},
+    {"SET_HEATER_TEMPERATURE", CommandType::HotendTarget},
+    {"TURN_OFF_HEATERS", CommandType::HeatersOff},
     {"SET_PRESSURE_ADVANCE", CommandType::PressureAdvance},
     {"SAVE_GCODE_STATE", CommandType::SaveState},
     {"RESTORE_GCODE_STATE", CommandType::RestoreState},
@@ -243,6 +245,65 @@ core::Status parseFan(const char* p, Command& out)
     return core::Status::Ok;
 }
 
+// M104, M105, M109, M140 and M190. There is one hotend, T0: a line for another must not heat it.
+core::Status parseTemperature(const char* p, Command& out)
+{
+    const bool bed = out.type == CommandType::BedTarget;
+    const bool report = out.type == CommandType::ReportTemp;
+    float tool = 0.0F;
+    while (*p != '\0' && *p != ';') {
+        if (isSpace(*p)) {
+            ++p;
+            continue;
+        }
+        const char letter = upper(*p++);
+        float number = 0.0F;
+        const bool target = !report && (letter == 'S' || (bed && letter == 'R'));
+        if ((!target && (bed || letter != 'T')) || !parseNumber(p, number) || !(number >= 0.0F)) {
+            return core::Status::ParseError;
+        }
+        (target ? out.celsius : tool) = number;
+    }
+    return tool == 0.0F ? core::Status::Ok : core::Status::Unsupported;
+}
+
+// SET_HEATER_TEMPERATURE HEATER=extruder TARGET=200, the line of the web interface.
+core::Status parseHeaterTemperature(const char* p, Command& out)
+{
+    bool hotend = false;
+    while (*p != '\0' && *p != ';') {
+        if (isSpace(*p)) {
+            ++p;
+            continue;
+        }
+        char key[NAME_CAPACITY] = {};
+        uint8_t length = 0;
+        while (!endsWord(*p) && *p != '=' && length + 1U < NAME_CAPACITY) {
+            key[length++] = upper(*p++);
+        }
+        if (*p++ != '=') {
+            return core::Status::ParseError;
+        }
+        if (same(key, "TARGET")) {
+            if (!parseNumber(p, out.celsius) || !endsWord(*p) || !(out.celsius >= 0.0F)) {
+                return core::Status::ParseError;
+            }
+        } else if (same(key, "HEATER")) {
+            char value[NAME_CAPACITY] = {};
+            for (length = 0; !endsWord(*p) && length + 1U < NAME_CAPACITY;) {
+                value[length++] = upper(*p++);
+            }
+            hotend = same(value, "EXTRUDER") && endsWord(*p);
+            if (!hotend) {
+                return core::Status::Unsupported;
+            }
+        } else {
+            return core::Status::ParseError;
+        }
+    }
+    return hotend ? core::Status::Ok : core::Status::Unsupported;
+}
+
 // The words of a G or M code.
 core::Status parseWords(const char* p, Command& out)
 {
@@ -353,7 +414,7 @@ core::Status parse(const char* p, Command& out)
             // The words of the two state commands are not read: there is one slot, and a
             // MOVE=1 of a restore moves nothing.
             if (code.type == CommandType::Ignored || code.type == CommandType::SaveState ||
-                code.type == CommandType::RestoreState) {
+                code.type == CommandType::RestoreState || code.type == CommandType::HeatersOff) {
                 return core::Status::Ok;
             }
             if (same(code.name, "SET_PRESSURE_ADVANCE")) {
@@ -361,6 +422,13 @@ core::Status parse(const char* p, Command& out)
             }
             if (code.type == CommandType::Fan) {
                 return parseFan(p, out);
+            }
+            if (same(code.name, "SET_HEATER_TEMPERATURE")) {
+                return parseHeaterTemperature(p, out);
+            }
+            if (code.type == CommandType::HotendTarget || code.type == CommandType::HotendWait ||
+                code.type == CommandType::ReportTemp || code.type == CommandType::BedTarget) {
+                return parseTemperature(p, out);
             }
             return same(code.name, "SET_VELOCITY_LIMIT") ? parseVelocityLimit(p, out)
                                                          : parseWords(p, out);

@@ -38,6 +38,8 @@ const char* errorText(core::Status status)
         return "!! toolhead link down";
     case core::Status::HotendTargetRange:
         return "!! hotend target over 245";
+    case core::Status::NoBed:
+        return "!! no bed";
     case core::Status::ToolheadEstop:
         return "!! toolhead in estop";
     case core::Status::ToolheadError:
@@ -54,6 +56,34 @@ const char* errorText(core::Status status)
     default:
         return "!! error";
     }
+}
+
+// `value` with `decimals` places and at least one digit before the point; returns the end.
+char* writeFixed(char* at, float value, uint8_t decimals)
+{
+    float scale = 1.0F;
+    for (uint8_t i = 0; i < decimals; ++i) {
+        scale *= 10.0F;
+    }
+    // Clamped: a G92 may name any number, and the cast below must hold it.
+    float magnitude = value < 0.0F ? -value : value;
+    magnitude = magnitude < 1.0e6F ? magnitude : 1.0e6F;
+    const uint32_t scaled = static_cast<uint32_t>(magnitude * scale + 0.5F);
+    if (value < 0.0F && scaled != 0) {
+        *at++ = '-';
+    }
+    char digits[10];
+    uint8_t count = 0;
+    for (uint32_t rest = scaled; count < decimals + 1U || rest != 0; rest /= 10) {
+        digits[count++] = static_cast<char>('0' + rest % 10);
+    }
+    while (count > 0) {
+        if (count == decimals) {
+            *at++ = '.';
+        }
+        *at++ = digits[--count];
+    }
+    return at;
 }
 
 const char* updateText(UpdateError error)
@@ -164,6 +194,9 @@ core::Status MainBoard::configureDrivers()
 // stays energised until all are set up again (#155).
 void MainBoard::driverLost()
 {
+    if (heating_) {
+        dropHotendTarget(); // the sender of the M109 stops, and nobody is left to print
+    }
     dropHeld();
     ports_.drivers.disable();
     facets_.homed_mask = 0;
@@ -250,6 +283,12 @@ void MainBoard::handleFrame(const hal::CanFrame& frame)
                 apply(core::Event::InitFail);
             }
         }
+        break;
+    case proto::MessageType::Temp:
+        hotend_read_c_ = proto::tempCelsius(frame);
+        hotend_duty_ = proto::tempDuty(frame);
+        hotend_reported_ = true;
+        hotend_read_at_ = ports_.clock.now();
         break;
     case proto::MessageType::StreamStopped:
         stopForStream(proto::streamStopOf(frame));
@@ -489,6 +528,21 @@ core::Status MainBoard::setHotendTarget(uint8_t celsius)
     }
     hotend_c_ = celsius;
     return core::Status::Ok;
+}
+
+MainBoard::HotendReading MainBoard::hotendReading() const
+{
+    if (!hotend_reported_ || !(ports_.clock.now() - hotend_read_at_ < HOTEND_STALE)) {
+        return {};
+    }
+    return {true, hotend_read_c_, static_cast<float>(hotend_duty_) / 255.0F};
+}
+
+// Over a byte it would wrap to a target that is accepted.
+core::Status MainBoard::setHotend(float celsius)
+{
+    return celsius < 255.0F ? setHotendTarget(static_cast<uint8_t>(celsius + 0.5F))
+                            : core::Status::HotendTargetRange;
 }
 
 // The target of the hotend and its gains: after each SYNC, a 0 included, which is what arms a
@@ -1071,8 +1125,11 @@ void MainBoard::runLine(const char* line, hal::IConsole& from)
                                command.type == gcode::CommandType::ExtrudeRelative ||
                                command.type == gcode::CommandType::SaveState ||
                                command.type == gcode::CommandType::RestoreState);
+    // The report and the way out of the heat pass any line that waits.
     if (holding_ && !own_modes && command.type != gcode::CommandType::EmergencyStop &&
-        command.type != gcode::CommandType::Pause && command.type != gcode::CommandType::Resume) {
+        command.type != gcode::CommandType::Pause && command.type != gcode::CommandType::Resume &&
+        command.type != gcode::CommandType::ReportTemp &&
+        command.type != gcode::CommandType::HeatersOff) {
         reply("!! busy");
         return;
     }
@@ -1094,6 +1151,8 @@ bool MainBoard::mustWait(const gcode::Command& command) const
     case gcode::CommandType::EmergencyStop:
     case gcode::CommandType::Pause:
     case gcode::CommandType::Resume:
+    case gcode::CommandType::ReportTemp:
+    case gcode::CommandType::HeatersOff:
         return false;
     case gcode::CommandType::Move:
         return homing() || (moving() && ports_.motion.full());
@@ -1105,6 +1164,7 @@ bool MainBoard::mustWait(const gcode::Command& command) const
     case gcode::CommandType::Dwell:
     case gcode::CommandType::MotorsOff:
     case gcode::CommandType::Home:
+    case gcode::CommandType::HotendWait:
         return underway();
     default:
         // Nothing else joins a homing, which sets the positions itself.
@@ -1195,6 +1255,43 @@ void MainBoard::perform(gcode::Command command)
     case gcode::CommandType::Ignored:
         reportIgnored(command.name);
         break;
+    case gcode::CommandType::HotendTarget:
+        status = setHotend(command.celsius);
+        break;
+    case gcode::CommandType::HotendWait:
+        status = setHotend(command.celsius);
+        if (status == core::Status::Ok && hotend_c_ >= HOTEND_WAIT_MIN_C) {
+            held_ = command;
+            held_by_ = reply_;
+            holding_ = true;
+            heating_ = true;
+            awaited_c_ = hotend_c_;
+            return; // answered at the temperature
+        }
+        break;
+    case gcode::CommandType::HeatersOff:
+        status = setHotendTarget(0);
+        // An M109 still waiting for the moves would set its target after this: it ends instead,
+        // with no target to match, in the pass that answers this line.
+        if (holding_ && held_.type == gcode::CommandType::HotendWait) {
+            heating_ = true;
+            awaited_c_ = UINT8_MAX;
+        }
+        // Nor does an M104 that waits for a homing heat after this.
+        if (holding_ && held_.type == gcode::CommandType::HotendTarget) {
+            held_.celsius = 0.0F;
+        }
+        break;
+    case gcode::CommandType::ReportTemp:
+        reportTemperature();
+        return;
+    case gcode::CommandType::BedTarget:
+        if (command.celsius > 0.0F) {
+            status = core::Status::NoBed;
+        } else {
+            reportIgnored(command.name);
+        }
+        break;
     case gcode::CommandType::Limits:
         status = setLimits(command);
         break;
@@ -1226,7 +1323,7 @@ void MainBoard::retryHeld()
         return;
     }
     reply_ = held_by_;
-    if (!dwelling_ && mustWait(held_)) {
+    if (!dwelling_ && !heating_ && mustWait(held_)) {
         return;
     }
     // A stop from another task or an interrupt may land anywhere in a pass, and ends a wait without
@@ -1242,6 +1339,18 @@ void MainBoard::retryHeld()
         }
         return;
     }
+    if (heating_) {
+        const HotendReading hotend = hotendReading();
+        const float off_c = hotend.celsius - static_cast<float>(awaited_c_);
+        if (hotend_c_ != awaited_c_) {
+            dropHeld();
+            reply("!! hotend target changed");
+        } else if (hotend.known && off_c <= HOTEND_REACHED_C && off_c >= -HOTEND_REACHED_C) {
+            dropHeld();
+            reply("ok");
+        }
+        return;
+    }
     holding_ = false;
     perform(held_);
 }
@@ -1251,6 +1360,7 @@ void MainBoard::dropHeld()
 {
     holding_ = false;
     dwelling_ = false;
+    heating_ = false;
 }
 
 void MainBoard::reportIgnored(const char* word)
@@ -1307,31 +1417,30 @@ void MainBoard::reportPosition()
     char* at = text;
     for (uint8_t axis = 0; axis < core::AXIS_COUNT; ++axis) {
         const float mm = position_mm_[axis] - interpreter_.offset(axis);
-        // Clamped: a G92 may name any number, and the cast below must hold it.
-        float magnitude = mm < 0.0F ? -mm : mm;
-        magnitude = magnitude < 1.0e6F ? magnitude : 1.0e6F;
-        const uint32_t thousandths = static_cast<uint32_t>(magnitude * 1000.0F + 0.5F);
         if (axis != 0) {
             *at++ = ' ';
         }
         *at++ = static_cast<char>('X' + axis);
         *at++ = ':';
-        if (mm < 0.0F && thousandths != 0) {
-            *at++ = '-';
-        }
-        char digits[10];
-        uint8_t count = 0;
-        // At least one digit before the point.
-        for (uint32_t rest = thousandths; count < 4 || rest != 0; rest /= 10) {
-            digits[count++] = static_cast<char>('0' + rest % 10);
-        }
-        while (count > 0) {
-            if (count == 3) {
-                *at++ = '.';
-            }
-            *at++ = digits[--count];
-        }
+        at = writeFixed(at, mm, 3);
     }
+    *at = '\0';
+    reply(text);
+}
+
+// `ok T:200.1 /200.0`, and `ok` alone with no reading.
+void MainBoard::reportTemperature()
+{
+    const HotendReading hotend = hotendReading();
+    if (!hotend.known) {
+        reply("ok");
+        return;
+    }
+    char text[40] = "ok T:";
+    char* at = writeFixed(text + 5, hotend.celsius, 1);
+    *at++ = ' ';
+    *at++ = '/';
+    at = writeFixed(at, static_cast<float>(hotend_c_), 1);
     *at = '\0';
     reply(text);
 }
