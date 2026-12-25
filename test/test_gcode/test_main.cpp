@@ -47,6 +47,11 @@ void test_m112_is_the_emergency_stop()
     Command c;
     TEST_ASSERT_EQUAL(Status::Ok, gcode::parseLine("M112", c));
     TEST_ASSERT_EQUAL(CommandType::EmergencyStop, c.type);
+    // Whatever follows it, well formed or not: a stop is never refused for its words (#254).
+    for (const char* line : {"M112 X1", "M112 S", "M112X1", "m112 now", "M112 *71"}) {
+        TEST_ASSERT_EQUAL_MESSAGE(Status::Ok, gcode::parseLine(line, c), line);
+        TEST_ASSERT_TRUE_MESSAGE(c.type == CommandType::EmergencyStop, line);
+    }
 }
 
 void test_m25_pauses_and_m24_resumes()
@@ -119,7 +124,6 @@ void test_unsupported_words_are_named_as_such()
     TEST_ASSERT_EQUAL(Status::Unsupported, gcode::parseLine("G29", c));
     TEST_ASSERT_EQUAL(Status::Unsupported, gcode::parseLine("M600", c));
     TEST_ASSERT_EQUAL(Status::Unsupported, gcode::parseLine("BED_MESH_CALIBRATE", c));
-    TEST_ASSERT_EQUAL(Status::Unsupported, gcode::parseLine("M112 X1", c));
 }
 
 void test_malformed_lines_are_parse_errors()
