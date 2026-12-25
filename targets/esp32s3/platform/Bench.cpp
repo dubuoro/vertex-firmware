@@ -270,6 +270,27 @@ void BenchConsole::run(const char* line)
         }
         break;
     }
+    case proto::BenchCommand::ThAdc: {
+        ports_.can.clearBenchReply();
+        status = ports_.can.send(proto::makeBenchFrame(proto::BenchToolheadCommand::Adc, 0));
+        uint32_t value = 0;
+        for (uint32_t waited = 0; status == core::Status::Ok && waited < 30; ++waited) {
+            if (ports_.can.benchReply(value)) {
+                // 5000 is a failed read; 9999 is no count out of range since the boot.
+                std::snprintf(text, sizeof text, "th adc %u last bad %u",
+                              static_cast<unsigned>(value & 0xFFFFU),
+                              static_cast<unsigned>(value >> 16U));
+                inner_.writeLine(text);
+                return;
+            }
+            vTaskDelay(1);
+        }
+        if (status == core::Status::Ok) {
+            inner_.writeLine("th adc no reply");
+            return;
+        }
+        break;
+    }
     case proto::BenchCommand::ThQueue: {
         ports_.can.clearBenchReply();
         status = ports_.can.send(proto::makeBenchFrame(proto::BenchToolheadCommand::Queue, 0));

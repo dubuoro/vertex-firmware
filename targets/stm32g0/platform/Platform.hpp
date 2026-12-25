@@ -73,6 +73,14 @@ class HeaterSensor final : public hal::IHeaterSensor
   public:
     [[nodiscard]] core::Status init(); // after initClocks()
     [[nodiscard]] core::Status read(uint16_t& count) override;
+#ifdef VERTEX_BENCH
+    static constexpr uint16_t FAILED = 5000; // in place of a count: the conversion did not end
+    static constexpr uint16_t NONE = 9999;
+    uint16_t lastBad() const { return last_bad_; }
+
+  private:
+    uint16_t last_bad_ = NONE; // the last read that protection_ takes as a sensor fault or over
+#endif
 };
 
 // The UART of the extruder driver: USART2 on PA15, one wire, half duplex. PA15 is the RX of the

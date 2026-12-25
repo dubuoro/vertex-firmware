@@ -23,7 +23,10 @@ constexpr uint32_t TICKS_PER_MS = TICK_HZ / 1000;
 constexpr uint32_t ENABLE_PIN = 2;     // PD2 (hardware §2)
 constexpr uint32_t HEATER_PIN = 13;    // PB13
 constexpr uint32_t THERMISTOR_PIN = 3; // PA3
-constexpr uint32_t LED_PIN = 13;       // PA13 (hardware §2)
+#ifdef VERTEX_BENCH
+constexpr uint32_t HEATER_MIRROR_PIN = 3; // PD3
+#endif
+constexpr uint32_t LED_PIN = 13; // PA13 (hardware §2)
 #ifdef VERTEX_BENCH
 // PA13 reaches no header, so the bench image repeats it on PB3 (I2C SCL) for the analyser.
 constexpr uint32_t LED_MIRROR_PIN = 3;
@@ -91,9 +94,22 @@ void disableExtruderNow()
     GPIOD->BSRR = 1U << ENABLE_PIN; // high is disabled
 }
 
+namespace
+{
+// The bench image copies the gate to PD3, on the RGB header: the heater terminal is at the supply
+// voltage and not for an analyser.
+void mirrorHeater([[maybe_unused]] bool on)
+{
+#ifdef VERTEX_BENCH
+    GPIOD->BSRR = 1U << (on ? HEATER_MIRROR_PIN : 16U + HEATER_MIRROR_PIN);
+#endif
+}
+} // namespace
+
 void heaterOffNow()
 {
     GPIOB->BSRR = 1U << (16U + HEATER_PIN);
+    mirrorHeater(false);
 }
 
 core::Status Heater::init()
@@ -102,6 +118,12 @@ core::Status Heater::init()
     (void)RCC->IOPENR;
     heaterOffNow(); // the level before the mode
     GPIOB->MODER = (GPIOB->MODER & ~(3U << (2U * HEATER_PIN))) | (1U << (2U * HEATER_PIN));
+#ifdef VERTEX_BENCH
+    RCC->IOPENR |= RCC_IOPENR_GPIODEN;
+    (void)RCC->IOPENR;
+    GPIOD->MODER =
+        (GPIOD->MODER & ~(3U << (2U * HEATER_MIRROR_PIN))) | (1U << (2U * HEATER_MIRROR_PIN));
+#endif
     return core::Status::Ok;
 }
 
@@ -109,6 +131,7 @@ void Heater::set(bool on)
 {
     if (on) {
         GPIOB->BSRR = 1U << HEATER_PIN;
+        mirrorHeater(true);
         on_.store(true, std::memory_order_relaxed);
     } else {
         off();
@@ -166,6 +189,14 @@ core::Status HeaterSensor::read(uint16_t& count)
         }
         (void)HAL_ADC_Stop(&adc);
     }
+#ifdef VERTEX_BENCH
+    // The limits of thermal::Limits: at or under the over-temperature, or an open sensor.
+    if (status != core::Status::Ok) {
+        last_bad_ = FAILED;
+    } else if (count <= 273 || count >= 4076) {
+        last_bad_ = count;
+    }
+#endif
     return status;
 }
 
