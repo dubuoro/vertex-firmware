@@ -148,6 +148,7 @@ class MainBoard
     void watchLink();
     void stopForToolhead();
     void stopForStream(proto::StreamStop reason);
+    void reportThermalStop(core::EstopReason reason);
     core::Status toolheadStatus() const;
     void releaseMotionIfStopped();
 

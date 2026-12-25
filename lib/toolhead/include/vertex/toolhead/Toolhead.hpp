@@ -11,9 +11,12 @@
 #include "vertex/hal/ICanBus.hpp"
 #include "vertex/hal/IDriverBus.hpp"
 #include "vertex/hal/IDriverEnable.hpp"
+#include "vertex/hal/IHeater.hpp"
+#include "vertex/hal/IHeaterSensor.hpp"
 #include "vertex/hal/ITickSource.hpp"
 #include "vertex/hal/IWatchdog.hpp"
 #include "vertex/proto/ClockEstimator.hpp"
+#include "vertex/thermal/HeaterProtection.hpp"
 #include "vertex/toolhead/ExtruderPlayer.hpp"
 
 namespace vertex::toolhead
@@ -30,6 +33,8 @@ struct ToolheadPorts
     core::EstopLatch& latch;
     hal::IStepTimer& step_timer;
     hal::IDriverBus& driver_bus; // the UART of the extruder driver
+    hal::IHeaterSensor& sensor;  // the thermistor of the hotend
+    hal::IHeater& heater;
 };
 
 struct ToolheadSettings
@@ -40,8 +45,8 @@ struct ToolheadSettings
 
 // The composition root of the toolhead (state §5, link): the machine of `state_table.hpp`, the
 // handshake, the link facet and the e-stop path. It protects itself alone (CLAUDE.md rule 3): it
-// needs nothing of the main board to cut the extruder driver. There is no heater here until
-// phase 7, so the cut on a silent link has nothing to cut and is not implemented.
+// needs nothing of the main board to cut the extruder driver or the heater. The heater has no
+// control yet (#261): it is on while a target is set, which only the bench image does.
 class Toolhead
 {
   public:
@@ -52,6 +57,8 @@ class Toolhead
     void poll();
     // Local e-stop: latch, cut the driver, tell the main board.
     void estop(core::EstopReason reason);
+    // Degrees Celsius, 0 is off. Ignored once the latch is tripped.
+    void setHeaterTarget(float celsius);
 
     core::TopState state() const { return state_; }
     core::LinkState link() const { return link_; }
@@ -66,12 +73,17 @@ class Toolhead
     void trySendEstop();
     void applyDriver(const hal::CanFrame& frame);
     void watchDriver(core::Tick now);
+    void watchHeater(core::Tick now);
+    void cutOutputs(); // the extruder driver and the heater
     void reportStreamStop();
     void reportDropped(core::Tick now);
 
     ToolheadPorts ports_;
     ToolheadSettings settings_;
     ExtruderPlayer player_;
+    thermal::HeaterProtection protection_{thermal::Limits{}};
+    float heater_target_c_ = 0.0f;
+    core::Tick next_sample_{};
     core::TopState state_ = core::TopState::Init;
     core::LinkState link_ = core::LinkState::Down;
     core::Tick last_sync_{};

@@ -94,7 +94,7 @@ struct Rig
                 main_latch, interlock, motion, endstops, &extruded, &stream},
                {VERSION, core::Ticks(2'000'000), 110, {TOOL_IMAGE, image_bytes}}),
           tool({tool_clock, bus.b(), extruder, tool_dog, tool_reset, tool_boot, tool_latch,
-                tool_steps, tool_tmc},
+                tool_steps, tool_tmc, tool_sensor, tool_heater},
                {tool_version, core::Ticks(2'000'000)})
     {
         if (with_config) {
@@ -177,9 +177,10 @@ struct Rig
         new (&tool_dog) host::FakeWatchdog(tool_clock);
         tool_latch.~EstopLatch();
         new (&tool_latch) core::EstopLatch();
-        new (&tool) toolhead::Toolhead({tool_clock, bus.b(), extruder, tool_dog, tool_reset,
-                                        tool_boot, tool_latch, tool_steps, tool_tmc},
-                                       {tool_version_, core::Ticks(2'000'000)});
+        new (&tool)
+            toolhead::Toolhead({tool_clock, bus.b(), extruder, tool_dog, tool_reset, tool_boot,
+                                tool_latch, tool_steps, tool_tmc, tool_sensor, tool_heater},
+                               {tool_version_, core::Ticks(2'000'000)});
         TEST_ASSERT_EQUAL(Status::Ok, tool.init());
     }
 
@@ -210,6 +211,8 @@ struct Rig
     core::EstopLatch tool_latch;
     host::FakeStepTimer tool_steps;
     host::FakeTmc2209Bus tool_tmc;
+    host::FakeHeaterSensor tool_sensor;
+    host::FakeHeater tool_heater;
     app::MainBoard main;
     toolhead::Toolhead tool;
     uint32_t tool_version_ = VERSION;
@@ -2193,8 +2196,11 @@ void test_the_toolhead_reads_its_clock_at_every_pass_with_no_main_board()
     core::EstopLatch latch;
     host::FakeStepTimer timer;
     host::FakeTmc2209Bus tmc;
-    toolhead::Toolhead tool({clock, bus.b(), extruder, watchdog, reset, boot, latch, timer, tmc},
-                            {VERSION, core::Ticks(2'000'000)});
+    host::FakeHeaterSensor sensor;
+    host::FakeHeater heater;
+    toolhead::Toolhead tool(
+        {clock, bus.b(), extruder, watchdog, reset, boot, latch, timer, tmc, sensor, heater},
+        {VERSION, core::Ticks(2'000'000)});
     TEST_ASSERT_EQUAL(Status::Ok, tool.init());
     for (uint32_t pass = 0; pass < 3; ++pass) {
         const uint32_t before = clock.reads();
@@ -3620,6 +3626,107 @@ void test_an_advance_through_reversals_leaves_the_toolhead_queue_half_free()
                                      rig.tool.queueStats().max);
 }
 
+// Passes of the rig for `seconds` of its own clock.
+uint32_t passesFor(const Rig& rig, float seconds)
+{
+    return static_cast<uint32_t>(seconds * 2'000'000.0f / static_cast<float>(rig.step)) + 1U;
+}
+
+void expectThermalStop(Rig& rig, EstopReason reason, const char* said)
+{
+    rig.run(3);
+    TEST_ASSERT_EQUAL(reason, rig.tool_latch.reason());
+    TEST_ASSERT_EQUAL(TopState::Estop, rig.tool.state());
+    TEST_ASSERT_FALSE(rig.tool_heater.on());
+    TEST_ASSERT_EQUAL(EstopReason::Remote, rig.main_latch.reason());
+    TEST_ASSERT_TRUE(rig.console.wrote(said));
+    TEST_ASSERT_TRUE(rig.web.wrote(said));
+}
+
+void test_an_open_hotend_sensor_stops_both_boards()
+{
+    static Rig rig;
+    rig.boot();
+    rig.tool_sensor.count = 4095;
+    rig.run(passesFor(rig, 0.05f));
+    expectThermalStop(rig, EstopReason::ThermalSensor, "!! toolhead: hotend sensor");
+}
+
+void test_a_failed_read_of_the_hotend_is_a_sensor_fault()
+{
+    static Rig rig;
+    rig.boot();
+    rig.tool_sensor.fail = true;
+    rig.run(passesFor(rig, 0.05f));
+    expectThermalStop(rig, EstopReason::ThermalSensor, "!! toolhead: hotend sensor");
+}
+
+void test_an_over_temperature_stops_both_boards()
+{
+    static Rig rig;
+    rig.boot();
+    rig.tool_sensor.count = 273;
+    rig.run(passesFor(rig, 0.05f));
+    expectThermalStop(rig, EstopReason::ThermalOverTemp, "!! toolhead: hotend over temperature");
+}
+
+void test_a_hotend_that_does_not_warm_stops_both_boards()
+{
+    static Rig rig;
+    rig.boot();
+    rig.tool.setHeaterTarget(200.0f);
+    rig.run(passesFor(rig, 0.05f));
+    TEST_ASSERT_TRUE(rig.tool_heater.on());
+    rig.run(passesFor(rig, 20.0f));
+    expectThermalStop(rig, EstopReason::ThermalRunaway, "!! toolhead: hotend runaway");
+}
+
+void test_every_stop_turns_the_heater_off()
+{
+    static Rig console;
+    console.boot();
+    TEST_ASSERT_FALSE(console.tool_heater.on());
+    console.tool.setHeaterTarget(100.0f);
+    console.run(passesFor(console, 0.05f));
+    TEST_ASSERT_TRUE(console.tool_heater.on());
+    console.console.type("M112");
+    console.run(3);
+    TEST_ASSERT_FALSE(console.tool_heater.on());
+    console.tool.setHeaterTarget(100.0f); // latched: ignored
+    console.run(passesFor(console, 0.05f));
+    TEST_ASSERT_FALSE(console.tool_heater.on());
+
+    static Rig local;
+    local.boot();
+    local.tool.setHeaterTarget(100.0f);
+    local.run(passesFor(local, 0.05f));
+    local.tool.estop(EstopReason::Watchdog);
+    TEST_ASSERT_FALSE(local.tool_heater.on());
+
+    static Rig boot;
+    boot.boot();
+    boot.tool.setHeaterTarget(100.0f);
+    boot.run(passesFor(boot, 0.05f));
+    hal::CanFrame request;
+    request.id = static_cast<uint32_t>(proto::MessageId::BootRequest);
+    request.dlc = 1;
+    request.data[0] = 0x02;
+    TEST_ASSERT_EQUAL(Status::Ok, boot.bus.a().send(request));
+    boot.pass(false);
+    TEST_ASSERT_FALSE(boot.tool_heater.on());
+}
+
+void test_a_lost_link_cuts_the_heater()
+{
+    static Rig rig;
+    rig.boot();
+    rig.tool.setHeaterTarget(100.0f);
+    rig.run(passesFor(rig, 0.05f));
+    rig.run(passesFor(rig, 0.4f), false);
+    TEST_ASSERT_EQUAL(EstopReason::LinkLost, rig.tool_latch.reason());
+    TEST_ASSERT_FALSE(rig.tool_heater.on());
+}
+
 int main()
 {
     UNITY_BEGIN();
@@ -3805,5 +3912,11 @@ int main()
     RUN_TEST(test_a_stop_with_a_full_queue_reaches_the_toolhead_once_the_wires_are_back);
     RUN_TEST(test_a_circle_file_returns_to_where_it_started_and_puts_out_its_steps);
     RUN_TEST(test_a_sliced_file_runs_to_its_end_and_puts_out_its_steps);
+    RUN_TEST(test_an_open_hotend_sensor_stops_both_boards);
+    RUN_TEST(test_a_failed_read_of_the_hotend_is_a_sensor_fault);
+    RUN_TEST(test_an_over_temperature_stops_both_boards);
+    RUN_TEST(test_a_hotend_that_does_not_warm_stops_both_boards);
+    RUN_TEST(test_every_stop_turns_the_heater_off);
+    RUN_TEST(test_a_lost_link_cuts_the_heater);
     return UNITY_END();
 }
