@@ -38,8 +38,8 @@ const char* errorText(core::Status status)
         return "!! toolhead link down";
     case core::Status::HotendTargetRange:
         return "!! hotend target over 245";
-    case core::Status::NoBed:
-        return "!! no bed";
+    case core::Status::BedTargetRange:
+        return "!! bed target too high";
     case core::Status::ToolheadEstop:
         return "!! toolhead in estop";
     case core::Status::ToolheadError:
@@ -1229,6 +1229,7 @@ bool MainBoard::mustWait(const gcode::Command& command) const
     case gcode::CommandType::MotorsOff:
     case gcode::CommandType::Home:
     case gcode::CommandType::HotendWait:
+    case gcode::CommandType::BedWait:
         return underway();
     default:
         // Nothing else joins a homing, which sets the positions itself.
@@ -1329,17 +1330,28 @@ void MainBoard::perform(gcode::Command command)
             held_by_ = reply_;
             holding_ = true;
             heating_ = true;
+            awaiting_bed_ = false;
             awaited_c_ = hotend_c_;
             return; // answered at the temperature
         }
         break;
     case gcode::CommandType::HeatersOff:
         status = setHotendTarget(0);
+        (void)setBedTarget(0.0F); // a 0 is never refused
         // An M109 still waiting for the moves would set its target after this: it ends instead,
         // with no target to match, in the pass that answers this line.
         if (holding_ && held_.type == gcode::CommandType::HotendWait) {
             heating_ = true;
+            awaiting_bed_ = false;
             awaited_c_ = UINT8_MAX;
+        }
+        if (holding_ && held_.type == gcode::CommandType::BedWait) {
+            heating_ = true;
+            awaiting_bed_ = true;
+            awaited_bed_c_ = -1.0F;
+        }
+        if (holding_ && held_.type == gcode::CommandType::BedTarget) {
+            held_.celsius = 0.0F;
         }
         // Nor does an M104 that waits for a homing heat after this.
         if (holding_ && held_.type == gcode::CommandType::HotendTarget) {
@@ -1350,10 +1362,18 @@ void MainBoard::perform(gcode::Command command)
         reportTemperature();
         return;
     case gcode::CommandType::BedTarget:
-        if (command.celsius > 0.0F) {
-            status = core::Status::NoBed;
-        } else {
-            reportIgnored(command.name);
+        status = setBedTarget(command.celsius);
+        break;
+    case gcode::CommandType::BedWait:
+        status = setBedTarget(command.celsius);
+        if (status == core::Status::Ok && bed_.target() >= BED_WAIT_MIN_C) {
+            held_ = command;
+            held_by_ = reply_;
+            holding_ = true;
+            heating_ = true;
+            awaiting_bed_ = true;
+            awaited_bed_c_ = bed_.target();
+            return; // answered at the temperature
         }
         break;
     case gcode::CommandType::Limits:
@@ -1398,6 +1418,18 @@ void MainBoard::retryHeld()
     }
     if (dwelling_) {
         if (!(ports_.clock.now() < dwell_end_)) {
+            dropHeld();
+            reply("ok");
+        }
+        return;
+    }
+    if (heating_ && awaiting_bed_) {
+        const BedHeater::Reading bed = bed_.reading();
+        const float off_c = bed.celsius - awaited_bed_c_;
+        if (bed_.target() < awaited_bed_c_ || bed_.target() > awaited_bed_c_) {
+            dropHeld();
+            reply("!! bed target changed");
+        } else if (bed.known && off_c <= HOTEND_REACHED_C && off_c >= -HOTEND_REACHED_C) {
             dropHeld();
             reply("ok");
         }
@@ -1492,19 +1524,28 @@ void MainBoard::reportPosition()
     reply(text);
 }
 
-// `ok T:200.1 /200.0`, and `ok` alone with no reading.
+// `ok T:200.1 /200.0 B:60.0 /60.0`, without the part of a heater with no reading.
 void MainBoard::reportTemperature()
 {
+    char text[64] = "ok";
+    char* at = text + 2;
+    const auto add = [&at](char letter, float celsius, float target) {
+        *at++ = ' ';
+        *at++ = letter;
+        *at++ = ':';
+        at = writeFixed(at, celsius, 1);
+        *at++ = ' ';
+        *at++ = '/';
+        at = writeFixed(at, target, 1);
+    };
     const HotendReading hotend = hotendReading();
-    if (!hotend.known) {
-        reply("ok");
-        return;
+    if (hotend.known) {
+        add('T', hotend.celsius, static_cast<float>(hotend_c_));
     }
-    char text[40] = "ok T:";
-    char* at = writeFixed(text + 5, hotend.celsius, 1);
-    *at++ = ' ';
-    *at++ = '/';
-    at = writeFixed(at, static_cast<float>(hotend_c_), 1);
+    const BedHeater::Reading bed = bed_.reading();
+    if (bed.known) {
+        add('B', bed.celsius, bed_.target());
+    }
     *at = '\0';
     reply(text);
 }

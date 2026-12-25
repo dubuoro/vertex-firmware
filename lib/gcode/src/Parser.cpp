@@ -104,7 +104,7 @@ constexpr Code CODES[] = {
     {"M114", CommandType::ReportPosition},
     {"M115", CommandType::ReportInfo},
     {"M140", CommandType::BedTarget},
-    {"M190", CommandType::BedTarget},
+    {"M190", CommandType::BedWait},
     {"M204", CommandType::Limits},
     {"M220", CommandType::SpeedFactor},
     {"M221", CommandType::Ignored}, // the extruder is not in this phase
@@ -248,7 +248,7 @@ core::Status parseFan(const char* p, Command& out)
 // M104, M105, M109, M140 and M190. There is one hotend, T0: a line for another must not heat it.
 core::Status parseTemperature(const char* p, Command& out)
 {
-    const bool bed = out.type == CommandType::BedTarget;
+    const bool bed = out.type == CommandType::BedTarget || out.type == CommandType::BedWait;
     const bool report = out.type == CommandType::ReportTemp;
     float tool = 0.0F;
     while (*p != '\0' && *p != ';') {
@@ -270,7 +270,7 @@ core::Status parseTemperature(const char* p, Command& out)
 // SET_HEATER_TEMPERATURE HEATER=extruder TARGET=200, the line of the web interface.
 core::Status parseHeaterTemperature(const char* p, Command& out)
 {
-    bool hotend = false;
+    bool heater = false;
     while (*p != '\0' && *p != ';') {
         if (isSpace(*p)) {
             ++p;
@@ -293,15 +293,17 @@ core::Status parseHeaterTemperature(const char* p, Command& out)
             for (length = 0; !endsWord(*p) && length + 1U < NAME_CAPACITY;) {
                 value[length++] = upper(*p++);
             }
-            hotend = same(value, "EXTRUDER") && endsWord(*p);
-            if (!hotend) {
+            const bool bed = same(value, "HEATER_BED") && endsWord(*p);
+            out.type = bed ? CommandType::BedTarget : out.type;
+            heater = bed || (same(value, "EXTRUDER") && endsWord(*p));
+            if (!heater) {
                 return core::Status::Unsupported;
             }
         } else {
             return core::Status::ParseError;
         }
     }
-    return hotend ? core::Status::Ok : core::Status::Unsupported;
+    return heater ? core::Status::Ok : core::Status::Unsupported;
 }
 
 // The words of a G or M code.
@@ -427,7 +429,8 @@ core::Status parse(const char* p, Command& out)
                 return parseHeaterTemperature(p, out);
             }
             if (code.type == CommandType::HotendTarget || code.type == CommandType::HotendWait ||
-                code.type == CommandType::ReportTemp || code.type == CommandType::BedTarget) {
+                code.type == CommandType::ReportTemp || code.type == CommandType::BedTarget ||
+                code.type == CommandType::BedWait) {
                 return parseTemperature(p, out);
             }
             return same(code.name, "SET_VELOCITY_LIMIT") ? parseVelocityLimit(p, out)

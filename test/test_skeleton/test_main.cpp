@@ -3946,10 +3946,10 @@ void test_m104_sets_the_target_and_m105_reports_it()
 {
     static Rig rig;
     bootWithReading(rig);
-    TEST_ASSERT_EQUAL_STRING("ok T:26.4 /0.0", answer(rig, "M105"));
+    TEST_ASSERT_EQUAL_STRING("ok T:26.4 /0.0 B:25.0 /0.0", answer(rig, "M105"));
     TEST_ASSERT_EQUAL_STRING("ok", answer(rig, "M104 S200.4"));
     TEST_ASSERT_EQUAL_UINT8(200, rig.main.hotendTarget());
-    TEST_ASSERT_EQUAL_STRING("ok T:26.4 /200.0", answer(rig, "M105"));
+    TEST_ASSERT_EQUAL_STRING("ok T:26.4 /200.0 B:25.0 /0.0", answer(rig, "M105"));
     TEST_ASSERT_EQUAL_STRING("!! hotend target over 245", answer(rig, "M104 S300"));
     TEST_ASSERT_EQUAL_STRING("!! hotend target over 245", answer(rig, "M104 S1000"));
     TEST_ASSERT_EQUAL_UINT8(200, rig.main.hotendTarget());
@@ -3957,17 +3957,46 @@ void test_m104_sets_the_target_and_m105_reports_it()
     TEST_ASSERT_EQUAL_UINT8(0, rig.main.hotendTarget());
     rig.tool_stalled = true;
     rig.run(passesFor(rig, 2.1f));
-    TEST_ASSERT_EQUAL_STRING("ok", answer(rig, "M105")); // no reading
+    TEST_ASSERT_EQUAL_STRING("ok B:25.0 /0.0", answer(rig, "M105")); // no hotend reading
 }
 
-void test_a_bed_target_is_refused_and_a_zero_is_ignored()
+void test_m140_sets_the_bed_target_and_m105_reports_it()
 {
     static Rig rig;
     bootWithReading(rig);
-    TEST_ASSERT_EQUAL_STRING("!! no bed", answer(rig, "M140 S60"));
-    TEST_ASSERT_EQUAL_STRING("!! no bed", answer(rig, "M190 S60"));
+    TEST_ASSERT_EQUAL_STRING("ok", answer(rig, "M140 S60"));
+    TEST_ASSERT_EQUAL_FLOAT(60.0f, rig.main.bedTarget());
+    TEST_ASSERT_EQUAL_STRING("ok T:26.4 /0.0 B:25.0 /60.0", answer(rig, "M105"));
+    TEST_ASSERT_EQUAL_STRING("!! bed target too high", answer(rig, "M140 S101"));
+    TEST_ASSERT_EQUAL_FLOAT(60.0f, rig.main.bedTarget());
     TEST_ASSERT_EQUAL_STRING("ok", answer(rig, "M140 S0"));
-    TEST_ASSERT_TRUE(rig.console.wrote("// ignored: M140"));
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, rig.main.bedTarget());
+}
+
+void test_m190_holds_the_line_until_the_temperature()
+{
+    static Rig rig;
+    bootWithReading(rig);
+    rig.console.type("M190 S60");
+    rig.run(passesFor(rig, 1.0f));
+    TEST_ASSERT_EQUAL_STRING("!! busy", answer(rig, "M84"));
+    rig.bed_sensor.count = 1759;   // 60 degC
+    rig.run(passesFor(rig, 1.1f)); // two windows of the mean
+    TEST_ASSERT_EQUAL_STRING("ok", rig.console.lastOutput());
+    TEST_ASSERT_EQUAL_FLOAT(60.0f, rig.main.bedTarget());
+}
+
+void test_turn_off_heaters_ends_an_m190()
+{
+    static Rig rig;
+    bootWithReading(rig);
+    rig.console.type("M190 S60");
+    rig.run(3);
+    rig.console.type("TURN_OFF_HEATERS");
+    rig.run(3);
+    TEST_ASSERT_TRUE(rig.console.wrote("!! bed target changed"));
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, rig.main.bedTarget());
+    TEST_ASSERT_FALSE(rig.bed_heater.on());
 }
 
 void test_m109_holds_the_line_until_the_temperature()
@@ -3979,7 +4008,7 @@ void test_m109_holds_the_line_until_the_temperature()
     TEST_ASSERT_EQUAL(before, rig.console.answers()); // still cold
     TEST_ASSERT_EQUAL_UINT8(100, rig.main.hotendTarget());
     TEST_ASSERT_EQUAL_STRING("!! busy", answer(rig, "M104 S50"));
-    TEST_ASSERT_EQUAL_STRING("ok T:26.4 /100.0", answer(rig, "M105"));
+    TEST_ASSERT_EQUAL_STRING("ok T:26.4 /100.0 B:25.0 /0.0", answer(rig, "M105"));
     rig.tool_sensor.count = 2450;  // about 100 degC
     rig.run(passesFor(rig, 1.1f)); // a whole period of the mean
     TEST_ASSERT_FLOAT_WITHIN(2.0f, 100.0f, rig.main.hotendReading().celsius);
@@ -4009,7 +4038,7 @@ void test_the_cooldown_cancels_an_m109_that_still_waits_for_the_moves()
     rig.console.type("G1 X10 F600");
     rig.run(3);
     (void)answer(rig, "M109 S100");
-    TEST_ASSERT_EQUAL_STRING("ok T:26.4 /0.0", answer(rig, "M105"));
+    TEST_ASSERT_EQUAL_STRING("ok T:26.4 /0.0 B:25.0 /0.0", answer(rig, "M105"));
     const size_t before = rig.console.answers();
     (void)answer(rig, "TURN_OFF_HEATERS");
     TEST_ASSERT_EQUAL(before + 2, rig.console.answers()); // its ok, then the end of the M109
@@ -4033,7 +4062,7 @@ void test_the_cooldown_and_the_report_pass_any_line_that_waits()
     bootWithReading(rig);
     TEST_ASSERT_EQUAL_STRING("ok", answer(rig, "M104 S100"));
     (void)answer(rig, "G4 S5");
-    TEST_ASSERT_EQUAL_STRING("ok T:26.4 /100.0", answer(rig, "M105"));
+    TEST_ASSERT_EQUAL_STRING("ok T:26.4 /100.0 B:25.0 /0.0", answer(rig, "M105"));
     TEST_ASSERT_EQUAL_STRING("ok", answer(rig, "TURN_OFF_HEATERS"));
     TEST_ASSERT_EQUAL_UINT8(0, rig.main.hotendTarget());
 }
@@ -4549,7 +4578,9 @@ int main()
     RUN_TEST(test_a_silent_toolhead_clears_the_bed_target);
     RUN_TEST(test_a_heating_bed_holds_off_flash_writes);
     RUN_TEST(test_m104_sets_the_target_and_m105_reports_it);
-    RUN_TEST(test_a_bed_target_is_refused_and_a_zero_is_ignored);
+    RUN_TEST(test_m140_sets_the_bed_target_and_m105_reports_it);
+    RUN_TEST(test_m190_holds_the_line_until_the_temperature);
+    RUN_TEST(test_turn_off_heaters_ends_an_m190);
     RUN_TEST(test_m109_holds_the_line_until_the_temperature);
     RUN_TEST(test_the_wait_of_m109_ends_with_the_target_or_a_stop);
     RUN_TEST(test_the_cooldown_cancels_an_m109_that_still_waits_for_the_moves);

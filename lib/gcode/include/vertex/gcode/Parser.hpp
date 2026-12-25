@@ -37,7 +37,8 @@ enum class CommandType : uint8_t {
     HotendTarget,    // M104, SET_HEATER_TEMPERATURE: the target in celsius
     HotendWait,      // M109: the same, and the line waits for the temperature
     ReportTemp,      // M105
-    BedTarget,       // M140, M190: refused above 0, ignored at 0
+    BedTarget,       // M140, SET_HEATER_TEMPERATURE
+    BedWait,         // M190: the same, and the line waits for the temperature
     HeatersOff,      // TURN_OFF_HEATERS
     Ignored,         // slicer lines; `name` says which
 };

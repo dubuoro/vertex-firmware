@@ -190,6 +190,7 @@ class MainBoard
     static constexpr float HOTEND_REACHED_C = 2.0F;         // the band that ends an M109
     // shortcut: a target under this is not waited for, as a warm room never cools to it.
     static constexpr uint8_t HOTEND_WAIT_MIN_C = 50;
+    static constexpr float BED_WAIT_MIN_C = 35.0F; // the same, for the bed
 
     MainBoardPorts ports_;
     MainBoardSettings settings_;
@@ -211,6 +212,8 @@ class MainBoard
     core::Tick dwell_end_{};
     bool heating_ = false; // held_ is an M109 whose temperature is awaited
     uint8_t awaited_c_ = 0;
+    bool awaiting_bed_ = false; // the wait of heating_ is an M190
+    float awaited_bed_c_ = 0.0F;
     float e_mm_ = 0.0F; // the E the file reads where the last accepted line ends
     core::TopState state_ = core::TopState::Init;
     core::Facets facets_{};

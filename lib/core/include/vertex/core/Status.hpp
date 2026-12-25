@@ -48,7 +48,6 @@ enum class Status : uint8_t {
     ToolheadError,     // a move with the toolhead in ERROR
     ToolheadNotSynced, // a move with E before the toolhead holds the time map (time §3)
     HotendTargetRange, // a hotend target over the highest accepted (ADR 0031)
-    NoBed,             // a bed target above 0, with no bed yet (#262)
     BedTargetRange,    // a bed target over the highest accepted
     Pending,           // work done in steps that has more to do
 };
