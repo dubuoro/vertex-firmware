@@ -92,47 +92,127 @@ core::Status setSpreadCycle(hal::IDriverBus& bus, uint8_t address, bool spread)
                          spread ? gconf | GCONF_EN_SPREADCYCLE : gconf & ~GCONF_EN_SPREADCYCLE);
 }
 
-core::Status configure(hal::IDriverBus& bus, uint8_t address, uint16_t run_current_ma,
-                       uint16_t hold_current_ma, uint16_t sense_milliohm)
+core::Status Setup::start(uint8_t address, uint16_t run_current_ma, uint16_t hold_current_ma,
+                          uint16_t sense_milliohm)
 {
     if (currentSteps(run_current_ma, sense_milliohm) > MAX_CURRENT_STEPS ||
         currentSteps(hold_current_ma, sense_milliohm) > MAX_CURRENT_STEPS) {
         return core::Status::CurrentRange;
     }
-    uint32_t gconf = 0;
-    core::Status status = readRegister(bus, address, REG_GCONF, gconf);
-    if (status != core::Status::Ok) {
-        return status;
-    }
-    // The reference is internal: with VREF the current would be the milliamps asked for scaled by
-    // the potentiometer of the module (#155).
-    status =
-        writeVerified(bus, address, REG_GCONF,
-                      (gconf & ~GCONF_I_SCALE_ANALOG) | GCONF_PDN_DISABLE | GCONF_MSTEP_REG_SELECT);
-    if (status != core::Status::Ok) {
-        return status;
-    }
-    uint32_t chopconf = 0;
-    status = readRegister(bus, address, REG_CHOPCONF, chopconf);
-    if (status != core::Status::Ok) {
-        return status;
-    }
-    status = writeVerified(bus, address, REG_CHOPCONF,
-                           (chopconf & ~CHOPCONF_MRES_MASK) | (MRES_16 << CHOPCONF_MRES_SHIFT));
-    if (status != core::Status::Ok) {
-        return status;
-    }
-    // IHOLD_IRUN cannot be read; IFCNT, checked by writeRegister, is the proof. IHOLDDELAY 6 is the
-    // value the datasheet gives for a smooth fall to the hold current.
-    // IHOLD has the scale of IRUN.
+    // IHOLDDELAY 6 is the value the datasheet gives for a smooth fall to the hold current. IHOLD
+    // has the scale of IRUN.
     const uint32_t irun = irunFor(run_current_ma, sense_milliohm);
     const uint32_t ihold = irunFor(hold_current_ma, sense_milliohm);
-    status = writeRegister(bus, address, REG_IHOLD_IRUN, (6U << 16U) | (irun << 8U) | ihold);
+    currents_ = (6U << 16U) | (irun << 8U) | ihold;
+    address_ = address;
+    next(Stage::ReadGconf);
+    return core::Status::Ok;
+}
+
+void Setup::next(Stage stage)
+{
+    stage_ = stage;
+    part_ = Part::Before;
+}
+
+// One transfer of a write: IFCNT, the datagram, IFCNT again and, for a register that can be read,
+// the value read back. Ok once all are done.
+core::Status Setup::writeStep(hal::IDriverBus& bus, uint8_t reg)
+{
+    const bool readable = reg == REG_GCONF || reg == REG_CHOPCONF;
+    uint32_t seen = 0;
+    core::Status status = core::Status::Ok;
+    switch (part_) {
+    case Part::Before:
+        status = readRegister(bus, address_, REG_IFCNT, count_);
+        part_ = Part::Write;
+        break;
+    case Part::Write: {
+        const WriteDatagram datagram = makeWrite(address_, reg, value_);
+        status = bus.transfer(datagram.data(), datagram.size(), nullptr, 0);
+        part_ = Part::After;
+        break;
+    }
+    case Part::After:
+        status = readRegister(bus, address_, REG_IFCNT, seen);
+        if (status != core::Status::Ok) {
+            return status;
+        }
+        if (((seen - count_) & 0xFFU) != 1U) {
+            return core::Status::DriverMismatch;
+        }
+        if (!readable) {
+            return core::Status::Ok;
+        }
+        part_ = Part::ReadBack;
+        break;
+    case Part::ReadBack:
+        status = readRegister(bus, address_, reg, seen);
+        if (status != core::Status::Ok) {
+            return status;
+        }
+        return seen == value_ ? core::Status::Ok : core::Status::DriverMismatch;
+    }
+    return status == core::Status::Ok ? core::Status::Pending : status;
+}
+
+core::Status Setup::step(hal::IDriverBus& bus)
+{
+    core::Status status = core::Status::Ok;
+    uint32_t read = 0;
+    switch (stage_) {
+    case Stage::ReadGconf:
+        status = readRegister(bus, address_, REG_GCONF, read);
+        // The reference is internal: with VREF the current would be the milliamps asked for scaled
+        // by the potentiometer of the module (#155).
+        value_ = (read & ~GCONF_I_SCALE_ANALOG) | GCONF_PDN_DISABLE | GCONF_MSTEP_REG_SELECT;
+        next(Stage::WriteGconf);
+        break;
+    case Stage::WriteGconf:
+        status = writeStep(bus, REG_GCONF);
+        if (status == core::Status::Ok) {
+            next(Stage::ReadChopconf);
+        }
+        break;
+    case Stage::ReadChopconf:
+        status = readRegister(bus, address_, REG_CHOPCONF, read);
+        value_ = (read & ~CHOPCONF_MRES_MASK) | (MRES_16 << CHOPCONF_MRES_SHIFT);
+        next(Stage::WriteChopconf);
+        break;
+    case Stage::WriteChopconf:
+        status = writeStep(bus, REG_CHOPCONF);
+        if (status == core::Status::Ok) {
+            value_ = currents_;
+            next(Stage::WriteCurrents);
+        }
+        break;
+    // IHOLD_IRUN cannot be read; IFCNT is the proof.
+    case Stage::WriteCurrents:
+        status = writeStep(bus, REG_IHOLD_IRUN);
+        if (status == core::Status::Ok) {
+            value_ = GSTAT_CLEAR;
+            next(Stage::ClearGstat);
+        }
+        break;
+    // Last: from here a set bit means the setup above was lost. Not read back: the bits clear.
+    case Stage::ClearGstat:
+        return writeStep(bus, REG_GSTAT);
+    }
+    return status == core::Status::Ok ? core::Status::Pending : status;
+}
+
+core::Status configure(hal::IDriverBus& bus, uint8_t address, uint16_t run_current_ma,
+                       uint16_t hold_current_ma, uint16_t sense_milliohm)
+{
+    Setup setup;
+    core::Status status = setup.start(address, run_current_ma, hold_current_ma, sense_milliohm);
     if (status != core::Status::Ok) {
         return status;
     }
-    // Last: from here a set bit means the setup above was lost. Not read back: the bits clear.
-    return writeRegister(bus, address, REG_GSTAT, GSTAT_CLEAR);
+    do {
+        status = setup.step(bus);
+    } while (status == core::Status::Pending);
+    return status;
 }
 
 } // namespace vertex::proto::tmc2209

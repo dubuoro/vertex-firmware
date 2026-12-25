@@ -654,6 +654,7 @@ class FakeTmc2209Bus final : public hal::IDriverBus
     void setDrvStatus(size_t address, uint32_t value) { drv_status_[address] = value; }
     // A stop from another task or an interrupt that lands inside the next transfer.
     core::EstopLatch* trips = nullptr;
+    uint32_t transfers = 0;
     // GSTAT.drv_err: the driver shut itself down.
     void fault(size_t address) { gstat_[address] |= 2U; }
 
@@ -661,6 +662,7 @@ class FakeTmc2209Bus final : public hal::IDriverBus
                           size_t reply_length) override
     {
         namespace t = proto::tmc2209;
+        ++transfers;
         if (trips != nullptr) {
             trips->trip(core::EstopReason::Console);
         }

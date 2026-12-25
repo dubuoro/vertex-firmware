@@ -48,7 +48,9 @@ class CanBus final : public hal::ICanBus
 
     bool ready_ = false;
     core::EstopLatch* estop_latch_ = nullptr; // set before the interrupt is enabled
-    core::SpscRing<hal::CanFrame, 8> received_;
+    // Over the 9 frames the main board may hold for a toolhead that was away, 8 queued and one on
+    // the wire, which arrive faster than a pass of 1.4 ms reads them (#269).
+    core::SpscRing<hal::CanFrame, 16> received_;
 #ifdef VERTEX_BENCH
     friend void benchPoll();
     hal::IDriverBus* driver_bus_ = nullptr;

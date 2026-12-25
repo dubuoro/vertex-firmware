@@ -136,6 +136,39 @@ constexpr uint8_t irunFor(uint16_t current_ma, uint16_t sense_milliohm)
 // axis cannot be trusted.
 [[nodiscard]] core::Status checkPowered(hal::IDriverBus& bus, uint8_t address);
 
+// configure() below, one datagram or one read at each step(), for a caller that may not block for
+// all of it: some 17 ms at 115200 baud (#269).
+class Setup
+{
+  public:
+    // CurrentRange is answered here, with nothing sent.
+    [[nodiscard]] core::Status start(uint8_t address, uint16_t run_current_ma,
+                                     uint16_t hold_current_ma, uint16_t sense_milliohm);
+    // One transfer. Pending while there is more; any other value ends the setup.
+    [[nodiscard]] core::Status step(hal::IDriverBus& bus);
+
+  private:
+    enum class Stage : uint8_t {
+        ReadGconf,
+        WriteGconf,
+        ReadChopconf,
+        WriteChopconf,
+        WriteCurrents,
+        ClearGstat,
+    };
+    enum class Part : uint8_t { Before, Write, After, ReadBack }; // of one write
+
+    core::Status writeStep(hal::IDriverBus& bus, uint8_t reg);
+    void next(Stage stage);
+
+    uint8_t address_ = 0;
+    uint32_t currents_ = 0; // of IHOLD_IRUN
+    uint32_t value_ = 0;    // to write in this stage
+    uint32_t count_ = 0;    // IFCNT before the write
+    Stage stage_ = Stage::ReadGconf;
+    Part part_ = Part::Before;
+};
+
 // Puts one driver in 1/16 microstep from its registers (the pins MS1 and MS2 are what it starts
 // with), sets the run and the hold current, reads back what it can and clears GSTAT. A current
 // above the full scale of the sense resistor is Status::CurrentRange, with nothing written. Any
