@@ -442,15 +442,15 @@ void MainBoard::sendDriver()
     }
 }
 
-// The duty of the move under way: after each SYNC, and at once when it changes. A latched board
-// says 0, and its toolhead has cut the fan itself by then.
+// The duty of the move under way: after each SYNC, and at once when it changes. A board in ESTOP
+// says nothing: its toolhead cuts the fan itself.
 void MainBoard::sendFan()
 {
     if (!config_ok_ || updating() ||
         (state_ != core::TopState::Idle && state_ != core::TopState::Active)) {
         return;
     }
-    const uint8_t duty = ports_.latch.tripped() ? 0U : ports_.motion.fan();
+    const uint8_t duty = ports_.motion.fan();
     if (!fan_due_ && duty == fan_said_) {
         return;
     }

@@ -229,8 +229,9 @@ void Motion::takeRequests()
             planner_.setPressureAdvance(r->advance_s);
         } else if (r->fan) {
             planner_.setFan(r->fan_duty);
-            // Nothing plays while a move is held: a change asked then is for now.
-            if (pause_state_.load() == PauseState::Held) {
+            // A change asked of a move that is braking or held is for now.
+            if (pause_state_.load() != PauseState::None) {
+                fan_waits_ = false; // or the part that waits would overwrite it
                 publishFan(r->fan_duty);
             }
         } else if (r->set_mask != 0) {

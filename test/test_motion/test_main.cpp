@@ -1164,6 +1164,25 @@ void test_a_fan_asked_during_a_pause_acts_and_the_held_moves_keep_theirs()
     TEST_ASSERT_INT_WITHIN(80, 800, static_cast<int>(stepsWhenFanIs(s, 99)));
 }
 
+// A pause script sends M25 and M106 in one pass: the request is taken while the move still brakes.
+void test_a_fan_asked_right_after_a_pause_acts()
+{
+    engine.init(config());
+    TEST_ASSERT_EQUAL(Status::Ok, engine.setFan(200));
+    TEST_ASSERT_EQUAL(Status::Ok, submit(10.0F, 0.0F, 0.0F));
+    Stream s;
+    for (uint32_t i = 0; i < 100; ++i) {
+        turn(s);
+    }
+    engine.pause();
+    TEST_ASSERT_EQUAL(Status::Ok, engine.setFan(0));
+    for (uint32_t i = 0; i < 10'000 && engine.pauseState() == PauseState::Braking; ++i) {
+        turn(s);
+    }
+    TEST_ASSERT_TRUE(engine.pauseState() == PauseState::Held);
+    TEST_ASSERT_EQUAL_UINT8(0, engine.fan());
+}
+
 // What a restart drops is not played, and what was last asked stands.
 void test_a_restart_publishes_what_was_last_asked()
 {
@@ -1232,5 +1251,6 @@ int main()
     RUN_TEST(test_a_fan_asked_after_the_last_move_waits_for_its_end);
     RUN_TEST(test_a_fan_asked_during_a_pause_acts_and_the_held_moves_keep_theirs);
     RUN_TEST(test_a_restart_publishes_what_was_last_asked);
+    RUN_TEST(test_a_fan_asked_right_after_a_pause_acts);
     return UNITY_END();
 }

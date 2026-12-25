@@ -1900,7 +1900,7 @@ void test_a_stop_says_no_fan()
     rig.console.type("M106 S255");
     TEST_ASSERT_EQUAL_INT(255, fanSaid(rig, 5));
     rig.console.type("M112");
-    TEST_ASSERT_TRUE(fanSaid(rig, 150) <= 0);
+    TEST_ASSERT_EQUAL_INT(-1, fanSaid(rig, 150)); // nothing: the toolhead cuts it itself
 }
 
 void test_a_lost_driver_report_lost_in_a_bus_off_is_sent_again()
