@@ -44,7 +44,7 @@ errors of `UPDATE_TOOLHEAD` start with `!! update` ([update](update.md)).
 
 ## 3. Commands
 
-A command takes only the words listed for it.
+A command takes only the words listed for it, except `M112`, whose words are not read.
 
 ### 3.1 Motion
 
@@ -95,7 +95,7 @@ X and Y, an acceleration below 50 mm/s² and an advance above the configured max
 
 | Command           | Words | Behaviour                                                                                             |
 | ----------------- | ----- | ----------------------------------------------------------------------------------------------------- |
-| `M112`            | none  | E-stop                                                                                                |
+| `M112`            | any   | E-stop                                                                                                |
 | `M114`            | none  | Answers `X:` `Y:` `Z:` as the file reads them, where the last accepted line ends                      |
 | `M115`            | none  | Answers `FIRMWARE_NAME:Vertex FIRMWARE_VERSION:` and the build identifier                             |
 | `M999`            | none  | Restart a toolhead latched in `ESTOP`. Only from `IDLE`                                               |

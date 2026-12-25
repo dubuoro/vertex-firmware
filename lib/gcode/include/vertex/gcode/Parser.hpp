@@ -57,10 +57,10 @@ struct Command
     char name[NAME_CAPACITY] = {}; // the first word, upper case
 };
 
-// The subset of the phase 3 design. Letters may be either case and `;` starts a comment. A number
+// The subset of gcode §3. Letters may be either case and `;` starts a comment. A number
 // is a sign, digits and an optional fraction: no exponent. Returns ParseError for a malformed line
-// and Unsupported for a well formed word outside the subset. The words of an ignored line are not
-// read.
+// and Unsupported for a well formed word outside the subset. The words of an ignored line and of
+// M112 are not read.
 [[nodiscard]] core::Status parseLine(const char* line, Command& out);
 
 } // namespace vertex::gcode

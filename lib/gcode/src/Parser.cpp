@@ -319,6 +319,10 @@ core::Status parse(const char* p, Command& out)
     for (const Code& code : CODES) {
         if (same(out.name, code.name)) {
             out.type = code.type;
+            // A stop is never refused for its words (#254).
+            if (code.type == CommandType::EmergencyStop) {
+                return core::Status::Ok;
+            }
             // The words of the two state commands are not read: there is one slot, and a
             // MOVE=1 of a restore moves nothing.
             if (code.type == CommandType::Ignored || code.type == CommandType::SaveState ||
