@@ -1,0 +1,118 @@
+# G-code
+
+The commands the main board takes, from the serial console and from the web interface. This
+document is the design as it is now. The parser and the modes are in `lib/gcode/`; what each
+command does to the machine is in `lib/app/src/MainBoard.cpp`. When a line is answered and which
+one waits is in [state](state.md) §3.
+
+## 1. Lines
+
+- A line holds one command. Letters are of either case, `;` starts a comment, and a blank line or
+  a comment is not answered.
+- The leading zeros of a `G` or `M` code are dropped, and the first word needs no space after it:
+  `G01X10` is `G1 X10`.
+- A number is a sign, up to 9 digits and an optional fraction, with no exponent. Line numbers and
+  checksums are not read.
+- The serial console discards a line of more than 95 characters, comment included, and does not
+  answer it.
+
+## 2. Answers
+
+A line is answered `ok` or with one of the errors below. Lines that start with `//` inform and
+come before the `ok`.
+
+| Answer                   | Meaning                                                                                                        |
+| ------------------------ | -------------------------------------------------------------------------------------------------------------- |
+| `!! parse`               | Malformed line, value out of range, a move with no feed given yet, or an unknown word with no `_`              |
+| `!! unsupported`         | A `G` or `M` code or a word with `_` outside §3, a letter the command does not take, or `G28` with no switches |
+| `!! rejected`            | The command is not allowed in the present state                                                                |
+| `!! busy`                | A line waits, or an update runs                                                                                |
+| `!! travel`              | A target outside the travel, or a move longer than the planner holds                                           |
+| `!! not homed`           | A move of an axis that is not homed                                                                            |
+| `!! speed`               | A feed that is not positive                                                                                    |
+| `!! driver`              | A motor driver does not answer or lost its supply ([state](state.md) §3)                                       |
+| `!! toolhead link down`  | No answer from the toolhead                                                                                    |
+| `!! toolhead in estop`   | The toolhead is latched                                                                                        |
+| `!! toolhead in error`   | The toolhead is in `ERROR`                                                                                     |
+| `!! toolhead not synced` | A move with `E` before the toolhead has the time of the main board                                             |
+| `!! estop`               | The line that waited was dropped by an e-stop                                                                  |
+| `!! error`               | Any other failure                                                                                              |
+
+A failure that answers no line is reported on both consoles: `!! homing`, `!! driver`,
+`!! toolhead driver lost` and `!! toolhead stopped the extruder:` followed by the reason. The
+errors of `UPDATE_TOOLHEAD` start with `!! update` ([update](update.md)).
+
+## 3. Commands
+
+A command takes only the words listed for it.
+
+### 3.1 Motion
+
+| Command      | Words         | Behaviour                                                                                                      |
+| ------------ | ------------- | -------------------------------------------------------------------------------------------------------------- |
+| `G0`, `G1`   | `X Y Z E F`   | Straight move. `F` is in mm/min and stays for the following lines. A line of `F` alone only sets it            |
+| `G4`         | `P` ms, `S` s | Wait after the moves end, at most 600 s                                                                        |
+| `G28`        | `X Y Z`       | Home the axes named, or all three. A value after a letter is ignored. Answered when the homing starts          |
+| `M24`        | none          | Resume a paused move                                                                                           |
+| `M25`        | none          | Pause the move under way                                                                                       |
+| `M84`, `M18` | any, ignored  | Turn all drivers off after the moves end. The axes lose their homed marks                                      |
+| `M400`       | none          | Answered when the moves have ended                                                                             |
+| `M998`       | `X Y Z`       | Declare the position of the axes named, at least one, within the travel; they count as homed. Only from `IDLE` |
+
+A move needs the toolhead up and out of `ESTOP` and `ERROR`, with or without `E`.
+
+### 3.2 Modes and positions
+
+| Command               | Words     | Behaviour                                                                                                |
+| --------------------- | --------- | -------------------------------------------------------------------------------------------------------- |
+| `G21`                 | none      | Millimetres, the only unit: nothing to do                                                                |
+| `G90`, `G91`          | none      | Absolute or relative distances. `G91` makes `E` relative too                                             |
+| `M82`, `M83`          | none      | Absolute or relative `E` under `G90`                                                                     |
+| `G92`                 | `X Y Z E` | Read the present position as these values, at least one. No motion. `G28` and `M998` end the axis offset |
+| `SAVE_GCODE_STATE`    | not read  | Keep the distance modes and the feed. One slot for each console                                          |
+| `RESTORE_GCODE_STATE` | not read  | Take them back. Refused with nothing saved. No motion                                                    |
+
+The distance modes and the feed belong to the console that sent them. The offset of `G92` and the
+factor of `M220` are of the machine.
+
+### 3.3 Limits of a job
+
+| Command                | Words                 | Behaviour                                                                                        |
+| ---------------------- | --------------------- | ------------------------------------------------------------------------------------------------ |
+| `M204`                 | `S P T R`             | Acceleration in mm/s², the least of `S`, `P` and `T`. `R` is ignored, and alone it is `!! parse` |
+| `SET_VELOCITY_LIMIT`   | `VELOCITY=`, `ACCEL=` | Speed and acceleration. Other keys with a numeric value are ignored                              |
+| `M220`                 | `S`                   | Speed factor in percent, above 0, required                                                       |
+| `M900`                 | `K`                   | Pressure advance in seconds. Without `K` the line is ignored                                     |
+| `SET_PRESSURE_ADVANCE` | `ADVANCE=`            | The same. Other keys are ignored                                                                 |
+
+The limits and the advance apply to the moves that follow the line. An acceleration below
+50 mm/s² is raised to it. A speed or an acceleration above the higher of the configured limits of
+X and Y, an acceleration below 50 mm/s² and an advance above the configured maximum are answered
+`// limited:` with `VELOCITY`, `ACCEL` or `ADVANCE`, and then `ok`
+([configuration](configuration.md)).
+
+### 3.4 Machine
+
+| Command           | Words | Behaviour                                                                                             |
+| ----------------- | ----- | ----------------------------------------------------------------------------------------------------- |
+| `M112`            | none  | E-stop                                                                                                |
+| `M114`            | none  | Answers `X:` `Y:` `Z:` as the file reads them, where the last accepted line ends                      |
+| `M115`            | none  | Answers `FIRMWARE_NAME:Vertex FIRMWARE_VERSION:` and the build identifier                             |
+| `M999`            | none  | Restart a toolhead latched in `ESTOP`. Only from `IDLE`                                               |
+| `UPDATE_TOOLHEAD` | none  | Write the toolhead image the main board carries, from `INIT`, `IDLE` or `ERROR` ([update](update.md)) |
+
+### 3.5 Ignored
+
+These are answered `// ignored:` with the word, then `ok`, and their words are not read: `M73`,
+`M104`, `M105`, `M106`, `M107`, `M109`, `M140`, `M190`, `M221`, `EXCLUDE_OBJECT_DEFINE`,
+`EXCLUDE_OBJECT_START` and `EXCLUDE_OBJECT_END`.
+
+## 4. Scripts of the web interface
+
+A script of `printer.gcode.script` is sent line by line, each after the `ok` of the one before,
+and the first error ends it.
+
+- A script with `M112` in any line is an e-stop, and none of its other lines is run.
+- A script holds at most 511 bytes and a line 95 characters. A longer line is refused unless it
+  has a comment.
+- While a script runs another is answered `!! busy`, except a script of `M24` or `M25` alone.
