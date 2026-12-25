@@ -132,6 +132,8 @@ lines move nothing and are answered `// ignored:` and `ok`. The commands are in
   toolhead, whatever the heater was doing.
 - With the heater on and the link `DOWN` for 300 ms (three SYNC periods of 100 ms) the toolhead cuts
   the heater alone and moves to `ESTOP`; without a run the SYNC is the only periodic frame. Only a reset of the toolhead leaves its `ESTOP`.
+  A main board that restarts within that time is told by its `MAIN_BOOT`, on which a toolhead with its
+  heater on stops the same way ([ADR 0029](../adr/0029-main-board-says-it-is-starting.md)).
   The reset is a CAN command, sent by the main board from its own `IDLE` after the operator confirms; a reset
   of the main board does not restart the toolhead, which stays in the safe state it reached, and the toolhead
   keeps its own protection when it restarts ([ADR 0012](../adr/0012-host-policies.md)).

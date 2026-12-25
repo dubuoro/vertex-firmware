@@ -17,6 +17,7 @@ void test_ids_are_in_priority_order()
     TEST_ASSERT_TRUE(MessageId::Estop < MessageId::Reset);
     TEST_ASSERT_TRUE(MessageId::Reset < MessageId::Sync);
     TEST_ASSERT_TRUE(MessageId::Sync < MessageId::HelloMain);
+    TEST_ASSERT_TRUE(MessageId::MainBoot < MessageId::HelloMain); // told before it is asked
     TEST_ASSERT_TRUE(static_cast<uint16_t>(MessageId::HelloToolhead) <= 0x7FF);
 }
 
@@ -25,6 +26,7 @@ void test_every_message_classifies_as_itself()
     TEST_ASSERT_EQUAL(MessageType::Estop,
                       proto::classify(proto::makeEstop(core::EstopReason::Console)));
     TEST_ASSERT_EQUAL(MessageType::Reset, proto::classify(proto::makeReset()));
+    TEST_ASSERT_EQUAL(MessageType::MainBoot, proto::classify(proto::makeMainBoot()));
     TEST_ASSERT_EQUAL(MessageType::Sync, proto::classify(proto::makeSync(core::Tick(1))));
     TEST_ASSERT_EQUAL(MessageType::HelloMain,
                       proto::classify(proto::makeHello(MessageId::HelloMain, 7)));
@@ -54,6 +56,9 @@ void test_a_frame_of_the_wrong_length_is_unknown()
     f.dlc = 3;
     TEST_ASSERT_EQUAL(MessageType::Unknown, proto::classify(f));
     f = proto::makeReset();
+    f.dlc = 1;
+    TEST_ASSERT_EQUAL(MessageType::Unknown, proto::classify(f));
+    f = proto::makeMainBoot();
     f.dlc = 1;
     TEST_ASSERT_EQUAL(MessageType::Unknown, proto::classify(f));
 }

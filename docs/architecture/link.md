@@ -16,6 +16,7 @@ frame whose identifier is known but whose length is not the message's is ignored
 | `0x002`    | `RESET`            | main     | 0      | None                                                                                                                    |
 | `0x003`    | `SYNC`             | main     | 5      | Low 32 bits of the main board time, ticks, and a sequence number                                                        |
 | `0x004`    | `FOLLOW_UP`        | main     | 5      | The main board tick at the transmit-done of the `SYNC` of the sequence number that follows it                           |
+| `0x00F`    | `MAIN_BOOT`        | main     | 0      | None                                                                                                                    |
 | `0x010`    | `HELLO_MAIN`       | main     | 4      | The identifier of the firmware build                                                                                    |
 | `0x011`    | `HELLO_TOOLHEAD`   | toolhead | 5      | The identifier of the firmware build, the state of the toolhead (one byte of `TopState`; bit 7: the time map is locked) |
 | `0x012`    | `DRIVER`           | main     | 5      | Run and hold current of the extruder driver, mA RMS; bit 0 of the last byte: the drivers are enabled                    |
@@ -39,7 +40,9 @@ equal in the two images of one checkout; it does not change with a document, a t
 ([ADR 0013](../adr/0013-link-messages.md)).
 
 - The main board, in `INIT` with a valid configuration, sends `HELLO_MAIN` every `SYNC` period
-  (100 ms) until the toolhead answers. In `IDLE` and `ACTIVE` it sends one after each `SYNC`, at the
+  (100 ms) until the toolhead answers, each one after a `MAIN_BOOT`, and takes no answer before it has
+  sent both ([ADR 0029](../adr/0029-main-board-says-it-is-starting.md)). A toolhead with its heater on
+  that receives `MAIN_BOOT` stops as for a lost link: a restart within 300 ms is seen by this. In `IDLE` and `ACTIVE` it sends one after each `SYNC`, at the
   same period, with no retry ([ADR 0019](../adr/0019-toolhead-hello-carries-its-state.md)).
 - The toolhead answers every `HELLO_MAIN` with `HELLO_TOOLHEAD` carrying its own identifier, equal
   or not, so that the main board can tell a mismatch from silence, and its state once the hello is

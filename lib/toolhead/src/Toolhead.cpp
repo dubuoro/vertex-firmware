@@ -194,6 +194,12 @@ void Toolhead::handleFrame(const hal::CanFrame& frame)
         cutOutputs();
         player_.halt();
         break;
+    case proto::MessageType::MainBoot:
+        // Back within the silence the link allows, a restart is seen by this alone (ADR 0029).
+        if (heater_target_c_ > 0.0f && !ports_.latch.tripped()) {
+            estop(core::EstopReason::LinkLost);
+        }
+        break;
     case proto::MessageType::Reset:
         // Only a latched ESTOP leaves by a reset, and the reset is this command (ADR 0012).
         if (state_ == core::TopState::Estop) {

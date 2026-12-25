@@ -3752,9 +3752,67 @@ void test_a_lost_link_cuts_the_heater()
     TEST_ASSERT_FALSE(rig.tool_heater.on());
 }
 
+// A main board that resets and is back within the silence the toolhead allows is told apart only by
+// what it says (#259). Its first answer, to a hello of before the reset, still waits in its ring.
+void test_a_main_board_that_restarted_at_once_cuts_the_heater()
+{
+    static Rig rig;
+    TEST_ASSERT_EQUAL(Status::Ok, rig.tool.init());
+    TEST_ASSERT_EQUAL(Status::Ok,
+                      rig.bus.a().send(proto::makeHello(proto::MessageId::HelloMain, VERSION)));
+    TEST_ASSERT_EQUAL(Status::Ok, rig.bus.a().send(proto::makeSync(rig.clock.now())));
+    rig.pass(false);
+    rig.tool.setHeaterTarget(100.0f);
+    rig.pass(false);
+    TEST_ASSERT_TRUE(rig.tool_heater.on());
+
+    TEST_ASSERT_EQUAL(Status::Ok, rig.main.init());
+    rig.run(3);
+    TEST_ASSERT_FALSE(rig.tool_heater.on());
+    TEST_ASSERT_EQUAL(EstopReason::LinkLost, rig.tool_latch.reason());
+    TEST_ASSERT_EQUAL(TopState::Estop, rig.main.state());
+}
+
+void test_an_answer_from_before_the_boot_does_not_end_init()
+{
+    static Rig rig;
+    TEST_ASSERT_EQUAL(Status::Ok, rig.main.init());
+    TEST_ASSERT_EQUAL(Status::Ok,
+                      rig.bus.b().send(proto::makeHelloToolhead(VERSION, TopState::Idle)));
+    rig.main.poll();
+    TEST_ASSERT_EQUAL(TopState::Init, rig.main.state());
+}
+
+void test_a_boot_of_the_main_board_leaves_a_cold_toolhead_alone()
+{
+    static Rig rig;
+    rig.boot();
+    TEST_ASSERT_EQUAL(Status::Ok, rig.bus.a().send(proto::makeMainBoot()));
+    rig.tool.poll();
+    TEST_ASSERT_EQUAL(TopState::Idle, rig.tool.state());
+    TEST_ASSERT_FALSE(rig.tool_latch.tripped());
+}
+
+void test_a_toolhead_that_restarts_comes_back_with_the_heater_off()
+{
+    static Rig rig;
+    rig.boot();
+    rig.tool.setHeaterTarget(100.0f);
+    rig.run(passesFor(rig, 0.05f));
+    TEST_ASSERT_TRUE(rig.tool_heater.on());
+    rig.restartToolhead();
+    TEST_ASSERT_FALSE(rig.tool_heater.on());
+    rig.run(passesFor(rig, 0.5f));
+    TEST_ASSERT_FALSE(rig.tool_heater.on());
+}
+
 int main()
 {
     UNITY_BEGIN();
+    RUN_TEST(test_a_main_board_that_restarted_at_once_cuts_the_heater);
+    RUN_TEST(test_an_answer_from_before_the_boot_does_not_end_init);
+    RUN_TEST(test_a_boot_of_the_main_board_leaves_a_cold_toolhead_alone);
+    RUN_TEST(test_a_toolhead_that_restarts_comes_back_with_the_heater_off);
     RUN_TEST(test_an_advance_through_reversals_leaves_the_toolhead_queue_half_free);
     RUN_TEST(test_the_toolhead_steps_at_the_times_of_the_plan);
     RUN_TEST(test_the_toolhead_makes_the_filament_of_a_file);
