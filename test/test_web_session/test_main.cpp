@@ -497,6 +497,20 @@ void test_an_m105_script_ends_at_its_report()
     ASSERT_HOLDS(rig.sink.last(), "\"result\":\"ok\"");
 }
 
+// The interface takes a list sent again for a new one, and draws the chart anew.
+void test_a_push_leaves_out_what_never_changes()
+{
+    Rig rig;
+    rig.call("printer.objects.subscribe",
+             "{\"objects\":{\"extruder\":null,\"heaters\":null,\"configfile\":null}}");
+    ASSERT_HOLDS(rig.sink.last(), "\"heaters\":{");
+    ASSERT_HOLDS(rig.sink.last(), "\"configfile\":{");
+    rig.poll(1500);
+    ASSERT_HOLDS(rig.sink.last(), "\"extruder\":{");
+    TEST_ASSERT_NULL(std::strstr(rig.sink.last(), "\"heaters\":{"));
+    TEST_ASSERT_NULL(std::strstr(rig.sink.last(), "\"configfile\":{"));
+}
+
 void test_a_long_comment_does_not_refuse_the_script()
 {
     Rig rig;
@@ -651,6 +665,7 @@ int main()
     RUN_TEST(test_the_hotend_is_shown);
     RUN_TEST(test_the_report_and_the_cooldown_pass_an_m109);
     RUN_TEST(test_an_m105_script_ends_at_its_report);
+    RUN_TEST(test_a_push_leaves_out_what_never_changes);
     RUN_TEST(test_a_long_comment_does_not_refuse_the_script);
     RUN_TEST(test_an_error_already_waiting_is_not_the_new_script_s);
     RUN_TEST(test_a_script_with_a_long_id_is_answered);
