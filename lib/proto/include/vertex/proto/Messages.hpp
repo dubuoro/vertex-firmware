@@ -22,6 +22,7 @@ enum class MessageId : uint16_t {
     StepSegment = 0x007,
     StepBeat = 0x008,
     StreamStopped = 0x009, // toolhead to main board (extrusion section 4)
+    MainBoot = 0x00F,      // the main board is starting: before each HELLO_MAIN in INIT (#259)
     HelloMain = 0x010,
     HelloToolhead = 0x011,
     Driver = 0x012, // main board to toolhead: the setup of the extruder driver
@@ -45,6 +46,7 @@ enum class MessageType : uint8_t {
     ToolheadDropped,
     Driver,
     BootRequest,
+    MainBoot,
 };
 
 // The SYNC period: also the heartbeat of the link (state §5).
@@ -65,6 +67,13 @@ constexpr hal::CanFrame makeReset()
 {
     hal::CanFrame f;
     f.id = static_cast<uint32_t>(MessageId::Reset);
+    return f;
+}
+
+constexpr hal::CanFrame makeMainBoot()
+{
+    hal::CanFrame f;
+    f.id = static_cast<uint32_t>(MessageId::MainBoot);
     return f;
 }
 
@@ -262,6 +271,8 @@ constexpr MessageType classify(const hal::CanFrame& f)
                        f.data[0] <= static_cast<uint8_t>(StreamStop::DriverLost)
                    ? MessageType::StreamStopped
                    : MessageType::Unknown;
+    case static_cast<uint32_t>(MessageId::MainBoot):
+        return f.dlc == 0 ? MessageType::MainBoot : MessageType::Unknown;
     case static_cast<uint32_t>(MessageId::HelloMain):
         return f.dlc == 4 ? MessageType::HelloMain : MessageType::Unknown;
     case static_cast<uint32_t>(MessageId::HelloToolhead):

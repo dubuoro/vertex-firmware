@@ -235,7 +235,7 @@ void MainBoard::handleFrame(const hal::CanFrame& frame)
                 }
             }
         }
-        if (state_ == core::TopState::Init && config_ok_) {
+        if (state_ == core::TopState::Init && config_ok_ && hello_sent_) {
             if (proto::helloVersion(frame) == settings_.firmware_version) {
                 apply(core::Event::InitOk);
                 link_ = core::LinkState::Up;
@@ -378,6 +378,10 @@ void MainBoard::sendPeriodic()
     hal::CanFrame frame;
     if (state_ == core::TopState::Init && config_ok_) {
         // No answer is not an error yet: the main board stays in INIT and asks again (state §8).
+        // MAIN_BOOT first: the toolhead is told before an answer of it can end INIT (ADR 0029).
+        if (ports_.can.send(proto::makeMainBoot()) != core::Status::Ok) {
+            return;
+        }
         frame = proto::makeHello(proto::MessageId::HelloMain, settings_.firmware_version);
     } else if (state_ == core::TopState::Idle || state_ == core::TopState::Active) {
         frame = proto::makeSync(now, static_cast<uint8_t>(sync_seq_ + 1U));
@@ -391,7 +395,9 @@ void MainBoard::sendPeriodic()
         return;
     }
     next_send_ = now + proto::SYNC_PERIOD;
-    if (state_ != core::TopState::Init) {
+    if (state_ == core::TopState::Init) {
+        hello_sent_ = true;
+    } else {
         ++sync_seq_;
         follow_up_due_ = true;
         driver_due_ = true;
