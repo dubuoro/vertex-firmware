@@ -119,7 +119,8 @@ the flash claim exclude each other ([ADR 0014](../adr/0014-flash-write-gate.md))
   heaters are disconnected until phase 7, where the gate is designed: it has to be in a defined state
   at reset and no PWM may survive one (#168).
 - **The protection of the hotend ran on the board with a resistor for the sensor** (#258); its 100 ms
-  were not measured. No control heats the hotend yet (#261): only the bench image sets a target.
+  were not measured. The control of the hotend (#261) was tested on a simulated heater alone: it has
+  not heated the hotend of the machine. Only the bench command `!th heat` sets a target.
 - **A hang of both tasks with the interrupts running** plays what was prepared and leaves the
   drivers armed until the watchdog at 5 s. It was not measured.
 - **The brown-out** is not covered: it needs a switchable supply (#166).

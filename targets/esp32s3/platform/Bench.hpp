@@ -9,6 +9,7 @@
 
 #    include "CanBus.hpp"
 #    include "StepOutput.hpp"
+#    include "vertex/app/MainBoard.hpp"
 #    include "vertex/core/EstopLatch.hpp"
 #    include "vertex/hal/ICanBus.hpp"
 #    include "vertex/hal/IConsole.hpp"
@@ -44,6 +45,8 @@ class BenchConsole final : public hal::IConsole
 {
   public:
     BenchConsole(hal::IConsole& inner, const BenchPorts& ports) : inner_(inner), ports_(ports) {}
+    // For `!th heat`: the board is built after its console, which it takes.
+    void setBoard(app::MainBoard& board) { board_ = &board; }
     // The task and the timer of the commands, made once: no heap after initialisation.
     [[nodiscard]] core::Status init();
     [[nodiscard]] bool readLine(char* out, size_t capacity) override;
@@ -54,6 +57,7 @@ class BenchConsole final : public hal::IConsole
 
     hal::IConsole& inner_;
     BenchPorts ports_;
+    app::MainBoard* board_ = nullptr;
 };
 
 } // namespace vertex::bench

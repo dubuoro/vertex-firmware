@@ -3860,7 +3860,7 @@ void test_a_hotend_that_does_not_warm_stops_both_boards()
 {
     static Rig rig;
     rig.boot();
-    heat(rig, 200);
+    TEST_ASSERT_EQUAL(Status::Ok, rig.main.setHotendTarget(200));
     rig.run(passesFor(rig, 0.15f));
     TEST_ASSERT_TRUE(rig.tool_heater.on());
     rig.run(passesFor(rig, 20.0f));
@@ -3875,13 +3875,18 @@ void heat(Rig& rig, uint8_t celsius, float kp)
     TEST_ASSERT_EQUAL(Status::Ok, rig.bus.a().send(proto::makeHeat(celsius, kp, 0.0f, 0.0f)));
 }
 
-// The share of the passes of the next seconds with the output on.
+// The toolhead alone, under a main board that only sends SYNC: the share of the passes with the
+// output on. A HEAT of the main board would replace the one the test sent.
 float heaterShare(Rig& rig, float seconds)
 {
     const uint32_t passes = passesFor(rig, seconds);
+    const uint32_t period = passesFor(rig, 0.1f);
     uint32_t on = 0;
     for (uint32_t i = 0; i < passes; ++i) {
-        rig.pass();
+        if (i % period == 0) {
+            TEST_ASSERT_EQUAL(Status::Ok, rig.bus.a().send(proto::makeSync(rig.clock.now())));
+        }
+        rig.pass(false);
         on += rig.tool_heater.on() ? 1U : 0U;
     }
     return static_cast<float>(on) / static_cast<float>(passes);
@@ -3892,17 +3897,19 @@ void test_the_heater_takes_the_duty_of_the_pid()
     static Rig rig;
     rig.boot();
     heat(rig, 100, 1.0f); // about 74 degC short: 74 of 255
-    rig.run(passesFor(rig, 0.3f));
+    (void)heaterShare(rig, 0.3f);
     TEST_ASSERT_FLOAT_WITHIN(0.06f, 0.29f, heaterShare(rig, 2.0f));
     heat(rig, 100, 0.0f);
-    rig.run(passesFor(rig, 0.3f));
+    (void)heaterShare(rig, 0.3f);
     TEST_ASSERT_EQUAL_FLOAT(0.0f, heaterShare(rig, 1.0f));
 }
 
 void test_a_target_needs_a_zero_first_and_stays_under_the_limit()
 {
     static Rig rig;
-    rig.boot();
+    TEST_ASSERT_EQUAL(Status::Ok, rig.tool.init());
+    TEST_ASSERT_EQUAL(Status::Ok,
+                      rig.bus.a().send(proto::makeHello(proto::MessageId::HelloMain, VERSION)));
     TEST_ASSERT_EQUAL(Status::Ok, rig.bus.a().send(proto::makeHeat(100, 20.0f, 0.0f, 0.0f)));
     TEST_ASSERT_EQUAL_FLOAT(0.0f, heaterShare(rig, 0.5f));
     heat(rig, 246);
@@ -3911,19 +3918,68 @@ void test_a_target_needs_a_zero_first_and_stays_under_the_limit()
     TEST_ASSERT_TRUE(heaterShare(rig, 0.5f) > 0.5f);
 }
 
-// A toolhead that reset and is back before the main board misses it keeps being sent the target.
-void test_a_restarted_toolhead_stays_off_under_a_repeated_target()
+void test_the_target_of_the_main_board_heats_the_toolhead()
 {
     static Rig rig;
     rig.boot();
-    heat(rig, 100);
-    TEST_ASSERT_TRUE(heaterShare(rig, 0.5f) > 0.5f);
+    TEST_ASSERT_EQUAL(Status::Ok, rig.main.setHotendTarget(100));
+    rig.run(passesFor(rig, 0.3f));
+    TEST_ASSERT_TRUE(rig.tool_heater.on());
+    TEST_ASSERT_EQUAL(Status::Ok, rig.main.setHotendTarget(0));
+    rig.run(3);
+    TEST_ASSERT_FALSE(rig.tool_heater.on());
+}
+
+void test_a_target_is_refused_over_the_limit_or_without_a_toolhead()
+{
+    static Rig rig;
+    TEST_ASSERT_EQUAL(Status::Ok, rig.main.init());
+    TEST_ASSERT_EQUAL(Status::Rejected, rig.main.setHotendTarget(100)); // INIT
+    static Rig up;
+    up.boot();
+    TEST_ASSERT_EQUAL(Status::HotendTargetRange, up.main.setHotendTarget(246));
+    TEST_ASSERT_EQUAL(Status::Ok, up.main.setHotendTarget(245));
+    up.tool_stalled = true;
+    up.run(passesFor(up, 0.4f));
+    TEST_ASSERT_EQUAL_UINT8(0, up.main.hotendTarget());
+    TEST_ASSERT_EQUAL(Status::ToolheadLinkDown, up.main.setHotendTarget(100));
+    TEST_ASSERT_EQUAL(Status::Ok, up.main.setHotendTarget(0));
+}
+
+void test_a_stop_of_either_board_clears_the_target()
+{
+    static Rig own;
+    own.boot();
+    TEST_ASSERT_EQUAL(Status::Ok, own.main.setHotendTarget(100));
+    own.console.type("M112");
+    own.run(3);
+    TEST_ASSERT_EQUAL_UINT8(0, own.main.hotendTarget());
+    TEST_ASSERT_EQUAL(Status::Rejected, own.main.setHotendTarget(100));
+
+    static Rig other;
+    other.boot();
+    TEST_ASSERT_EQUAL(Status::Ok, other.main.setHotendTarget(100));
+    other.tool.estop(EstopReason::Watchdog);
+    other.run(3);
+    TEST_ASSERT_EQUAL_UINT8(0, other.main.hotendTarget());
+}
+
+// Back before the main board misses it, the toolhead says its map is not locked.
+void test_a_toolhead_restarted_under_a_target_stays_off_and_the_target_is_cleared()
+{
+    static Rig rig;
+    rig.boot();
+    rig.run(passesFor(rig, 1.5f));
+    TEST_ASSERT_TRUE(rig.main.toolheadSynced());
+    TEST_ASSERT_EQUAL(Status::Ok, rig.main.setHotendTarget(100));
+    rig.run(passesFor(rig, 0.3f));
+    TEST_ASSERT_TRUE(rig.tool_heater.on());
     rig.restartToolhead();
     for (uint32_t i = 0; i < 10; ++i) {
-        TEST_ASSERT_EQUAL(Status::Ok, rig.bus.a().send(proto::makeHeat(100, 20.0f, 0.0f, 0.0f)));
         rig.run(passesFor(rig, 0.1f));
         TEST_ASSERT_FALSE(rig.tool_heater.on());
     }
+    TEST_ASSERT_EQUAL_UINT8(0, rig.main.hotendTarget());
 }
 
 void test_every_stop_turns_the_heater_off()
@@ -3931,26 +3987,26 @@ void test_every_stop_turns_the_heater_off()
     static Rig console;
     console.boot();
     TEST_ASSERT_FALSE(console.tool_heater.on());
-    heat(console, 100);
+    TEST_ASSERT_EQUAL(Status::Ok, console.main.setHotendTarget(100));
     console.run(passesFor(console, 0.15f));
     TEST_ASSERT_TRUE(console.tool_heater.on());
     console.console.type("M112");
     console.run(3);
     TEST_ASSERT_FALSE(console.tool_heater.on());
-    heat(console, 100); // latched: ignored
+    heat(console, 100); // latched: ignored by the toolhead
     console.run(passesFor(console, 0.15f));
     TEST_ASSERT_FALSE(console.tool_heater.on());
 
     static Rig local;
     local.boot();
-    heat(local, 100);
+    TEST_ASSERT_EQUAL(Status::Ok, local.main.setHotendTarget(100));
     local.run(passesFor(local, 0.15f));
     local.tool.estop(EstopReason::Watchdog);
     TEST_ASSERT_FALSE(local.tool_heater.on());
 
     static Rig boot;
     boot.boot();
-    heat(boot, 100);
+    TEST_ASSERT_EQUAL(Status::Ok, boot.main.setHotendTarget(100));
     boot.run(passesFor(boot, 0.15f));
     hal::CanFrame request;
     request.id = static_cast<uint32_t>(proto::MessageId::BootRequest);
@@ -3990,7 +4046,7 @@ void test_a_lost_link_cuts_the_heater()
 {
     static Rig rig;
     rig.boot();
-    heat(rig, 100);
+    TEST_ASSERT_EQUAL(Status::Ok, rig.main.setHotendTarget(100));
     rig.run(passesFor(rig, 0.15f));
     rig.run(passesFor(rig, 0.4f), false);
     TEST_ASSERT_EQUAL(EstopReason::LinkLost, rig.tool_latch.reason());
@@ -4042,7 +4098,7 @@ void test_a_toolhead_that_restarts_comes_back_with_the_heater_off()
 {
     static Rig rig;
     rig.boot();
-    heat(rig, 100);
+    TEST_ASSERT_EQUAL(Status::Ok, rig.main.setHotendTarget(100));
     rig.run(passesFor(rig, 0.15f));
     TEST_ASSERT_TRUE(rig.tool_heater.on());
     rig.restartToolhead();
@@ -4253,7 +4309,10 @@ int main()
     RUN_TEST(test_the_hotend_fan_runs_latched_and_without_a_reading);
     RUN_TEST(test_the_heater_takes_the_duty_of_the_pid);
     RUN_TEST(test_a_target_needs_a_zero_first_and_stays_under_the_limit);
-    RUN_TEST(test_a_restarted_toolhead_stays_off_under_a_repeated_target);
+    RUN_TEST(test_the_target_of_the_main_board_heats_the_toolhead);
+    RUN_TEST(test_a_target_is_refused_over_the_limit_or_without_a_toolhead);
+    RUN_TEST(test_a_stop_of_either_board_clears_the_target);
+    RUN_TEST(test_a_toolhead_restarted_under_a_target_stays_off_and_the_target_is_cleared);
     RUN_TEST(test_every_stop_turns_the_heater_off);
     RUN_TEST(test_a_lost_link_cuts_the_heater);
     RUN_TEST(test_no_heat_before_the_handshake_or_in_error);

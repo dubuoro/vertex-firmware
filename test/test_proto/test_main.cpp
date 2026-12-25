@@ -228,7 +228,7 @@ void test_a_bad_bench_line_is_refused_and_a_long_stall_is_rejected()
     TEST_ASSERT_EQUAL(core::Status::Rejected, proto::parseBenchLine("!dry 201", b));
     TEST_ASSERT_EQUAL(core::Status::Rejected, proto::parseBenchLine("!estop-rx 201", b));
     TEST_ASSERT_EQUAL(core::Status::Rejected, proto::parseBenchLine("!th stall 801", b));
-    TEST_ASSERT_EQUAL(core::Status::Rejected, proto::parseBenchLine("!th heat 251", b));
+    TEST_ASSERT_EQUAL(core::Status::Rejected, proto::parseBenchLine("!th heat 246", b));
     TEST_ASSERT_EQUAL(core::Status::ParseError, proto::parseBenchLine("!th heat", b));
 }
 

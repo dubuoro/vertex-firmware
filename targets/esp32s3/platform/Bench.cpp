@@ -242,8 +242,9 @@ void BenchConsole::run(const char* line)
             ports_.can.send(proto::makeBenchFrame(proto::BenchToolheadCommand::Stall, parsed.arg));
         break;
     case proto::BenchCommand::ThHeat:
-        status =
-            ports_.can.send(proto::makeBenchFrame(proto::BenchToolheadCommand::Heat, parsed.arg));
+        status = board_ == nullptr
+                     ? core::Status::Rejected
+                     : board_->setHotendTarget(static_cast<uint8_t>(parsed.arg)); // parsed to 245
         break;
     case proto::BenchCommand::ThDriver: {
         ports_.can.clearBenchReply();

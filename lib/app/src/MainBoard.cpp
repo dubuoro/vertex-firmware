@@ -36,6 +36,8 @@ const char* errorText(core::Status status)
         return "!! homing";
     case core::Status::ToolheadLinkDown:
         return "!! toolhead link down";
+    case core::Status::HotendTargetRange:
+        return "!! hotend target over 245";
     case core::Status::ToolheadEstop:
         return "!! toolhead in estop";
     case core::Status::ToolheadError:
@@ -225,6 +227,10 @@ void MainBoard::handleFrame(const hal::CanFrame& frame)
         if (proto::helloVersion(frame) == settings_.firmware_version) {
             toolhead_known_ = true;
             toolhead_state_ = proto::helloState(frame);
+            // A map that was locked and is not: the toolhead restarted, or lost the pairs.
+            if (toolhead_synced_ && !proto::helloSynced(frame)) {
+                hotend_c_ = 0;
+            }
             toolhead_synced_ = proto::helloSynced(frame);
             heard_ = ports_.clock.now();
             if (link_ == core::LinkState::Down && state_ != core::TopState::Init) {
@@ -402,6 +408,7 @@ void MainBoard::sendPeriodic()
         follow_up_due_ = true;
         driver_due_ = true;
         fan_due_ = true;
+        heat_due_ = true;
         // The answer to this is how the toolhead is seen after the handshake: one that restarted
         // is in INIT and takes it as its own, one that is latched says so (#98). Best effort: a
         // full queue loses one, the next period asks again.
@@ -459,6 +466,43 @@ void MainBoard::sendFan()
         core::Status::Ok) {
         fan_due_ = false;
         fan_said_ = duty;
+    }
+}
+
+core::Status MainBoard::setHotendTarget(uint8_t celsius)
+{
+    if (celsius > proto::MAX_HEAT_C) {
+        return core::Status::HotendTargetRange;
+    }
+    if (celsius > 0) {
+        const bool running = state_ == core::TopState::Idle || state_ == core::TopState::Active;
+        if (!running || ports_.latch.tripped() || updating()) {
+            return core::Status::Rejected;
+        }
+        if (toolheadStatus() != core::Status::Ok) {
+            return toolheadStatus();
+        }
+    }
+    hotend_c_ = celsius;
+    return core::Status::Ok;
+}
+
+// The target of the hotend and its gains: after each SYNC, a 0 included, which is what arms a
+// toolhead that started, and at once when the target changes (ADR 0031).
+void MainBoard::sendHeat()
+{
+    if (!config_ok_ || updating() ||
+        (state_ != core::TopState::Idle && state_ != core::TopState::Active)) {
+        return;
+    }
+    if (!heat_due_ && hotend_c_ == heat_said_) {
+        return;
+    }
+    const core::HeaterConfig& hotend = config_.hotend;
+    if (ports_.can.send(proto::makeHeat(hotend_c_, hotend.pid_kp, hotend.pid_ki, hotend.pid_kd)) ==
+        core::Status::Ok) {
+        heat_due_ = false;
+        heat_said_ = hotend_c_;
     }
 }
 
@@ -1340,7 +1384,12 @@ void MainBoard::poll()
         ports_.stream->poll(ports_.clock.now(), ports_.can); // after SYNC, which goes first
     }
     sendDriver(); // after what moved or stopped the drivers in this pass
+    // A target does not outlast a stop, nor a toolhead that cannot take it.
+    if (ports_.latch.tripped() || updating() || toolheadStatus() != core::Status::Ok) {
+        hotend_c_ = 0;
+    }
     sendFan();
+    sendHeat();
     pollUpdate();
     pollDrivers();
     pollMotionBeat();

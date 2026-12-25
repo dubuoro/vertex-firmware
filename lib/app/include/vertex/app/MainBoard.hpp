@@ -90,6 +90,10 @@ class MainBoard
     // Whether the toolhead holds a map of this board's clock, as its last hello said (time §3).
     bool toolheadSynced() const { return link_ == core::LinkState::Up && toolhead_synced_; }
     core::TopState toolheadState() const { return toolhead_state_; }
+    // Whole degrees Celsius, 0 is off. A target over proto::MAX_HEAT_C is refused, and one above 0
+    // with the board not in IDLE or ACTIVE or the toolhead unavailable. Cleared at every stop.
+    [[nodiscard]] core::Status setHotendTarget(uint8_t celsius);
+    uint8_t hotendTarget() const { return hotend_c_; }
     const core::MachineConfig& config() const { return config_; }
     // Where the last accepted line ends.
     float position(uint8_t axis) const { return position_mm_[axis]; }
@@ -144,6 +148,7 @@ class MainBoard
     void sendFollowUp();
     void sendDriver();
     void sendFan();
+    void sendHeat();
     // Every stop of the step output goes through here: E stops with it.
     void stopOutput();
     void watchLink();
@@ -195,6 +200,9 @@ class MainBoard
     bool driver_said_on_ = false;
     bool fan_due_ = false; // the toolhead is owed the duty of the part cooler
     uint8_t fan_said_ = 0;
+    uint8_t hotend_c_ = 0; // the target of the hotend
+    bool heat_due_ = false;
+    uint8_t heat_said_ = 0;
     core::Tick next_driver_read_{};
     bool driver_lost_ = false; // until the drivers are set up again
     uint8_t next_driver_ = 0;
