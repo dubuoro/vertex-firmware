@@ -28,7 +28,12 @@ toolhead. `!th heat 100` gives 20 s before the runaway stop, and the fault is ma
 | 5    | `!th heat 100`   | reset the toolhead (NRST) | D0 is low once it is up                         |
 | 6    | see the sequence | none                      | `!th pass` under 10 ms                          |
 
-Sequence of step 6, after a fresh reset of both boards: `!th heat 100`, `M998 X0 Y0 Z0`,
+Step 3 meets 310 ms by the link timeout alone, so the time from D1 to D0 is written down. Under
+200 ms the cut is that of `MAIN_BOOT`, since the timeout cannot fire before 300 ms less one `SYNC`
+period. From 200 ms up, `MAIN_BOOT` was not exercised on the bench and rests on the host test.
+
+Sequence of step 6, after a fresh reset of both boards: `!th pass` once, which clears the passes of
+the boot and of the driver setup, then `!th heat 100`, `M998 X0 Y0 Z0`,
 `G1 X20 E20 F300`, then `!th pass` before the 20 s end.
 
 ## Not covered
