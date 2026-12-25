@@ -229,7 +229,7 @@ void MainBoard::handleFrame(const hal::CanFrame& frame)
             toolhead_state_ = proto::helloState(frame);
             // A map that was locked and is not: the toolhead restarted, or lost the pairs.
             if (toolhead_synced_ && !proto::helloSynced(frame)) {
-                hotend_c_ = 0;
+                dropHotendTarget();
             }
             toolhead_synced_ = proto::helloSynced(frame);
             heard_ = ports_.clock.now();
@@ -482,6 +482,10 @@ core::Status MainBoard::setHotendTarget(uint8_t celsius)
         if (toolheadStatus() != core::Status::Ok) {
             return toolheadStatus();
         }
+        // Without its map a restart of the toolhead would go unseen, and the target never taken.
+        if (!toolheadSynced()) {
+            return core::Status::ToolheadNotSynced;
+        }
     }
     hotend_c_ = celsius;
     return core::Status::Ok;
@@ -503,6 +507,15 @@ void MainBoard::sendHeat()
         core::Status::Ok) {
         heat_due_ = false;
         heat_said_ = hotend_c_;
+    }
+}
+
+// A target the board drops by itself is said, or the cold hotend looks like a fault of its own.
+void MainBoard::dropHotendTarget()
+{
+    if (hotend_c_ != 0) {
+        hotend_c_ = 0;
+        notify("hotend target cleared");
     }
 }
 
@@ -1386,7 +1399,7 @@ void MainBoard::poll()
     sendDriver(); // after what moved or stopped the drivers in this pass
     // A target does not outlast a stop, nor a toolhead that cannot take it.
     if (ports_.latch.tripped() || updating() || toolheadStatus() != core::Status::Ok) {
-        hotend_c_ = 0;
+        dropHotendTarget();
     }
     sendFan();
     sendHeat();

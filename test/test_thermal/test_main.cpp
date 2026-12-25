@@ -1,4 +1,5 @@
 // Host test of the protection of a heater (#258): each fault and each limit on both sides.
+#include <cmath>
 #include <unity.h>
 
 #include "vertex/thermal/HeaterControl.hpp"
@@ -53,7 +54,7 @@ uint16_t countFor(float degrees)
     return count;
 }
 
-constexpr thermal::PidGains GAINS{20.0f, 1.0f, 100.0f};
+constexpr thermal::PidGains GAINS{20.4f, 1.53f, 76.5f};
 
 // The block of the spike of #21: 40 W, 22 J/K, 0.15 W/K, a sensor 3 s behind.
 struct Block
@@ -126,6 +127,29 @@ void test_a_lowered_target_gives_no_power()
     b.run(245.0f, 300.0f);
     b.run(180.0f, 1.0f);
     TEST_ASSERT_EQUAL_FLOAT(0.0f, b.duty);
+}
+
+// The count the thermistor of the hotend gives at a temperature (hardware §2).
+uint16_t countAt(float degrees)
+{
+    const float ohm = 100000.0f * std::exp(3950.0f * (1.0f / (degrees + 273.15f) - 1.0f / 298.15f));
+    return static_cast<uint16_t>(4095.0f * ohm / (ohm + 4700.0f) + 0.5f);
+}
+
+// The protection over what the control really does, going down as well as up.
+void test_the_protection_is_quiet_as_the_target_changes()
+{
+    Block b;
+    thermal::HeaterProtection protection{thermal::Limits{}};
+    uint64_t ticks = 0;
+    const float targets[] = {200.0f, 245.0f, 180.0f, 60.0f, 200.0f, 206.0f, 100.0f};
+    for (const float target : targets) {
+        for (int i = 0; i < 40000; ++i) { // 400 s
+            b.run(target, 0.01f);
+            ticks += 20000;
+            is(Fault::None, protection.sample(countAt(b.sensor), target, core::Tick(ticks)));
+        }
+    }
 }
 
 void test_target_zero_and_reset_clear_the_integral()
@@ -253,6 +277,7 @@ int main()
     RUN_TEST(test_overshoot_at_the_highest_target);
     RUN_TEST(test_no_windup_after_a_long_saturation);
     RUN_TEST(test_a_lowered_target_gives_no_power);
+    RUN_TEST(test_the_protection_is_quiet_as_the_target_changes);
     RUN_TEST(test_target_zero_and_reset_clear_the_integral);
     RUN_TEST(test_no_gains_no_heat);
     RUN_TEST(test_the_mean_of_the_slots_is_the_duty);

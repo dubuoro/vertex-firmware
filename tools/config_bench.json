@@ -62,9 +62,9 @@
   "hotend": {
     "thermistor_beta": 3950.0,
     "thermistor_r25_ohm": 100000.0,
-    "pid_kp": 20.0,
-    "pid_ki": 1.0,
-    "pid_kd": 100.0
+    "pid_kp": 20.4,
+    "pid_ki": 1.53,
+    "pid_kd": 76.5
   }
 }
 

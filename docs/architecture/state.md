@@ -132,7 +132,7 @@ are answered `// ignored:` and `ok`. The commands are in [G-code](gcode.md).
   ([link messages](link.md) §1), up to 245 °C. The toolhead holds it by a PID every 100 ms, on the
   mean of the readings, and switches the output at each 10 ms pass for the mean duty. The main board
   clears it at a stop, a lost link, a toolhead in `ESTOP` or `ERROR`, an update and a time map no
-  longer locked ([ADR 0031](../adr/0031-hotend-target-over-the-link.md)).
+  longer locked, says so, and takes no target before the map is locked ([ADR 0031](../adr/0031-hotend-target-over-the-link.md)).
 - A fault of the hotend's sensor or temperature ([safety](safety.md) §2) is an `estop` of the
   toolhead, whatever the heater was doing.
 - With the heater on and the link `DOWN` for 300 ms (three SYNC periods of 100 ms) the toolhead cuts

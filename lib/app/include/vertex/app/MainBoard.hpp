@@ -91,7 +91,8 @@ class MainBoard
     bool toolheadSynced() const { return link_ == core::LinkState::Up && toolhead_synced_; }
     core::TopState toolheadState() const { return toolhead_state_; }
     // Whole degrees Celsius, 0 is off. A target over proto::MAX_HEAT_C is refused, and one above 0
-    // with the board not in IDLE or ACTIVE or the toolhead unavailable. Cleared at every stop.
+    // with the board not in IDLE or ACTIVE or the toolhead unavailable or not synced. Cleared at
+    // every stop.
     [[nodiscard]] core::Status setHotendTarget(uint8_t celsius);
     uint8_t hotendTarget() const { return hotend_c_; }
     const core::MachineConfig& config() const { return config_; }
@@ -149,6 +150,7 @@ class MainBoard
     void sendDriver();
     void sendFan();
     void sendHeat();
+    void dropHotendTarget();
     // Every stop of the step output goes through here: E stops with it.
     void stopOutput();
     void watchLink();

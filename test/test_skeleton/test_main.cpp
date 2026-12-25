@@ -3818,6 +3818,15 @@ uint32_t passesFor(const Rig& rig, float seconds)
 
 void heat(Rig& rig, uint8_t celsius, float kp = 20.0f);
 
+// A target is taken once the toolhead holds the time map, a second or so after the handshake.
+void setTarget(Rig& rig, uint8_t celsius)
+{
+    for (uint32_t i = 0; i < 4000 && !rig.main.toolheadSynced(); ++i) {
+        rig.pass();
+    }
+    TEST_ASSERT_EQUAL(Status::Ok, rig.main.setHotendTarget(celsius));
+}
+
 void expectThermalStop(Rig& rig, EstopReason reason, const char* said)
 {
     rig.run(3);
@@ -3860,7 +3869,7 @@ void test_a_hotend_that_does_not_warm_stops_both_boards()
 {
     static Rig rig;
     rig.boot();
-    TEST_ASSERT_EQUAL(Status::Ok, rig.main.setHotendTarget(200));
+    setTarget(rig, 200);
     rig.run(passesFor(rig, 0.15f));
     TEST_ASSERT_TRUE(rig.tool_heater.on());
     rig.run(passesFor(rig, 20.0f));
@@ -3922,7 +3931,7 @@ void test_the_target_of_the_main_board_heats_the_toolhead()
 {
     static Rig rig;
     rig.boot();
-    TEST_ASSERT_EQUAL(Status::Ok, rig.main.setHotendTarget(100));
+    setTarget(rig, 100);
     rig.run(passesFor(rig, 0.3f));
     TEST_ASSERT_TRUE(rig.tool_heater.on());
     TEST_ASSERT_EQUAL(Status::Ok, rig.main.setHotendTarget(0));
@@ -3938,7 +3947,7 @@ void test_a_target_is_refused_over_the_limit_or_without_a_toolhead()
     static Rig up;
     up.boot();
     TEST_ASSERT_EQUAL(Status::HotendTargetRange, up.main.setHotendTarget(246));
-    TEST_ASSERT_EQUAL(Status::Ok, up.main.setHotendTarget(245));
+    setTarget(up, 245);
     up.tool_stalled = true;
     up.run(passesFor(up, 0.4f));
     TEST_ASSERT_EQUAL_UINT8(0, up.main.hotendTarget());
@@ -3946,11 +3955,21 @@ void test_a_target_is_refused_over_the_limit_or_without_a_toolhead()
     TEST_ASSERT_EQUAL(Status::Ok, up.main.setHotendTarget(0));
 }
 
+// Before the map is locked a restart of the toolhead would go unseen, and the target never taken.
+void test_a_target_is_refused_until_the_toolhead_is_synced()
+{
+    static Rig rig;
+    rig.boot();
+    TEST_ASSERT_FALSE(rig.main.toolheadSynced());
+    TEST_ASSERT_EQUAL(Status::ToolheadNotSynced, rig.main.setHotendTarget(100));
+    TEST_ASSERT_EQUAL(Status::Ok, rig.main.setHotendTarget(0));
+}
+
 void test_a_stop_of_either_board_clears_the_target()
 {
     static Rig own;
     own.boot();
-    TEST_ASSERT_EQUAL(Status::Ok, own.main.setHotendTarget(100));
+    setTarget(own, 100);
     own.console.type("M112");
     own.run(3);
     TEST_ASSERT_EQUAL_UINT8(0, own.main.hotendTarget());
@@ -3958,10 +3977,12 @@ void test_a_stop_of_either_board_clears_the_target()
 
     static Rig other;
     other.boot();
-    TEST_ASSERT_EQUAL(Status::Ok, other.main.setHotendTarget(100));
+    setTarget(other, 100);
     other.tool.estop(EstopReason::Watchdog);
     other.run(3);
     TEST_ASSERT_EQUAL_UINT8(0, other.main.hotendTarget());
+    TEST_ASSERT_TRUE(other.console.wrote("hotend target cleared"));
+    TEST_ASSERT_TRUE(other.web.wrote("hotend target cleared"));
 }
 
 // Back before the main board misses it, the toolhead says its map is not locked.
@@ -3971,7 +3992,7 @@ void test_a_toolhead_restarted_under_a_target_stays_off_and_the_target_is_cleare
     rig.boot();
     rig.run(passesFor(rig, 1.5f));
     TEST_ASSERT_TRUE(rig.main.toolheadSynced());
-    TEST_ASSERT_EQUAL(Status::Ok, rig.main.setHotendTarget(100));
+    setTarget(rig, 100);
     rig.run(passesFor(rig, 0.3f));
     TEST_ASSERT_TRUE(rig.tool_heater.on());
     rig.restartToolhead();
@@ -3980,6 +4001,7 @@ void test_a_toolhead_restarted_under_a_target_stays_off_and_the_target_is_cleare
         TEST_ASSERT_FALSE(rig.tool_heater.on());
     }
     TEST_ASSERT_EQUAL_UINT8(0, rig.main.hotendTarget());
+    TEST_ASSERT_TRUE(rig.console.wrote("hotend target cleared"));
 }
 
 void test_every_stop_turns_the_heater_off()
@@ -3987,7 +4009,7 @@ void test_every_stop_turns_the_heater_off()
     static Rig console;
     console.boot();
     TEST_ASSERT_FALSE(console.tool_heater.on());
-    TEST_ASSERT_EQUAL(Status::Ok, console.main.setHotendTarget(100));
+    setTarget(console, 100);
     console.run(passesFor(console, 0.15f));
     TEST_ASSERT_TRUE(console.tool_heater.on());
     console.console.type("M112");
@@ -3999,14 +4021,14 @@ void test_every_stop_turns_the_heater_off()
 
     static Rig local;
     local.boot();
-    TEST_ASSERT_EQUAL(Status::Ok, local.main.setHotendTarget(100));
+    setTarget(local, 100);
     local.run(passesFor(local, 0.15f));
     local.tool.estop(EstopReason::Watchdog);
     TEST_ASSERT_FALSE(local.tool_heater.on());
 
     static Rig boot;
     boot.boot();
-    TEST_ASSERT_EQUAL(Status::Ok, boot.main.setHotendTarget(100));
+    setTarget(boot, 100);
     boot.run(passesFor(boot, 0.15f));
     hal::CanFrame request;
     request.id = static_cast<uint32_t>(proto::MessageId::BootRequest);
@@ -4046,7 +4068,7 @@ void test_a_lost_link_cuts_the_heater()
 {
     static Rig rig;
     rig.boot();
-    TEST_ASSERT_EQUAL(Status::Ok, rig.main.setHotendTarget(100));
+    setTarget(rig, 100);
     rig.run(passesFor(rig, 0.15f));
     rig.run(passesFor(rig, 0.4f), false);
     TEST_ASSERT_EQUAL(EstopReason::LinkLost, rig.tool_latch.reason());
@@ -4098,7 +4120,7 @@ void test_a_toolhead_that_restarts_comes_back_with_the_heater_off()
 {
     static Rig rig;
     rig.boot();
-    TEST_ASSERT_EQUAL(Status::Ok, rig.main.setHotendTarget(100));
+    setTarget(rig, 100);
     rig.run(passesFor(rig, 0.15f));
     TEST_ASSERT_TRUE(rig.tool_heater.on());
     rig.restartToolhead();
@@ -4311,6 +4333,7 @@ int main()
     RUN_TEST(test_a_target_needs_a_zero_first_and_stays_under_the_limit);
     RUN_TEST(test_the_target_of_the_main_board_heats_the_toolhead);
     RUN_TEST(test_a_target_is_refused_over_the_limit_or_without_a_toolhead);
+    RUN_TEST(test_a_target_is_refused_until_the_toolhead_is_synced);
     RUN_TEST(test_a_stop_of_either_board_clears_the_target);
     RUN_TEST(test_a_toolhead_restarted_under_a_target_stays_off_and_the_target_is_cleared);
     RUN_TEST(test_every_stop_turns_the_heater_off);
