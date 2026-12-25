@@ -59,7 +59,7 @@ sets its latch and stops its outputs, and with the heater on and no `SYNC` for 3
 heater alone and goes to `ESTOP` ([state](state.md) §5). Every stop of the toolhead turns the hotend
 gate off. The faults of the hotend are these, on the raw count where no conversion is needed:
 
-- an open sensor, a short or a failed read, and 250 °C or more, watched whether or not it heats;
+- an open sensor, a short or a failed read, and 255 °C or more, watched whether or not it heats;
 - more than 5 °C under the target and no gain of 2 °C in 20 s;
 - once the target was reached, 120 °C·s of shortfall below that 5 °C.
 

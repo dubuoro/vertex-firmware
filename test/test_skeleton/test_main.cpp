@@ -3849,7 +3849,7 @@ void test_an_over_temperature_stops_both_boards()
 {
     static Rig rig;
     rig.boot();
-    rig.tool_sensor.count = 273;
+    rig.tool_sensor.count = 255;
     rig.run(passesFor(rig, 0.05f));
     expectThermalStop(rig, EstopReason::ThermalOverTemp, "!! toolhead: hotend over temperature");
 }

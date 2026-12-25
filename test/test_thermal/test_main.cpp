@@ -65,8 +65,9 @@ void test_sensor_limits()
 
 void test_over_temperature()
 {
-    is(Fault::OverTemp, Run{}.at(273, 0.0f));
-    is(Fault::None, Run{}.at(274, 0.0f));
+    is(Fault::OverTemp, Run{}.at(255, 0.0f)); // 255 degC
+    is(Fault::None, Run{}.at(256, 0.0f));
+    TEST_ASSERT_FLOAT_WITHIN(1.0f, 255.0f, thermal::celsius(255));
 }
 
 void test_celsius()
