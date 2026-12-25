@@ -1,6 +1,7 @@
 // Host test of the protection of a heater (#258): each fault and each limit on both sides.
 #include <unity.h>
 
+#include "vertex/thermal/HeaterControl.hpp"
 #include "vertex/thermal/HeaterProtection.hpp"
 
 using namespace vertex;
@@ -52,7 +53,115 @@ uint16_t countFor(float degrees)
     return count;
 }
 
+constexpr thermal::PidGains GAINS{20.0f, 1.0f, 100.0f};
+
+// The block of the spike of #21: 40 W, 22 J/K, 0.15 W/K, a sensor 3 s behind.
+struct Block
+{
+    float block = 25.0f;
+    float sensor = 25.0f;
+    float peak = 25.0f;
+    float lowest = 1000.0f; // of the sensor, since settle()
+    thermal::Pid pid;
+    thermal::DutyAccumulator out;
+    float duty = 0.0f;
+    float sum = 0.0f;
+    int slot = 0;
+
+    void run(float target, float seconds, const thermal::PidGains& gains = GAINS)
+    {
+        for (int i = 0; i < static_cast<int>(seconds * 100.0f); ++i) {
+            sum += sensor;
+            if (++slot == 10) {
+                duty = pid.update(sum / 10.0f, target, 0.1f, gains);
+                sum = 0.0f;
+                slot = 0;
+            }
+            const float power = out.step(duty) ? 40.0f : 0.0f;
+            block += 0.01f * (power - 0.15f * (block - 25.0f)) / 22.0f;
+            sensor += 0.01f * (block - sensor) / 3.0f;
+            peak = sensor > peak ? sensor : peak;
+            lowest = sensor < lowest ? sensor : lowest;
+        }
+    }
+    void settle()
+    {
+        peak = sensor;
+        lowest = sensor;
+    }
+};
+
 } // namespace
+
+void test_holds_200_and_overshoots_at_most_5()
+{
+    Block b;
+    b.run(200.0f, 200.0f);
+    TEST_ASSERT_TRUE(b.peak <= 205.0f);
+    b.settle();
+    b.run(200.0f, 300.0f);
+    TEST_ASSERT_TRUE(b.lowest >= 198.0f && b.peak <= 202.0f);
+}
+
+void test_overshoot_at_the_highest_target()
+{
+    Block b;
+    b.run(245.0f, 300.0f);
+    TEST_ASSERT_TRUE(b.peak <= 250.0f);
+    TEST_ASSERT_FLOAT_WITHIN(2.0f, 245.0f, b.sensor);
+}
+
+void test_no_windup_after_a_long_saturation()
+{
+    thermal::Pid pid;
+    for (int i = 0; i < 6000; ++i) { // 10 min cold at full duty
+        TEST_ASSERT_EQUAL_FLOAT(1.0f, pid.update(25.0f, 200.0f, 0.1f, GAINS));
+    }
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, pid.update(215.0f, 200.0f, 0.1f, GAINS));
+}
+
+void test_a_lowered_target_gives_no_power()
+{
+    Block b;
+    b.run(245.0f, 300.0f);
+    b.run(180.0f, 1.0f);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, b.duty);
+}
+
+void test_target_zero_and_reset_clear_the_integral()
+{
+    thermal::Pid pid;
+    const thermal::PidGains only_i{0.0f, 1.0f, 0.0f};
+    for (int i = 0; i < 100; ++i) {
+        pid.update(190.0f, 200.0f, 0.1f, only_i);
+    }
+    TEST_ASSERT_TRUE(pid.update(200.0f, 200.0f, 0.1f, only_i) > 0.0f);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, pid.update(200.0f, 0.0f, 0.1f, only_i));
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, pid.update(200.0f, 200.0f, 0.1f, only_i));
+    pid.update(190.0f, 200.0f, 0.1f, only_i);
+    pid.reset();
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, pid.update(200.0f, 200.0f, 0.1f, only_i));
+}
+
+void test_no_gains_no_heat()
+{
+    Block b;
+    b.run(200.0f, 30.0f, {0.0f, 0.0f, 0.0f});
+    TEST_ASSERT_EQUAL_FLOAT(25.0f, b.block);
+}
+
+void test_the_mean_of_the_slots_is_the_duty()
+{
+    const float duties[] = {0.0f, 0.004f, 0.3f, 0.5f, 0.999f, 1.0f};
+    for (const float duty : duties) {
+        thermal::DutyAccumulator out;
+        int on = 0;
+        for (int i = 0; i < 1000; ++i) {
+            on += out.step(duty) ? 1 : 0;
+        }
+        TEST_ASSERT_INT_WITHIN(1, static_cast<int>(duty * 1000.0f + 0.5f), on);
+    }
+}
 
 void test_sensor_limits()
 {
@@ -140,5 +249,12 @@ int main()
     RUN_TEST(test_target_change_restarts);
     RUN_TEST(test_late_sample_capped);
     RUN_TEST(test_off_is_quiet);
+    RUN_TEST(test_holds_200_and_overshoots_at_most_5);
+    RUN_TEST(test_overshoot_at_the_highest_target);
+    RUN_TEST(test_no_windup_after_a_long_saturation);
+    RUN_TEST(test_a_lowered_target_gives_no_power);
+    RUN_TEST(test_target_zero_and_reset_clear_the_integral);
+    RUN_TEST(test_no_gains_no_heat);
+    RUN_TEST(test_the_mean_of_the_slots_is_the_duty);
     return UNITY_END();
 }
