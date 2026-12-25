@@ -261,6 +261,40 @@ void test_off_is_quiet()
     is(Fault::None, run.hold(HOT, 0.0f, 100.0f));
 }
 
+// The bed: 33 kOhm pull-up, and an ADC that saturates near 3.1 V (#262).
+constexpr thermal::Thermistor BED{3950.0f, 100000.0f, 33000.0f};
+
+void test_the_thermistor_of_the_bed()
+{
+    TEST_ASSERT_UINT16_WITHIN(2, 3079, thermal::countAt(25.0f, BED));
+    TEST_ASSERT_UINT16_WITHIN(2, 1759, thermal::countAt(60.0f, BED));
+    TEST_ASSERT_FLOAT_WITHIN(0.5f, 60.0f, thermal::celsius(1759, BED));
+}
+
+void test_the_limits_of_the_bed()
+{
+    const thermal::Limits limits = thermal::bedLimits(BED, 110.0f);
+    thermal::HeaterProtection protection{limits};
+    // 3847 is 3.1 V, where the ADC saturates: an open sensor, not a cold bed.
+    is(Fault::Sensor, protection.sample(3847, 0.0f, core::Tick(0)));
+    is(Fault::OverTemp, protection.sample(thermal::countAt(111.0f, BED), 0.0f, core::Tick(1)));
+    is(Fault::None, protection.sample(thermal::countAt(109.0f, BED), 0.0f, core::Tick(2)));
+}
+
+void test_a_bed_has_60_s_to_gain_2_degc()
+{
+    thermal::HeaterProtection protection{thermal::bedLimits(BED, 110.0f)};
+    const uint16_t room = thermal::countAt(25.0f, BED);
+    Fault fault = Fault::None;
+    uint32_t samples = 0;
+    while (fault == Fault::None && samples < 7000) {
+        ++samples; // one each 10 ms
+        fault = protection.sample(room, 60.0f, core::Tick(uint64_t{samples} * 20000U));
+    }
+    is(Fault::Runaway, fault);
+    TEST_ASSERT_UINT32_WITHIN(2, 6001, samples);
+}
+
 int main()
 {
     UNITY_BEGIN();
@@ -281,5 +315,8 @@ int main()
     RUN_TEST(test_target_zero_and_reset_clear_the_integral);
     RUN_TEST(test_no_gains_no_heat);
     RUN_TEST(test_the_mean_of_the_slots_is_the_duty);
+    RUN_TEST(test_the_thermistor_of_the_bed);
+    RUN_TEST(test_the_limits_of_the_bed);
+    RUN_TEST(test_a_bed_has_60_s_to_gain_2_degc);
     return UNITY_END();
 }
