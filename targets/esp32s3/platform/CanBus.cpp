@@ -2,6 +2,7 @@
 
 #include "freertos/task.h"
 
+#include "Platform.hpp"
 #include "StepOutput.hpp"
 #include "vertex/core/assertion.hpp"
 #include "vertex/proto/Messages.hpp"
@@ -214,6 +215,7 @@ bool CanBus::onReceive(twai_node_handle_t node, const twai_rx_done_event_data_t*
 #endif
         if (proto::isEstop(received) && bus.estop_latch_ != nullptr) {
             bus.estop_latch_->trip(core::EstopReason::Remote);
+            platform::bedHeaterOffNow();
             bus.estop_steps_->abort();
         }
         (void)bus.received_.push(received);

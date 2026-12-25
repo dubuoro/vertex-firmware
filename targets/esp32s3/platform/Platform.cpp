@@ -24,6 +24,14 @@ constexpr gpio_num_t DRIVER_ENABLE_PIN = GPIO_NUM_8;
 static_assert(DRIVER_ENABLE_PIN < 32, "the first of the two output registers");
 constexpr uint32_t DRIVER_ENABLE_BIT = 1U << DRIVER_ENABLE_PIN;
 
+// BED_HEATER and BED_THERM (hardware §1.1).
+constexpr gpio_num_t BED_PIN = GPIO_NUM_38;
+static_assert(BED_PIN >= 32, "the second of the two output registers");
+constexpr uint32_t BED_BIT = 1U << (BED_PIN - 32);
+constexpr adc_channel_t BED_CHANNEL = ADC_CHANNEL_0; // GPIO 1 on ADC1
+constexpr int ADC_RAW_FULL = 4095;
+constexpr int REFERENCE_MV = 3300; // the rail of the pull-up
+
 // TMC_UART_TX and TMC_UART_RX (hardware §1.1).
 constexpr gpio_num_t DRIVER_TX_PIN = GPIO_NUM_18;
 constexpr gpio_num_t DRIVER_RX_PIN = GPIO_NUM_17;
@@ -54,6 +62,71 @@ void raiseStateTask()
 void disableDriversNow()
 {
     REG_WRITE(GPIO_OUT_W1TS_REG, DRIVER_ENABLE_BIT);
+}
+
+void bedHeaterOffNow()
+{
+    REG_WRITE(GPIO_OUT1_W1TC_REG, BED_BIT);
+}
+
+bool bedHeaterOnNow()
+{
+    return (REG_READ(GPIO_OUT1_REG) & BED_BIT) != 0;
+}
+
+core::Status BedGate::init()
+{
+    // The level before the direction, so the pin is never driven high.
+    bedHeaterOffNow();
+    gpio_config_t config{};
+    config.pin_bit_mask = 1ULL << BED_PIN;
+    config.mode = GPIO_MODE_OUTPUT;
+    return gpio_config(&config) == ESP_OK ? core::Status::Ok : core::Status::IoError;
+}
+
+void BedGate::set(bool on)
+{
+    REG_WRITE(on ? GPIO_OUT1_W1TS_REG : GPIO_OUT1_W1TC_REG, BED_BIT);
+}
+
+void BedGate::off()
+{
+    bedHeaterOffNow();
+}
+
+core::Status BedSensor::init()
+{
+    adc_oneshot_unit_init_cfg_t unit{};
+    unit.unit_id = ADC_UNIT_1;
+    adc_oneshot_chan_cfg_t channel{};
+    channel.atten = ADC_ATTEN_DB_12;
+    channel.bitwidth = ADC_BITWIDTH_12;
+    adc_cali_curve_fitting_config_t calibration{};
+    calibration.unit_id = ADC_UNIT_1;
+    calibration.chan = BED_CHANNEL;
+    calibration.atten = ADC_ATTEN_DB_12;
+    calibration.bitwidth = ADC_BITWIDTH_12;
+    const bool ok = adc_oneshot_new_unit(&unit, &unit_) == ESP_OK &&
+                    adc_oneshot_config_channel(unit_, BED_CHANNEL, &channel) == ESP_OK &&
+                    adc_cali_create_scheme_curve_fitting(&calibration, &calibration_) == ESP_OK;
+    return ok ? core::Status::Ok : core::Status::IoError;
+}
+
+core::Status BedSensor::read(uint16_t& count)
+{
+    int raw = 0;
+    int mv = 0;
+    // Without its calibration the reading means nothing: a failed read is a sensor fault.
+    if (calibration_ == nullptr || adc_oneshot_read(unit_, BED_CHANNEL, &raw) != ESP_OK ||
+        adc_cali_raw_to_voltage(calibration_, raw, &mv) != ESP_OK) {
+        return core::Status::IoError;
+    }
+    const int scaled = mv * ADC_RAW_FULL / REFERENCE_MV;
+    // A saturated converter says the voltage is over its range, not what it is.
+    count = static_cast<uint16_t>(raw >= ADC_RAW_FULL || scaled > ADC_RAW_FULL ? ADC_RAW_FULL
+                                  : scaled < 0                                 ? 0
+                                                                               : scaled);
+    return core::Status::Ok;
 }
 
 core::Status DriverEnable::init()

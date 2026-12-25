@@ -5,6 +5,8 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "esp_adc/adc_cali.h"
+#include "esp_adc/adc_oneshot.h"
 #include "esp_partition.h"
 
 #include "driver/gptimer.h"
@@ -19,6 +21,8 @@
 #include "vertex/hal/IDriverEnable.hpp"
 #include "vertex/hal/IEndStops.hpp"
 #include "vertex/hal/IFlash.hpp"
+#include "vertex/hal/IHeater.hpp"
+#include "vertex/hal/IHeaterSensor.hpp"
 #include "vertex/hal/ITickSource.hpp"
 #include "vertex/hal/IWatchdog.hpp"
 
@@ -44,11 +48,43 @@ void raiseStateTask();
 // ISR-SAFE
 VERTEX_RAM_CODE void disableDriversNow();
 
+// Drives the gate of the bed heater low, with no object and no flash, and reads what it was last
+// told. The pin has to be an output already (BedGate::init).
+// ISR-SAFE
+VERTEX_RAM_CODE void bedHeaterOffNow();
+// ISR-SAFE
+VERTEX_RAM_CODE bool bedHeaterOnNow();
+
 // The e-stop of a context that cannot wait for the state task, with nothing but registers: the
-// drivers off, the latch tripped with `reason` and the step output aborted (#26). Needs
+// drivers and the bed off, the latch tripped with `reason` and the step output aborted (#26). Needs
 // setAssertTargets first.
 // ISR-SAFE
 VERTEX_RAM_CODE void cutOutputsNow(core::EstopReason reason);
+
+// The gate of the MOSFET of the bed, high is on (hardware §1.1).
+class BedGate final : public hal::IHeater
+{
+  public:
+    // Makes the pin an output, low. First thing at boot, with the drivers.
+    [[nodiscard]] core::Status init();
+    void set(bool on) override;
+    // ISR-SAFE
+    VERTEX_RAM_CODE void off() override;
+    bool on() const override { return bedHeaterOnNow(); }
+};
+
+// The thermistor of the bed on ADC1 (hardware §1.1). The count is proportional to the voltage at
+// the pin, 0 to 4095 for 0 to 3.3 V: the raw scale of the chip is not linear and ends under it.
+class BedSensor final : public hal::IHeaterSensor
+{
+  public:
+    [[nodiscard]] core::Status init();
+    [[nodiscard]] core::Status read(uint16_t& count) override;
+
+  private:
+    adc_oneshot_unit_handle_t unit_ = nullptr;
+    adc_cali_handle_t calibration_ = nullptr;
+};
 
 // X_MIN, Y_MIN and Z_MIN with the internal pull-up, so an open or unwired input reads as pressed
 // (hardware §1.2). The rising edge of the armed one aborts the step output from its interrupt.

@@ -94,7 +94,7 @@ void motionTask(void* context)
 #endif
         const core::Tick now = job.clock->now();
         const uint32_t passes = job.state_passes->load(std::memory_order_relaxed);
-        if (!job.steps->running()) {
+        if (!job.steps->running() && !bedHeaterOnNow()) {
             state_watch.rearm(now, passes); // nothing is put out: nothing to cut
         } else if (state_watch.stale(now, passes)) {
             cutOutputsNow(core::EstopReason::Watchdog);
