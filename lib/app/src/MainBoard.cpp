@@ -1123,8 +1123,9 @@ void MainBoard::runLine(const char* line, hal::IConsole& from)
                                command.type == gcode::CommandType::SaveState ||
                                command.type == gcode::CommandType::RestoreState);
     // A wait for a temperature lets the report and the way out of it pass.
-    const bool past_heating = heating_ && (command.type == gcode::CommandType::ReportTemp ||
-                                           command.type == gcode::CommandType::HeatersOff);
+    const bool past_heating = holding_ && held_.type == gcode::CommandType::HotendWait &&
+                              (command.type == gcode::CommandType::ReportTemp ||
+                               command.type == gcode::CommandType::HeatersOff);
     if (holding_ && !own_modes && !past_heating &&
         command.type != gcode::CommandType::EmergencyStop &&
         command.type != gcode::CommandType::Pause && command.type != gcode::CommandType::Resume) {
@@ -1269,6 +1270,12 @@ void MainBoard::perform(gcode::Command command)
         break;
     case gcode::CommandType::HeatersOff:
         status = setHotendTarget(0);
+        // An M109 still waiting for the moves would set its target after this: it ends instead,
+        // with no target to match, in the pass that answers this line.
+        if (holding_ && held_.type == gcode::CommandType::HotendWait) {
+            heating_ = true;
+            awaited_c_ = UINT8_MAX;
+        }
         break;
     case gcode::CommandType::ReportTemp:
         reportTemperature();

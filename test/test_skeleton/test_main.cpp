@@ -3916,6 +3916,22 @@ void test_the_wait_of_m109_ends_with_the_target_or_a_stop()
     TEST_ASSERT_EQUAL_UINT8(0, rig.main.hotendTarget());
 }
 
+void test_the_cooldown_cancels_an_m109_that_still_waits_for_the_moves()
+{
+    static Rig rig;
+    bootWithReading(rig);
+    rig.console.type("G1 X10 F600");
+    rig.run(3);
+    (void)answer(rig, "M109 S100");
+    TEST_ASSERT_EQUAL_STRING("ok T:26.4 /0.0", answer(rig, "M105"));
+    const size_t before = rig.console.answers();
+    (void)answer(rig, "TURN_OFF_HEATERS");
+    TEST_ASSERT_EQUAL(before + 2, rig.console.answers()); // its ok, then the end of the M109
+    TEST_ASSERT_EQUAL_STRING("!! hotend target changed", rig.console.lastOutput());
+    rig.run(passesFor(rig, 2.0f));
+    TEST_ASSERT_EQUAL_UINT8(0, rig.main.hotendTarget());
+}
+
 void expectThermalStop(Rig& rig, EstopReason reason, const char* said)
 {
     rig.run(3);
@@ -4413,6 +4429,7 @@ int main()
     RUN_TEST(test_a_bed_target_is_refused_and_a_zero_is_ignored);
     RUN_TEST(test_m109_holds_the_line_until_the_temperature);
     RUN_TEST(test_the_wait_of_m109_ends_with_the_target_or_a_stop);
+    RUN_TEST(test_the_cooldown_cancels_an_m109_that_still_waits_for_the_moves);
     RUN_TEST(test_an_open_hotend_sensor_stops_both_boards);
     RUN_TEST(test_a_failed_read_of_the_hotend_is_a_sensor_fault);
     RUN_TEST(test_an_over_temperature_stops_both_boards);
