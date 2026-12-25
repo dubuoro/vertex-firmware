@@ -15,7 +15,29 @@ constexpr const char* OBJECTS[] = {
 };
 constexpr uint32_t OBJECT_COUNT = sizeof OBJECTS / sizeof OBJECTS[0];
 
+constexpr bool same(const char* a, const char* b)
+{
+    while (*a != '\0' && *a == *b) {
+        ++a;
+        ++b;
+    }
+    return *a == *b;
+}
+
 constexpr core::Ticks PUSH_PERIOD(2'000'000); // 1 s
+
+// The objects that never change: the answer of the subscription holds them and no push does, as a
+// list sent again is a new one to the interface, which draws its chart anew (#278).
+constexpr uint32_t fixedObjects()
+{
+    uint32_t mask = 0;
+    for (uint32_t i = 0; i < OBJECT_COUNT; ++i) {
+        if (same(OBJECTS[i], "heaters") || same(OBJECTS[i], "configfile")) {
+            mask |= 1U << i;
+        }
+    }
+    return mask;
+}
 
 const char* webhooksState(core::TopState state)
 {
@@ -634,7 +656,7 @@ void Session::poll(core::Tick now, ISink& sink)
         next_push_[client] = now + PUSH_PERIOD;
         Writer out(reply_, sizeof reply_);
         out.raw("{\"jsonrpc\":\"2.0\",\"method\":\"notify_status_update\",\"params\":[");
-        writeStatus(out, subscribed_[client]);
+        writeStatus(out, subscribed_[client] & ~fixedObjects());
         out.raw(",");
         writeTime(out);
         out.raw("]}");
