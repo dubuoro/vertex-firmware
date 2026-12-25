@@ -101,8 +101,8 @@ class Toolhead
     float celsius_sum_ = 0.0f; // of the readings since the last period of the PID
     uint8_t celsius_count_ = 0;
     core::Tick next_sample_{};
-    float celsius_ = 0.0f; // of the last reading, when it can be a temperature
-    bool celsius_valid_ = false;
+    float report_sum_ = 0.0f; // of the readings since the last TEMP period
+    uint16_t report_count_ = 0;
     core::Tick next_temp_{};
     uint8_t fan_wanted_ = 0; // of the last FAN, and its two values of the configuration
     uint8_t fan_min_ = 0;
