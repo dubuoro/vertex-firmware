@@ -15,9 +15,11 @@ for it. The board's 4.7 kOhm pull-up stays.
 
 ## Levels
 
-D0 is high with 99 kOhm (about 3.15 V) and with the sensor open while the probe is on the pin. It is
-low with a short, with 300 Ohm and, on the pulled end of the resistor, once that end is out. D1 is
-high while the gate is on.
+D1 is high while the gate is on. D0 is high with 99 kOhm and low with a short or 300 Ohm.
+
+The analyser input loads PA3 and reads high when floating (measured: count 3910 without it, about
+3360 with it on the pin). D0 gives no edge when the sensor is opened, and it comes off the circuit
+for step 3: left on it, the open sensor may read under the open limit and not stop.
 
 ## Steps
 
@@ -28,7 +30,7 @@ toolhead. `!th heat 100` gives 20 s before the runaway stop, and the fault is ma
 | ---- | -------------- | --------------------- | -------------------------------------------- |
 | 1    | none           | none, for 60 s        | No stop, D1 low                              |
 | 2    | `!th heat 200` | none                  | D1 high for 20 s, then low: `hotend runaway` |
-| 3    | `!th heat 100` | pull the resistor out | D0 falls, D1 falls within 100 ms: `sensor`   |
+| 3    | `!th heat 100` | pull the resistor out | D1 falls: `sensor`                           |
 | 4    | `!th heat 100` | short across          | D0 falls, D1 falls within 100 ms: `sensor`   |
 | 5    | `!th heat 100` | 300 Ohm across        | D0 falls, D1 falls within 100 ms: `over`     |
 | 6    | `!th heat 100` | none, then `M112`     | D1 falls                                     |
