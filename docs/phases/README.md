@@ -28,7 +28,7 @@ for it.
 | 4     | Web interface           | HTTP and WebSocket: status, jog, command console, with motion running                         | Done     |
 | 5     | CAN and toolhead        | `proto`, TWAI to EBB42 link, toolhead image, its watchdog and e-stop                          | Done     |
 | 6     | Extrusion               | Extruder steps over CAN, synchronised with XYZ, pressure advance                              | Done     |
-| 7     | Thermal and safety      | Thermal protection and control on both boards, heaters enabled                                | Proposed |
+| 7     | Thermal and safety      | Thermal protection and control on both boards, heaters enabled                                | Open     |
 | 8     | Storage and jobs        | SD card, config and state persistence, job execution, upload                                  | Proposed |
 | 9     | Integration and release | First print end to end, soak tests, safety issues closed                                      | Proposed |
 | 10    | Input shaping           | Per-axis shaper in the step generator, calibration                                            | Deferred |
@@ -201,6 +201,26 @@ with no filament loaded. The input shaper (phase 10), a step pulse made by the t
 | A job sets the pressure advance, held at a ceiling                                              | host           | #230  |
 | The cost of pressure advance on the main board is measured                                      | bench          | #151  |
 | The longest pass of the toolhead is measured with the extruder, and its watchdog confirmed      | bench          | #232  |
+
+### Phase 7 exit criteria
+
+Phase 7 is DONE when each row below holds and is written in `07-thermal-safety.md`. A limit is
+written in its issue before it is measured. Protection comes before heating and the toolhead before
+the main board. No heater is connected until its protection holds on the bench. The SD card and jobs
+(phase 8) are not part of it.
+
+| Criterion                                                                                        | Where          | Issue |
+| ------------------------------------------------------------------------------------------------ | -------------- | ----- |
+| The toolhead cuts the hotend on a bad sensor, over-temperature, no rise and a lost target        | host and bench | #258  |
+| The open sensor and the short are captured apart, and the ADC conversion is timed                | bench          | #68   |
+| A stop, a lost link, a hung loop and a reset leave both heaters off; toolhead watchdog confirmed | host and bench | #259  |
+| The hotend fan follows the temperature, and the part cooler starts at its lowest duty            | host and bench | #260  |
+| The hotend holds its target within the limit                                                     | host and bench | #261  |
+| The gate of the bed heater is off from reset and no PWM survives one                             | bench          | #168  |
+| The bed has the protections of the hotend and holds its target within the limit                  | host and bench | #262  |
+| `PID_CALIBRATE` tunes the hotend and the bed, and stores only on command                         | host and bench | #263  |
+| `M104`, `M105`, `M109`, `M140` and `M190` act, and the web interface shows the temperatures      | host and bench | #264  |
+| A flash write of the toolhead is refused while it heats                                          | host and bench | #118  |
 
 ## Report skeleton
 

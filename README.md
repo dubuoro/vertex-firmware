@@ -11,7 +11,7 @@ repository builds both firmware images and a host build used for tests and simul
 
 ## Status
 
-Phase 6 (Extrusion) is done and no phase is open. Progress and exit criteria are in [docs/phases](docs/phases/README.md).
+Phase 7 (Thermal and safety) is open. Progress and exit criteria are in [docs/phases](docs/phases/README.md).
 
 | Works on the bench machine                                                  | Not there yet                  |
 | --------------------------------------------------------------------------- | ------------------------------ |
