@@ -118,7 +118,20 @@ const char* statusText(core::Status status)
     if (status == core::Status::ParseError) {
         return "!! parse"; // as MainBoard says it: a typo is not a failure of the board
     }
-    return status == core::Status::Rejected ? "!! rejected" : "!! failed";
+    switch (status) {
+    case core::Status::Rejected:
+        return "!! rejected";
+    case core::Status::ToolheadLinkDown: // of `!th heat`, as MainBoard says them
+        return "!! toolhead link down";
+    case core::Status::ToolheadEstop:
+        return "!! toolhead in estop";
+    case core::Status::ToolheadError:
+        return "!! toolhead in error";
+    case core::Status::ToolheadNotSynced:
+        return "!! toolhead not synced";
+    default:
+        return "!! failed";
+    }
 }
 
 } // namespace
