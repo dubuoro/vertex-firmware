@@ -116,8 +116,8 @@ pins that exist follow the package.
 - The fans are driven at 100 Hz, PA0 by LPTIM1_OUT and PA1 by TIM15_CH1N, both AF5 (DS13560
   table 13): TIM2, which the two pins also reach, is the time base. On the built machine PA0 drives
   the part cooler and PA1 the hotend fan (verified). The part cooler starts from rest at a duty of
-  10% with no kick, and at 4% after 100 ms of full duty (ten starts of ten); at 2% it stops after
-  the kick. A kick shorter than 100 ms was not tried (#260).
+  10% with no kick, and at 4% after 50 ms of full duty or 100 ms (ten starts of ten each); at 2% it
+  stops after the kick. It was decided to run with a minimum of 5% and a kick of 80 ms (#260).
 - The board has two CAN peripherals and uses the second. FDCAN1 is what most documents show; the
   wrong peripheral looks like a dead bus with every voltage correct.
 - The LED shares PA13 with SWDIO: free over DFU, a conflict with a probe attached. It lights with the
