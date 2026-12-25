@@ -110,28 +110,50 @@ void Toolhead::trySendEstop()
     }
 }
 
-// Sets the extruder driver up with what the main board says and follows its enable line. A driver
-// that did not take its setup stays off, and the next message tries again. It blocks on the UART,
-// for a few ms, which the state task may: no step is armed.
+// Starts the setup of the extruder driver with what the main board says and follows its enable
+// line. A driver that did not take its setup stays off, and the next message tries again.
 void Toolhead::applyDriver(const hal::CanFrame& frame)
 {
     const uint16_t run_ma = proto::driverRunMa(frame);
     const uint16_t hold_ma = proto::driverHoldMa(frame);
+    driver_wanted_ = proto::driverEnabled(frame);
     // A lost driver is set up again only once the main board has stopped for it: otherwise this
     // message would bring the extruder back into the print (#241).
-    driver_lost_ = driver_lost_ && proto::driverEnabled(frame);
-    if (!driver_lost_ && (!driver_ready_ || run_ma != run_ma_ || hold_ma != hold_ma_) &&
-        !player_.stepping()) {
+    driver_lost_ = driver_lost_ && driver_wanted_;
+    const bool changed = run_ma != run_ma_ || hold_ma != hold_ma_;
+    if (!driver_lost_ && (changed || (!driver_ready_ && !setting_up_)) && !player_.stepping()) {
         ports_.extruder.disable();
-        driver_ready_ = proto::tmc2209::configure(ports_.driver_bus, DRIVER_ADDRESS, run_ma,
-                                                  hold_ma, SENSE_MILLIOHM) == core::Status::Ok;
+        driver_ready_ = false;
+        player_.driverReady(false);
         run_ma_ = run_ma;
         hold_ma_ = hold_ma;
-        player_.driverReady(driver_ready_);
-        driver_misses_ = 0;
+        setting_up_ =
+            setup_.start(DRIVER_ADDRESS, run_ma, hold_ma, SENSE_MILLIOHM) == core::Status::Ok;
     }
+    applyEnable();
+}
+
+// One transfer of the setup a pass: all of it at once would hold the loop some 17 ms (#269).
+void Toolhead::stepDriverSetup()
+{
+    if (!setting_up_) {
+        return;
+    }
+    const core::Status status = setup_.step(ports_.driver_bus);
+    if (status == core::Status::Pending) {
+        return;
+    }
+    setting_up_ = false;
+    driver_ready_ = status == core::Status::Ok;
+    player_.driverReady(driver_ready_);
+    driver_misses_ = 0;
+    applyEnable();
+}
+
+void Toolhead::applyEnable()
+{
     // With the link down nothing would time the enable out.
-    if (driver_ready_ && proto::driverEnabled(frame) && link_ == core::LinkState::Up &&
+    if (driver_ready_ && driver_wanted_ && link_ == core::LinkState::Up &&
         !ports_.latch.tripped()) {
         ports_.extruder.enable();
         if (ports_.latch.tripped()) {
@@ -312,6 +334,7 @@ void Toolhead::poll()
         trySendEstop();
     }
     watchDriver(now);
+    stepDriverSetup();
     watchHeater(now);
     reportStreamStop();
     reportDropped(now);

@@ -1646,6 +1646,23 @@ void test_a_current_over_the_full_scale_writes_nothing_and_never_enables()
     TEST_ASSERT_FALSE(rig.extruder.enabled());
 }
 
+// The setup blocked the loop for some 19 ms and overflowed the receive ring (#269).
+void test_the_toolhead_sets_up_its_driver_one_transfer_a_pass()
+{
+    Rig rig;
+    rig.boot();
+    runUntilSynced(rig);
+    TEST_ASSERT_EQUAL(Status::Ok, rig.bus.a().send(proto::makeDriver(500, 300, true)));
+    for (uint32_t i = 0; i < 30; ++i) {
+        const uint32_t before = rig.tool_tmc.transfers;
+        rig.tool.poll();
+        TEST_ASSERT_TRUE(rig.tool_tmc.transfers - before <= 1);
+    }
+    // Set up with the new currents, and enabled as the message that asked for them said.
+    TEST_ASSERT_TRUE(rig.tool_tmc.ihold_irun(0) != ALL_STEPS_OF_THE_DRIVER);
+    TEST_ASSERT_TRUE(rig.extruder.enabled());
+}
+
 // The three ways a driver is lost, on the toolhead, with a move that extrudes under way (#241).
 void test_a_toolhead_driver_lost_in_a_move_stops_it_with_no_estop()
 {
@@ -1716,7 +1733,7 @@ void test_a_lost_toolhead_driver_is_not_set_up_while_the_drivers_are_enabled()
     TEST_ASSERT_EQUAL_UINT32(writes, rig.tool_tmc.ifcnt(0));
     TEST_ASSERT_FALSE(rig.extruder.enabled());
     TEST_ASSERT_EQUAL(Status::Ok, rig.bus.a().send(proto::makeDriver(600, 300, false)));
-    rig.pass(false);
+    rig.run(20, false); // one transfer of the setup a pass
     TEST_ASSERT_EQUAL_UINT32(proto::tmc2209::MRES_16, rig.tool_tmc.mres(0));
 }
 
@@ -3833,6 +3850,7 @@ int main()
     RUN_TEST(test_the_extruder_is_enabled_with_the_drivers_of_the_main_board);
     RUN_TEST(test_a_toolhead_driver_that_does_not_answer_is_not_enabled_until_it_does);
     RUN_TEST(test_a_current_over_the_full_scale_writes_nothing_and_never_enables);
+    RUN_TEST(test_the_toolhead_sets_up_its_driver_one_transfer_a_pass);
     RUN_TEST(test_a_toolhead_driver_lost_in_a_move_stops_it_with_no_estop);
     RUN_TEST(test_a_toolhead_driver_lost_at_rest_refuses_moves_until_m998);
     RUN_TEST(test_a_lost_toolhead_driver_is_not_set_up_while_the_drivers_are_enabled);

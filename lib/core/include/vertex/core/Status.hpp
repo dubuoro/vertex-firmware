@@ -46,6 +46,7 @@ enum class Status : uint8_t {
     ToolheadEstop,     // a move with the toolhead latched
     ToolheadError,     // a move with the toolhead in ERROR
     ToolheadNotSynced, // a move with E before the toolhead holds the time map (time §3)
+    Pending,           // work done in steps that has more to do
 };
 
 } // namespace vertex::core

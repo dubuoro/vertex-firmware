@@ -16,6 +16,7 @@
 #include "vertex/hal/ITickSource.hpp"
 #include "vertex/hal/IWatchdog.hpp"
 #include "vertex/proto/ClockEstimator.hpp"
+#include "vertex/proto/Tmc2209.hpp"
 #include "vertex/thermal/HeaterProtection.hpp"
 #include "vertex/toolhead/ExtruderPlayer.hpp"
 
@@ -72,6 +73,8 @@ class Toolhead
     void handleFrame(const hal::CanFrame& frame);
     void trySendEstop();
     void applyDriver(const hal::CanFrame& frame);
+    void stepDriverSetup();
+    void applyEnable();
     void watchDriver(core::Tick now);
     void watchHeater(core::Tick now);
     void cutOutputs(); // the extruder driver and the heater
@@ -97,7 +100,10 @@ class Toolhead
     bool mismatched_ = false;  // ERROR for another build, which a hello of this one clears
     bool estop_notify_pending_ = false;
     bool estop_sent_ = false;
-    bool driver_ready_ = false; // set up with the currents below
+    proto::tmc2209::Setup setup_;
+    bool setting_up_ = false;    // one transfer of the setup at each pass
+    bool driver_wanted_ = false; // the enable of the last DRIVER
+    bool driver_ready_ = false;  // set up with the currents below
     uint16_t run_ma_ = 0;
     uint16_t hold_ma_ = 0;
     bool driver_lost_ = false; // until the main board has its drivers off
