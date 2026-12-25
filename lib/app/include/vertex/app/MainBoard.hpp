@@ -188,7 +188,7 @@ class MainBoard
     float position_mm_[core::AXIS_COUNT] = {0.0F, 0.0F, 0.0F};
     core::Tick next_send_{};
     uint8_t sync_seq_ = 0;
-    bool hello_sent_ = false;     // in INIT, with MAIN_BOOT ahead of it (ADR 0029)
+    bool hello_sent_ = false;    // in INIT, with MAIN_BOOT ahead of it (ADR 0029)
     bool follow_up_due_ = false; // the tick of the last SYNC is not sent yet
     bool driver_due_ = false;    // the toolhead is owed the setup of its driver
     bool driver_said_on_ = false;
