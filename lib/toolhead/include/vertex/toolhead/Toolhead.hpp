@@ -57,7 +57,7 @@ class Toolhead
     void poll();
     // Local e-stop: latch, cut the driver, tell the main board.
     void estop(core::EstopReason reason);
-    // Degrees Celsius, 0 is off. Ignored once the latch is tripped.
+    // Degrees Celsius, 0 is off. Off unless in IDLE or ACTIVE with the latch clear.
     void setHeaterTarget(float celsius);
 
     core::TopState state() const { return state_; }

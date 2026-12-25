@@ -62,7 +62,9 @@ void Toolhead::cutOutputs()
 
 void Toolhead::setHeaterTarget(float celsius)
 {
-    heater_target_c_ = ports_.latch.tripped() ? 0.0f : celsius;
+    // Not before the handshake nor in ERROR (state §5).
+    const bool may_heat = state_ == core::TopState::Idle || state_ == core::TopState::Active;
+    heater_target_c_ = ports_.latch.tripped() || !may_heat ? 0.0f : celsius;
 }
 
 // The sensor is watched whether or not the hotend heats (#258).

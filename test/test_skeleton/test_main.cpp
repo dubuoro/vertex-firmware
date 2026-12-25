@@ -3716,6 +3716,31 @@ void test_every_stop_turns_the_heater_off()
     TEST_ASSERT_FALSE(boot.tool_heater.on());
 }
 
+// A target set with the link up, so that only the state of the toolhead can hold the heater off.
+void expectNoHeat(Rig& rig, TopState state)
+{
+    for (uint32_t i = 0; i < 5; ++i) {
+        TEST_ASSERT_EQUAL(Status::Ok, rig.bus.a().send(proto::makeSync(rig.clock.now())));
+        rig.pass(false);
+        rig.tool.setHeaterTarget(100.0f);
+    }
+    TEST_ASSERT_EQUAL(core::LinkState::Up, rig.tool.link());
+    TEST_ASSERT_EQUAL(state, rig.tool.state());
+    TEST_ASSERT_FALSE(rig.tool_latch.tripped());
+    TEST_ASSERT_FALSE(rig.tool_heater.on());
+}
+
+void test_no_heat_before_the_handshake_or_in_error()
+{
+    static Rig before;
+    TEST_ASSERT_EQUAL(Status::Ok, before.tool.init());
+    expectNoHeat(before, TopState::Init);
+
+    static Rig other(VERSION ^ 1U);
+    other.boot(false);
+    expectNoHeat(other, TopState::Error);
+}
+
 void test_a_lost_link_cuts_the_heater()
 {
     static Rig rig;
@@ -3918,5 +3943,6 @@ int main()
     RUN_TEST(test_a_hotend_that_does_not_warm_stops_both_boards);
     RUN_TEST(test_every_stop_turns_the_heater_off);
     RUN_TEST(test_a_lost_link_cuts_the_heater);
+    RUN_TEST(test_no_heat_before_the_handshake_or_in_error);
     return UNITY_END();
 }
