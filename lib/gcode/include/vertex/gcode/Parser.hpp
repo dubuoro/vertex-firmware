@@ -34,7 +34,12 @@ enum class CommandType : uint8_t {
     SaveState,       // SAVE_GCODE_STATE: keep the distance mode and the feed
     RestoreState,    // RESTORE_GCODE_STATE: take back what was saved
     Fan,             // M106, M107: the duty of the part cooler in fan_duty
-    Ignored,         // temperature and slicer lines; `name` says which
+    HotendTarget,    // M104, SET_HEATER_TEMPERATURE: the target in celsius
+    HotendWait,      // M109: the same, and the line waits for the temperature
+    ReportTemp,      // M105
+    BedTarget,       // M140, M190: refused above 0, ignored at 0
+    HeatersOff,      // TURN_OFF_HEATERS
+    Ignored,         // slicer lines; `name` says which
 };
 
 constexpr uint8_t AXES = 3;
@@ -56,6 +61,7 @@ struct Command
     float percent = 0.0F;
     float advance_s = 0.0F;
     uint8_t fan_duty = 0;          // 0 to 255
+    float celsius = 0.0F;          // a temperature target, 0 for off
     char name[NAME_CAPACITY] = {}; // the first word, upper case
 };
 

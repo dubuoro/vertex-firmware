@@ -74,6 +74,10 @@ vertex::web::Snapshot snapshotOf(const vertex::app::MainBoard& board)
     const vertex::core::AxisConfig& y = board.config().axes[1];
     out.max_velocity = x.max_speed_mm_s > y.max_speed_mm_s ? x.max_speed_mm_s : y.max_speed_mm_s;
     out.max_accel = x.max_accel_mm_s2 > y.max_accel_mm_s2 ? x.max_accel_mm_s2 : y.max_accel_mm_s2;
+    const auto hotend = board.hotendReading();
+    out.hotend_c = hotend.celsius;
+    out.hotend_power = hotend.power;
+    out.hotend_target_c = static_cast<float>(board.hotendTarget());
     return out;
 }
 

@@ -21,22 +21,25 @@ one waits is in [state](state.md) §3.
 A line is answered `ok` or with one of the errors below. Lines that start with `//` inform and
 come before the `ok`.
 
-| Answer                   | Meaning                                                                                                        |
-| ------------------------ | -------------------------------------------------------------------------------------------------------------- |
-| `!! parse`               | Malformed line, value out of range, a move with no feed given yet, or an unknown word with no `_`              |
-| `!! unsupported`         | A `G` or `M` code or a word with `_` outside §3, a letter the command does not take, or `G28` with no switches |
-| `!! rejected`            | The command is not allowed in the present state                                                                |
-| `!! busy`                | A line waits, or an update runs                                                                                |
-| `!! travel`              | A target outside the travel, or a move longer than the planner holds                                           |
-| `!! not homed`           | A move of an axis that is not homed                                                                            |
-| `!! speed`               | A feed that is not positive                                                                                    |
-| `!! driver`              | A motor driver does not answer or lost its supply ([state](state.md) §3)                                       |
-| `!! toolhead link down`  | No answer from the toolhead                                                                                    |
-| `!! toolhead in estop`   | The toolhead is latched                                                                                        |
-| `!! toolhead in error`   | The toolhead is in `ERROR`                                                                                     |
-| `!! toolhead not synced` | A move with `E` before the toolhead has the time of the main board                                             |
-| `!! estop`               | The line that waited was dropped by an e-stop                                                                  |
-| `!! error`               | Any other failure                                                                                              |
+| Answer                      | Meaning                                                                                                        |
+| --------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `!! parse`                  | Malformed line, value out of range, a move with no feed given yet, or an unknown word with no `_`              |
+| `!! unsupported`            | A `G` or `M` code or a word with `_` outside §3, a letter the command does not take, or `G28` with no switches |
+| `!! rejected`               | The command is not allowed in the present state                                                                |
+| `!! busy`                   | A line waits, or an update runs                                                                                |
+| `!! travel`                 | A target outside the travel, or a move longer than the planner holds                                           |
+| `!! not homed`              | A move of an axis that is not homed                                                                            |
+| `!! speed`                  | A feed that is not positive                                                                                    |
+| `!! driver`                 | A motor driver does not answer or lost its supply ([state](state.md) §3)                                       |
+| `!! toolhead link down`     | No answer from the toolhead                                                                                    |
+| `!! toolhead in estop`      | The toolhead is latched                                                                                        |
+| `!! toolhead in error`      | The toolhead is in `ERROR`                                                                                     |
+| `!! toolhead not synced`    | A move with `E` before the toolhead has the time of the main board                                             |
+| `!! hotend target over 245` | A hotend target above the highest accepted                                                                     |
+| `!! hotend target changed`  | The target `M109` waited for was changed or dropped                                                            |
+| `!! no bed`                 | A bed target above 0                                                                                           |
+| `!! estop`                  | The line that waited was dropped by an e-stop                                                                  |
+| `!! error`                  | Any other failure                                                                                              |
 
 A failure that answers no line is reported on both consoles: `!! homing`, `!! driver`,
 `!! toolhead driver lost` and `!! toolhead stopped the extruder:` followed by the reason. The
@@ -103,11 +106,24 @@ X and Y, an acceleration below 50 mm/s² and an advance above the configured max
 | `M999`            | none  | Restart a toolhead latched in `ESTOP`. Only from `IDLE`                                               |
 | `UPDATE_TOOLHEAD` | none  | Write the toolhead image the main board carries, from `INIT`, `IDLE` or `ERROR` ([update](update.md)) |
 
-### 3.5 Ignored
+### 3.5 Temperature
+
+| Command                  | Words                        | Behaviour                                                                                |
+| ------------------------ | ---------------------------- | ---------------------------------------------------------------------------------------- |
+| `M104`                   | `T0 S`                       | Set the hotend target, 0 without `S`. It acts when read, ahead of the moves still queued |
+| `M109`                   | `T0 S`                       | Set it after the moves end; answered within 2 °C of it, at once for 0                    |
+| `M105`                   | `T0`                         | `ok T:200.1 /200.0`, and `ok` alone with no reading                                      |
+| `M140`, `M190`           | `S R`                        | There is no bed: a target above 0 is `!! no bed`, 0 is ignored                           |
+| `SET_HEATER_TEMPERATURE` | `HEATER=extruder`, `TARGET=` | As `M104`                                                                                |
+| `TURN_OFF_HEATERS`       | not read                     | Hotend target 0                                                                          |
+
+A target above 0 needs the toolhead up, synchronised and out of `ESTOP` and `ERROR`. A tool other
+than `T0` and a heater other than `extruder` are `!! unsupported`.
+
+### 3.6 Ignored
 
 These are answered `// ignored:` with the word, then `ok`, and their words are not read: `M73`,
-`M104`, `M105`, `M109`, `M140`, `M190`, `M221`, `EXCLUDE_OBJECT_DEFINE`, `EXCLUDE_OBJECT_START`
-and `EXCLUDE_OBJECT_END`.
+`M221`, `EXCLUDE_OBJECT_DEFINE`, `EXCLUDE_OBJECT_START` and `EXCLUDE_OBJECT_END`.
 
 ## 4. Scripts of the web interface
 
@@ -117,4 +133,5 @@ and the first error ends it.
 - A script with `M112` in any line is an e-stop, and none of its other lines is run.
 - A script holds at most 511 bytes and a line 95 characters. A longer line is refused unless it
   has a comment.
-- While a script runs another is answered `!! busy`, except a script of `M24` or `M25` alone.
+- While a script runs another is answered `!! busy`, except a script of `M24`, `M25`, `M105` or
+  `TURN_OFF_HEATERS` alone.

@@ -21,6 +21,7 @@ namespace
 constexpr core::Ticks REPORT_PERIOD(2'000'000);    // 1 s
 constexpr core::Ticks DRIVER_READ_PERIOD(200'000); // 100 ms, as on the main board
 constexpr core::Ticks HEATER_PERIOD(20'000);       // 10 ms
+constexpr core::Ticks TEMP_PERIOD(1'000'000);      // 500 ms
 constexpr uint8_t PID_READINGS = 10;               // the PID runs every 100 ms, on their mean
 constexpr float PID_PERIOD_S = 0.1f;
 constexpr uint32_t TICKS_PER_MS = 2'000;
@@ -142,10 +143,12 @@ void Toolhead::watchHeater(core::Tick now)
     const bool read = ports_.sensor.read(count) == core::Status::Ok;
     // With no reading that can be a temperature the hotend may be hot: the fan runs.
     const thermal::Limits limits{};
-    if (!read || count <= limits.short_count || count >= limits.open_count) {
+    celsius_valid_ = read && count > limits.short_count && count < limits.open_count;
+    if (!celsius_valid_) {
         ports_.hotend_fan.set(255);
     } else {
         const float celsius = thermal::celsius(count);
+        celsius_ = celsius;
         if (celsius > FAN_ON_C) {
             ports_.hotend_fan.set(255);
         } else if (celsius < FAN_OFF_C) {
@@ -367,6 +370,18 @@ void Toolhead::handleFrame(const hal::CanFrame& frame)
     }
 }
 
+// Latched or not: a hotend stays hot after a stop. With no reading there is no frame.
+void Toolhead::reportTemp(core::Tick now)
+{
+    if (state_ == core::TopState::Init || mismatched_ || !celsius_valid_ || now < next_temp_) {
+        return;
+    }
+    next_temp_ = now + TEMP_PERIOD;
+    const float duty = heater_target_c_ > 0.0f ? heater_duty_ : 0.0f;
+    // A frame not taken is left to the next period.
+    (void)ports_.can.send(proto::makeTemp(celsius_, static_cast<uint8_t>(duty * 255.0f + 0.5f)));
+}
+
 void Toolhead::poll()
 {
     ports_.watchdog.feed();
@@ -423,6 +438,7 @@ void Toolhead::poll()
     runPartFan(now);
     reportStreamStop();
     reportDropped(now);
+    reportTemp(now);
 }
 
 } // namespace vertex::toolhead

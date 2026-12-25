@@ -22,6 +22,7 @@ frame whose identifier is known but whose length is not the message's is ignored
 | `0x012`    | `DRIVER`           | main     | 5      | Run and hold current of the extruder driver, mA RMS; bit 0 of the last byte: the drivers are enabled                    |
 | `0x013`    | `FAN`              | main     | 4      | Part cooler: duty and minimum duty, of 255, one byte each; kick time, ms                                                |
 | `0x014`    | `HEAT`             | main     | 7      | Hotend: target in °C, one byte, 0 is off; Kp, Ki and Kd, two bytes each, in steps of 1/64                               |
+| `0x015`    | `TEMP`             | toolhead | 3      | Hotend: temperature, two bytes, in steps of 0.1 °C, signed; heater duty, of 255                                         |
 | `0x020`    | `TOOLHEAD_DROPPED` | toolhead | 4      | Frames the receive ring of the toolhead refused since boot (§3)                                                         |
 | `0x3F0`    | `BOOT_REQUEST`     | main     | 1      | The byte `0x02`: enter the bootloader ([update](update.md) §2)                                                          |
 
@@ -70,6 +71,8 @@ equal in the two images of one checkout; it does not change with a document, a t
   changes. A toolhead takes a target above 0 only after one of 0 since its own start, so one that
   reset unseen stays off ([ADR 0031](../adr/0031-hotend-target-over-the-link.md)). The others are
   not in the messages above yet.
+- The toolhead sends `TEMP` each 500 ms after the handshake, latched or not. A reading that cannot
+  be a temperature sends none. The main board takes the value as unknown after 2 s without one.
 
 ## 3. SYNC
 

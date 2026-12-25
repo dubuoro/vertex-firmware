@@ -440,9 +440,23 @@ void test_the_heat_message_carries_the_target_and_the_gains()
     TEST_ASSERT_TRUE(proto::classify(bad) == MessageType::Unknown);
 }
 
+void test_the_temp_message_carries_the_temperature_and_the_duty()
+{
+    const hal::CanFrame f = proto::makeTemp(200.14f, 87);
+    TEST_ASSERT_EQUAL_UINT32(0x015, f.id);
+    TEST_ASSERT_TRUE(proto::classify(f) == MessageType::Temp);
+    TEST_ASSERT_FLOAT_WITHIN(0.001f, 200.1f, proto::tempCelsius(f));
+    TEST_ASSERT_EQUAL_UINT8(87, proto::tempDuty(f));
+    TEST_ASSERT_FLOAT_WITHIN(0.001f, -12.3f, proto::tempCelsius(proto::makeTemp(-12.3f, 0)));
+    hal::CanFrame bad = f;
+    bad.dlc = 2;
+    TEST_ASSERT_TRUE(proto::classify(bad) == MessageType::Unknown);
+}
+
 int main()
 {
     UNITY_BEGIN();
+    RUN_TEST(test_the_temp_message_carries_the_temperature_and_the_duty);
     RUN_TEST(test_the_heat_message_carries_the_target_and_the_gains);
     RUN_TEST(test_the_fan_message_carries_the_duty_the_minimum_and_the_kick);
     RUN_TEST(test_the_frames_of_the_stream_round_trip);

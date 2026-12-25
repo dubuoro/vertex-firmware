@@ -95,6 +95,14 @@ class MainBoard
     // every stop.
     [[nodiscard]] core::Status setHotendTarget(uint8_t celsius);
     uint8_t hotendTarget() const { return hotend_c_; }
+    // The last report of the toolhead; unknown when it is older than HOTEND_STALE.
+    struct HotendReading
+    {
+        bool known = false;
+        float celsius = 0.0F;
+        float power = 0.0F; // the duty of the heater, 0 to 1
+    };
+    HotendReading hotendReading() const;
     const core::MachineConfig& config() const { return config_; }
     // Where the last accepted line ends.
     float position(uint8_t axis) const { return position_mm_[axis]; }
@@ -119,6 +127,8 @@ class MainBoard
     void dropHeld();
     void reportIgnored(const char* word);
     void reportPosition();
+    void reportTemperature();
+    [[nodiscard]] core::Status setHotend(float celsius);
     void reportInfo();
     [[nodiscard]] core::Status setLimits(const gcode::Command& command);
     [[nodiscard]] core::Status setPressureAdvance(const gcode::Command& command);
@@ -164,6 +174,8 @@ class MainBoard
     // prepared ahead lasts 0.27 to 0.41 s at 30 mm/s, which is too long to wait (#26). Its pass is
     // 1 ms; the value is not yet measured against the longest pass under load (#26).
     static constexpr core::Ticks MOTION_BEAT_LIMIT{40'000}; // 20 ms of 0.5 us ticks
+    static constexpr core::Ticks HOTEND_STALE{4'000'000};   // 2 s, four reports
+    static constexpr float HOTEND_REACHED_C = 2.0F;         // the band that ends an M109
 
     MainBoardPorts ports_;
     MainBoardSettings settings_;
@@ -182,6 +194,8 @@ class MainBoard
     bool holding_ = false;
     bool dwelling_ = false; // held_ is a G4 whose time is running
     core::Tick dwell_end_{};
+    bool heating_ = false; // held_ is an M109 whose temperature is awaited
+    uint8_t awaited_c_ = 0;
     float e_mm_ = 0.0F; // the E the file reads where the last accepted line ends
     core::TopState state_ = core::TopState::Init;
     core::Facets facets_{};
@@ -202,7 +216,11 @@ class MainBoard
     bool driver_said_on_ = false;
     bool fan_due_ = false; // the toolhead is owed the duty of the part cooler
     uint8_t fan_said_ = 0;
-    uint8_t hotend_c_ = 0; // the target of the hotend
+    uint8_t hotend_c_ = 0;       // the target of the hotend
+    float hotend_read_c_ = 0.0F; // of the last TEMP
+    uint8_t hotend_duty_ = 0;
+    bool hotend_reported_ = false;
+    core::Tick hotend_read_at_{};
     bool heat_due_ = false;
     uint8_t heat_said_ = 0;
     core::Tick next_driver_read_{};

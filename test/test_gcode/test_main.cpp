@@ -273,14 +273,9 @@ void test_the_two_lines_of_the_part_cooler()
     }
 }
 
-void test_temperature_fan_and_slicer_lines_are_ignored_by_name()
+void test_fan_and_slicer_lines_are_ignored_by_name()
 {
     const char* const lines[] = {
-        "M104 S200",
-        "M105",
-        "M109 S200",
-        "M140 S60",
-        "M190 S60",
         "M73 P1",
         "M221 S95", // the flow of the extruder, of a sliced file
         "EXCLUDE_OBJECT_START NAME=cube_1",
@@ -290,8 +285,47 @@ void test_temperature_fan_and_slicer_lines_are_ignored_by_name()
         TEST_ASSERT_EQUAL_MESSAGE(Status::Ok, parseLine(line, c), line);
         TEST_ASSERT_EQUAL_MESSAGE(CommandType::Ignored, c.type, line);
     }
-    TEST_ASSERT_EQUAL(Status::Ok, parseLine("M104 S200 ; heat", c));
-    TEST_ASSERT_EQUAL_STRING("M104", c.name);
+    TEST_ASSERT_EQUAL(Status::Ok, parseLine("M73 P1 ; progress", c));
+    TEST_ASSERT_EQUAL_STRING("M73", c.name);
+}
+
+void test_the_temperature_lines_are_read()
+{
+    struct Case
+    {
+        const char* line;
+        CommandType type;
+        float celsius;
+    };
+    const Case cases[] = {
+        {"M104 S200", CommandType::HotendTarget, 200.0F},
+        {"M104 T0 S210.5 ; heat", CommandType::HotendTarget, 210.5F},
+        {"M104", CommandType::HotendTarget, 0.0F},
+        {"M109 S200", CommandType::HotendWait, 200.0F},
+        {"M105", CommandType::ReportTemp, 0.0F},
+        {"M105 T0", CommandType::ReportTemp, 0.0F},
+        {"M140 S60", CommandType::BedTarget, 60.0F},
+        {"M190 R60", CommandType::BedTarget, 60.0F},
+        {"M140", CommandType::BedTarget, 0.0F},
+        {"SET_HEATER_TEMPERATURE HEATER=extruder TARGET=215", CommandType::HotendTarget, 215.0F},
+        {"set_heater_temperature heater=EXTRUDER", CommandType::HotendTarget, 0.0F},
+        {"TURN_OFF_HEATERS", CommandType::HeatersOff, 0.0F},
+    };
+    Command c;
+    for (const Case& k : cases) {
+        TEST_ASSERT_EQUAL_MESSAGE(Status::Ok, parseLine(k.line, c), k.line);
+        TEST_ASSERT_EQUAL_MESSAGE(k.type, c.type, k.line);
+        TEST_ASSERT_EQUAL_FLOAT_MESSAGE(k.celsius, c.celsius, k.line);
+    }
+    for (const char* line : {"M104 T1 S200", "M109 T1 S200", "M105 T1",
+                             "SET_HEATER_TEMPERATURE HEATER=heater_bed TARGET=60",
+                             "SET_HEATER_TEMPERATURE TARGET=60"}) {
+        TEST_ASSERT_EQUAL_MESSAGE(Status::Unsupported, parseLine(line, c), line);
+    }
+    for (const char* line : {"M104 S-1", "M104 Sx", "M104 R200",
+                             "SET_HEATER_TEMPERATURE HEATER=extruder TARGET=hot"}) {
+        TEST_ASSERT_EQUAL_MESSAGE(Status::ParseError, parseLine(line, c), line);
+    }
 }
 
 Command run(gcode::Interpreter& interpreter, const char* line, const float (&at)[3],
@@ -392,7 +426,8 @@ int main()
     RUN_TEST(test_job_limits_and_the_speed_factor);
     RUN_TEST(test_the_two_lines_of_a_pressure_advance);
     RUN_TEST(test_the_two_lines_of_the_part_cooler);
-    RUN_TEST(test_temperature_fan_and_slicer_lines_are_ignored_by_name);
+    RUN_TEST(test_fan_and_slicer_lines_are_ignored_by_name);
+    RUN_TEST(test_the_temperature_lines_are_read);
     RUN_TEST(test_the_state_commands_are_read_without_their_words);
     RUN_TEST(test_the_feed_is_modal_and_scaled_by_the_speed_factor);
     RUN_TEST(test_relative_mode_and_the_offset_give_machine_targets);

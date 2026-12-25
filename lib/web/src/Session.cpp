@@ -11,7 +11,7 @@ namespace
 constexpr const char* OBJECTS[] = {
     "webhooks",      "print_stats",  "toolhead",     "gcode_move",     "heaters",
     "fan",           "idle_timeout", "pause_resume", "display_status", "virtual_sdcard",
-    "motion_report", "system_stats", "configfile",
+    "motion_report", "system_stats", "configfile",   "extruder",
 };
 constexpr uint32_t OBJECT_COUNT = sizeof OBJECTS / sizeof OBJECTS[0];
 
@@ -406,7 +406,15 @@ void Session::writeStatus(Writer& out, uint32_t objects)
             out.raw(",\"gcode_position\":");
             writeAxes(out, machine.gcode_position);
         } else if (is("heaters")) {
-            out.raw("\"available_heaters\":[],\"available_sensors\":[],\"available_monitors\":[]");
+            out.raw("\"available_heaters\":[\"extruder\"],\"available_sensors\":[\"extruder\"],"
+                    "\"available_monitors\":[]");
+        } else if (is("extruder")) {
+            out.raw("\"temperature\":");
+            out.number(machine.hotend_c);
+            out.raw(",\"target\":");
+            out.number(machine.hotend_target_c);
+            out.raw(",\"power\":");
+            out.number(machine.hotend_power);
         } else if (is("fan")) {
             out.raw("\"speed\":0,\"rpm\":null");
         } else if (is("idle_timeout")) {
@@ -431,7 +439,9 @@ void Session::writeStatus(Writer& out, uint32_t objects)
             out.number(machine.max_velocity);
             out.raw(",\"max_accel\":");
             out.number(machine.max_accel);
-            out.raw("}},\"warnings\":[],\"save_config_pending\":false,"
+            // The range of the control of the interface; 245 is proto::MAX_HEAT_C.
+            out.raw("},\"extruder\":{\"min_temp\":0,\"max_temp\":245}},\"warnings\":[],\"save_"
+                    "config_pending\":false,"
                     "\"save_config_pending_items\":{}");
         }
         out.raw("}");
@@ -483,11 +493,13 @@ void Session::script(Writer& out, const char* id, int params, bool batched)
     }
     gcode::Command command;
     (void)gcode::parseLine(line, command);
-    // M25 and M24 pass a line that waits (state §3): the board answers them before it.
+    // What passes a line that waits (state §3, gcode §4): the board answers them before it.
     size_t rest = at;
     char more[LINE];
     if ((running_ || unowned_ != 0) &&
-        (command.type == gcode::CommandType::Pause || command.type == gcode::CommandType::Resume) &&
+        (command.type == gcode::CommandType::Pause || command.type == gcode::CommandType::Resume ||
+         command.type == gcode::CommandType::ReportTemp ||
+         command.type == gcode::CommandType::HeatersOff) &&
         nextLine(text, rest, more) == 0 && machine_.submit(line)) {
         ++unowned_;
         writeOk(out, id);
@@ -548,7 +560,11 @@ void Session::finishScript(ISink& sink, const char* error)
 
 void Session::take(const char* line, ISink& sink)
 {
-    const bool ok = std::strcmp(line, "ok") == 0;
+    const bool report = std::strncmp(line, "ok ", 3) == 0; // the temperatures of M105
+    const bool ok = report || std::strcmp(line, "ok") == 0;
+    if (report) {
+        notifyResponse(sink, line);
+    }
     const bool error = std::strncmp(line, "!!", 2) == 0;
     if ((ok || error) && unowned_ != 0) {
         --unowned_;
