@@ -126,6 +126,14 @@ void test_each_out_of_range_value_has_its_own_status()
     expect(Status::CurrentRange, c);
 
     c = valid();
+    c.part_fan_min_duty = 1.5F;
+    expect(Status::FanRange, c);
+
+    c = valid();
+    c.part_fan_kick_ms = app::limits::FAN_KICK_MS_MAX + 1;
+    expect(Status::FanRange, c);
+
+    c = valid();
     c.bed_max_temp_c = app::limits::BED_TEMP_C_MAX + 1.0F;
     expect(Status::BedMaxTempRange, c);
 

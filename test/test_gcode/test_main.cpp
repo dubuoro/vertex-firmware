@@ -256,8 +256,8 @@ void test_the_two_lines_of_a_pressure_advance()
 void test_the_two_lines_of_the_part_cooler()
 {
     const std::pair<const char*, int> lines[] = {
-        {"M106 S255", 255},  {"M106", 255},   {"M106 S0", 0},    {"M106 S127.5", 128},
-        {"M106 S300", 255},  {"M106 P0 S51", 51}, {"M107", 0},   {"M107 P0", 0},
+        {"M106 S255", 255}, {"M106", 255},       {"M106 S0", 0}, {"M106 S127.5", 128},
+        {"M106 S300", 255}, {"M106 P0 S51", 51}, {"M107", 0},    {"M107 P0", 0},
     };
     Command c;
     for (const auto& line : lines) {

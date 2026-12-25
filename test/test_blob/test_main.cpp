@@ -55,6 +55,8 @@ MachineConfig sample(float base)
     c.extruder_max_accel_mm_s2 = v += 1.0F;
     c.extruder_max_jump_mm_s = v += 1.0F;
     c.pressure_advance_max_s = v += 1.0F;
+    c.part_fan_min_duty = v += 1.0F;
+    c.part_fan_kick_ms = static_cast<uint16_t>(500 + static_cast<int>(v));
     return c;
 }
 
@@ -143,15 +145,26 @@ void test_the_blob_is_the_one_the_script_writes()
     const core::AxisConfig axis = {80.0F, false, 0.0F,  220.0F, 300.0F, 3000.0F,
                                    880,   440,   25.0F, 5.0F,   4.0F};
     const core::HeaterConfig heater = {3950.0F, 100'000.0F, 20.0F, 1.0F, 100.0F};
-    const MachineConfig config = {
-        {axis, axis, axis}, heater, 110.0F, heater, 400.0F, 600, 300, 30.0F, 1000.0F, 5.0F, 0.1F};
-    const char* expected = "565458430400b300010000000000a042000000000000005c430000964300803b"
+    const MachineConfig config = {{axis, axis, axis},
+                                  heater,
+                                  110.0F,
+                                  heater,
+                                  400.0F,
+                                  600,
+                                  300,
+                                  30.0F,
+                                  1000.0F,
+                                  5.0F,
+                                  0.1F,
+                                  0.2F,
+                                  100};
+    const char* expected = "565458430500b900010000000000a042000000000000005c430000964300803b"
                            "457003b8010000c8410000a040000080400000a042000000000000005c430000"
                            "964300803b457003b8010000c8410000a040000080400000a042000000000000"
                            "005c430000964300803b457003b8010000c8410000a0400000804000e0764500"
                            "50c3470000a0410000803f0000c8420000dc4200e076450050c3470000a04100"
-                           "00803f0000c8420000c84358022c010000f04100007a440000a040cdcccc3df4"
-                           "72c3aa";
+                           "00803f0000c8420000c84358022c010000f04100007a440000a040cdcccc3dcd"
+                           "cc4c3e6400760036c6";
     const BlobBytes blob = writeBlob(config, 1);
     char hex[2 * BLOB_SIZE + 1] = {};
     for (size_t i = 0; i < BLOB_SIZE; ++i) {

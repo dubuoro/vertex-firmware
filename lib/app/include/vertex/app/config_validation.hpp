@@ -23,6 +23,7 @@ constexpr float R25_OHM_MIN = 1'000.0F;
 constexpr float R25_OHM_MAX = 1'000'000.0F;
 constexpr float PID_MAX = 1'000.0F;
 constexpr float BED_TEMP_C_MAX = 150.0F;
+constexpr uint16_t FAN_KICK_MS_MAX = 5000;
 } // namespace limits
 
 namespace detail
@@ -106,6 +107,10 @@ constexpr core::Status validateHeater(const core::HeaterConfig& h)
     // Seconds: past one, a number is not a pressure advance.
     if (!(c.pressure_advance_max_s >= 0.0F && c.pressure_advance_max_s <= 1.0F)) {
         return core::Status::SpeedRange;
+    }
+    if (!(c.part_fan_min_duty >= 0.0F && c.part_fan_min_duty <= 1.0F) ||
+        c.part_fan_kick_ms > limits::FAN_KICK_MS_MAX) {
+        return core::Status::FanRange;
     }
     if (!detail::positiveUpTo(c.bed_max_temp_c, limits::BED_TEMP_C_MAX)) {
         return core::Status::BedMaxTempRange;

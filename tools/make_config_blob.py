@@ -24,7 +24,7 @@ import zlib
 from pathlib import Path
 
 MAGIC = 0x43585456  # "VTXC"
-FORMAT_VERSION = 4
+FORMAT_VERSION = 5
 AXES = ("x", "y", "z")
 
 AXIS_FIELDS = (
@@ -39,7 +39,8 @@ EXTRUDER_FIELDS = (
     "steps_per_mm", "run_current_ma", "hold_current_ma", "max_speed_mm_s", "max_accel_mm_s2",
     "max_jump_mm_s", "pressure_advance_max_s",
 )
-TOP_FIELDS = AXES + ("bed", "hotend", "extruder")
+FAN_FIELDS = ("min_duty", "kick_ms")
+TOP_FIELDS = AXES + ("bed", "hotend", "extruder", "part_fan")
 
 
 def _fields(name: str, values: dict, expected) -> list:
@@ -60,6 +61,7 @@ def encode(config: dict, sequence: int) -> bytes:
     payload += struct.pack("<6f", *_fields("bed", config["bed"], BED_FIELDS))
     payload += struct.pack("<5f", *_fields("hotend", config["hotend"], HEATER_FIELDS))
     payload += struct.pack("<f2H4f", *_fields("extruder", config["extruder"], EXTRUDER_FIELDS))
+    payload += struct.pack("<fH", *_fields("part_fan", config["part_fan"], FAN_FIELDS))
     body = struct.pack("<IHHI", MAGIC, FORMAT_VERSION, len(payload), sequence) + payload
     return body + struct.pack("<I", zlib.crc32(body))
 

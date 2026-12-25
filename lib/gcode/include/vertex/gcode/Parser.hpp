@@ -55,7 +55,7 @@ struct Command
     float accel_mm_s2 = 0.0F;
     float percent = 0.0F;
     float advance_s = 0.0F;
-    uint8_t fan_duty = 0; // 0 to 255
+    uint8_t fan_duty = 0;          // 0 to 255
     char name[NAME_CAPACITY] = {}; // the first word, upper case
 };
 
