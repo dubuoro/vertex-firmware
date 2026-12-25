@@ -84,6 +84,8 @@ factor of `M220` are of the machine.
 | `M220`                 | `S`                   | Speed factor in percent, above 0, required                                                       |
 | `M900`                 | `K`                   | Pressure advance in seconds. Without `K` the line is ignored                                     |
 | `SET_PRESSURE_ADVANCE` | `ADVANCE=`            | The same. Other keys are ignored                                                                 |
+| `M106`                 | `S P`                 | Part cooler at `S` of 255, full without it. A `P` other than 0 is ignored                        |
+| `M107`                 | `P`                   | Part cooler off                                                                                  |
 
 The limits and the advance apply to the moves that follow the line. An acceleration below
 50 mm/s² is raised to it. A speed or an acceleration above the higher of the configured limits of
@@ -104,8 +106,8 @@ X and Y, an acceleration below 50 mm/s² and an advance above the configured max
 ### 3.5 Ignored
 
 These are answered `// ignored:` with the word, then `ok`, and their words are not read: `M73`,
-`M104`, `M105`, `M106`, `M107`, `M109`, `M140`, `M190`, `M221`, `EXCLUDE_OBJECT_DEFINE`,
-`EXCLUDE_OBJECT_START` and `EXCLUDE_OBJECT_END`.
+`M104`, `M105`, `M109`, `M140`, `M190`, `M221`, `EXCLUDE_OBJECT_DEFINE`, `EXCLUDE_OBJECT_START`
+and `EXCLUDE_OBJECT_END`.
 
 ## 4. Scripts of the web interface
 

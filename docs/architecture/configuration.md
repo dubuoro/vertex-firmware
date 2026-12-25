@@ -14,7 +14,8 @@ One `MachineConfig` for the whole machine, main board and toolhead:
 - thermal: thermistor parameters, PID parameters and the temperature limits of the bed;
 - toolhead: thermistor and PID parameters, extruder steps per millimetre, run and hold current,
   the maximum speed, acceleration and speed change at a junction of the extruder, and the most
-  pressure advance a job may set, up to 1 s.
+  pressure advance a job may set, up to 1 s; the minimum duty of the part cooler, 0 to 1, and its
+  kick time, up to 5 s.
 
 The steps per millimetre are those of the 1/16 microstep on every axis: `INIT` sets it on each driver
 over its UART ([hardware](hardware.md) §1.2), and `IRUN` and `IHOLD` are converted from the two
