@@ -74,9 +74,6 @@ int main()
         // After the LED: a stall ends at the next poll(), which takes a queued ESTOP, and not at a
         // write of the state from before the stall over the LED that the interrupt lit.
         platform::benchPoll();
-        if (uint32_t celsius = 0; platform::takeBenchHeat(celsius)) {
-            tool.setHeaterTarget(static_cast<float>(celsius));
-        }
 #endif
     }
 }

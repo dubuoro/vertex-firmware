@@ -21,6 +21,8 @@ namespace
 constexpr core::Ticks REPORT_PERIOD(2'000'000);    // 1 s
 constexpr core::Ticks DRIVER_READ_PERIOD(200'000); // 100 ms, as on the main board
 constexpr core::Ticks HEATER_PERIOD(20'000);       // 10 ms
+constexpr uint8_t PID_READINGS = 10;               // the PID runs every 100 ms, on their mean
+constexpr float PID_PERIOD_S = 0.1f;
 constexpr uint32_t TICKS_PER_MS = 2'000;
 // The hotend fan: what the heat break needs, whatever the print does.
 constexpr float FAN_ON_C = 50.0f;
@@ -61,7 +63,7 @@ void Toolhead::estop(core::EstopReason reason)
 void Toolhead::cutOutputs()
 {
     ports_.extruder.disable();
-    ports_.heater.off();
+    heaterOff();
     fan_wanted_ = 0; // until the main board says it again
     fan_turning_ = false;
     ports_.part_fan.set(0);
@@ -85,11 +87,45 @@ void Toolhead::runPartFan(core::Tick now)
     ports_.part_fan.set(now < fan_kick_end_ ? uint8_t{255} : duty);
 }
 
-void Toolhead::setHeaterTarget(float celsius)
+void Toolhead::heaterOff()
 {
+    ports_.heater.off();
+    heater_target_c_ = 0.0f;
+    heater_duty_ = 0.0f;
+    celsius_sum_ = 0.0f;
+    celsius_count_ = 0;
+    pid_.reset();
+    heater_out_.reset();
+}
+
+// A target above 0 is taken only after one of 0: a toolhead that reset and is back before the main
+// board misses it is sent the old target (ADR 0031).
+void Toolhead::applyHeat(const hal::CanFrame& frame)
+{
+    const uint8_t celsius = proto::heatCelsius(frame);
+    gains_ = {proto::heatKp(frame), proto::heatKi(frame), proto::heatKd(frame)};
+    if (celsius == 0) {
+        heat_armed_ = true;
+        heaterOff();
+        return;
+    }
     // Not before the handshake nor in ERROR (state §5).
     const bool may_heat = state_ == core::TopState::Idle || state_ == core::TopState::Active;
-    heater_target_c_ = ports_.latch.tripped() || !may_heat ? 0.0f : celsius;
+    if (heat_armed_ && may_heat && !ports_.latch.tripped() && celsius <= proto::MAX_HEAT_C) {
+        heater_target_c_ = static_cast<float>(celsius);
+    }
+}
+
+void Toolhead::controlHeater(uint16_t count)
+{
+    celsius_sum_ += thermal::celsius(count);
+    if (++celsius_count_ == PID_READINGS) {
+        heater_duty_ = pid_.update(celsius_sum_ / static_cast<float>(PID_READINGS),
+                                   heater_target_c_, PID_PERIOD_S, gains_);
+        celsius_sum_ = 0.0f;
+        celsius_count_ = 0;
+    }
+    ports_.heater.set(heater_target_c_ > 0.0f && heater_out_.step(heater_duty_));
 }
 
 // The sensor is watched whether or not the hotend heats (#258), and latched too, for the fan.
@@ -136,7 +172,7 @@ void Toolhead::watchHeater(core::Tick now)
     case thermal::Fault::None:
         break;
     }
-    ports_.heater.set(heater_target_c_ > 0.0f);
+    controlHeater(count); // the protection took the count: it is a temperature
     if (ports_.latch.tripped()) {
         ports_.heater.off(); // an ESTOP in an interrupt, between the check and here
     }
@@ -270,7 +306,6 @@ void Toolhead::handleFrame(const hal::CanFrame& frame)
         break;
     case proto::MessageType::BootRequest:
         if (mayEnterBootloader(state_)) {
-            heater_target_c_ = 0.0f; // or this pass would turn it back on
             cutOutputs();
             player_.halt();
             ports_.bootloader.enter();
@@ -310,6 +345,9 @@ void Toolhead::handleFrame(const hal::CanFrame& frame)
     }
     case proto::MessageType::Driver:
         applyDriver(frame);
+        break;
+    case proto::MessageType::Heat:
+        applyHeat(frame);
         break;
     case proto::MessageType::Fan:
         fan_wanted_ = proto::fanDuty(frame);

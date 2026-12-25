@@ -242,6 +242,7 @@ constexpr uint16_t fanKickMs(const hal::CanFrame& f)
 // The hotend: its target in degC, 0 for off, and Kp, Ki and Kd in steps of 1/64, which holds the
 // most the configuration accepts.
 inline constexpr float HEAT_GAIN_STEPS = 64.0f;
+inline constexpr uint8_t MAX_HEAT_C = 245; // the highest target of the hotend
 
 constexpr hal::CanFrame makeHeat(uint8_t celsius, float kp, float ki, float kd)
 {

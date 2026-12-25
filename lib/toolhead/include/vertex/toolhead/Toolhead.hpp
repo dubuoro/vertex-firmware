@@ -18,6 +18,7 @@
 #include "vertex/hal/IWatchdog.hpp"
 #include "vertex/proto/ClockEstimator.hpp"
 #include "vertex/proto/Tmc2209.hpp"
+#include "vertex/thermal/HeaterControl.hpp"
 #include "vertex/thermal/HeaterProtection.hpp"
 #include "vertex/toolhead/ExtruderPlayer.hpp"
 
@@ -49,8 +50,8 @@ struct ToolheadSettings
 
 // The composition root of the toolhead (state §5, link): the machine of `state_table.hpp`, the
 // handshake, the link facet and the e-stop path. It protects itself alone (CLAUDE.md rule 3): it
-// needs nothing of the main board to cut the extruder driver or the heater. The heater has no
-// control yet (#261): it is on while a target is set, which only the bench image does.
+// needs nothing of the main board to cut the extruder driver or the heater. The target of the
+// hotend and its gains come in HEAT (ADR 0031).
 class Toolhead
 {
   public:
@@ -61,8 +62,6 @@ class Toolhead
     void poll();
     // Local e-stop: latch, cut the driver, tell the main board.
     void estop(core::EstopReason reason);
-    // Degrees Celsius, 0 is off. Off unless in IDLE or ACTIVE with the latch clear.
-    void setHeaterTarget(float celsius);
 
     core::TopState state() const { return state_; }
     core::LinkState link() const { return link_; }
@@ -80,6 +79,9 @@ class Toolhead
     void applyEnable();
     void watchDriver(core::Tick now);
     void watchHeater(core::Tick now);
+    void applyHeat(const hal::CanFrame& frame);
+    void controlHeater(uint16_t count);
+    void heaterOff(); // the target, the output and the state of the control
     void runPartFan(core::Tick now);
     void cutOutputs(); // the extruder driver, the heater and the part cooler
     void reportStreamStop();
@@ -90,6 +92,13 @@ class Toolhead
     ExtruderPlayer player_;
     thermal::HeaterProtection protection_{thermal::Limits{}};
     float heater_target_c_ = 0.0f;
+    bool heat_armed_ = false; // a target of 0 has arrived since this start
+    thermal::PidGains gains_{};
+    thermal::Pid pid_;
+    thermal::DutyAccumulator heater_out_;
+    float heater_duty_ = 0.0f;
+    float celsius_sum_ = 0.0f; // of the readings since the last period of the PID
+    uint8_t celsius_count_ = 0;
     core::Tick next_sample_{};
     uint8_t fan_wanted_ = 0; // of the last FAN, and its two values of the configuration
     uint8_t fan_min_ = 0;
