@@ -113,9 +113,8 @@ constexpr core::Ticks UPDATE_RESET_DELAY{200'000}; // 100 ms
 } // namespace
 
 MainBoard::MainBoard(const MainBoardPorts& ports, const MainBoardSettings& settings)
-    : ports_(ports), settings_(settings),
-      bed_(ports.bed_sensor, ports.bed_heater, ports.latch), update_(ports.can, ports.clock), reply_(&ports.console),
-      held_by_(&ports.console)
+    : ports_(ports), settings_(settings), bed_(ports.bed_sensor, ports.bed_heater, ports.latch),
+      update_(ports.can, ports.clock), reply_(&ports.console), held_by_(&ports.console)
 {
 }
 
