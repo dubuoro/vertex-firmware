@@ -26,6 +26,7 @@ enum class MessageId : uint16_t {
     HelloMain = 0x010,
     HelloToolhead = 0x011,
     Driver = 0x012, // main board to toolhead: the setup of the extruder driver
+    Fan = 0x013,    // main board to toolhead: the part cooler
     ToolheadDropped = 0x020,
     BootRequest = 0x3F0, // the admin identifier of Katapult (update section 2)
 };
@@ -47,6 +48,7 @@ enum class MessageType : uint8_t {
     Driver,
     BootRequest,
     MainBoot,
+    Fan,
 };
 
 // The SYNC period: also the heartbeat of the link (state §5).
@@ -206,6 +208,35 @@ constexpr hal::CanFrame makeDriver(uint16_t run_ma, uint16_t hold_ma, bool enabl
     return f;
 }
 
+// The part cooler: the duty now, of 255, and the two values of the configuration the toolhead
+// starts it with.
+constexpr hal::CanFrame makeFan(uint8_t duty, uint8_t min_duty, uint16_t kick_ms)
+{
+    hal::CanFrame f;
+    f.id = static_cast<uint32_t>(MessageId::Fan);
+    f.dlc = 4;
+    f.data[0] = duty;
+    f.data[1] = min_duty;
+    f.data[2] = static_cast<uint8_t>(kick_ms & 0xFFU);
+    f.data[3] = static_cast<uint8_t>(kick_ms >> 8U);
+    return f;
+}
+
+constexpr uint8_t fanDuty(const hal::CanFrame& f)
+{
+    return f.data[0];
+}
+
+constexpr uint8_t fanMinDuty(const hal::CanFrame& f)
+{
+    return f.data[1];
+}
+
+constexpr uint16_t fanKickMs(const hal::CanFrame& f)
+{
+    return static_cast<uint16_t>(f.data[2] | (static_cast<uint16_t>(f.data[3]) << 8U));
+}
+
 // The version handshake (link §2): each board sends the identifier of its firmware build, and
 // only equal identifiers go on. This is the form of the main board's hello.
 constexpr hal::CanFrame makeHello(MessageId id, uint32_t firmware_version)
@@ -284,6 +315,8 @@ constexpr MessageType classify(const hal::CanFrame& f)
         return f.dlc == 4 ? MessageType::ToolheadDropped : MessageType::Unknown;
     case static_cast<uint32_t>(MessageId::Driver):
         return f.dlc == 5 && f.data[4] <= 1U ? MessageType::Driver : MessageType::Unknown;
+    case static_cast<uint32_t>(MessageId::Fan):
+        return f.dlc == 4 ? MessageType::Fan : MessageType::Unknown;
     case static_cast<uint32_t>(MessageId::BootRequest):
         return f.dlc == 1 && f.data[0] == BOOT_REQUEST_COMMAND ? MessageType::BootRequest
                                                                : MessageType::Unknown;

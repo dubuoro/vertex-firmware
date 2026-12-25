@@ -146,6 +146,9 @@ struct Rig
             if (proto::classify(frame) == proto::MessageType::Estop) {
                 ++stops_heard;
             }
+            if (proto::classify(frame) == proto::MessageType::Fan) {
+                fan_heard = proto::fanDuty(frame);
+            }
         }
     }
     void run(uint32_t passes, bool poll_main = true)
@@ -188,6 +191,7 @@ struct Rig
     bool tool_mute = false;
     bool tool_stalled = false; // its state task does not run
     uint32_t stops_heard = 0;
+    int fan_heard = -1; // the duty of the last FAN a mute toolhead got
 
     host::FakeTickSource clock;
     host::FakeTickSource tool_clock; // the toolhead counts from its own reset
@@ -1735,6 +1739,39 @@ void test_a_lost_toolhead_driver_is_not_set_up_while_the_drivers_are_enabled()
     TEST_ASSERT_EQUAL(Status::Ok, rig.bus.a().send(proto::makeDriver(600, 300, false)));
     rig.run(20, false); // one transfer of the setup a pass
     TEST_ASSERT_EQUAL_UINT32(proto::tmc2209::MRES_16, rig.tool_tmc.mres(0));
+}
+
+// The duty of the last FAN that reached the toolhead in `passes`, or -1 with none.
+int fanSaid(Rig& rig, uint32_t passes)
+{
+    rig.fan_heard = -1;
+    rig.run(passes);
+    return rig.fan_heard;
+}
+
+void test_the_fan_of_a_job_is_told_to_the_toolhead()
+{
+    Rig rig;
+    rig.boot();
+    rig.tool_mute = true; // the frames are read here
+    rig.console.type("M106 S128");
+    TEST_ASSERT_EQUAL_INT(128, fanSaid(rig, 5));
+    TEST_ASSERT_TRUE(rig.console.wrote("ok"));
+    // And again with each SYNC, for a toolhead that restarted or missed one.
+    TEST_ASSERT_EQUAL_INT(128, fanSaid(rig, 150));
+    rig.console.type("M107");
+    TEST_ASSERT_EQUAL_INT(0, fanSaid(rig, 5));
+}
+
+void test_a_stop_says_no_fan()
+{
+    Rig rig;
+    rig.boot();
+    rig.tool_mute = true;
+    rig.console.type("M106 S255");
+    TEST_ASSERT_EQUAL_INT(255, fanSaid(rig, 5));
+    rig.console.type("M112");
+    TEST_ASSERT_TRUE(fanSaid(rig, 150) <= 0);
 }
 
 void test_a_lost_driver_report_lost_in_a_bus_off_is_sent_again()
@@ -4017,6 +4054,8 @@ int main()
     RUN_TEST(test_a_failed_read_of_the_hotend_is_a_sensor_fault);
     RUN_TEST(test_an_over_temperature_stops_both_boards);
     RUN_TEST(test_a_hotend_that_does_not_warm_stops_both_boards);
+    RUN_TEST(test_the_fan_of_a_job_is_told_to_the_toolhead);
+    RUN_TEST(test_a_stop_says_no_fan);
     RUN_TEST(test_every_stop_turns_the_heater_off);
     RUN_TEST(test_a_lost_link_cuts_the_heater);
     RUN_TEST(test_no_heat_before_the_handshake_or_in_error);

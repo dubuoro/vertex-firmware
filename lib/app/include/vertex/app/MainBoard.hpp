@@ -143,6 +143,7 @@ class MainBoard
     void sendPeriodic();
     void sendFollowUp();
     void sendDriver();
+    void sendFan();
     // Every stop of the step output goes through here: E stops with it.
     void stopOutput();
     void watchLink();
@@ -192,6 +193,8 @@ class MainBoard
     bool follow_up_due_ = false; // the tick of the last SYNC is not sent yet
     bool driver_due_ = false;    // the toolhead is owed the setup of its driver
     bool driver_said_on_ = false;
+    bool fan_due_ = false; // the toolhead is owed the duty of the part cooler
+    uint8_t fan_said_ = 0;
     core::Tick next_driver_read_{};
     bool driver_lost_ = false; // until the drivers are set up again
     uint8_t next_driver_ = 0;
