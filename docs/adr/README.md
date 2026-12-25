@@ -34,3 +34,4 @@ decision supersedes it and says so in its `Status`.
 | [0026](0026-e-follows-the-block.md)              | E follows each block of the plan, and leaves `motion` as step times                         | Accepted |
 | [0027](0027-pressure-advance-window.md)          | Pressure advance is smoothed, from parts already prepared                                   | Accepted |
 | [0028](0028-samples-of-the-advance.md)           | The smoothed E is sampled every 4 ms, in whole samples                                      | Accepted |
+| [0029](0029-main-board-says-it-is-starting.md)   | The main board says it is starting, and a heating toolhead stops on it                      | Accepted |

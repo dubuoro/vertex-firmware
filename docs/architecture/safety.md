@@ -41,6 +41,7 @@ while a flash write has the cache off.
 | The stream lost                    | The state task: the ring starved, or the output stopped by itself | `estop(StepStream)`                                                                                   |
 | The toolhead gone or stopped       | The state task: link `DOWN`, or `ESTOP` or `ERROR` reported       | With a move or a homing: `estop(LinkLost)`, or `estop(Remote)` for a reported state                   |
 | The hotend sensor or temperature   | The state task of the toolhead, a reading each 10 ms              | Heater off, latch, `ESTOP` frame; the main board stops as for any and names the fault                 |
+| The main board restarted           | The toolhead: `MAIN_BOOT` with the heater on                      | As a lost link: heater off, latch, `ESTOP` frame                                                      |
 | A failed assertion                 | The assertion handler                                             | Drivers, latch, abort, then a halt with the watchdogs fed ([ADR 0015](../adr/0015-assertion-halt.md)) |
 
 A lost driver, of either board, is not an e-stop: the move, if there is one, is stopped without braking and dropped,
@@ -112,8 +113,8 @@ the flash claim exclude each other ([ADR 0014](../adr/0014-flash-write-gate.md))
 - **The heater gate floats high after a reset, and a hardware PWM on it survives the reset.** The
   heaters are disconnected until phase 7, where the gate is designed: it has to be in a defined state
   at reset and no PWM may survive one (#168).
-- **The protection of the hotend has not run on the board** (#258), and no control heats it yet
-  (#261): only the bench image sets a target.
+- **The protection of the hotend ran on the board with a resistor for the sensor** (#258); its 100 ms
+  were not measured. No control heats the hotend yet (#261): only the bench image sets a target.
 - **A hang of both tasks with the interrupts running** plays what was prepared and leaves the
   drivers armed until the watchdog at 5 s. It was not measured.
 - **The brown-out** is not covered: it needs a switchable supply (#166).
