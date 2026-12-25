@@ -241,6 +241,10 @@ void BenchConsole::run(const char* line)
         status =
             ports_.can.send(proto::makeBenchFrame(proto::BenchToolheadCommand::Stall, parsed.arg));
         break;
+    case proto::BenchCommand::ThHeat:
+        status =
+            ports_.can.send(proto::makeBenchFrame(proto::BenchToolheadCommand::Heat, parsed.arg));
+        break;
     case proto::BenchCommand::ThDriver: {
         ports_.can.clearBenchReply();
         status = ports_.can.send(proto::makeBenchFrame(proto::BenchToolheadCommand::Driver, 0));

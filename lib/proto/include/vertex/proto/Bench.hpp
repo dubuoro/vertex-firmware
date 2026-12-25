@@ -40,12 +40,14 @@ enum class BenchCommand : uint8_t {
     ThPass,      // the longest pass of the state task of the toolhead, then cleared (#167)
     ThQueue,     // the depth of the segment queue of the toolhead, then cleared (#65)
     ThDriver,    // the registers of the extruder driver, read back (#228)
+    ThHeat,      // a hotend target of `arg` degC, 0 off, for the protection run (#258)
 };
 
 // Longest stall of each command, in ms. The main board's is under its interrupt watchdog of 300 ms;
 // the toolhead's goes past its watchdog of 100 ms, to see the reset.
 constexpr uint32_t BENCH_MAX_STALL_MAIN_MS = 200;
 constexpr uint32_t BENCH_MAX_STALL_TOOLHEAD_MS = 800;
+constexpr uint32_t BENCH_MAX_HEAT_C = 250; // the over-temperature of the toolhead
 
 // The longest interval between two marks since the last take(), in the unit of the marks.
 struct LongestGap
@@ -210,6 +212,12 @@ inline core::Status parseBenchLine(const char* line, BenchLine& out)
             return core::Status::Rejected;
         }
         out = {BenchCommand::ThStall, arg};
+    } else if (n == 3 && detail::is(w[0], "th") && detail::is(w[1], "heat") &&
+               detail::number(w[2], arg)) {
+        if (arg > BENCH_MAX_HEAT_C) {
+            return core::Status::Rejected;
+        }
+        out = {BenchCommand::ThHeat, arg};
     } else {
         return core::Status::ParseError;
     }
@@ -233,7 +241,8 @@ enum class BenchToolheadCommand : uint8_t {
     Estop = 4,
     Pass = 5,
     Driver = 6, // answered with mres, CS_ACTUAL and GCONF, from the top: 8, 8 and 16 bits
-    Queue = 7   // answered with the QueueStats, max above dry, 16 bits each
+    Queue = 7,  // answered with the QueueStats, max above dry, 16 bits each
+    Heat = 8    // the hotend target in degC, in the place of the stall
 };
 
 constexpr hal::CanFrame makeBenchFrame(BenchToolheadCommand command, uint32_t stall_ms)

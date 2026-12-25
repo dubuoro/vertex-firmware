@@ -196,6 +196,9 @@ void test_every_bench_command_parses()
     TEST_ASSERT_EQUAL(core::Status::Ok, proto::parseBenchLine("!th stall 800", b));
     TEST_ASSERT_EQUAL(proto::BenchCommand::ThStall, b.command);
     TEST_ASSERT_EQUAL_UINT32(800, b.arg);
+    TEST_ASSERT_EQUAL(core::Status::Ok, proto::parseBenchLine("!th heat 200", b));
+    TEST_ASSERT_EQUAL(proto::BenchCommand::ThHeat, b.command);
+    TEST_ASSERT_EQUAL_UINT32(200, b.arg);
     TEST_ASSERT_EQUAL(core::Status::Ok, proto::parseBenchLine("!th estop", b));
     TEST_ASSERT_EQUAL(proto::BenchCommand::ThEstop, b.command);
     TEST_ASSERT_EQUAL(core::Status::Ok, proto::parseBenchLine("!can", b));
@@ -218,6 +221,8 @@ void test_a_bad_bench_line_is_refused_and_a_long_stall_is_rejected()
     TEST_ASSERT_EQUAL(core::Status::Rejected, proto::parseBenchLine("!dry 201", b));
     TEST_ASSERT_EQUAL(core::Status::Rejected, proto::parseBenchLine("!estop-rx 201", b));
     TEST_ASSERT_EQUAL(core::Status::Rejected, proto::parseBenchLine("!th stall 801", b));
+    TEST_ASSERT_EQUAL(core::Status::Rejected, proto::parseBenchLine("!th heat 251", b));
+    TEST_ASSERT_EQUAL(core::Status::ParseError, proto::parseBenchLine("!th heat", b));
 }
 
 void test_the_bench_frame_carries_its_command_and_stall_and_is_not_a_link_message()
