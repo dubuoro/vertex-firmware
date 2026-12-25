@@ -40,6 +40,7 @@ while a flash write has the cache off.
 | The state task not running         | The planner task: no pass of it for 100 ms                        | The same, from the planner task                                                                       |
 | The stream lost                    | The state task: the ring starved, or the output stopped by itself | `estop(StepStream)`                                                                                   |
 | The toolhead gone or stopped       | The state task: link `DOWN`, or `ESTOP` or `ERROR` reported       | With a move or a homing: `estop(LinkLost)`, or `estop(Remote)` for a reported state                   |
+| The hotend sensor or temperature   | The state task of the toolhead, a reading each 10 ms              | Heater off, latch, `ESTOP` frame; the main board stops as for any and names the fault                 |
 | A failed assertion                 | The assertion handler                                             | Drivers, latch, abort, then a halt with the watchdogs fed ([ADR 0015](../adr/0015-assertion-halt.md)) |
 
 A lost driver, of either board, is not an e-stop: the move, if there is one, is stopped without braking and dropped,
@@ -49,7 +50,14 @@ on the built board ([hardware](hardware.md)).
 
 The toolhead acts on its own, without asking ([CLAUDE.md](../../CLAUDE.md) rule 3): the `ESTOP` frame
 sets its latch and stops its outputs, and with the heater on and no `SYNC` for 300 ms it cuts the
-heater alone and goes to `ESTOP` ([state](state.md) §5). A board that stops sends one `ESTOP` with its
+heater alone and goes to `ESTOP` ([state](state.md) §5). Every stop of the toolhead turns the hotend
+gate off. The faults of the hotend are these, on the raw count where no conversion is needed:
+
+- an open sensor, a short or a failed read, and 250 °C or more, watched whether or not it heats;
+- more than 5 °C under the target and no gain of 2 °C in 20 s;
+- once the target was reached, 120 °C·s of shortfall below that 5 °C.
+
+A board that stops sends one `ESTOP` with its
 reason, again at each pass until the controller takes it ([link messages](link.md) §4).
 
 A flash write suspends both cores, so none is made while the machine moves: the motion claim and
@@ -104,6 +112,8 @@ the flash claim exclude each other ([ADR 0014](../adr/0014-flash-write-gate.md))
 - **The heater gate floats high after a reset, and a hardware PWM on it survives the reset.** The
   heaters are disconnected until phase 7, where the gate is designed: it has to be in a defined state
   at reset and no PWM may survive one (#168).
+- **The protection of the hotend has not run on the board** (#258), and no control heats it yet
+  (#261): only the bench image sets a target.
 - **A hang of both tasks with the interrupts running** plays what was prepared and leaves the
   drivers armed until the watchdog at 5 s. It was not measured.
 - **The brown-out** is not covered: it needs a switchable supply (#166).

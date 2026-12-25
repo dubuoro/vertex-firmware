@@ -128,6 +128,8 @@ lines move nothing and are answered `// ignored:` and `ok`. The commands are in
   compares the rows that matter for safety (`estop` from every state, and nothing leaving `ESTOP`).
 - Without the configuration handshake the toolhead stays in `INIT`: it neither heats nor moves the
   extruder.
+- A fault of the hotend's sensor or temperature ([safety](safety.md) §2) is an `estop` of the
+  toolhead, whatever the heater was doing.
 - With the heater on and the link `DOWN` for 300 ms (three SYNC periods of 100 ms) the toolhead cuts
   the heater alone and moves to `ESTOP`; without a run the SYNC is the only periodic frame. Only a reset of the toolhead leaves its `ESTOP`.
   The reset is a CAN command, sent by the main board from its own `IDLE` after the operator confirms; a reset

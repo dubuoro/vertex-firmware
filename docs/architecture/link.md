@@ -105,6 +105,8 @@ An `ESTOP` is not lost in a full ring: the receive interrupt acts on it first.
   bus-off controller is recovered at each pass first. The frame on the wire at a bus-off may be lost
   without a report, so a board that sees its controller bus-off sends the `ESTOP` again, and a stop
   is not lost on a faulty bus. The receiver may get it more than once.
+- The main board latches `Remote` for any reason received, and writes the hotend fault to the
+  consoles when the reason is one of the three thermal ones.
 - A failed assertion sends no frame from its handler. While the state task still passes, it sends
   the `ESTOP` as for any stop. When the assertion has left it halted, a task of the main board on the
   other core sends it, only once the passes have stopped, since two senders at once trip an assertion
