@@ -27,6 +27,7 @@ enum class MessageId : uint16_t {
     HelloToolhead = 0x011,
     Driver = 0x012, // main board to toolhead: the setup of the extruder driver
     Fan = 0x013,    // main board to toolhead: the part cooler
+    Heat = 0x014,   // main board to toolhead: the target of the hotend and its gains (ADR 0031)
     ToolheadDropped = 0x020,
     BootRequest = 0x3F0, // the admin identifier of Katapult (update section 2)
 };
@@ -49,6 +50,7 @@ enum class MessageType : uint8_t {
     BootRequest,
     MainBoot,
     Fan,
+    Heat,
 };
 
 // The SYNC period: also the heartbeat of the link (state §5).
@@ -237,6 +239,48 @@ constexpr uint16_t fanKickMs(const hal::CanFrame& f)
     return static_cast<uint16_t>(f.data[2] | (static_cast<uint16_t>(f.data[3]) << 8U));
 }
 
+// The hotend: its target in degC, 0 for off, and Kp, Ki and Kd in steps of 1/64, which holds the
+// most the configuration accepts.
+inline constexpr float HEAT_GAIN_STEPS = 64.0f;
+
+constexpr hal::CanFrame makeHeat(uint8_t celsius, float kp, float ki, float kd)
+{
+    hal::CanFrame f;
+    f.id = static_cast<uint32_t>(MessageId::Heat);
+    f.dlc = 7;
+    f.data[0] = celsius;
+    const float gains[] = {kp, ki, kd};
+    for (uint8_t i = 0; i < 3; ++i) {
+        const auto raw = static_cast<uint16_t>(gains[i] * HEAT_GAIN_STEPS + 0.5f);
+        f.data[1U + 2U * i] = static_cast<uint8_t>(raw & 0xFFU);
+        f.data[2U + 2U * i] = static_cast<uint8_t>(raw >> 8U);
+    }
+    return f;
+}
+
+constexpr uint8_t heatCelsius(const hal::CanFrame& f)
+{
+    return f.data[0];
+}
+
+constexpr float heatGain(const hal::CanFrame& f, uint8_t i)
+{
+    const auto raw = static_cast<uint16_t>(f.data[1U + 2U * i] | (f.data[2U + 2U * i] << 8U));
+    return static_cast<float>(raw) / HEAT_GAIN_STEPS;
+}
+constexpr float heatKp(const hal::CanFrame& f)
+{
+    return heatGain(f, 0);
+}
+constexpr float heatKi(const hal::CanFrame& f)
+{
+    return heatGain(f, 1);
+}
+constexpr float heatKd(const hal::CanFrame& f)
+{
+    return heatGain(f, 2);
+}
+
 // The version handshake (link §2): each board sends the identifier of its firmware build, and
 // only equal identifiers go on. This is the form of the main board's hello.
 constexpr hal::CanFrame makeHello(MessageId id, uint32_t firmware_version)
@@ -317,6 +361,8 @@ constexpr MessageType classify(const hal::CanFrame& f)
         return f.dlc == 5 && f.data[4] <= 1U ? MessageType::Driver : MessageType::Unknown;
     case static_cast<uint32_t>(MessageId::Fan):
         return f.dlc == 4 ? MessageType::Fan : MessageType::Unknown;
+    case static_cast<uint32_t>(MessageId::Heat):
+        return f.dlc == 7 ? MessageType::Heat : MessageType::Unknown;
     case static_cast<uint32_t>(MessageId::BootRequest):
         return f.dlc == 1 && f.data[0] == BOOT_REQUEST_COMMAND ? MessageType::BootRequest
                                                                : MessageType::Unknown;
