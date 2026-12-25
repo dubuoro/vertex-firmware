@@ -46,6 +46,7 @@ int main()
     can.setEstopLatch(latch);
 #ifdef VERTEX_BENCH
     can.setDriverBus(driver_bus);
+    can.setSensor(sensor);
 #endif
     static platform::Watchdog watchdog;
     static platform::BoardReset reset;

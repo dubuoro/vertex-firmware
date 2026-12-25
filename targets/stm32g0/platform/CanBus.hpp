@@ -14,6 +14,8 @@ namespace vertex::platform
 // receive() reads. An ESTOP trips the latch and cuts the extruder there, before the frame goes into
 // the ring, so that neither waits for the state task and a full ring cannot lose it (state §4,
 // #87). send() from an interrupt returns TxFull.
+class HeaterSensor;
+
 class CanBus final : public hal::ICanBus
 {
   public:
@@ -28,6 +30,7 @@ class CanBus final : public hal::ICanBus
 
 #ifdef VERTEX_BENCH
     void setDriverBus(hal::IDriverBus& bus) { driver_bus_ = &bus; }
+    void setSensor(HeaterSensor& sensor) { sensor_ = &sensor; }
     void setQueueStats(proto::QueueStats& stats) { queue_stats_ = &stats; }
 #endif
     // Frames received into a full ring since boot, and lost (#110). An ESTOP has acted before that.
@@ -50,6 +53,7 @@ class CanBus final : public hal::ICanBus
     friend void benchPoll();
     hal::IDriverBus* driver_bus_ = nullptr;
     proto::QueueStats* queue_stats_ = nullptr;
+    HeaterSensor* sensor_ = nullptr;
 #endif
 };
 

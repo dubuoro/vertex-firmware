@@ -41,6 +41,7 @@ enum class BenchCommand : uint8_t {
     ThQueue,     // the depth of the segment queue of the toolhead, then cleared (#65)
     ThDriver,    // the registers of the extruder driver, read back (#228)
     ThHeat,      // a hotend target of `arg` degC, 0 off, for the protection run (#258)
+    ThAdc,       // the count of the hotend sensor now, and the last one out of range (#258)
 };
 
 // Longest stall of each command, in ms. The main board's is under its interrupt watchdog of 300 ms;
@@ -198,6 +199,8 @@ inline core::Status parseBenchLine(const char* line, BenchLine& out)
         out = {BenchCommand::ThRxDropped, 0};
     } else if (n == 2 && detail::is(w[0], "th") && detail::is(w[1], "pass")) {
         out = {BenchCommand::ThPass, 0};
+    } else if (n == 2 && detail::is(w[0], "th") && detail::is(w[1], "adc")) {
+        out = {BenchCommand::ThAdc, 0};
     } else if (n == 2 && detail::is(w[0], "th") && detail::is(w[1], "queue")) {
         out = {BenchCommand::ThQueue, 0};
     } else if (n == 2 && detail::is(w[0], "th") && detail::is(w[1], "drv")) {
@@ -242,7 +245,8 @@ enum class BenchToolheadCommand : uint8_t {
     Pass = 5,
     Driver = 6, // answered with mres, CS_ACTUAL and GCONF, from the top: 8, 8 and 16 bits
     Queue = 7,  // answered with the QueueStats, max above dry, 16 bits each
-    Heat = 8    // the hotend target in degC, in the place of the stall
+    Heat = 8,   // the hotend target in degC, in the place of the stall
+    Adc = 9     // answered with the last count out of range above the count now, 16 bits each
 };
 
 constexpr hal::CanFrame makeBenchFrame(BenchToolheadCommand command, uint32_t stall_ms)

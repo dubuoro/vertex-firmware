@@ -199,6 +199,8 @@ void test_every_bench_command_parses()
     TEST_ASSERT_EQUAL(core::Status::Ok, proto::parseBenchLine("!th heat 200", b));
     TEST_ASSERT_EQUAL(proto::BenchCommand::ThHeat, b.command);
     TEST_ASSERT_EQUAL_UINT32(200, b.arg);
+    TEST_ASSERT_EQUAL(core::Status::Ok, proto::parseBenchLine("!th adc", b));
+    TEST_ASSERT_EQUAL(proto::BenchCommand::ThAdc, b.command);
     TEST_ASSERT_EQUAL(core::Status::Ok, proto::parseBenchLine("!th estop", b));
     TEST_ASSERT_EQUAL(proto::BenchCommand::ThEstop, b.command);
     TEST_ASSERT_EQUAL(core::Status::Ok, proto::parseBenchLine("!can", b));

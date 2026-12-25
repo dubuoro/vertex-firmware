@@ -282,6 +282,16 @@ void benchPoll()
             disableExtruderNow();
             heaterOffNow();
         }
+    } else if (command == static_cast<uint32_t>(proto::BenchToolheadCommand::Adc)) {
+        HeaterSensor* sensor = CanBus::instance_->sensor_;
+        if (sensor != nullptr) {
+            const uint32_t bad = sensor->lastBad(); // before this read can replace it
+            uint16_t count = 0;
+            if (sensor->read(count) != core::Status::Ok) {
+                count = HeaterSensor::FAILED;
+            }
+            (void)CanBus::instance_->send(proto::makeBenchReply((bad << 16U) | count));
+        }
     } else if (command == static_cast<uint32_t>(proto::BenchToolheadCommand::Heat)) {
         bench_heat_c = pending & 0xFFFFU;
         bench_heat_new = true;
