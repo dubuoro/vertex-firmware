@@ -5,7 +5,7 @@ namespace vertex::hal
 
 // The output of a heater. Contract: off from reset; off() is idempotent, does not block and is
 // callable from an interrupt; on() reports what the output was last told.
-// shortcut: on or off only; a duty arrives with the control (#261).
+// On or off only: a duty is made by switching it (ADR 0031).
 class IHeater
 {
   public:

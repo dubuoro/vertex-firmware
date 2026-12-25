@@ -119,15 +119,18 @@ the flash claim exclude each other ([ADR 0014](../adr/0014-flash-write-gate.md))
   heaters are disconnected until phase 7, where the gate is designed: it has to be in a defined state
   at reset and no PWM may survive one (#168).
 - **The protection of the hotend ran on the board with a resistor for the sensor** (#258); its 100 ms
-  were not measured. The control of the hotend (#261) was tested on a simulated heater alone: it has
-  not heated the hotend of the machine. Only the bench command `!th heat` sets a target.
+  were not measured. With the hotend connected the control (#261) held 200 °C between 199.7 and
+  200.4 °C for over 5 minutes after a peak of 204.5 °C, and peaked at 233.6 °C for a target of
+  230 °C. It peaked at 65.5 °C for a target of 60 °C. No target over 230 °C was run, and the reading
+  of the thermistor was not checked against another thermometer. Only the bench command `!th heat`
+  sets a target.
 - **A hang of both tasks with the interrupts running** plays what was prepared and leaves the
   drivers armed until the watchdog at 5 s. It was not measured.
 - **The brown-out** is not covered: it needs a switchable supply (#166).
 - **The watchdog of the toolhead is 100 ms**, chosen from a longest pass of 54 us under CAN traffic,
   with a loop that has no heater, ADC or extruder work yet. The pass is measured again in phases 6
-  and 7. That the heater is off at that reset rests on the pull-down of its gate, and was not
-  measured with heat.
+  and 7: 1.6 ms while heating at 200 °C (#261). That the heater is off at that reset rests on the
+  pull-down of its gate, and was not measured with heat.
 - **A driver back from a cut of the motor supply stays enabled at its reset current until it is
   asked**, up to 300 ms. Neither this nor the disabling that follows was run on the board
   ([state](state.md) §3, #133, #155).
