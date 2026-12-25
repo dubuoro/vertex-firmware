@@ -59,6 +59,8 @@ class CanBus final : public hal::ICanBus
 // the answer with the count of dropped frames (#110) or with the longest pass (#167). Does nothing
 // when no frame came.
 void benchPoll();
+// The hotend target of `!th heat`, once for each command (#258).
+bool takeBenchHeat(uint32_t& celsius);
 #endif
 
 } // namespace vertex::platform

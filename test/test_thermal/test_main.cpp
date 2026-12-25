@@ -1,0 +1,143 @@
+// Host test of the protection of a heater (#258): each fault and each limit on both sides.
+#include <unity.h>
+
+#include "vertex/thermal/HeaterProtection.hpp"
+
+using namespace vertex;
+using thermal::Fault;
+
+void setUp() {}
+void tearDown() {}
+
+namespace
+{
+
+constexpr uint16_t ROOM = 3900; // about 26 degC
+constexpr uint16_t HOT = 686;   // about 184 degC
+
+struct Run
+{
+    thermal::HeaterProtection protection{thermal::Limits{}};
+    uint64_t ticks = 0;
+
+    Fault at(uint16_t count, float target, float after_s = 0.01f)
+    {
+        ticks += static_cast<uint64_t>(after_s * 2'000'000.0f);
+        return protection.sample(count, target, core::Tick(ticks));
+    }
+    // Samples each 10 ms for `seconds`; the first fault, or None.
+    Fault hold(uint16_t count, float target, float seconds)
+    {
+        Fault fault = Fault::None;
+        for (uint32_t i = 0; fault == Fault::None && i < static_cast<uint32_t>(seconds * 100.0f);
+             ++i) {
+            fault = at(count, target);
+        }
+        return fault;
+    }
+};
+
+void is(Fault expected, Fault got)
+{
+    TEST_ASSERT_EQUAL(static_cast<int>(expected), static_cast<int>(got));
+}
+
+// The count that reads `degrees`, the nearest from below the temperature.
+uint16_t countFor(float degrees)
+{
+    uint16_t count = 4075;
+    while (thermal::celsius(count) < degrees) {
+        --count;
+    }
+    return count;
+}
+
+} // namespace
+
+void test_sensor_limits()
+{
+    is(Fault::Sensor, Run{}.at(4076, 0.0f));
+    is(Fault::Sensor, Run{}.at(20, 0.0f));
+    is(Fault::Sensor, Run{}.at(0, 0.0f));
+    is(Fault::None, Run{}.at(4075, 0.0f));
+    is(Fault::OverTemp, Run{}.at(21, 0.0f));
+}
+
+void test_over_temperature()
+{
+    is(Fault::OverTemp, Run{}.at(273, 0.0f));
+    is(Fault::None, Run{}.at(274, 0.0f));
+}
+
+void test_celsius()
+{
+    TEST_ASSERT_FLOAT_WITHIN(1.0f, 25.0f, thermal::celsius(3909)); // 100 kOhm
+    TEST_ASSERT_FLOAT_WITHIN(1.0f, 26.4f, thermal::celsius(ROOM));
+    TEST_ASSERT_FLOAT_WITHIN(3.0f, 250.0f, thermal::celsius(273));
+}
+
+void test_no_rise()
+{
+    Run run;
+    is(Fault::None, run.hold(ROOM, 200.0f, 19.9f));
+    is(Fault::Runaway, run.hold(ROOM, 200.0f, 0.2f));
+}
+
+void test_rise_keeps_it_quiet()
+{
+    Run run;
+    float degrees = 30.0f;
+    for (int i = 0; i < 10; ++i) {
+        is(Fault::None, run.hold(countFor(degrees), 200.0f, 19.0f));
+        degrees += 2.5f;
+    }
+}
+
+void test_drift()
+{
+    const float target = thermal::celsius(HOT);
+    const uint16_t low = countFor(target - 15.0f); // 10 degC under the band
+    Run run;
+    is(Fault::None, run.hold(HOT, target, 1.0f));
+    is(Fault::None, run.hold(low, target, 11.5f));
+    is(Fault::None, run.hold(HOT, target, 1.0f)); // back in the band: the sum starts again
+    is(Fault::None, run.hold(low, target, 11.5f));
+    is(Fault::Runaway, run.hold(low, target, 1.0f));
+}
+
+void test_target_change_restarts()
+{
+    Run run;
+    is(Fault::None, run.hold(ROOM, 200.0f, 15.0f));
+    is(Fault::None, run.hold(ROOM, 210.0f, 15.0f));
+}
+
+void test_late_sample_capped()
+{
+    const float target = thermal::celsius(HOT);
+    Run run;
+    is(Fault::None, run.hold(HOT, target, 1.0f));
+    is(Fault::None, run.at(countFor(target - 15.0f), target, 60.0f));
+}
+
+void test_off_is_quiet()
+{
+    Run run;
+    is(Fault::None, run.hold(ROOM, 0.0f, 100.0f));
+    is(Fault::None, run.hold(HOT, 0.0f, 100.0f));
+}
+
+int main()
+{
+    UNITY_BEGIN();
+    RUN_TEST(test_sensor_limits);
+    RUN_TEST(test_over_temperature);
+    RUN_TEST(test_celsius);
+    RUN_TEST(test_no_rise);
+    RUN_TEST(test_rise_keeps_it_quiet);
+    RUN_TEST(test_drift);
+    RUN_TEST(test_target_change_restarts);
+    RUN_TEST(test_late_sample_capped);
+    RUN_TEST(test_off_is_quiet);
+    return UNITY_END();
+}

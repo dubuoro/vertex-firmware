@@ -20,6 +20,7 @@ namespace
 // A sustained overrun must not fill the bus and the console with its count.
 constexpr core::Ticks REPORT_PERIOD(2'000'000);    // 1 s
 constexpr core::Ticks DRIVER_READ_PERIOD(200'000); // 100 ms, as on the main board
+constexpr core::Ticks HEATER_PERIOD(20'000);       // 10 ms
 } // namespace
 
 Toolhead::Toolhead(const ToolheadPorts& ports, const ToolheadSettings& settings)
@@ -30,7 +31,7 @@ Toolhead::Toolhead(const ToolheadPorts& ports, const ToolheadSettings& settings)
 core::Status Toolhead::init()
 {
     // Disabled from the first instant, before anything else can fail.
-    ports_.extruder.disable();
+    cutOutputs();
     return ports_.watchdog.start(settings_.watchdog_timeout);
 }
 
@@ -45,11 +46,59 @@ void Toolhead::apply(core::Event event)
 void Toolhead::estop(core::EstopReason reason)
 {
     ports_.latch.trip(reason);
-    ports_.extruder.disable();
+    cutOutputs();
     player_.halt();
     if (reason != core::EstopReason::Remote) {
         estop_notify_pending_ = true;
         trySendEstop();
+    }
+}
+
+void Toolhead::cutOutputs()
+{
+    ports_.extruder.disable();
+    ports_.heater.off();
+}
+
+void Toolhead::setHeaterTarget(float celsius)
+{
+    // Not before the handshake nor in ERROR (state §5).
+    const bool may_heat = state_ == core::TopState::Idle || state_ == core::TopState::Active;
+    heater_target_c_ = ports_.latch.tripped() || !may_heat ? 0.0f : celsius;
+}
+
+// The sensor is watched whether or not the hotend heats (#258).
+void Toolhead::watchHeater(core::Tick now)
+{
+    if (ports_.latch.tripped()) {
+        ports_.heater.off();
+        return;
+    }
+    if (now < next_sample_) {
+        return;
+    }
+    next_sample_ = now + HEATER_PERIOD;
+    uint16_t count = 0;
+    thermal::Fault fault = thermal::Fault::Sensor; // a sensor that is not read is a fault
+    if (ports_.sensor.read(count) == core::Status::Ok) {
+        fault = protection_.sample(count, heater_target_c_, now);
+    }
+    switch (fault) {
+    case thermal::Fault::Sensor:
+        estop(core::EstopReason::ThermalSensor);
+        return;
+    case thermal::Fault::OverTemp:
+        estop(core::EstopReason::ThermalOverTemp);
+        return;
+    case thermal::Fault::Runaway:
+        estop(core::EstopReason::ThermalRunaway);
+        return;
+    case thermal::Fault::None:
+        break;
+    }
+    ports_.heater.set(heater_target_c_ > 0.0f);
+    if (ports_.latch.tripped()) {
+        ports_.heater.off(); // an ESTOP in an interrupt, between the check and here
     }
 }
 
@@ -142,7 +191,7 @@ void Toolhead::handleFrame(const hal::CanFrame& frame)
     switch (proto::classify(frame)) {
     case proto::MessageType::Estop:
         ports_.latch.trip(core::EstopReason::Remote);
-        ports_.extruder.disable();
+        cutOutputs();
         player_.halt();
         break;
     case proto::MessageType::Reset:
@@ -153,7 +202,8 @@ void Toolhead::handleFrame(const hal::CanFrame& frame)
         break;
     case proto::MessageType::BootRequest:
         if (mayEnterBootloader(state_)) {
-            ports_.extruder.disable();
+            heater_target_c_ = 0.0f; // or this pass would turn it back on
+            cutOutputs();
             player_.halt();
             ports_.bootloader.enter();
         }
@@ -233,12 +283,19 @@ void Toolhead::poll()
         clock_map_ = {}; // whatever comes back may count from another zero
         sync_waits_ = false;
     }
+    const core::HeaterState heater =
+        heater_target_c_ > 0.0f ? core::HeaterState::Heating : core::HeaterState::Off;
+    // A SYNC of this pass is later than `now`: the link is up and the time down is not read.
+    if (!ports_.latch.tripped() && link_ == core::LinkState::Down &&
+        mustCutHeater(heater, link_, now - last_sync_, HEATER_LINK_TIMEOUT)) {
+        estop(core::EstopReason::LinkLost);
+    }
     // A map with no new pair drifts unseen: after ten periods it is dropped and locks again.
     if (paired_at_ < now && !(now - paired_at_ < MAP_AGE)) {
         clock_map_ = {};
     }
     if (ports_.latch.tripped() && state_ != core::TopState::Estop) {
-        ports_.extruder.disable();
+        cutOutputs();
         player_.halt();
         apply(core::Event::Estop);
         if (ports_.latch.reason() != core::EstopReason::Remote && !estop_sent_) {
@@ -249,6 +306,7 @@ void Toolhead::poll()
         trySendEstop();
     }
     watchDriver(now);
+    watchHeater(now);
     reportStreamStop();
     reportDropped(now);
 }

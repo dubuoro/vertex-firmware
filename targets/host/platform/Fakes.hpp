@@ -23,6 +23,8 @@
 #include "vertex/hal/IDriverBus.hpp"
 #include "vertex/hal/IDriverEnable.hpp"
 #include "vertex/hal/IEndStops.hpp"
+#include "vertex/hal/IHeater.hpp"
+#include "vertex/hal/IHeaterSensor.hpp"
 #include "vertex/hal/IStepOutput.hpp"
 #include "vertex/hal/IStepTimer.hpp"
 #include "vertex/hal/ITickSource.hpp"
@@ -227,6 +229,33 @@ class FakeDriverEnable final : public hal::IDriverEnable
   private:
     bool enabled_ = false; // disabled from reset
     uint32_t enables_ = 0;
+};
+
+// The thermistor reads what the test sets: about 26 degC unless told otherwise.
+class FakeHeaterSensor final : public hal::IHeaterSensor
+{
+  public:
+    core::Status read(uint16_t& out) override
+    {
+        if (fail) {
+            return core::Status::IoError;
+        }
+        out = count;
+        return core::Status::Ok;
+    }
+    uint16_t count = 3900;
+    bool fail = false;
+};
+
+class FakeHeater final : public hal::IHeater
+{
+  public:
+    void set(bool on) override { on_ = on; }
+    void off() override { on_ = false; }
+    bool on() const override { return on_; }
+
+  private:
+    bool on_ = false; // off from reset
 };
 
 // The watchdog counts on the fake clock; expired() is what would be a reset on hardware.

@@ -9,6 +9,8 @@
 #include "vertex/hal/IBootloader.hpp"
 #include "vertex/hal/IDriverBus.hpp"
 #include "vertex/hal/IDriverEnable.hpp"
+#include "vertex/hal/IHeater.hpp"
+#include "vertex/hal/IHeaterSensor.hpp"
 #include "vertex/hal/ITickSource.hpp"
 #include "vertex/hal/IWatchdog.hpp"
 
@@ -29,6 +31,10 @@ void takeVectorTable();
 // it. The pin has to be an output already (ExtruderEnable::init).
 void disableExtruderNow();
 
+// Drives the hotend gate low with no object: the interrupt that takes an ESTOP and a failed
+// assertion use it.
+void heaterOffNow();
+
 // Feeds the independent watchdog with no object: the halt of a failed assertion calls it (ADR
 // 0015).
 void feedWatchdogNow();
@@ -45,6 +51,28 @@ class ExtruderEnable final : public hal::IDriverEnable
 
   private:
     std::atomic<bool> enabled_{false};
+};
+
+// PB13, the gate of the hotend heater, high is on; the board pulls it down (hardware §2).
+class Heater final : public hal::IHeater
+{
+  public:
+    // Makes the pin an output, low. Registers only, so it runs before the clocks.
+    [[nodiscard]] core::Status init();
+    void set(bool on) override;
+    void off() override;
+    bool on() const override { return on_.load(std::memory_order_relaxed); }
+
+  private:
+    std::atomic<bool> on_{false};
+};
+
+// The hotend thermistor on PA3, channel 3 of ADC1 (hardware §2), one conversion for each read.
+class HeaterSensor final : public hal::IHeaterSensor
+{
+  public:
+    [[nodiscard]] core::Status init(); // after initClocks()
+    [[nodiscard]] core::Status read(uint16_t& count) override;
 };
 
 // The UART of the extruder driver: USART2 on PA15, one wire, half duplex. PA15 is the RX of the

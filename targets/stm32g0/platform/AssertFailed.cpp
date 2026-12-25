@@ -15,8 +15,8 @@ extern "C" [[noreturn]] void vertex_assert_failed(uint32_t id, const char*, uint
 {
     // No interrupt runs in a halted board. The watchdog stays on and the loop below feeds it.
     __asm__ volatile("cpsid i" ::: "memory");
-    // The extruder driver only: the heater is not configured before phase 7.
     vertex::platform::disableExtruderNow();
+    vertex::platform::heaterOffNow(); // the watchdog stays fed below: nothing else turns it off
     // Lit as in ESTOP: dark would read as a board that is well.
     vertex::platform::setStatusLedNow(true);
     vertex::platform::assert_record = {vertex::platform::ASSERT_MAGIC, id, line};

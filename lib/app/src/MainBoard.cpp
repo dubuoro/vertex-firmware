@@ -218,6 +218,7 @@ void MainBoard::handleFrame(const hal::CanFrame& frame)
         ports_.latch.trip(core::EstopReason::Remote);
         stopOutput();
         ports_.drivers.disable();
+        reportThermalStop(static_cast<core::EstopReason>(frame.data[0]));
         break;
     case proto::MessageType::HelloToolhead:
         // Whatever the state of this board; another build is no state to report.
@@ -934,6 +935,24 @@ void MainBoard::releaseMotionIfStopped()
     if (motion_claimed_ && !underway() && !ports_.steps.running()) {
         ports_.interlock.releaseMotion();
         motion_claimed_ = false;
+    }
+}
+
+// The latch holds `Remote`; which protection of the toolhead fired is in the frame alone (#258).
+void MainBoard::reportThermalStop(core::EstopReason reason)
+{
+    switch (reason) {
+    case core::EstopReason::ThermalSensor:
+        notify("!! toolhead: hotend sensor");
+        break;
+    case core::EstopReason::ThermalOverTemp:
+        notify("!! toolhead: hotend over temperature");
+        break;
+    case core::EstopReason::ThermalRunaway:
+        notify("!! toolhead: hotend runaway");
+        break;
+    default:
+        break;
     }
 }
 
