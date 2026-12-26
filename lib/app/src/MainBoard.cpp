@@ -441,7 +441,7 @@ void MainBoard::sendPeriodic()
     }
     hal::CanFrame frame;
     if (state_ == core::TopState::Init && config_ok_) {
-        // No answer is not an error yet: the main board stays in INIT and asks again (state §8).
+        // No answer is not an error yet: the main board stays in INIT and asks again (state §9).
         // MAIN_BOOT first: the toolhead is told before an answer of it can end INIT (ADR 0029).
         if (ports_.can.send(proto::makeMainBoot()) != core::Status::Ok) {
             return;
