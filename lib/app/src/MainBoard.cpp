@@ -193,8 +193,11 @@ core::Status MainBoard::configureDrivers()
 // stays energised until all are set up again (#155).
 void MainBoard::driverLost()
 {
-    if (heating_) {
-        dropHeatTargets(); // the sender of the M109 stops, and nobody is left to print
+    if (heating_ || calibrating_) {
+        dropHeatTargets(); // the sender of the line that waits stops, nobody is left to print
+    }
+    if (calibrating_) {
+        held_by_->writeLine("!! calibration stopped");
     }
     dropHeld();
     ports_.drivers.disable();
@@ -1636,6 +1639,8 @@ core::Status MainBoard::saveConfig()
         return status; // another holds the flash
     }
     if (status != core::Status::Ok || back != blob) {
+        // What could not be verified must not be the newer copy at the next boot.
+        (void)ports_.flash.erase(target);
         return core::Status::IoError;
     }
     reset_at_ = ports_.clock.now() + RESET_DELAY;

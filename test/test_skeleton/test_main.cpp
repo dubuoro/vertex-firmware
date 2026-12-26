@@ -4699,6 +4699,33 @@ void test_a_calibration_right_after_another_runs_its_own_relay()
     TEST_ASSERT_TRUE(rig.tool_heater.on());
 }
 
+// The blob was written and cannot be read back: what was said failed must not win the next boot.
+void test_save_config_that_cannot_verify_leaves_no_new_copy()
+{
+    static Rig rig;
+    bootWithReading(rig);
+    calibrateBed(rig);
+    rig.store.failReads(true);
+    TEST_ASSERT_EQUAL_STRING("!! save failed", answer(rig, "SAVE_CONFIG"));
+    rig.store.failReads(false);
+    uint32_t sequence = 0;
+    int which = 0;
+    (void)stored(rig, sequence, which);
+    TEST_ASSERT_EQUAL_UINT32(1, sequence);
+}
+
+void test_a_lost_driver_ends_a_calibration_and_says_so()
+{
+    static Rig rig;
+    bootWithReading(rig);
+    (void)answer(rig, "PID_CALIBRATE HEATER=heater_bed TARGET=60");
+    rig.tmc.powerCycle(0);
+    rig.run(passesFor(rig, 1.0F));
+    TEST_ASSERT_TRUE(rig.console.wrote("bed target cleared"));
+    TEST_ASSERT_TRUE(rig.console.wrote("!! calibration stopped"));
+    expectHeatersOff(rig);
+}
+
 int main()
 {
     UNITY_BEGIN();
@@ -4925,6 +4952,8 @@ int main()
     RUN_TEST(test_a_toolhead_that_restarts_ends_a_calibration);
     RUN_TEST(test_a_calibration_that_does_not_end_times_out);
     RUN_TEST(test_a_calibration_right_after_another_runs_its_own_relay);
+    RUN_TEST(test_save_config_that_cannot_verify_leaves_no_new_copy);
+    RUN_TEST(test_a_lost_driver_ends_a_calibration_and_says_so);
     RUN_TEST(test_save_config_writes_the_gains_to_the_other_copy_and_resets);
     RUN_TEST(test_save_config_is_refused_and_a_failed_write_keeps_the_copy);
     RUN_TEST(test_a_calibration_needs_a_zero_first_and_ends_with_a_stop);
