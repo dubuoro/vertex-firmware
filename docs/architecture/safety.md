@@ -135,8 +135,9 @@ the motion claim and the flash claim exclude each other ([ADR 0014](../adr/0014-
   and the logic unpowered, the analyser read the same 28 kHz signal on GPIO 38 and on GPIO 2, and
   the LED of the module stayed off. The duty of the bed is made in software, one on and one off in
   each second, so no PWM survives a reset.
-- **At 60 °C the bed peaked at 63.3 °C**, 0.3 over the 3 °C asked for, and then held 59.1 to
-  61.0 °C (#262). The gains are not tuned on this bed (#263).
+- **At 60 °C the bed peaked at 61.5 °C** and after 5 minutes held 59.4 to 60.6 °C, in one run from
+  28.6 °C (#262). Its integral waits while it rises faster than 0.1 °C/s; without that it peaked at
+  63.3 °C, over the 3 °C asked for. The gains are not tuned on this bed (#263).
 - **The protection of the hotend ran on the board with a resistor for the sensor** (#258); its 100 ms
   were not measured. With the hotend connected the control (#261) held 200 °C between 199.7 and
   200.4 °C for over 5 minutes after a peak of 204.5 °C, and peaked at 233.6 °C for a target of
