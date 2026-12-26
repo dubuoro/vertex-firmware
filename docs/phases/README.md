@@ -29,7 +29,7 @@ for it.
 | 5     | CAN and toolhead        | `proto`, TWAI to EBB42 link, toolhead image, its watchdog and e-stop                          | Done     |
 | 6     | Extrusion               | Extruder steps over CAN, synchronised with XYZ, pressure advance                              | Done     |
 | 7     | Thermal and safety      | Thermal protection and control on both boards, heaters enabled                                | Done     |
-| 8     | Storage and jobs        | SD card, config and state persistence, job execution, upload                                  | Proposed |
+| 8     | Storage and jobs        | SD card, upload from the web, job execution                                                   | Open     |
 | 9     | Bed mesh                | Mesh probed by hand, stored and compensated in Z                                              | Proposed |
 | 10    | Integration and release | First print end to end, soak tests, safety issues closed                                      | Proposed |
 | 11    | Input shaping           | Per-axis shaper in the step generator, calibration                                            | Deferred |
@@ -223,6 +223,24 @@ the main board. No heater is connected until its protection holds on the bench. 
 | `PID_CALIBRATE` tunes the hotend and the bed, and stores only on command                         | host and bench | #263  |
 | `M104`, `M105`, `M109`, `M140` and `M190` act, and the web interface shows the temperatures      | host and bench | #264  |
 | The toolhead writes no flash, and a check of its sources holds it                                | host           | #118  |
+
+### Phase 8 exit criteria
+
+Phase 8 is DONE when each row below holds and is written in `08-storage-jobs.md`. A limit is written
+in its issue before it is measured. An upload is refused while a job runs, so the soak of #170 runs
+with no upload. Resuming a job after a power cut (#298) is not part of the phase. The bed mesh
+(phase 9) is not part of it either.
+
+| Criterion                                                                                         | Where          | Issue |
+| ------------------------------------------------------------------------------------------------- | -------------- | ----- |
+| The card mounts at boot, and a board with no card, or one that does not mount, works              | host and bench | #292  |
+| Mainsail manages files and folders of the card; a change to the card during a job is refused      | host and bench | #293  |
+| A file started from Mainsail or the serial console ends with the exact step count, browser closed | host and bench | #294  |
+| A job is paused, resumed and cancelled; a cancel stops the motion and clears the heaters          | host and bench | #295  |
+| Mainsail shows the file, state, progress and time of a job                                        | host and bench | #296  |
+| Mainsail shows the thumbnail and the estimated time the slicer wrote                              | host and bench | #300  |
+| A removed card or a failed read ends the job, stops the motion and clears the heaters             | host and bench | #297  |
+| The budgets of `resources.md` hold over 30 minutes of a job from the card with the network up     | bench          | #170  |
 
 ## Report skeleton
 
