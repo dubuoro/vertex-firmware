@@ -7,9 +7,10 @@ measurements are in [ADR 0008](../adr/0008-main-board-resources.md) and the
 
 ## 1. Cores
 
-- **Core 1 runs the print path**: the fill of the step ring in the GDMA end-of-buffer interrupt, and
-  the tasks of the SD read, the G-code parser, the planner, the block consumer and the TMC poll,
+- **Core 1 runs the print path**: the fill of the step ring in the GDMA end-of-buffer interrupt, the
+  task that reads the SD card ahead of a job (priority 5, 4 KB kept in internal RAM), the planner,
   and the task that sends the `ESTOP` of a halted state task (link §4).
+- The lines of a job are parsed by the state task, on core 0, as those of a console are.
 - The planner and the preparation of the parts run in one task on core 1, the motion task: priority
   `configMAX_PRIORITIES - 2`, a stack of 4,096 B, woken every 1 ms tick. It prepares up to 64
   parts and up to 32 ms ahead of the buffer being written, and the fill reads them with integers
