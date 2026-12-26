@@ -11,7 +11,7 @@ namespace
 constexpr const char* OBJECTS[] = {
     "webhooks",      "print_stats",  "toolhead",     "gcode_move",     "heaters",
     "fan",           "idle_timeout", "pause_resume", "display_status", "virtual_sdcard",
-    "motion_report", "system_stats", "configfile",   "extruder",
+    "motion_report", "system_stats", "configfile",   "extruder",       "heater_bed",
 };
 constexpr uint32_t OBJECT_COUNT = sizeof OBJECTS / sizeof OBJECTS[0];
 
@@ -428,7 +428,8 @@ void Session::writeStatus(Writer& out, uint32_t objects)
             out.raw(",\"gcode_position\":");
             writeAxes(out, machine.gcode_position);
         } else if (is("heaters")) {
-            out.raw("\"available_heaters\":[\"extruder\"],\"available_sensors\":[\"extruder\"],"
+            out.raw("\"available_heaters\":[\"heater_bed\",\"extruder\"],"
+                    "\"available_sensors\":[\"heater_bed\",\"extruder\"],"
                     "\"available_monitors\":[]");
         } else if (is("extruder")) {
             out.raw("\"temperature\":");
@@ -437,6 +438,13 @@ void Session::writeStatus(Writer& out, uint32_t objects)
             out.number(machine.hotend_target_c);
             out.raw(",\"power\":");
             out.number(machine.hotend_power);
+        } else if (is("heater_bed")) {
+            out.raw("\"temperature\":");
+            out.number(machine.bed_c);
+            out.raw(",\"target\":");
+            out.number(machine.bed_target_c);
+            out.raw(",\"power\":");
+            out.number(machine.bed_power);
         } else if (is("fan")) {
             out.raw("\"speed\":0,\"rpm\":null");
         } else if (is("idle_timeout")) {
@@ -462,8 +470,10 @@ void Session::writeStatus(Writer& out, uint32_t objects)
             out.raw(",\"max_accel\":");
             out.number(machine.max_accel);
             // The range of the control of the interface; 245 is proto::MAX_HEAT_C.
-            out.raw("},\"extruder\":{\"min_temp\":0,\"max_temp\":245}},\"warnings\":[],\"save_"
-                    "config_pending\":false,"
+            out.raw("},\"extruder\":{\"min_temp\":0,\"max_temp\":245},"
+                    "\"heater_bed\":{\"min_temp\":0,\"max_temp\":");
+            out.number(machine.bed_max_target_c);
+            out.raw("}},\"warnings\":[],\"save_config_pending\":false,"
                     "\"save_config_pending_items\":{}");
         }
         out.raw("}");

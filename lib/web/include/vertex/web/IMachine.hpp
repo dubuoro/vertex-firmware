@@ -25,6 +25,10 @@ struct Snapshot
     float hotend_c = 0.0F; // 0 with no reading
     float hotend_target_c = 0.0F;
     float hotend_power = 0.0F; // the duty of the heater, 0 to 1
+    float bed_c = 0.0F;        // 0 with no reading
+    float bed_target_c = 0.0F;
+    float bed_power = 0.0F;
+    float bed_max_target_c = 0.0F;
 };
 
 // The machine as the web layer sees it, implemented by the composition root. No call blocks.

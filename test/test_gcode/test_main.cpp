@@ -305,7 +305,8 @@ void test_the_temperature_lines_are_read()
         {"M105", CommandType::ReportTemp, 0.0F},
         {"M105 T0", CommandType::ReportTemp, 0.0F},
         {"M140 S60", CommandType::BedTarget, 60.0F},
-        {"M190 R60", CommandType::BedTarget, 60.0F},
+        {"M190 R60", CommandType::BedWait, 60.0F},
+        {"SET_HEATER_TEMPERATURE HEATER=heater_bed TARGET=60", CommandType::BedTarget, 60.0F},
         {"M140", CommandType::BedTarget, 0.0F},
         {"SET_HEATER_TEMPERATURE HEATER=extruder TARGET=215", CommandType::HotendTarget, 215.0F},
         {"set_heater_temperature heater=EXTRUDER", CommandType::HotendTarget, 0.0F},
@@ -317,9 +318,9 @@ void test_the_temperature_lines_are_read()
         TEST_ASSERT_EQUAL_MESSAGE(k.type, c.type, k.line);
         TEST_ASSERT_EQUAL_FLOAT_MESSAGE(k.celsius, c.celsius, k.line);
     }
-    for (const char* line : {"M104 T1 S200", "M109 T1 S200", "M105 T1",
-                             "SET_HEATER_TEMPERATURE HEATER=heater_bed TARGET=60",
-                             "SET_HEATER_TEMPERATURE TARGET=60"}) {
+    for (const char* line :
+         {"M104 T1 S200", "M109 T1 S200", "M105 T1",
+          "SET_HEATER_TEMPERATURE HEATER=chamber TARGET=60", "SET_HEATER_TEMPERATURE TARGET=60"}) {
         TEST_ASSERT_EQUAL_MESSAGE(Status::Unsupported, parseLine(line, c), line);
     }
     for (const char* line : {"M104 S-1", "M104 Sx", "M104 R200",

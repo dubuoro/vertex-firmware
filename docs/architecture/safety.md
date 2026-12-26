@@ -14,8 +14,9 @@ image.
 | Main board | `DRIVER_ENABLE` high (drivers off), `STEP` low on the three axes, bed heater gate low |
 | Toolhead   | Hotend heater off, extruder driver disabled, part cooler off                          |
 
-The bed heater is not connected until phase 7, and the firmware does not configure its output
-before then. The hotend heater output of the toolhead has a 10 kOhm pull-down on the board, so it is
+The gate of the bed is made an output, low, right after the drivers at boot. At a reset it is held
+off by the pull-down of the MOSFET module, which was not measured (#168); the heater stays
+disconnected until it is. The hotend heater output of the toolhead has a 10 kOhm pull-down on the board, so it is
 off from reset.
 
 The hotend fan is not part of the safe state: it runs above 50 °C until the hotend is under 45 °C,
@@ -29,7 +30,7 @@ wait for a task.
 
 ## 2. Paths to a stop
 
-Every path ends in the same three effects on the main board, in this order and before any frame is
+Every path turns the bed gate off, at once or at the next pass of the state task, and ends in the same three effects on the main board, in this order and before any frame is
 sent: the step output aborted with `STEP` forced low, `DRIVER_ENABLE` high, the latch set with the
 reason. The functions that do it run from IRAM and read no flash (`tools/iram_symbols.txt`, checked
 by `tools/check_iram.py`, the CAN receive callback among them), because an interrupt may reach them
@@ -46,6 +47,7 @@ while a flash write has the cache off.
 | The stream lost                    | The state task: the ring starved, or the output stopped by itself | `estop(StepStream)`                                                                                   |
 | The toolhead gone or stopped       | The state task: link `DOWN`, or `ESTOP` or `ERROR` reported       | With a move or a homing: `estop(LinkLost)`, or `estop(Remote)` for a reported state                   |
 | The hotend sensor or temperature   | The state task of the toolhead, a reading each 10 ms              | Heater off, latch, `ESTOP` frame; the main board stops as for any and names the fault                 |
+| The bed sensor or temperature      | The state task of the main board, a reading each 10 ms            | As `M112`, with the fault named                                                                       |
 | The main board restarted           | The toolhead: `MAIN_BOOT` with the heater on                      | As a lost link: heater off, latch, `ESTOP` frame                                                      |
 | A failed assertion                 | The assertion handler                                             | Drivers, latch, abort, then a halt with the watchdogs fed ([ADR 0015](../adr/0015-assertion-halt.md)) |
 
@@ -66,8 +68,20 @@ gate off. The faults of the hotend are these, on the raw count where no conversi
 A board that stops sends one `ESTOP` with its
 reason, again at each pass until the controller takes it ([link messages](link.md) §4).
 
-A flash write suspends both cores, so none is made while the machine moves: the motion claim and
-the flash claim exclude each other ([ADR 0014](../adr/0014-flash-write-gate.md)).
+The faults of the bed are these:
+
+- a reading under 0 °C, which an open sensor gives, a short or a failed read, and `max_temp_c` or
+  more, watched whether or not it heats;
+- more than 5 °C under the target and no gain of 2 °C in 60 s;
+- once the target was reached, 120 °C·s of shortfall below that 5 °C.
+
+The bed target is cleared, and said, at every stop and when the toolhead is lost, latched, in error
+or being updated. While the gate is on, the planner task watches the state task as during a move: no
+pass for 100 ms is `estop(Watchdog)`. The temperature of the bed, for its PID and for `M105`, is the mean of
+the last 1 s, the window of its PWM; the protection takes each reading.
+
+A flash write suspends both cores, so none is made while the machine moves or the bed has a target:
+the motion claim and the flash claim exclude each other ([ADR 0014](../adr/0014-flash-write-gate.md)).
 
 ## 3. Latencies
 
@@ -115,9 +129,14 @@ the flash claim exclude each other ([ADR 0014](../adr/0014-flash-write-gate.md))
   rising edges with `DRIVER_ENABLE` low, 3 to 7 ms after it fell, in seven cases; Y showed some later.
   Whether a driver counts any of these edges was not determined, and the shaft on X was not seen to
   move.
-- **The heater gate floats high after a reset, and a hardware PWM on it survives the reset.** The
-  heaters are disconnected until phase 7, where the gate is designed: it has to be in a defined state
-  at reset and no PWM may survive one (#168).
+- **The gate of the bed stayed low with the MOSFET module connected** (#168), which has a pull-down
+  of its own; the main board has none. GPIO 38 never rose across a reset by the task watchdog, and
+  across a reset over USB showed only pulses of one sample (42 ns) during the boot. With the 24 V on
+  and the logic unpowered, the analyser read the same 28 kHz signal on GPIO 38 and on GPIO 2, and
+  the LED of the module stayed off. The duty of the bed is made in software, one on and one off in
+  each second, so no PWM survives a reset.
+- **At 60 °C the bed peaked at 63.3 °C**, 0.3 over the 3 °C asked for, and then held 59.1 to
+  61.0 °C (#262). The gains are not tuned on this bed (#263).
 - **The protection of the hotend ran on the board with a resistor for the sensor** (#258); its 100 ms
   were not measured. With the hotend connected the control (#261) held 200 °C between 199.7 and
   200.4 °C for over 5 minutes after a peak of 204.5 °C, and peaked at 233.6 °C for a target of

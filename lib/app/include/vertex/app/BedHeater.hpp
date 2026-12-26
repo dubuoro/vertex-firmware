@@ -1,0 +1,67 @@
+#pragma once
+
+#include <cstdint>
+
+#include "vertex/core/EstopLatch.hpp"
+#include "vertex/core/MachineConfig.hpp"
+#include "vertex/core/Status.hpp"
+#include "vertex/core/Tick.hpp"
+#include "vertex/hal/IHeater.hpp"
+#include "vertex/hal/IHeaterSensor.hpp"
+#include "vertex/thermal/HeaterControl.hpp"
+#include "vertex/thermal/HeaterProtection.hpp"
+
+namespace vertex::app
+{
+
+// The heater of the bed (#262): its protection, the PID and the 1 Hz software PWM. It stops nothing
+// but its own output: the board stops on the fault it returns.
+class BedHeater
+{
+  public:
+    BedHeater(hal::IHeaterSensor& sensor, hal::IHeater& heater, const core::EstopLatch& latch)
+        : sensor_(sensor), heater_(heater), latch_(latch)
+    {
+    }
+    void configure(const core::HeaterConfig& config, float max_temp_c);
+    // 0 is off. Over the highest is refused, not clamped.
+    [[nodiscard]] core::Status setTarget(float celsius);
+    float target() const { return target_c_; }
+    float highestTarget() const { return highest_c_; }
+    // Each pass of the state task; acts each 10 ms. A fault leaves the pin low.
+    thermal::Fault poll(core::Tick now);
+    void off();
+    struct Reading
+    {
+        bool known = false;
+        float celsius = 0.0F; // the mean of the last 1 s
+        float power = 0.0F;   // the duty of the heater, 0 to 1
+    };
+    Reading reading() const;
+
+  private:
+    hal::IHeaterSensor& sensor_;
+    hal::IHeater& heater_;
+    const core::EstopLatch& latch_;
+    thermal::HeaterProtection protection_{thermal::Limits{}};
+    thermal::Pid pid_;
+    uint8_t slot_ = 0;         // of the window of 1 s, in samples
+    float window_duty_ = 0.0F; // held for the whole window: one on and one off
+    thermal::PidGains gains_{};
+    thermal::Thermistor thermistor_{};
+    float highest_c_ = 0.0F;
+    float target_c_ = 0.0F;
+    float duty_ = 0.0F;
+    float pid_sum_ = 0.0F;
+    uint8_t pid_count_ = 0;
+    // The means of the last blocks of 100 ms: together the window of the PWM, so that both halves
+    // of its switching are in every mean.
+    static constexpr uint8_t MEAN_BLOCKS = 10;
+    float blocks_[MEAN_BLOCKS]{};
+    uint8_t next_block_ = 0;
+    uint8_t block_count_ = 0; // of the blocks filled; 0 is no temperature
+    float mean_c_ = 0.0F;
+    core::Tick next_sample_{};
+};
+
+} // namespace vertex::app

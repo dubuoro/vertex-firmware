@@ -61,6 +61,7 @@ void setAssertTargets(core::EstopLatch& latch, StepOutput& steps)
 VERTEX_RAM_CODE __attribute__((flatten)) void cutOutputsNow(core::EstopReason reason)
 {
     disableDriversNow();
+    bedHeaterOffNow();
     if (assert_latch != nullptr) {
         assert_latch->trip(reason);
     }
@@ -87,6 +88,7 @@ vertex_assert_failed(uint32_t id, const char*, uint32_t line)
 {
     using namespace vertex::platform;
     disableDriversNow();
+    bedHeaterOffNow();
     if (assert_latch != nullptr) {
         assert_latch->trip(vertex::core::EstopReason::Assert);
     }

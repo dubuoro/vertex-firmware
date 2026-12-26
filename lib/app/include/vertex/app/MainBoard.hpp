@@ -2,6 +2,7 @@
 
 #include <cstdint>
 
+#include "vertex/app/BedHeater.hpp"
 #include "vertex/app/ExtrusionStream.hpp"
 #include "vertex/app/Homing.hpp"
 #include "vertex/app/ToolheadUpdate.hpp"
@@ -45,6 +46,8 @@ struct MainBoardPorts
     core::FlashInterlock& interlock;
     motion::Motion& motion; // its service() runs in the context the root gives it
     hal::IEndStops& endstops;
+    hal::IHeaterSensor& bed_sensor; // the thermistor of the bed
+    hal::IHeater& bed_heater;
     motion::IExtrusionSink* extrusion = nullptr; // where motion puts E
     ExtrusionStream* stream = nullptr;           // what sends it, of the same object on the board
 };
@@ -103,6 +106,12 @@ class MainBoard
         float power = 0.0F; // the duty of the heater, 0 to 1
     };
     HotendReading hotendReading() const;
+    // 0 is off. A target over bedHighestTarget() is refused, and one above 0 with the board not in
+    // IDLE or ACTIVE, the toolhead unavailable or a flash write under way. Cleared as the hotend's.
+    [[nodiscard]] core::Status setBedTarget(float celsius);
+    float bedTarget() const { return bed_.target(); }
+    float bedHighestTarget() const { return bed_.highestTarget(); }
+    BedHeater::Reading bedReading() const { return bed_.reading(); }
     const core::MachineConfig& config() const { return config_; }
     // Where the last accepted line ends.
     float position(uint8_t axis) const { return position_mm_[axis]; }
@@ -160,7 +169,10 @@ class MainBoard
     void sendDriver();
     void sendFan();
     void sendHeat();
-    void dropHotendTarget();
+    void dropHeatTargets();
+    // The claim of the motion side of the interlock (ADR 0014), held by moves and by a hot bed.
+    [[nodiscard]] core::Status claimMotion();
+    void pollBed();
     // Every stop of the step output goes through here: E stops with it.
     void stopOutput();
     void watchLink();
@@ -178,9 +190,11 @@ class MainBoard
     static constexpr float HOTEND_REACHED_C = 2.0F;         // the band that ends an M109
     // shortcut: a target under this is not waited for, as a warm room never cools to it.
     static constexpr uint8_t HOTEND_WAIT_MIN_C = 50;
+    static constexpr float BED_WAIT_MIN_C = 35.0F; // the same, for the bed
 
     MainBoardPorts ports_;
     MainBoardSettings settings_;
+    BedHeater bed_;
     core::HeartbeatWatch motion_watch_{MOTION_BEAT_LIMIT};
     Homing homing_;
     ToolheadUpdate update_;
@@ -198,6 +212,8 @@ class MainBoard
     core::Tick dwell_end_{};
     bool heating_ = false; // held_ is an M109 whose temperature is awaited
     uint8_t awaited_c_ = 0;
+    bool awaiting_bed_ = false; // the wait of heating_ is an M190
+    float awaited_bed_c_ = 0.0F;
     float e_mm_ = 0.0F; // the E the file reads where the last accepted line ends
     core::TopState state_ = core::TopState::Init;
     core::Facets facets_{};

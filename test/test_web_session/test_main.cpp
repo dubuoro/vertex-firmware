@@ -463,9 +463,26 @@ void test_the_hotend_is_shown()
              "{\"objects\":{\"extruder\":null,\"heaters\":null,\"configfile\":null}}");
     ASSERT_HOLDS(rig.sink.last(),
                  "\"extruder\":{\"temperature\":200.500,\"target\":210.000,\"power\":0.500}");
-    ASSERT_HOLDS(rig.sink.last(), "\"available_heaters\":[\"extruder\"]");
-    ASSERT_HOLDS(rig.sink.last(), "\"available_sensors\":[\"extruder\"]");
+    ASSERT_HOLDS(rig.sink.last(), "\"available_heaters\":[\"heater_bed\",\"extruder\"]");
+    ASSERT_HOLDS(rig.sink.last(), "\"available_sensors\":[\"heater_bed\",\"extruder\"]");
     ASSERT_HOLDS(rig.sink.last(), "\"extruder\":{\"min_temp\":0,\"max_temp\":245}");
+}
+
+void test_the_bed_is_shown()
+{
+    Rig rig;
+    rig.machine.snapshot.bed_c = 60.0F;
+    rig.machine.snapshot.bed_target_c = 60.0F;
+    rig.machine.snapshot.bed_power = 0.5F;
+    rig.machine.snapshot.bed_max_target_c = 100.0F;
+    rig.call("printer.objects.subscribe",
+             "{\"objects\":{\"heater_bed\":null,\"heaters\":null,\"configfile\":null}}");
+    ASSERT_HOLDS(rig.sink.last(),
+                 "\"heater_bed\":{\"temperature\":60.000,\"target\":60.000,\"power\":0.500}");
+    ASSERT_HOLDS(rig.sink.last(), "\"heater_bed\":{\"min_temp\":0,\"max_temp\":100.000}");
+    rig.machine.snapshot.bed_c = 61.0F;
+    rig.poll(1500);
+    ASSERT_HOLDS(rig.sink.last(), "\"heater_bed\":{\"temperature\":61.000");
 }
 
 // The board lets M105 and TURN_OFF_HEATERS pass an M109 that waits, so the browser must too.
@@ -663,6 +680,7 @@ int main()
     RUN_TEST(test_a_client_that_goes_away_leaves_the_modes_restored);
     RUN_TEST(test_pause_and_resume_pass_a_script_under_way);
     RUN_TEST(test_the_hotend_is_shown);
+    RUN_TEST(test_the_bed_is_shown);
     RUN_TEST(test_the_report_and_the_cooldown_pass_an_m109);
     RUN_TEST(test_an_m105_script_ends_at_its_report);
     RUN_TEST(test_a_push_leaves_out_what_never_changes);

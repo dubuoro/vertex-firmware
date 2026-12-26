@@ -16,6 +16,17 @@ enum class Fault : uint8_t {
     Runaway,  // does not warm, or left its target
 };
 
+// An NTC to ground with a pull-up to the reference of the ADC.
+struct Thermistor
+{
+    float beta;
+    float r25_ohm;
+    float pullup_ohm;
+};
+
+// hardware §2: 100 kOhm B3950 with 4.7 kOhm.
+constexpr Thermistor HOTEND_THERMISTOR{3950.0f, 100000.0f, 4700.0f};
+
 struct Limits
 {
     uint16_t over_count = 255;           // at or under: 255 degC and over
@@ -25,11 +36,16 @@ struct Limits
     float band_c = 5.0f;                 // how far under the target still counts as there
     float drift_limit_cs = 120.0f;       // degC s under the band, once it was reached
     core::Ticks rise_period{40'000'000}; // 20 s
+    Thermistor thermistor = HOTEND_THERMISTOR;
 };
 
-// The thermistor of the hotend (hardware §2): 100 kOhm B3950 to ground, 4.7 kOhm pull-up, 12 bits.
-// For counts 1 to 4094.
-float celsius(uint16_t count);
+// 12 bits. For counts 1 to 4094.
+float celsius(uint16_t count, const Thermistor& thermistor = HOTEND_THERMISTOR);
+// The nearest count at a temperature.
+uint16_t countAt(float temp_c, const Thermistor& thermistor);
+// The protection of the bed (safety §2). `open_count` is a temperature no room has: the ADC of the
+// main board saturates under the count of an open hotend sensor.
+Limits bedLimits(const Thermistor& thermistor, float max_temp_c);
 
 class HeaterProtection
 {

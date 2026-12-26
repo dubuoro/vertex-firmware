@@ -78,6 +78,11 @@ vertex::web::Snapshot snapshotOf(const vertex::app::MainBoard& board)
     out.hotend_c = hotend.celsius;
     out.hotend_power = hotend.power;
     out.hotend_target_c = static_cast<float>(board.hotendTarget());
+    const auto bed = board.bedReading();
+    out.bed_c = bed.celsius;
+    out.bed_power = bed.power;
+    out.bed_target_c = board.bedTarget();
+    out.bed_max_target_c = board.bedHighestTarget();
     return out;
 }
 
@@ -91,6 +96,8 @@ extern "C" void app_main()
     // First: the enable line floats until it is driven (hardware §1.2).
     static platform::DriverEnable drivers;
     VERTEX_ALWAYS_ASSERT(drivers.init() == Status::Ok);
+    static platform::BedGate bed_gate;
+    VERTEX_ALWAYS_ASSERT(bed_gate.init() == Status::Ok);
 
     // Static: they live as long as the board, and the step ring is 65 KB of internal RAM.
     static vertex::core::EstopLatch latch;
@@ -137,11 +144,14 @@ extern "C" void app_main()
 #endif
 
     static vertex::web::Bridge web(stopFromWeb);
+    static platform::BedSensor bed_sensor;
+    // Not asserted: a sensor that cannot be read is a fault the board stops on, and says.
+    (void)bed_sensor.init();
     static platform::EndStops endstops;
     VERTEX_ALWAYS_ASSERT(endstops.init(steps) == Status::Ok);
     static vertex::app::MainBoard board({clock, can, drivers, driver_bus, watchdog, reset, steps,
                                          store, board_console, web, latch, interlock, motion,
-                                         endstops, &extrusion, &extrusion},
+                                         endstops, bed_sensor, bed_gate, &extrusion, &extrusion},
                                         {vertex::core::BUILD_ID,
                                          WATCHDOG_TIMEOUT,
                                          DRIVER_SENSE_MILLIOHM,

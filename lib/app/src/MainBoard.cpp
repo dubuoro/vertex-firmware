@@ -38,8 +38,8 @@ const char* errorText(core::Status status)
         return "!! toolhead link down";
     case core::Status::HotendTargetRange:
         return "!! hotend target over 245";
-    case core::Status::NoBed:
-        return "!! no bed";
+    case core::Status::BedTargetRange:
+        return "!! bed target too high";
     case core::Status::ToolheadEstop:
         return "!! toolhead in estop";
     case core::Status::ToolheadError:
@@ -113,8 +113,8 @@ constexpr core::Ticks UPDATE_RESET_DELAY{200'000}; // 100 ms
 } // namespace
 
 MainBoard::MainBoard(const MainBoardPorts& ports, const MainBoardSettings& settings)
-    : ports_(ports), settings_(settings), update_(ports.can, ports.clock), reply_(&ports.console),
-      held_by_(&ports.console)
+    : ports_(ports), settings_(settings), bed_(ports.bed_sensor, ports.bed_heater, ports.latch),
+      update_(ports.can, ports.clock), reply_(&ports.console), held_by_(&ports.console)
 {
 }
 
@@ -171,6 +171,7 @@ core::Status MainBoard::init()
         return status;
     }
     ports_.motion.init(config_, ports_.extrusion);
+    bed_.configure(config_.bed, config_.bed_max_temp_c);
     config_ok_ = true;
     return core::Status::Ok;
 }
@@ -195,7 +196,7 @@ core::Status MainBoard::configureDrivers()
 void MainBoard::driverLost()
 {
     if (heating_) {
-        dropHotendTarget(); // the sender of the M109 stops, and nobody is left to print
+        dropHeatTargets(); // the sender of the M109 stops, and nobody is left to print
     }
     dropHeld();
     ports_.drivers.disable();
@@ -226,6 +227,7 @@ void MainBoard::estop(core::EstopReason reason)
     ports_.latch.trip(reason);
     stopOutput();
     ports_.drivers.disable();
+    ports_.bed_heater.off(); // the target is dropped, and said, by poll()
     if (reason != core::EstopReason::Remote) {
         estop_notify_pending_ = true;
         trySendEstop();
@@ -248,13 +250,19 @@ void MainBoard::handleFrame(const hal::CanFrame& frame)
         return;
     }
     switch (proto::classify(frame)) {
-    case proto::MessageType::Estop:
+    case proto::MessageType::Estop: {
         // The other board stopped: the same hardware effects, and no frame back.
+        const auto reason = static_cast<core::EstopReason>(frame.data[0]);
+        // A bench image receives its own frames: the reason already latched here is not news.
+        const bool own = ports_.latch.tripped() && ports_.latch.reason() == reason;
         ports_.latch.trip(core::EstopReason::Remote);
         stopOutput();
         ports_.drivers.disable();
-        reportThermalStop(static_cast<core::EstopReason>(frame.data[0]));
+        if (!own) {
+            reportThermalStop(reason);
+        }
         break;
+    }
     case proto::MessageType::HelloToolhead:
         // Whatever the state of this board; another build is no state to report.
         if (proto::helloVersion(frame) == settings_.firmware_version) {
@@ -262,7 +270,7 @@ void MainBoard::handleFrame(const hal::CanFrame& frame)
             toolhead_state_ = proto::helloState(frame);
             // A map that was locked and is not: the toolhead restarted, or lost the pairs.
             if (toolhead_synced_ && !proto::helloSynced(frame)) {
-                dropHotendTarget();
+                dropHeatTargets();
             }
             toolhead_synced_ = proto::helloSynced(frame);
             heard_ = ports_.clock.now();
@@ -565,8 +573,72 @@ void MainBoard::sendHeat()
 }
 
 // A target the board drops by itself is said, or the cold hotend looks like a fault of its own.
-void MainBoard::dropHotendTarget()
+core::Status MainBoard::setBedTarget(float celsius)
 {
+    if (celsius > 0.0F) {
+        const bool running = state_ == core::TopState::Idle || state_ == core::TopState::Active;
+        if (!running || ports_.latch.tripped() || updating()) {
+            return core::Status::Rejected;
+        }
+        // A link that falls clears the target, so none is taken without one.
+        if (toolheadStatus() != core::Status::Ok) {
+            return toolheadStatus();
+        }
+        // No flash write while it heats: one stops both cores for longer than the watch of the
+        // state task allows (ADR 0014).
+        const core::Status claimed = claimMotion();
+        if (claimed != core::Status::Ok) {
+            return claimed;
+        }
+    }
+    const core::Status status = bed_.setTarget(celsius);
+    releaseMotionIfStopped();
+    return status;
+}
+
+core::Status MainBoard::claimMotion()
+{
+    if (!motion_claimed_) {
+        if (ports_.interlock.claimMotion() != core::Status::Ok) {
+            return core::Status::Rejected;
+        }
+        motion_claimed_ = true;
+    }
+    return core::Status::Ok;
+}
+
+void MainBoard::pollBed()
+{
+    if (!config_ok_) {
+        return;
+    }
+    const thermal::Fault fault = bed_.poll(ports_.clock.now());
+    core::EstopReason reason = core::EstopReason::ThermalSensor;
+    const char* text = "!! bed sensor";
+    switch (fault) {
+    case thermal::Fault::None:
+        return;
+    case thermal::Fault::Sensor:
+        break;
+    case thermal::Fault::OverTemp:
+        reason = core::EstopReason::ThermalOverTemp;
+        text = "!! bed over temperature";
+        break;
+    case thermal::Fault::Runaway:
+        reason = core::EstopReason::ThermalRunaway;
+        text = "!! bed runaway";
+        break;
+    }
+    notify(text);
+    estop(reason);
+}
+
+void MainBoard::dropHeatTargets()
+{
+    if (bed_.target() > 0.0F) {
+        bed_.off();
+        notify("bed target cleared");
+    }
     if (hotend_c_ != 0) {
         hotend_c_ = 0;
         notify("hotend target cleared");
@@ -664,10 +736,9 @@ core::Status MainBoard::startMove(const gcode::Command& command)
     // The only path that leads to the stream (ADR 0014): a flash write in progress refuses it,
     // and the sender repeats the line.
     if (!queued) {
-        if (ports_.interlock.claimMotion() != core::Status::Ok) {
+        if (claimMotion() != core::Status::Ok) {
             return core::Status::Rejected;
         }
-        motion_claimed_ = true;
     }
     const core::Status submitted =
         ports_.motion.submit(command.axis_mask != 0 ? target : hold, command.e_delta_mm, speed);
@@ -748,11 +819,10 @@ core::Status MainBoard::startHoming(const gcode::Command& command)
     if (begun != core::Status::Ok) {
         return begun;
     }
-    if (ports_.interlock.claimMotion() != core::Status::Ok) {
+    if (claimMotion() != core::Status::Ok) {
         homing_.cancel();
         return core::Status::Rejected;
     }
-    motion_claimed_ = true;
     facets_.homed_mask = static_cast<uint8_t>(facets_.homed_mask & ~command.axis_mask);
     state_ = next;
     facets_.activity = core::Activity::Homing;
@@ -1070,7 +1140,7 @@ void MainBoard::finishMoveIfDone()
 // interrupt releases nothing.
 void MainBoard::releaseMotionIfStopped()
 {
-    if (motion_claimed_ && !underway() && !ports_.steps.running()) {
+    if (motion_claimed_ && !underway() && !ports_.steps.running() && !(bed_.target() > 0.0F)) {
         ports_.interlock.releaseMotion();
         motion_claimed_ = false;
     }
@@ -1165,6 +1235,7 @@ bool MainBoard::mustWait(const gcode::Command& command) const
     case gcode::CommandType::MotorsOff:
     case gcode::CommandType::Home:
     case gcode::CommandType::HotendWait:
+    case gcode::CommandType::BedWait:
         return underway();
     default:
         // Nothing else joins a homing, which sets the positions itself.
@@ -1265,17 +1336,28 @@ void MainBoard::perform(gcode::Command command)
             held_by_ = reply_;
             holding_ = true;
             heating_ = true;
+            awaiting_bed_ = false;
             awaited_c_ = hotend_c_;
             return; // answered at the temperature
         }
         break;
     case gcode::CommandType::HeatersOff:
         status = setHotendTarget(0);
+        (void)setBedTarget(0.0F); // a 0 is never refused
         // An M109 still waiting for the moves would set its target after this: it ends instead,
         // with no target to match, in the pass that answers this line.
         if (holding_ && held_.type == gcode::CommandType::HotendWait) {
             heating_ = true;
+            awaiting_bed_ = false;
             awaited_c_ = UINT8_MAX;
+        }
+        if (holding_ && held_.type == gcode::CommandType::BedWait) {
+            heating_ = true;
+            awaiting_bed_ = true;
+            awaited_bed_c_ = -1.0F;
+        }
+        if (holding_ && held_.type == gcode::CommandType::BedTarget) {
+            held_.celsius = 0.0F;
         }
         // Nor does an M104 that waits for a homing heat after this.
         if (holding_ && held_.type == gcode::CommandType::HotendTarget) {
@@ -1286,10 +1368,18 @@ void MainBoard::perform(gcode::Command command)
         reportTemperature();
         return;
     case gcode::CommandType::BedTarget:
-        if (command.celsius > 0.0F) {
-            status = core::Status::NoBed;
-        } else {
-            reportIgnored(command.name);
+        status = setBedTarget(command.celsius);
+        break;
+    case gcode::CommandType::BedWait:
+        status = setBedTarget(command.celsius);
+        if (status == core::Status::Ok && bed_.target() >= BED_WAIT_MIN_C) {
+            held_ = command;
+            held_by_ = reply_;
+            holding_ = true;
+            heating_ = true;
+            awaiting_bed_ = true;
+            awaited_bed_c_ = bed_.target();
+            return; // answered at the temperature
         }
         break;
     case gcode::CommandType::Limits:
@@ -1334,6 +1424,18 @@ void MainBoard::retryHeld()
     }
     if (dwelling_) {
         if (!(ports_.clock.now() < dwell_end_)) {
+            dropHeld();
+            reply("ok");
+        }
+        return;
+    }
+    if (heating_ && awaiting_bed_) {
+        const BedHeater::Reading bed = bed_.reading();
+        const float off_c = bed.celsius - awaited_bed_c_;
+        if (bed_.target() < awaited_bed_c_ || bed_.target() > awaited_bed_c_) {
+            dropHeld();
+            reply("!! bed target changed");
+        } else if (bed.known && off_c <= HOTEND_REACHED_C && off_c >= -HOTEND_REACHED_C) {
             dropHeld();
             reply("ok");
         }
@@ -1428,19 +1530,28 @@ void MainBoard::reportPosition()
     reply(text);
 }
 
-// `ok T:200.1 /200.0`, and `ok` alone with no reading.
+// `ok T:200.1 /200.0 B:60.0 /60.0`, without the part of a heater with no reading.
 void MainBoard::reportTemperature()
 {
+    char text[64] = "ok";
+    char* at = text + 2;
+    const auto add = [&at](char letter, float celsius, float target) {
+        *at++ = ' ';
+        *at++ = letter;
+        *at++ = ':';
+        at = writeFixed(at, celsius, 1);
+        *at++ = ' ';
+        *at++ = '/';
+        at = writeFixed(at, target, 1);
+    };
     const HotendReading hotend = hotendReading();
-    if (!hotend.known) {
-        reply("ok");
-        return;
+    if (hotend.known) {
+        add('T', hotend.celsius, static_cast<float>(hotend_c_));
     }
-    char text[40] = "ok T:";
-    char* at = writeFixed(text + 5, hotend.celsius, 1);
-    *at++ = ' ';
-    *at++ = '/';
-    at = writeFixed(at, static_cast<float>(hotend_c_), 1);
+    const BedHeater::Reading bed = bed_.reading();
+    if (bed.known) {
+        add('B', bed.celsius, bed_.target());
+    }
     *at = '\0';
     reply(text);
 }
@@ -1476,6 +1587,7 @@ void MainBoard::poll()
     while (ports_.web_console.readLine(line, sizeof line)) {
         runLine(line, ports_.web_console);
     }
+    pollBed();              // before the latch is looked at: its fault is a stop of this pass
     startStreamWhenReady(); // before the latch is looked at: a stop from an interrupt is seen
     if (ports_.latch.tripped() && state_ != core::TopState::Estop) {
         // Whatever tripped it, the hardware is stopped before the state is written.
@@ -1508,7 +1620,7 @@ void MainBoard::poll()
     sendDriver(); // after what moved or stopped the drivers in this pass
     // A target does not outlast a stop, nor a toolhead that cannot take it.
     if (ports_.latch.tripped() || updating() || toolheadStatus() != core::Status::Ok) {
-        dropHotendTarget();
+        dropHeatTargets();
     }
     sendFan();
     sendHeat();
