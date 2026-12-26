@@ -58,6 +58,13 @@ class Relay
     float amplitude_sum_c_ = 0.0f;
 };
 
+// The gains of a bed from those of the relay formula: no derivative and three times the integral.
+// With the plain ones the bed of this machine left its band (#263, ADR 0033).
+constexpr PidGains bedGains(const PidGains& found)
+{
+    return {found.kp, 3.0f * found.ki, 0.0f};
+}
+
 // A duty as on and off slots of equal length: the mean of the slots is the duty.
 class DutyAccumulator
 {

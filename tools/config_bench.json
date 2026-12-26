@@ -54,8 +54,8 @@
   "bed": {
     "thermistor_beta": 3950.0,
     "thermistor_r25_ohm": 100000.0,
-    "pid_kp": 42.6,
-    "pid_ki": 1.53,
+    "pid_kp": 25.514,
+    "pid_ki": 0.966,
     "pid_kd": 0.0,
     "max_temp_c": 110.0
   },
