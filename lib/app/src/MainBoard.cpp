@@ -250,13 +250,19 @@ void MainBoard::handleFrame(const hal::CanFrame& frame)
         return;
     }
     switch (proto::classify(frame)) {
-    case proto::MessageType::Estop:
+    case proto::MessageType::Estop: {
         // The other board stopped: the same hardware effects, and no frame back.
+        const auto reason = static_cast<core::EstopReason>(frame.data[0]);
+        // A bench image receives its own frames: the reason already latched here is not news.
+        const bool own = ports_.latch.tripped() && ports_.latch.reason() == reason;
         ports_.latch.trip(core::EstopReason::Remote);
         stopOutput();
         ports_.drivers.disable();
-        reportThermalStop(static_cast<core::EstopReason>(frame.data[0]));
+        if (!own) {
+            reportThermalStop(reason);
+        }
         break;
+    }
     case proto::MessageType::HelloToolhead:
         // Whatever the state of this board; another build is no state to report.
         if (proto::helloVersion(frame) == settings_.firmware_version) {

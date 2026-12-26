@@ -3894,6 +3894,11 @@ void test_a_bed_sensor_fault_is_an_estop()
     TEST_ASSERT_TRUE(rig.main_latch.reason() == core::EstopReason::ThermalSensor);
     TEST_ASSERT_TRUE(rig.console.wrote("!! bed sensor"));
     TEST_ASSERT_EQUAL_FLOAT(0.0f, rig.main.bedTarget());
+    // A bench image receives its own frames: the stop it sent is not a fault of the hotend.
+    TEST_ASSERT_EQUAL(Status::Ok,
+                      rig.bus.b().send(proto::makeEstop(core::EstopReason::ThermalSensor)));
+    rig.run(passesFor(rig, 0.5f));
+    TEST_ASSERT_FALSE(rig.console.wrote("toolhead: hotend"));
 }
 
 void test_a_silent_toolhead_clears_the_bed_target()
