@@ -47,3 +47,10 @@ CONFIG_LWIP_MAX_SOCKETS=16
 CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
 CONFIG_PARTITION_TABLE_CUSTOM=y
 CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
+
+# The SD card of a job (storage 7): long names on the stack, so that none is taken from the heap
+# after boot, and in UTF-8 as the lines of a console are.
+CONFIG_FATFS_LFN_STACK=y
+CONFIG_FATFS_API_ENCODING_UTF_8=y
+# The sector of a card; 4096 would take as much for the volume and for each open file.
+CONFIG_FATFS_SECTOR_512=y
