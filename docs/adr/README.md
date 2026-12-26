@@ -38,3 +38,4 @@ decision supersedes it and says so in its `Status`.
 | [0030](0030-fan-follows-the-move.md)                  | The part cooler follows the move it is written before                                       | Accepted |
 | [0031](0031-hotend-target-over-the-link.md)           | The hotend target repeats over the link, and its duty is made in software                   | Accepted |
 | [0032](0032-configuration-written-by-the-firmware.md) | The firmware writes the configuration on SAVE_CONFIG                                        | Accepted |
+| [0033](0033-gains-of-the-bed.md)                      | The bed takes no derivative and three times the integral of the relay formula               | Accepted |

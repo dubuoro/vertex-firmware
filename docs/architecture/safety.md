@@ -141,7 +141,9 @@ the motion claim and the flash claim exclude each other ([ADR 0014](../adr/0014-
   each second, so no PWM survives a reset.
 - **At 60 °C the bed peaked at 61.5 °C** and after 5 minutes held 59.4 to 60.6 °C, in one run from
   28.6 °C (#262). Its integral waits while it rises faster than 0.1 °C/s; without that it peaked at
-  63.3 °C, over the 3 °C asked for. The gains are not tuned on this bed (#263).
+  63.3 °C, over the 3 °C asked for. With the
+  gains of its calibration (25.5, 0.97 and 0) it held 59.2 to 60.7 °C for 10 minutes after 5, with
+  a peak of 60.8 °C, in one run (#263).
 - **The protection of the hotend ran on the board with a resistor for the sensor** (#258); its 100 ms
   were not measured. With the hotend connected the control (#261) held 200 °C between 199.7 and
   200.4 °C for over 5 minutes after a peak of 204.5 °C, and peaked at 233.6 °C for a target of

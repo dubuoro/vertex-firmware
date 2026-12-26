@@ -352,6 +352,15 @@ void test_relay_gains_of_a_known_oscillation()
     TEST_ASSERT_FLOAT_WITHIN(1.2f, 121.7f, relay.gains().kd);
 }
 
+// The relay formula on this bed: 25.514, 0.322, 505.4 missed its band, and the rule held it.
+void test_the_bed_takes_no_derivative_and_three_times_the_integral()
+{
+    const thermal::PidGains gains = thermal::bedGains({25.514f, 0.322f, 505.4f});
+    TEST_ASSERT_EQUAL_FLOAT(25.514f, gains.kp);
+    TEST_ASSERT_EQUAL_FLOAT(0.966f, gains.ki);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, gains.kd);
+}
+
 void test_relay_tunes_a_simulated_heater()
 {
     constexpr uint32_t DELAY = 50; // 5 s of dead time
@@ -397,5 +406,6 @@ int main()
     RUN_TEST(test_relay_switches_around_the_target);
     RUN_TEST(test_relay_gains_of_a_known_oscillation);
     RUN_TEST(test_relay_tunes_a_simulated_heater);
+    RUN_TEST(test_the_bed_takes_no_derivative_and_three_times_the_integral);
     return UNITY_END();
 }

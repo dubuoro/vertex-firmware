@@ -124,7 +124,8 @@ X and Y, an acceleration below 50 mm/s² and an advance above the configured max
 `PID_CALIBRATE` is taken in `IDLE` with nothing under way and both heaters off, and holds the line
 as `M109` does. The heater is at full power under the target and off over it, 1 °C each side; the
 first cycle is dropped and the next three give the gains by Ziegler and Nichols, on the scale of
-Klipper. The answer is `// PID_CALIBRATE: kp= ki= kd=` and `ok`, with the heater off.
+Klipper. The bed takes no derivative and three times the integral of that formula
+([ADR 0033](../adr/0033-gains-of-the-bed.md)). The answer is `// PID_CALIBRATE: kp= ki= kd=` and `ok`, with the heater off.
 `TURN_OFF_HEATERS`, a stop, a lost target or 20 minutes end it. A gain over 1000 is refused and
 not kept.
 

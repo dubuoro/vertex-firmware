@@ -29,10 +29,10 @@ class BedHeater
     // Tune by the relay method at this target (#263). The range of setTarget, and above 0.
     [[nodiscard]] core::Status calibrate(float celsius);
     bool calibrating() const { return relay_.active() && !relay_.done(); }
-    // The gains of a calibration that ended, until off() or a new target.
+    // The gains of a calibration that ended, by the rule of the bed, until off() or a new target.
     bool calibrated(thermal::PidGains& out) const
     {
-        out = relay_.gains();
+        out = thermal::bedGains(relay_.gains());
         return relay_.done();
     }
     float target() const { return target_c_; }

@@ -79,8 +79,9 @@ void test_a_calibration_tunes_the_bed_and_leaves_it_off()
         is(Fault::None, rig.pass());
     }
     TEST_ASSERT_TRUE(rig.bed.calibrated(gains));
-    TEST_ASSERT_TRUE(gains.kp > 0.0f && gains.ki > 0.0f && gains.kd > 0.0f);
-    TEST_ASSERT_TRUE(rig.peak > 61.0f); // the relay swung around the target
+    TEST_ASSERT_TRUE(gains.kp > 0.0f && gains.ki > 0.0f);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, gains.kd); // the rule of the bed (ADR 0033)
+    TEST_ASSERT_TRUE(rig.peak > 61.0f);      // the relay swung around the target
     TEST_ASSERT_EQUAL_FLOAT(0.0f, rig.bed.target());
     TEST_ASSERT_FALSE(rig.heater.on());
     is(Fault::None, rig.run(5.0f));
