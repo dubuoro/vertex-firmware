@@ -8,9 +8,9 @@ namespace
 constexpr float PULLUP_OHM = 33000.0F; // hardware §1.1
 constexpr float TARGET_MARGIN_C = 10.0F;
 constexpr core::Ticks SAMPLE_PERIOD(20'000); // 10 ms
+constexpr uint8_t WINDOW_SLOTS = 100;        // 1 s: the output switches at 1 Hz
 constexpr uint8_t PID_READINGS = 10;
 constexpr float PID_PERIOD_S = 0.1F;
-constexpr uint8_t REPORT_READINGS = 50; // 500 ms
 } // namespace
 
 void BedHeater::configure(const core::HeaterConfig& config, float max_temp_c)
@@ -40,7 +40,7 @@ void BedHeater::off()
     target_c_ = 0.0F;
     duty_ = 0.0F;
     pid_.reset();
-    out_.reset();
+    slot_ = 0;
 }
 
 thermal::Fault BedHeater::poll(core::Tick now)
@@ -59,30 +59,38 @@ thermal::Fault BedHeater::poll(core::Tick now)
     }
     if (fault != thermal::Fault::None) {
         off();
-        mean_known_ = false;
-        report_sum_ = 0.0F;
-        report_count_ = 0;
+        pid_sum_ = 0.0F;
+        pid_count_ = 0;
+        next_block_ = 0;
+        block_count_ = 0;
         return latch_.tripped() ? thermal::Fault::None : fault;
     }
-    const float celsius = thermal::celsius(count, thermistor_);
-    report_sum_ += celsius;
-    if (++report_count_ == REPORT_READINGS) {
-        mean_c_ = report_sum_ / static_cast<float>(REPORT_READINGS);
-        mean_known_ = true;
-        report_sum_ = 0.0F;
-        report_count_ = 0;
-    }
-    pid_sum_ += celsius;
+    pid_sum_ += thermal::celsius(count, thermistor_);
     if (++pid_count_ == PID_READINGS) {
-        duty_ = pid_.update(pid_sum_ / static_cast<float>(PID_READINGS), target_c_, PID_PERIOD_S,
-                            gains_);
+        blocks_[next_block_] = pid_sum_ / static_cast<float>(PID_READINGS);
+        next_block_ = static_cast<uint8_t>((next_block_ + 1U) % MEAN_BLOCKS);
+        block_count_ =
+            block_count_ < MEAN_BLOCKS ? static_cast<uint8_t>(block_count_ + 1U) : MEAN_BLOCKS;
+        float total = 0.0F;
+        for (uint8_t i = 0; i < block_count_; ++i) {
+            total += blocks_[i];
+        }
+        mean_c_ = total / static_cast<float>(block_count_);
+        duty_ = pid_.update(mean_c_, target_c_, PID_PERIOD_S, gains_);
         pid_sum_ = 0.0F;
         pid_count_ = 0;
     }
     if (latch_.tripped()) {
         return thermal::Fault::None;
     }
-    heater_.set(target_c_ > 0.0F && out_.step(duty_));
+    // A window starts with the first duty over 0, so a new target does not wait out a window.
+    if (slot_ == 0) {
+        window_duty_ = duty_;
+    }
+    heater_.set(target_c_ > 0.0F && static_cast<float>(slot_) < window_duty_ * WINDOW_SLOTS);
+    if (window_duty_ > 0.0F) {
+        slot_ = static_cast<uint8_t>((slot_ + 1U) % WINDOW_SLOTS);
+    }
     if (latch_.tripped()) {
         heater_.off(); // a stop in an interrupt, between the check and here
     }
@@ -91,7 +99,7 @@ thermal::Fault BedHeater::poll(core::Tick now)
 
 BedHeater::Reading BedHeater::reading() const
 {
-    if (!mean_known_) {
+    if (block_count_ == 0) {
         return {};
     }
     return {true, mean_c_, target_c_ > 0.0F ? duty_ : 0.0F};

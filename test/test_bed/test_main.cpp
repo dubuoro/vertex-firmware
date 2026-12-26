@@ -15,7 +15,7 @@ namespace
 {
 
 constexpr thermal::Thermistor BED{3950.0f, 100000.0f, 33000.0f};
-constexpr core::HeaterConfig CONFIG{3950.0f, 100000.0f, 20.0f, 1.0f, 100.0f};
+constexpr core::HeaterConfig CONFIG{3950.0f, 100000.0f, 42.6f, 1.53f, 0.0f};
 
 struct Rig
 {
@@ -77,6 +77,24 @@ void test_holds_60_within_1_for_10_min_with_overshoot_at_most_3()
     rig.lowest = rig.degrees;
     is(Fault::None, rig.run(600.0f));
     TEST_ASSERT_TRUE(rig.lowest >= 59.0f && rig.peak <= 61.0f);
+}
+
+void test_the_pin_switches_on_at_most_once_a_second()
+{
+    Rig rig;
+    ok(rig.bed.setTarget(60.0f));
+    is(Fault::None, rig.run(300.0f));
+    int rises = 0;
+    int on = 0;
+    bool was = rig.heater.on();
+    for (int i = 0; i < 1000; ++i) {
+        is(Fault::None, rig.pass());
+        rises += rig.heater.on() && !was ? 1 : 0;
+        on += rig.heater.on() ? 1 : 0;
+        was = rig.heater.on();
+    }
+    TEST_ASSERT_TRUE(on > 0);
+    TEST_ASSERT_TRUE(rises <= 10);
 }
 
 void test_target_over_the_highest_is_refused()
@@ -147,11 +165,12 @@ void test_a_failed_read_is_a_sensor_fault_with_the_pin_low()
     TEST_ASSERT_FALSE(rig.bed.reading().known);
 }
 
-void test_the_reading_is_the_mean_of_500_ms()
+// The window of the PWM, so that both halves of its switching are in every reading.
+void test_the_reading_is_the_mean_of_the_last_1_s()
 {
     Rig rig;
-    for (int i = 1; i <= 100; ++i) {
-        rig.sensor.count = i % 2 == 0 ? 1759 : 1700;
+    for (int i = 1; i <= 200; ++i) {
+        rig.sensor.count = i > 150 ? 1759 : 1700;
         (void)rig.bed.poll(core::Tick(uint64_t(i) * 20000U));
     }
     const float mean = (thermal::celsius(1759, BED) + thermal::celsius(1700, BED)) / 2.0f;
@@ -179,7 +198,8 @@ int main()
     RUN_TEST(test_a_tripped_latch_leaves_the_pin_low);
     RUN_TEST(test_a_stop_as_the_pin_rises_leaves_it_low);
     RUN_TEST(test_a_failed_read_is_a_sensor_fault_with_the_pin_low);
-    RUN_TEST(test_the_reading_is_the_mean_of_500_ms);
+    RUN_TEST(test_the_reading_is_the_mean_of_the_last_1_s);
     RUN_TEST(test_off_clears_the_target_and_the_pin);
+    RUN_TEST(test_the_pin_switches_on_at_most_once_a_second);
     return UNITY_END();
 }
