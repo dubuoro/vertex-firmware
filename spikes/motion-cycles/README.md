@@ -15,7 +15,7 @@ motor or heater; it needs only the main board on USB.
 The timed regions run with interrupts off, so the figures are the cost of the code and not of the
 interrupts of the system (experiment 8 of #22 measures those). The code runs from flash through
 the instruction cache and each case warms up first, so the figures are for hot caches. The shaper
-is not measured here; it is not needed before phase 10.
+is not measured here; it is not needed before phase 11.
 
 ## Run
 

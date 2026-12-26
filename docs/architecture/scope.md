@@ -13,7 +13,7 @@ issue, not an assumption.
 | Homing        | End stop switches, two passes             |                                                  |
 | Bed levelling | Manual probe                              | SuperPINDA (inductive probe)                     |
 | Web API       | Moonraker-compatible, enough for Mainsail | An own API and interface                         |
-| Input shaping | Not implemented                           | Per-axis shaper in the step generator (phase 10) |
+| Input shaping | Not implemented                           | Per-axis shaper in the step generator (phase 11) |
 
 The machine is of the class assumed by the step-generation spike (#12): R = 40,000 steps/s per
 axis as the design rate, 80,000 as the stress case.
