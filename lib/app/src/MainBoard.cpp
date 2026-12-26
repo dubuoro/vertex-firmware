@@ -108,7 +108,7 @@ const char* updateText(UpdateError error)
 }
 
 // For the answer to leave the console before the reset.
-constexpr core::Ticks UPDATE_RESET_DELAY{200'000}; // 100 ms
+constexpr core::Ticks RESET_DELAY{200'000}; // 100 ms
 
 } // namespace
 
@@ -141,10 +141,8 @@ core::Status MainBoard::init()
     if (status == core::Status::Ok) {
         status = ports_.store.read(1, b.data(), b.size());
     }
-    uint32_t sequence = 0;
-    int which = 0;
     if (status == core::Status::Ok) {
-        status = storage::chooseCopy(a, b, config_, sequence, which);
+        status = storage::chooseCopy(a, b, config_, sequence_, copy_);
     }
     if (status == core::Status::Ok) {
         status = validate(config_);
@@ -195,8 +193,11 @@ core::Status MainBoard::configureDrivers()
 // stays energised until all are set up again (#155).
 void MainBoard::driverLost()
 {
-    if (heating_) {
-        dropHeatTargets(); // the sender of the M109 stops, and nobody is left to print
+    if (heating_ || calibrating_) {
+        dropHeatTargets(); // the sender of the line that waits stops, nobody is left to print
+    }
+    if (calibrating_) {
+        held_by_->writeLine("!! calibration stopped");
     }
     dropHeld();
     ports_.drivers.disable();
@@ -297,6 +298,14 @@ void MainBoard::handleFrame(const hal::CanFrame& frame)
         hotend_duty_ = proto::tempDuty(frame);
         hotend_reported_ = true;
         hotend_read_at_ = ports_.clock.now();
+        break;
+    case proto::MessageType::PidResult:
+        // Only of the calibration under way, and only the first.
+        if (calibrating_ && calibrating_heater_ == HOTEND && !hotend_found_) {
+            hotend_result_ = {proto::pidResultGain(frame, 0), proto::pidResultGain(frame, 1),
+                              proto::pidResultGain(frame, 2)};
+            hotend_found_ = true;
+        }
         break;
     case proto::MessageType::StreamStopped:
         stopForStream(proto::streamStopOf(frame));
@@ -565,15 +574,16 @@ void MainBoard::sendHeat()
         return;
     }
     const core::HeaterConfig& hotend = config_.hotend;
-    if (ports_.can.send(proto::makeHeat(hotend_c_, hotend.pid_kp, hotend.pid_ki, hotend.pid_kd)) ==
-        core::Status::Ok) {
+    const bool calibrate = calibrating_ && calibrating_heater_ == HOTEND && hotend_c_ != 0;
+    if (ports_.can.send(proto::makeHeat(hotend_c_, hotend.pid_kp, hotend.pid_ki, hotend.pid_kd,
+                                        calibrate)) == core::Status::Ok) {
         heat_due_ = false;
         heat_said_ = hotend_c_;
     }
 }
 
 // A target the board drops by itself is said, or the cold hotend looks like a fault of its own.
-core::Status MainBoard::setBedTarget(float celsius)
+core::Status MainBoard::setBedTarget(float celsius, bool calibrate)
 {
     if (celsius > 0.0F) {
         const bool running = state_ == core::TopState::Idle || state_ == core::TopState::Active;
@@ -591,7 +601,7 @@ core::Status MainBoard::setBedTarget(float celsius)
             return claimed;
         }
     }
-    const core::Status status = bed_.setTarget(celsius);
+    const core::Status status = calibrate ? bed_.calibrate(celsius) : bed_.setTarget(celsius);
     releaseMotionIfStopped();
     return status;
 }
@@ -932,7 +942,7 @@ void MainBoard::pollUpdate()
     case UpdateStep::Done:
         // ERROR has no other exit, and a reset gives both boards a normal handshake.
         update_by_->writeLine("ok");
-        reset_at_ = ports_.clock.now() + UPDATE_RESET_DELAY;
+        reset_at_ = ports_.clock.now() + RESET_DELAY;
         reset_pending_ = true;
         break;
     case UpdateStep::Failed:
@@ -1182,7 +1192,8 @@ void MainBoard::runLine(const char* line, hal::IConsole& from)
     if (command.type == gcode::CommandType::None) {
         return;
     }
-    if (updating() && command.type != gcode::CommandType::EmergencyStop) {
+    // A reset on its way would cut what started here.
+    if ((updating() || reset_pending_) && command.type != gcode::CommandType::EmergencyStop) {
         reply("!! busy");
         return;
     }
@@ -1223,7 +1234,9 @@ bool MainBoard::mustWait(const gcode::Command& command) const
     case gcode::CommandType::Resume:
     case gcode::CommandType::ReportTemp:
     case gcode::CommandType::HeatersOff:
-        return false;
+    case gcode::CommandType::PidCalibrate:
+    case gcode::CommandType::SaveConfig:
+        return false; // refused at once when it cannot run
     case gcode::CommandType::Move:
         return homing() || (moving() && ports_.motion.full());
     case gcode::CommandType::Limits:
@@ -1341,6 +1354,19 @@ void MainBoard::perform(gcode::Command command)
             return; // answered at the temperature
         }
         break;
+    case gcode::CommandType::PidCalibrate:
+        status = startCalibration(command);
+        if (status == core::Status::Ok) {
+            return; // answered with the gains
+        }
+        break;
+    case gcode::CommandType::SaveConfig:
+        status = saveConfig();
+        if (status == core::Status::IoError) {
+            reply("!! save failed");
+            return;
+        }
+        break;
     case gcode::CommandType::HeatersOff:
         status = setHotendTarget(0);
         (void)setBedTarget(0.0F); // a 0 is never refused
@@ -1413,13 +1439,17 @@ void MainBoard::retryHeld()
         return;
     }
     reply_ = held_by_;
-    if (!dwelling_ && !heating_ && mustWait(held_)) {
+    if (!dwelling_ && !heating_ && !calibrating_ && mustWait(held_)) {
         return;
     }
     // A stop from another task or an interrupt may land anywhere in a pass, and ends a wait without
     // the line being done: the next pass drops it with that answer (#195). Looked at after
     // mustWait, which a stop makes false.
     if (ports_.latch.tripped()) {
+        return;
+    }
+    if (calibrating_) {
+        pollCalibration();
         return;
     }
     if (dwelling_) {
@@ -1463,6 +1493,159 @@ void MainBoard::dropHeld()
     holding_ = false;
     dwelling_ = false;
     heating_ = false;
+    if (calibrating_) {
+        calibrating_ = false;
+        if (calibrating_heater_ == BED) {
+            bed_.off();
+        } else {
+            hotend_c_ = 0;
+        }
+    }
+}
+
+// From IDLE with nothing under way and both heaters off; the line is held until the relay ends.
+core::Status MainBoard::startCalibration(const gcode::Command& command)
+{
+    if (ports_.latch.tripped() || state_ != core::TopState::Idle || underway() || updating() ||
+        holding_ || hotend_c_ != 0 || bed_.target() > 0.0F) {
+        return core::Status::Rejected;
+    }
+    if (command.bed) {
+        // A target of 0 would be taken as off.
+        if (!(command.celsius > 0.0F)) {
+            return core::Status::BedTargetRange;
+        }
+        const core::Status status = setBedTarget(command.celsius, true);
+        if (status != core::Status::Ok) {
+            return status;
+        }
+    } else {
+        if (!(command.celsius >= 1.0F && command.celsius < 255.0F)) {
+            return core::Status::HotendTargetRange;
+        }
+        const uint8_t celsius = static_cast<uint8_t>(command.celsius + 0.5F);
+        const core::Status status = setHotendTarget(celsius);
+        if (status != core::Status::Ok) {
+            return status;
+        }
+        // The zero that ended the calibration before may not have left yet: without it the
+        // toolhead keeps that relay and its result.
+        const core::HeaterConfig& hotend = config_.hotend;
+        if (ports_.can.send(proto::makeHeat(0, hotend.pid_kp, hotend.pid_ki, hotend.pid_kd)) !=
+            core::Status::Ok) {
+            hotend_c_ = 0;
+            return core::Status::Rejected;
+        }
+        calibrate_c_ = celsius;
+        hotend_found_ = false;
+        heat_due_ = true;
+    }
+    calibrating_ = true;
+    calibrating_heater_ = command.bed ? BED : HOTEND;
+    calibrate_end_ = ports_.clock.now() + CALIBRATE_LIMIT;
+    held_ = command;
+    held_by_ = reply_;
+    holding_ = true;
+    return core::Status::Ok;
+}
+
+void MainBoard::pollCalibration()
+{
+    thermal::PidGains found{};
+    bool done = false;
+    bool stopped = false;
+    if (calibrating_heater_ == BED) {
+        done = bed_.calibrated(found);
+        stopped = !done && !bed_.calibrating();
+    } else {
+        done = hotend_found_;
+        found = hotend_result_;
+        stopped = !done && hotend_c_ != calibrate_c_;
+    }
+    if (done) {
+        dropHeld();
+        finishCalibration(found);
+    } else if (stopped) {
+        dropHeld();
+        reply("!! calibration stopped");
+    } else if (!(ports_.clock.now() < calibrate_end_)) {
+        dropHeld();
+        reply("!! calibration timeout");
+    }
+}
+
+// A result the configuration would refuse is not kept; an earlier one stays.
+void MainBoard::finishCalibration(const thermal::PidGains& found)
+{
+    if (!detail::inRange(found.kp, 0.0F, limits::PID_MAX) ||
+        !detail::inRange(found.ki, 0.0F, limits::PID_MAX) ||
+        !detail::inRange(found.kd, 0.0F, limits::PID_MAX)) {
+        reply("!! calibration out of range");
+        return;
+    }
+    tuned_[calibrating_heater_] = found;
+    has_tuned_[calibrating_heater_] = true;
+    char text[80] = "// PID_CALIBRATE:";
+    char* at = text + sizeof "// PID_CALIBRATE:" - 1;
+    const auto add = [&at](const char* name, float value) {
+        while (*name != '\0') {
+            *at++ = *name++;
+        }
+        at = writeFixed(at, value, 3);
+    };
+    add(" kp=", found.kp);
+    add(" ki=", found.ki);
+    add(" kd=", found.kd);
+    *at = '\0';
+    reply(text);
+    reply("ok");
+}
+
+// The copy in use is never written: a save that fails, or a power cut in it, leaves it whole.
+core::Status MainBoard::saveConfig()
+{
+    if ((!has_tuned_[BED] && !has_tuned_[HOTEND]) || ports_.latch.tripped() ||
+        state_ != core::TopState::Idle || underway() || updating() || holding_ || hotend_c_ != 0 ||
+        bed_.target() > 0.0F) {
+        return core::Status::Rejected;
+    }
+    core::MachineConfig next = config_;
+    if (has_tuned_[BED]) {
+        next.bed.pid_kp = tuned_[BED].kp;
+        next.bed.pid_ki = tuned_[BED].ki;
+        next.bed.pid_kd = tuned_[BED].kd;
+    }
+    if (has_tuned_[HOTEND]) {
+        next.hotend.pid_kp = tuned_[HOTEND].kp;
+        next.hotend.pid_ki = tuned_[HOTEND].ki;
+        next.hotend.pid_kd = tuned_[HOTEND].kd;
+    }
+    const core::Status valid = validate(next);
+    if (valid != core::Status::Ok) {
+        return valid;
+    }
+    const storage::BlobBytes blob = storage::writeBlob(next, sequence_ + 1U);
+    const uint8_t target = static_cast<uint8_t>(1 - copy_);
+    storage::BlobBytes back{};
+    core::Status status = ports_.flash.erase(target);
+    if (status == core::Status::Ok) {
+        status = ports_.flash.write(target * static_cast<uint32_t>(hal::FLASH_SECTOR_BYTES),
+                                    blob.data(), blob.size());
+    }
+    if (status == core::Status::Ok) {
+        status = ports_.store.read(target, back.data(), back.size());
+    }
+    if (status == core::Status::Rejected) {
+        return status; // another holds the flash
+    }
+    if (status != core::Status::Ok || back != blob) {
+        // What could not be verified must not be the newer copy at the next boot.
+        (void)ports_.flash.erase(target);
+        return core::Status::IoError;
+    }
+    reset_at_ = ports_.clock.now() + RESET_DELAY;
+    reset_pending_ = true;
+    return core::Status::Ok;
 }
 
 void MainBoard::reportIgnored(const char* word)

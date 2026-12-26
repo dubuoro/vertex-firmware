@@ -113,6 +113,8 @@ constexpr Code CODES[] = {
     {"M998", CommandType::SetPosition},
     {"M999", CommandType::ToolheadReset},
     {"SET_VELOCITY_LIMIT", CommandType::Limits},
+    {"PID_CALIBRATE", CommandType::PidCalibrate},
+    {"SAVE_CONFIG", CommandType::SaveConfig},
     {"SET_HEATER_TEMPERATURE", CommandType::HotendTarget},
     {"TURN_OFF_HEATERS", CommandType::HeatersOff},
     {"SET_PRESSURE_ADVANCE", CommandType::PressureAdvance},
@@ -267,10 +269,13 @@ core::Status parseTemperature(const char* p, Command& out)
     return tool == 0.0F ? core::Status::Ok : core::Status::Unsupported;
 }
 
-// SET_HEATER_TEMPERATURE HEATER=extruder TARGET=200, the line of the web interface.
+// SET_HEATER_TEMPERATURE HEATER=extruder TARGET=200, the line of the web interface, and
+// PID_CALIBRATE, which takes the same words and needs both.
 core::Status parseHeaterTemperature(const char* p, Command& out)
 {
     bool heater = false;
+    bool target = false;
+    const bool calibrate = out.type == CommandType::PidCalibrate;
     while (*p != '\0' && *p != ';') {
         if (isSpace(*p)) {
             ++p;
@@ -288,13 +293,15 @@ core::Status parseHeaterTemperature(const char* p, Command& out)
             if (!parseNumber(p, out.celsius) || !endsWord(*p) || !(out.celsius >= 0.0F)) {
                 return core::Status::ParseError;
             }
+            target = true;
         } else if (same(key, "HEATER")) {
             char value[NAME_CAPACITY] = {};
             for (length = 0; !endsWord(*p) && length + 1U < NAME_CAPACITY;) {
                 value[length++] = upper(*p++);
             }
             const bool bed = same(value, "HEATER_BED") && endsWord(*p);
-            out.type = bed ? CommandType::BedTarget : out.type;
+            out.bed = bed;
+            out.type = bed && !calibrate ? CommandType::BedTarget : out.type;
             heater = bed || (same(value, "EXTRUDER") && endsWord(*p));
             if (!heater) {
                 return core::Status::Unsupported;
@@ -303,7 +310,10 @@ core::Status parseHeaterTemperature(const char* p, Command& out)
             return core::Status::ParseError;
         }
     }
-    return heater ? core::Status::Ok : core::Status::Unsupported;
+    if (!heater) {
+        return core::Status::Unsupported;
+    }
+    return calibrate && !target ? core::Status::ParseError : core::Status::Ok;
 }
 
 // The words of a G or M code.
@@ -416,7 +426,8 @@ core::Status parse(const char* p, Command& out)
             // The words of the two state commands are not read: there is one slot, and a
             // MOVE=1 of a restore moves nothing.
             if (code.type == CommandType::Ignored || code.type == CommandType::SaveState ||
-                code.type == CommandType::RestoreState || code.type == CommandType::HeatersOff) {
+                code.type == CommandType::RestoreState || code.type == CommandType::HeatersOff ||
+                code.type == CommandType::SaveConfig) {
                 return core::Status::Ok;
             }
             if (same(code.name, "SET_PRESSURE_ADVANCE")) {
@@ -425,7 +436,8 @@ core::Status parse(const char* p, Command& out)
             if (code.type == CommandType::Fan) {
                 return parseFan(p, out);
             }
-            if (same(code.name, "SET_HEATER_TEMPERATURE")) {
+            if (same(code.name, "SET_HEATER_TEMPERATURE") ||
+                code.type == CommandType::PidCalibrate) {
                 return parseHeaterTemperature(p, out);
             }
             if (code.type == CommandType::HotendTarget || code.type == CommandType::HotendWait ||

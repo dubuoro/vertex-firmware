@@ -316,6 +316,60 @@ void test_no_integration_while_rising_faster_than_the_limit()
     TEST_ASSERT_TRUE(out > rising + 0.1f);
 }
 
+void test_relay_switches_around_the_target()
+{
+    thermal::Relay relay;
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, relay.update(20.0f, 0.1f)); // not started
+    relay.start(60.0f);
+    TEST_ASSERT_EQUAL_FLOAT(1.0f, relay.update(20.0f, 0.1f));
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, relay.update(61.1f, 0.1f));
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, relay.update(59.5f, 0.1f));
+    TEST_ASSERT_EQUAL_FLOAT(1.0f, relay.update(58.9f, 0.1f));
+    relay.reset();
+    TEST_ASSERT_FALSE(relay.active());
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, relay.update(20.0f, 0.1f));
+}
+
+void test_relay_gains_of_a_known_oscillation()
+{
+    thermal::Relay relay;
+    relay.start(60.0f);
+    // A triangle of 56 to 64 degC every 40 s, at 0.1 s: it switches off at 61, 126 samples in.
+    for (uint32_t i = 0; i < 1800; ++i) {
+        const uint32_t phase = i % 400U;
+        const float temp = phase < 200U ? 56.0f + 0.04f * static_cast<float>(phase)
+                                        : 64.0f - 0.04f * static_cast<float>(phase - 200U);
+        (void)relay.update(temp, 0.1f);
+        if (i == 1700) {
+            TEST_ASSERT_FALSE(relay.done()); // the fourth full cycle is not over
+        }
+    }
+    TEST_ASSERT_TRUE(relay.done());
+    TEST_ASSERT_TRUE(relay.active());
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, relay.update(20.0f, 0.1f));
+    TEST_ASSERT_FLOAT_WITHIN(0.25f, 24.35f, relay.gains().kp);
+    TEST_ASSERT_FLOAT_WITHIN(0.012f, 1.217f, relay.gains().ki);
+    TEST_ASSERT_FLOAT_WITHIN(1.2f, 121.7f, relay.gains().kd);
+}
+
+void test_relay_tunes_a_simulated_heater()
+{
+    constexpr uint32_t DELAY = 50; // 5 s of dead time
+    float delayed[DELAY] = {};
+    float temp = 25.0f;
+    thermal::Relay relay;
+    relay.start(60.0f);
+    for (uint32_t i = 0; i < 12000 && !relay.done(); ++i) {
+        const float duty = delayed[i % DELAY];
+        delayed[i % DELAY] = relay.update(temp, 0.1f);
+        temp += (40.0f * duty - 0.15f * (temp - 25.0f)) / 22.0f * 0.1f;
+    }
+    TEST_ASSERT_TRUE(relay.done());
+    TEST_ASSERT_TRUE(relay.gains().kp > 0.0f);
+    TEST_ASSERT_TRUE(relay.gains().ki > 0.0f);
+    TEST_ASSERT_TRUE(relay.gains().kd > 0.0f);
+}
+
 int main()
 {
     UNITY_BEGIN();
@@ -340,5 +394,8 @@ int main()
     RUN_TEST(test_the_limits_of_the_bed);
     RUN_TEST(test_a_bed_has_60_s_to_gain_2_degc);
     RUN_TEST(test_no_integration_while_rising_faster_than_the_limit);
+    RUN_TEST(test_relay_switches_around_the_target);
+    RUN_TEST(test_relay_gains_of_a_known_oscillation);
+    RUN_TEST(test_relay_tunes_a_simulated_heater);
     return UNITY_END();
 }

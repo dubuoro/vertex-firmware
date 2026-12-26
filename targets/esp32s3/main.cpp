@@ -127,6 +127,11 @@ extern "C" void app_main()
 
     platform::setFlashInterlock(interlock);
 
+    // For SAVE_CONFIG. Not asserted: without the partition the save fails and says so.
+    static platform::Flash config_flash;
+    (void)config_flash.init();
+    static vertex::storage::FlashGate config_gate(config_flash, interlock);
+
     // Before the board starts, so that an assertion in its init is told too (#114).
     static std::atomic<uint32_t> passes{0};
     VERTEX_ALWAYS_ASSERT(platform::startHaltNotifier(can, latch, passes) == Status::Ok);
@@ -149,13 +154,13 @@ extern "C" void app_main()
     (void)bed_sensor.init();
     static platform::EndStops endstops;
     VERTEX_ALWAYS_ASSERT(endstops.init(steps) == Status::Ok);
-    static vertex::app::MainBoard board({clock, can, drivers, driver_bus, watchdog, reset, steps,
-                                         store, board_console, web, latch, interlock, motion,
-                                         endstops, bed_sensor, bed_gate, &extrusion, &extrusion},
-                                        {vertex::core::BUILD_ID,
-                                         WATCHDOG_TIMEOUT,
-                                         DRIVER_SENSE_MILLIOHM,
-                                         {VERTEX_TOOLHEAD_IMAGE, sizeof VERTEX_TOOLHEAD_IMAGE}});
+    static vertex::app::MainBoard board(
+        {clock, can, drivers, driver_bus, watchdog, reset, steps, store, config_gate, board_console,
+         web, latch, interlock, motion, endstops, bed_sensor, bed_gate, &extrusion, &extrusion},
+        {vertex::core::BUILD_ID,
+         WATCHDOG_TIMEOUT,
+         DRIVER_SENSE_MILLIOHM,
+         {VERTEX_TOOLHEAD_IMAGE, sizeof VERTEX_TOOLHEAD_IMAGE}});
 #ifdef VERTEX_BENCH
     bench_console.setBoard(board);
 #endif

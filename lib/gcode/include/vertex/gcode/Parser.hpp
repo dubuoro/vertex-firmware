@@ -40,6 +40,8 @@ enum class CommandType : uint8_t {
     BedTarget,       // M140, SET_HEATER_TEMPERATURE
     BedWait,         // M190: the same, and the line waits for the temperature
     HeatersOff,      // TURN_OFF_HEATERS
+    PidCalibrate,    // PID_CALIBRATE: the heater in bed, the target in celsius
+    SaveConfig,      // SAVE_CONFIG: write the calibrated gains
     Ignored,         // slicer lines; `name` says which
 };
 
@@ -63,6 +65,7 @@ struct Command
     float advance_s = 0.0F;
     uint8_t fan_duty = 0;          // 0 to 255
     float celsius = 0.0F;          // a temperature target, 0 for off
+    bool bed = false;              // the heater of a PID_CALIBRATE
     char name[NAME_CAPACITY] = {}; // the first word, upper case
 };
 

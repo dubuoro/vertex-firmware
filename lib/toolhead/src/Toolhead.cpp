@@ -96,6 +96,7 @@ void Toolhead::heaterOff()
     celsius_sum_ = 0.0f;
     celsius_count_ = 0;
     pid_.reset();
+    relay_.reset();
     heater_out_.reset();
 }
 
@@ -112,17 +113,34 @@ void Toolhead::applyHeat(const hal::CanFrame& frame)
     }
     // Not before the handshake nor in ERROR (state §5).
     const bool may_heat = state_ == core::TopState::Idle || state_ == core::TopState::Active;
-    if (heat_armed_ && may_heat && !ports_.latch.tripped() && celsius <= proto::MAX_HEAT_C) {
-        heater_target_c_ = static_cast<float>(celsius);
+    if (!heat_armed_ || !may_heat || ports_.latch.tripped() || celsius > proto::MAX_HEAT_C) {
+        return;
     }
+    if (proto::heatCalibrate(frame)) {
+        if (!relay_.active()) {
+            relay_.start(static_cast<float>(celsius));
+        }
+        // One that is done stays off: HEAT repeats what was asked.
+        heater_target_c_ = relay_.done() ? 0.0f : static_cast<float>(celsius);
+        return;
+    }
+    relay_.reset();
+    heater_target_c_ = static_cast<float>(celsius);
 }
 
 void Toolhead::controlHeater(uint16_t count)
 {
     celsius_sum_ += thermal::celsius(count);
     if (++celsius_count_ == PID_READINGS) {
-        heater_duty_ = pid_.update(celsius_sum_ / static_cast<float>(PID_READINGS),
-                                   heater_target_c_, PID_PERIOD_S, gains_);
+        const float celsius = celsius_sum_ / static_cast<float>(PID_READINGS);
+        if (relay_.active()) {
+            heater_duty_ = relay_.update(celsius, PID_PERIOD_S);
+            if (relay_.done()) {
+                heater_target_c_ = 0.0f;
+            }
+        } else {
+            heater_duty_ = pid_.update(celsius, heater_target_c_, PID_PERIOD_S, gains_);
+        }
         celsius_sum_ = 0.0f;
         celsius_count_ = 0;
     }
@@ -390,6 +408,10 @@ void Toolhead::reportTemp(core::Tick now)
     const float duty = heater_target_c_ > 0.0f ? heater_duty_ : 0.0f;
     // A frame not taken is left to the next period.
     (void)ports_.can.send(proto::makeTemp(celsius, static_cast<uint8_t>(duty * 255.0f + 0.5f)));
+    if (relay_.done()) {
+        const thermal::PidGains found = relay_.gains();
+        (void)ports_.can.send(proto::makePidResult(found.kp, found.ki, found.kd));
+    }
 }
 
 void Toolhead::poll()

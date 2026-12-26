@@ -436,7 +436,25 @@ void test_the_heat_message_carries_the_target_and_the_gains()
     TEST_ASSERT_EQUAL_FLOAT(1000.0f, proto::heatKd(f));
     TEST_ASSERT_FLOAT_WITHIN(1.0f / 128.0f, 1.08f, proto::heatKi(proto::makeHeat(0, 0, 1.08f, 0)));
     hal::CanFrame bad = f;
-    bad.dlc = 6;
+    bad.dlc = 7;
+    TEST_ASSERT_TRUE(proto::classify(bad) == MessageType::Unknown);
+    TEST_ASSERT_FALSE(proto::heatCalibrate(f));
+    TEST_ASSERT_TRUE(proto::heatCalibrate(proto::makeHeat(200, 0, 0, 0, true)));
+}
+
+void test_the_result_of_a_calibration_carries_the_gains()
+{
+    const hal::CanFrame f = proto::makePidResult(20.4f, 1.53f, 76.5f);
+    TEST_ASSERT_EQUAL_UINT32(0x016, f.id);
+    TEST_ASSERT_TRUE(proto::classify(f) == MessageType::PidResult);
+    TEST_ASSERT_FLOAT_WITHIN(1.0f / 128.0f, 20.4f, proto::pidResultGain(f, 0));
+    TEST_ASSERT_FLOAT_WITHIN(1.0f / 128.0f, 1.53f, proto::pidResultGain(f, 1));
+    TEST_ASSERT_FLOAT_WITHIN(1.0f / 128.0f, 76.5f, proto::pidResultGain(f, 2));
+    // Held at the highest the field can say, which the configuration refuses.
+    TEST_ASSERT_FLOAT_WITHIN(0.02f, 1023.98f,
+                             proto::pidResultGain(proto::makePidResult(5000.0f, 0, 0), 0));
+    hal::CanFrame bad = f;
+    bad.dlc = 5;
     TEST_ASSERT_TRUE(proto::classify(bad) == MessageType::Unknown);
 }
 
@@ -483,6 +501,7 @@ int main()
     RUN_TEST(test_the_reply_carries_the_count_and_is_neither_the_request_nor_a_link_message);
     RUN_TEST(test_th_pass_asks_for_the_longest_pass_which_is_kept_until_taken);
     RUN_TEST(test_the_boot_request_is_one_byte_and_is_not_a_bench_frame);
+    RUN_TEST(test_the_result_of_a_calibration_carries_the_gains);
     RUN_TEST(test_th_boot_and_th_query_ask_for_the_bootloader_and_for_its_answer);
     return UNITY_END();
 }

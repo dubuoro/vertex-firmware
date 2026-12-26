@@ -26,6 +26,7 @@
 #include "vertex/hal/ITickSource.hpp"
 #include "vertex/hal/IWatchdog.hpp"
 #include "vertex/motion/Motion.hpp"
+#include "vertex/storage/FlashGate.hpp"
 
 namespace vertex::app
 {
@@ -40,6 +41,7 @@ struct MainBoardPorts
     hal::IBoardReset& reset;
     hal::IStepOutput& steps;
     hal::IBlobStore& store;
+    storage::FlashGate& flash; // writes the copies `store` reads
     hal::IConsole& console;
     hal::IConsole& web_console; // the second source of command lines
     core::EstopLatch& latch;
@@ -108,7 +110,8 @@ class MainBoard
     HotendReading hotendReading() const;
     // 0 is off. A target over bedHighestTarget() is refused, and one above 0 with the board not in
     // IDLE or ACTIVE, the toolhead unavailable or a flash write under way. Cleared as the hotend's.
-    [[nodiscard]] core::Status setBedTarget(float celsius);
+    // With `calibrate`, the target is tuned at (#263) and the same is asked of the board.
+    [[nodiscard]] core::Status setBedTarget(float celsius, bool calibrate = false);
     float bedTarget() const { return bed_.target(); }
     float bedHighestTarget() const { return bed_.highestTarget(); }
     BedHeater::Reading bedReading() const { return bed_.reading(); }
@@ -164,6 +167,11 @@ class MainBoard
     bool approachFired() const;
     void pollHoming();
     void advanceHoming();
+    [[nodiscard]] core::Status startCalibration(const gcode::Command& command);
+    void pollCalibration();
+    // Writes the calibrated gains to the copy not in use, and resets the board (#263).
+    [[nodiscard]] core::Status saveConfig();
+    void finishCalibration(const thermal::PidGains& found);
     void sendPeriodic();
     void sendFollowUp();
     void sendDriver();
@@ -190,7 +198,10 @@ class MainBoard
     static constexpr float HOTEND_REACHED_C = 2.0F;         // the band that ends an M109
     // shortcut: a target under this is not waited for, as a warm room never cools to it.
     static constexpr uint8_t HOTEND_WAIT_MIN_C = 50;
-    static constexpr float BED_WAIT_MIN_C = 35.0F; // the same, for the bed
+    static constexpr float BED_WAIT_MIN_C = 35.0F;               // the same, for the bed
+    static constexpr core::Ticks CALIBRATE_LIMIT{2'400'000'000}; // 20 minutes
+    static constexpr uint8_t BED = 0;                            // of the results of a calibration
+    static constexpr uint8_t HOTEND = 1;
 
     MainBoardPorts ports_;
     MainBoardSettings settings_;
@@ -213,6 +224,16 @@ class MainBoard
     bool heating_ = false; // held_ is an M109 whose temperature is awaited
     uint8_t awaited_c_ = 0;
     bool awaiting_bed_ = false; // the wait of heating_ is an M190
+    bool calibrating_ = false;  // held_ is a PID_CALIBRATE whose relay runs
+    uint8_t calibrating_heater_ = BED;
+    uint8_t calibrate_c_ = 0; // the hotend target of the calibration
+    core::Tick calibrate_end_{};
+    bool hotend_found_ = false; // a PID_RESULT of the calibration under way
+    thermal::PidGains hotend_result_{};
+    thermal::PidGains tuned_[2]{}; // kept for SAVE_CONFIG
+    bool has_tuned_[2] = {false, false};
+    uint32_t sequence_ = 0; // of the copy the configuration was read from
+    int copy_ = 0;
     float awaited_bed_c_ = 0.0F;
     float e_mm_ = 0.0F; // the E the file reads where the last accepted line ends
     core::TopState state_ = core::TopState::Init;

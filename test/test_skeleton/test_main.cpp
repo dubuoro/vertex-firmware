@@ -90,9 +90,9 @@ struct Rig
     explicit Rig(uint32_t tool_version = VERSION, bool with_config = true,
                  uint32_t image_bytes = TOOL_IMAGE_BYTES)
         : main_dog(clock), endstops(steps), tool_dog(tool_clock),
-          main({clock, bus.a(), main_drivers, tmc, main_dog, main_reset, steps, store, console, web,
-                main_latch, interlock, motion, endstops, bed_sensor, bed_heater, &extruded,
-                &stream},
+          main({clock, bus.a(), main_drivers, tmc, main_dog, main_reset, steps, store, flash,
+                console, web, main_latch, interlock, motion, endstops, bed_sensor, bed_heater,
+                &extruded, &stream},
                {VERSION, core::Ticks(2'000'000), 110, {TOOL_IMAGE, image_bytes}}),
           tool({tool_clock, bus.b(), extruder, tool_dog, tool_reset, tool_boot, tool_latch,
                 tool_steps, tool_tmc, tool_sensor, tool_heater, tool_part_fan, tool_hotend_fan},
@@ -209,6 +209,7 @@ struct Rig
     host::FakeConsole web;
     core::EstopLatch main_latch;
     core::FlashInterlock interlock;
+    storage::FlashGate flash{store, interlock};
     motion::Motion motion;
     host::FakeDriverEnable extruder;
     host::FakeWatchdog tool_dog;
@@ -4170,6 +4171,102 @@ void test_the_heater_takes_the_duty_of_the_pid()
     TEST_ASSERT_EQUAL_FLOAT(0.0f, heaterShare(rig, 1.0f));
 }
 
+// A hotend that swings between 190 and 210 degC each second, under a main board that only sends
+// SYNC. Counts the PID_RESULT that arrive and keeps the last one.
+struct Swing
+{
+    Rig& rig;
+    uint32_t results = 0;
+    hal::CanFrame last{};
+    uint32_t on_when_cold = 0;
+    uint32_t on_when_hot = 0;
+
+    void run(uint32_t seconds)
+    {
+        const uint32_t second = passesFor(rig, 1.0f);
+        const uint32_t period = passesFor(rig, 0.1f);
+        for (uint32_t s = 0; s < seconds; ++s) {
+            const bool hot = s % 2U != 0;
+            rig.tool_sensor.count =
+                thermal::countAt(hot ? 210.0f : 190.0f, thermal::HOTEND_THERMISTOR);
+            for (uint32_t i = 0; i < second; ++i) {
+                if (i % period == 0) {
+                    TEST_ASSERT_EQUAL(Status::Ok,
+                                      rig.bus.a().send(proto::makeSync(rig.clock.now())));
+                }
+                rig.pass(false);
+                // After the first mean of 100 ms of this second.
+                if (i > 2U * period && rig.tool_heater.on()) {
+                    ++(hot ? on_when_hot : on_when_cold);
+                }
+                hal::CanFrame frame;
+                while (rig.bus.a().receive(frame)) {
+                    if (proto::classify(frame) == proto::MessageType::PidResult) {
+                        ++results;
+                        last = frame;
+                    }
+                }
+            }
+        }
+    }
+};
+
+void calibrate(Rig& rig, uint8_t celsius)
+{
+    TEST_ASSERT_EQUAL(Status::Ok, rig.bus.a().send(proto::makeHeat(0, 0, 0, 0)));
+    TEST_ASSERT_EQUAL(Status::Ok, rig.bus.a().send(proto::makeHeat(celsius, 0, 0, 0, true)));
+}
+
+void test_the_toolhead_tunes_the_hotend_by_the_relay()
+{
+    static Rig rig;
+    rig.boot();
+    calibrate(rig, 200);
+    Swing swing{rig};
+    swing.run(6);
+    TEST_ASSERT_TRUE(swing.on_when_cold > 0);
+    TEST_ASSERT_EQUAL_UINT32(0, swing.on_when_hot);
+    TEST_ASSERT_EQUAL_UINT32(0, swing.results);
+    swing.run(8);
+    TEST_ASSERT_TRUE(swing.results > 0);
+    // a = 10 degC, Tu = 2 s: Kp = 0.6 * 4 * 127.5 / (pi * 10)
+    TEST_ASSERT_FLOAT_WITHIN(0.5f, 9.74f, proto::pidResultGain(swing.last, 0));
+    TEST_ASSERT_FLOAT_WITHIN(0.5f, 9.74f, proto::pidResultGain(swing.last, 1));
+    TEST_ASSERT_FLOAT_WITHIN(0.2f, 2.44f, proto::pidResultGain(swing.last, 2));
+    // Done: it stays off while the calibration is still asked for.
+    swing.on_when_cold = 0;
+    TEST_ASSERT_EQUAL(Status::Ok, rig.bus.a().send(proto::makeHeat(200, 0, 0, 0, true)));
+    swing.run(4);
+    TEST_ASSERT_EQUAL_UINT32(0, swing.on_when_cold);
+    // And a target of 0 forgets it.
+    TEST_ASSERT_EQUAL(Status::Ok, rig.bus.a().send(proto::makeHeat(0, 0, 0, 0)));
+    swing.run(1);
+    swing.results = 0;
+    swing.run(3);
+    TEST_ASSERT_EQUAL_UINT32(0, swing.results);
+}
+
+void test_a_calibration_needs_a_zero_first_and_ends_with_a_stop()
+{
+    static Rig rig;
+    rig.boot();
+    rig.restartToolhead();
+    TEST_ASSERT_EQUAL(Status::Ok,
+                      rig.bus.a().send(proto::makeHello(proto::MessageId::HelloMain, VERSION)));
+    TEST_ASSERT_EQUAL(Status::Ok, rig.bus.a().send(proto::makeHeat(200, 0, 0, 0, true)));
+    Swing swing{rig};
+    swing.run(3);
+    TEST_ASSERT_EQUAL_UINT32(0, swing.on_when_cold);
+    calibrate(rig, 200);
+    swing.run(3);
+    TEST_ASSERT_TRUE(swing.on_when_cold > 0);
+    TEST_ASSERT_EQUAL(Status::Ok, rig.bus.a().send(proto::makeEstop(EstopReason::Remote)));
+    swing.run(1);
+    swing.on_when_cold = 0;
+    swing.run(3);
+    TEST_ASSERT_EQUAL_UINT32(0, swing.on_when_cold);
+}
+
 void test_a_target_needs_a_zero_first_and_stays_under_the_limit()
 {
     static Rig rig;
@@ -4384,6 +4481,249 @@ void test_a_toolhead_that_restarts_comes_back_with_the_heater_off()
     TEST_ASSERT_FALSE(rig.tool_heater.on());
     rig.run(passesFor(rig, 0.5f));
     TEST_ASSERT_FALSE(rig.tool_heater.on());
+}
+
+// Both sensors swinging around 200 and 60 degC, with the main board in the loop: the hotend each
+// second, the bed each four.
+void swingHeaters(Rig& rig, uint32_t seconds)
+{
+    constexpr thermal::Thermistor BED{3950.0F, 100000.0F, 33000.0F};
+    const uint32_t second = passesFor(rig, 1.0F);
+    for (uint32_t s = 0; s < seconds; ++s) {
+        rig.tool_sensor.count =
+            thermal::countAt(s % 2U != 0 ? 210.0F : 190.0F, thermal::HOTEND_THERMISTOR);
+        rig.bed_sensor.count = thermal::countAt((s / 4U) % 2U != 0 ? 70.0F : 50.0F, BED);
+        rig.run(second);
+    }
+}
+
+void expectHeatersOff(Rig& rig)
+{
+    rig.run(passesFor(rig, 0.3F));
+    TEST_ASSERT_EQUAL_FLOAT(0.0F, rig.main.bedTarget());
+    TEST_ASSERT_EQUAL_UINT8(0, rig.main.hotendTarget());
+    TEST_ASSERT_FALSE(rig.bed_heater.on());
+    TEST_ASSERT_FALSE(rig.tool_heater.on());
+}
+
+void test_pid_calibrate_of_the_bed_answers_with_the_gains()
+{
+    static Rig rig;
+    bootWithReading(rig);
+    const size_t before = rig.console.answers();
+    (void)answer(rig, "PID_CALIBRATE HEATER=heater_bed TARGET=60");
+    TEST_ASSERT_EQUAL(before, rig.console.answers());
+    TEST_ASSERT_EQUAL_FLOAT(60.0F, rig.main.bedTarget());
+    TEST_ASSERT_EQUAL_STRING("ok T:26.4 /0.0 B:25.0 /60.0", answer(rig, "M105"));
+    TEST_ASSERT_EQUAL_STRING("!! busy", answer(rig, "G28"));
+    swingHeaters(rig, 60);
+    TEST_ASSERT_TRUE(rig.console.wrote("// PID_CALIBRATE: kp="));
+    TEST_ASSERT_EQUAL_STRING("ok", rig.console.lastOutput());
+    expectHeatersOff(rig);
+}
+
+void test_pid_calibrate_of_the_hotend_answers_with_the_gains()
+{
+    static Rig rig;
+    bootWithReading(rig);
+    (void)answer(rig, "PID_CALIBRATE HEATER=extruder TARGET=200");
+    TEST_ASSERT_EQUAL_UINT8(200, rig.main.hotendTarget());
+    TEST_ASSERT_FALSE(rig.console.wrote("PID_CALIBRATE: kp="));
+    swingHeaters(rig, 20);
+    TEST_ASSERT_TRUE(rig.console.wrote("// PID_CALIBRATE: kp="));
+    TEST_ASSERT_EQUAL_STRING("ok", rig.console.lastOutput());
+    expectHeatersOff(rig);
+}
+
+void test_pid_calibrate_is_refused()
+{
+    static Rig rig;
+    bootWithReading(rig);
+    TEST_ASSERT_EQUAL_STRING("!! hotend target over 245",
+                             answer(rig, "PID_CALIBRATE HEATER=extruder TARGET=300"));
+    TEST_ASSERT_EQUAL_STRING("!! hotend target over 245",
+                             answer(rig, "PID_CALIBRATE HEATER=extruder TARGET=0"));
+    TEST_ASSERT_EQUAL_STRING("!! bed target too high",
+                             answer(rig, "PID_CALIBRATE HEATER=heater_bed TARGET=200"));
+    TEST_ASSERT_EQUAL_STRING("!! bed target too high",
+                             answer(rig, "PID_CALIBRATE HEATER=heater_bed TARGET=0"));
+    TEST_ASSERT_EQUAL_STRING("ok", answer(rig, "M104 S50"));
+    TEST_ASSERT_EQUAL_STRING("!! rejected",
+                             answer(rig, "PID_CALIBRATE HEATER=heater_bed TARGET=60"));
+    TEST_ASSERT_EQUAL_STRING("ok", answer(rig, "M104 S0"));
+    TEST_ASSERT_EQUAL_STRING("ok", answer(rig, "M140 S50"));
+    TEST_ASSERT_EQUAL_STRING("!! rejected",
+                             answer(rig, "PID_CALIBRATE HEATER=extruder TARGET=200"));
+    TEST_ASSERT_EQUAL_STRING("ok", answer(rig, "M140 S0"));
+    TEST_ASSERT_EQUAL_STRING("ok", answer(rig, "G1 X10 F600"));
+    TEST_ASSERT_EQUAL_STRING("!! rejected",
+                             answer(rig, "PID_CALIBRATE HEATER=extruder TARGET=200"));
+    (void)answer(rig, "M112", 5);
+    TEST_ASSERT_EQUAL_STRING("!! rejected",
+                             answer(rig, "PID_CALIBRATE HEATER=extruder TARGET=200"));
+}
+
+void test_a_calibration_ends_with_turn_off_heaters_and_with_a_stop()
+{
+    static Rig rig;
+    bootWithReading(rig);
+    for (const char* line : {"PID_CALIBRATE HEATER=heater_bed TARGET=60",
+                             "PID_CALIBRATE HEATER=extruder TARGET=200"}) {
+        (void)answer(rig, line);
+        (void)answer(rig, "TURN_OFF_HEATERS");
+        TEST_ASSERT_EQUAL_STRING_MESSAGE("!! calibration stopped", rig.console.lastOutput(), line);
+        expectHeatersOff(rig);
+    }
+    (void)answer(rig, "PID_CALIBRATE HEATER=heater_bed TARGET=60");
+    (void)answer(rig, "M112", 5);
+    expectHeatersOff(rig);
+    TEST_ASSERT_EQUAL_STRING("!! rejected", answer(rig, "M104 S50")); // nothing is held
+}
+
+void test_a_toolhead_that_restarts_ends_a_calibration()
+{
+    static Rig rig;
+    bootWithReading(rig);
+    (void)answer(rig, "PID_CALIBRATE HEATER=extruder TARGET=200");
+    rig.restartToolhead();
+    swingHeaters(rig, 3);
+    TEST_ASSERT_TRUE(rig.console.wrote("!! calibration stopped"));
+    expectHeatersOff(rig);
+}
+
+void test_a_calibration_that_does_not_end_times_out()
+{
+    static Rig rig;
+    bootWithReading(rig);
+    (void)answer(rig, "PID_CALIBRATE HEATER=heater_bed TARGET=60");
+    rig.bed_sensor.count = thermal::countAt(60.0F, {3950.0F, 100000.0F, 33000.0F});
+    rig.run(passesFor(rig, 1199.0F));
+    TEST_ASSERT_FALSE(rig.console.wrote("!! calibration timeout"));
+    rig.run(passesFor(rig, 2.0F));
+    TEST_ASSERT_TRUE(rig.console.wrote("!! calibration timeout"));
+    expectHeatersOff(rig);
+}
+
+// The copy in use after a save: the newer of the two.
+core::MachineConfig stored(Rig& rig, uint32_t& sequence, int& which)
+{
+    storage::BlobBytes a{};
+    storage::BlobBytes b{};
+    TEST_ASSERT_EQUAL(Status::Ok, rig.store.read(0, a.data(), a.size()));
+    TEST_ASSERT_EQUAL(Status::Ok, rig.store.read(1, b.data(), b.size()));
+    core::MachineConfig config{};
+    TEST_ASSERT_EQUAL(Status::Ok, storage::chooseCopy(a, b, config, sequence, which));
+    return config;
+}
+
+void calibrateBed(Rig& rig)
+{
+    (void)answer(rig, "PID_CALIBRATE HEATER=heater_bed TARGET=60");
+    swingHeaters(rig, 60);
+    TEST_ASSERT_EQUAL_STRING("ok", rig.console.lastOutput());
+}
+
+void test_save_config_writes_the_gains_to_the_other_copy_and_resets()
+{
+    static Rig rig;
+    bootWithReading(rig);
+    TEST_ASSERT_EQUAL(Status::Ok, rig.bus.b().send(proto::makePidResult(1.0F, 2.0F, 3.0F)));
+    rig.run(3);
+    TEST_ASSERT_EQUAL_STRING("!! rejected", answer(rig, "SAVE_CONFIG")); // nothing calibrated
+    calibrateBed(rig);
+    TEST_ASSERT_EQUAL_STRING("ok", answer(rig, "SAVE_CONFIG"));
+    uint32_t sequence = 0;
+    int which = 0;
+    const core::MachineConfig saved = stored(rig, sequence, which);
+    TEST_ASSERT_EQUAL_UINT32(2, sequence);
+    TEST_ASSERT_EQUAL(1, which);
+    TEST_ASSERT_TRUE(saved.bed.pid_kp > 0.0F);
+    TEST_ASSERT_TRUE(saved.bed.pid_kp < validConfig().bed.pid_kp ||
+                     saved.bed.pid_kp > validConfig().bed.pid_kp);
+    TEST_ASSERT_EQUAL_FLOAT(validConfig().hotend.pid_kp, saved.hotend.pid_kp);
+    TEST_ASSERT_EQUAL_FLOAT(validConfig().bed_max_temp_c, saved.bed_max_temp_c);
+    TEST_ASSERT_EQUAL_UINT32(0, rig.main_reset.count()); // the answer leaves first
+    // Nothing starts that the reset would cut.
+    for (const char* line : {"SAVE_CONFIG", "M104 S50", "G1 X1", "UPDATE_TOOLHEAD"}) {
+        TEST_ASSERT_EQUAL_STRING_MESSAGE("!! busy", answer(rig, line, 1), line);
+    }
+    TEST_ASSERT_EQUAL_UINT8(0, rig.main.hotendTarget());
+    rig.run(passesFor(rig, 0.2F));
+    TEST_ASSERT_EQUAL_UINT32(1, rig.main_reset.count());
+}
+
+void test_save_config_is_refused_and_a_failed_write_keeps_the_copy()
+{
+    static Rig rig;
+    bootWithReading(rig);
+    calibrateBed(rig);
+    // A second calibration that fails leaves the first result.
+    (void)answer(rig, "PID_CALIBRATE HEATER=heater_bed TARGET=60");
+    (void)answer(rig, "TURN_OFF_HEATERS");
+    TEST_ASSERT_EQUAL_STRING("ok", answer(rig, "M104 S50"));
+    TEST_ASSERT_EQUAL_STRING("!! rejected", answer(rig, "SAVE_CONFIG"));
+    TEST_ASSERT_EQUAL_STRING("ok", answer(rig, "M104 S0"));
+    TEST_ASSERT_EQUAL_STRING("ok", answer(rig, "G1 X10 F600"));
+    TEST_ASSERT_EQUAL_STRING("!! rejected", answer(rig, "SAVE_CONFIG"));
+    rig.run(passesFor(rig, 3.0F));
+    rig.store.failWrites(true);
+    TEST_ASSERT_EQUAL_STRING("!! save failed", answer(rig, "SAVE_CONFIG"));
+    uint32_t sequence = 0;
+    int which = 0;
+    (void)stored(rig, sequence, which);
+    TEST_ASSERT_EQUAL_UINT32(1, sequence);
+    rig.run(passesFor(rig, 0.2F));
+    TEST_ASSERT_EQUAL_UINT32(0, rig.main_reset.count());
+    rig.store.failWrites(false);
+    TEST_ASSERT_EQUAL_STRING("ok", answer(rig, "SAVE_CONFIG"));
+}
+
+// The next line is read before the pass that would have told the toolhead its target of 0.
+void test_a_calibration_right_after_another_runs_its_own_relay()
+{
+    static Rig rig;
+    bootWithReading(rig);
+    (void)answer(rig, "PID_CALIBRATE HEATER=extruder TARGET=200");
+    const uint32_t second = passesFor(rig, 1.0F);
+    for (uint32_t i = 0; !rig.console.wrote("PID_CALIBRATE: kp=") && i < 20U * second; ++i) {
+        rig.tool_sensor.count =
+            thermal::countAt((i / second) % 2U != 0 ? 210.0F : 190.0F, thermal::HOTEND_THERMISTOR);
+        rig.pass();
+    }
+    TEST_ASSERT_TRUE(rig.console.wrote("PID_CALIBRATE: kp="));
+    rig.console.type("PID_CALIBRATE HEATER=extruder TARGET=150");
+    rig.tool_sensor.count = thermal::countAt(100.0F, thermal::HOTEND_THERMISTOR);
+    rig.run(passesFor(rig, 1.2F));
+    // A relay of its own: on, under the new target, and no result yet.
+    TEST_ASSERT_EQUAL_UINT8(150, rig.main.hotendTarget());
+    TEST_ASSERT_TRUE(rig.tool_heater.on());
+}
+
+// The blob was written and cannot be read back: what was said failed must not win the next boot.
+void test_save_config_that_cannot_verify_leaves_no_new_copy()
+{
+    static Rig rig;
+    bootWithReading(rig);
+    calibrateBed(rig);
+    rig.store.failReads(true);
+    TEST_ASSERT_EQUAL_STRING("!! save failed", answer(rig, "SAVE_CONFIG"));
+    rig.store.failReads(false);
+    uint32_t sequence = 0;
+    int which = 0;
+    (void)stored(rig, sequence, which);
+    TEST_ASSERT_EQUAL_UINT32(1, sequence);
+}
+
+void test_a_lost_driver_ends_a_calibration_and_says_so()
+{
+    static Rig rig;
+    bootWithReading(rig);
+    (void)answer(rig, "PID_CALIBRATE HEATER=heater_bed TARGET=60");
+    rig.tmc.powerCycle(0);
+    rig.run(passesFor(rig, 1.0F));
+    TEST_ASSERT_TRUE(rig.console.wrote("bed target cleared"));
+    TEST_ASSERT_TRUE(rig.console.wrote("!! calibration stopped"));
+    expectHeatersOff(rig);
 }
 
 int main()
@@ -4604,6 +4944,19 @@ int main()
     RUN_TEST(test_the_hotend_fan_follows_the_temperature_with_no_main_board);
     RUN_TEST(test_the_hotend_fan_runs_latched_and_without_a_reading);
     RUN_TEST(test_the_heater_takes_the_duty_of_the_pid);
+    RUN_TEST(test_the_toolhead_tunes_the_hotend_by_the_relay);
+    RUN_TEST(test_pid_calibrate_of_the_bed_answers_with_the_gains);
+    RUN_TEST(test_pid_calibrate_of_the_hotend_answers_with_the_gains);
+    RUN_TEST(test_pid_calibrate_is_refused);
+    RUN_TEST(test_a_calibration_ends_with_turn_off_heaters_and_with_a_stop);
+    RUN_TEST(test_a_toolhead_that_restarts_ends_a_calibration);
+    RUN_TEST(test_a_calibration_that_does_not_end_times_out);
+    RUN_TEST(test_a_calibration_right_after_another_runs_its_own_relay);
+    RUN_TEST(test_save_config_that_cannot_verify_leaves_no_new_copy);
+    RUN_TEST(test_a_lost_driver_ends_a_calibration_and_says_so);
+    RUN_TEST(test_save_config_writes_the_gains_to_the_other_copy_and_resets);
+    RUN_TEST(test_save_config_is_refused_and_a_failed_write_keeps_the_copy);
+    RUN_TEST(test_a_calibration_needs_a_zero_first_and_ends_with_a_stop);
     RUN_TEST(test_a_target_needs_a_zero_first_and_stays_under_the_limit);
     RUN_TEST(test_the_target_of_the_main_board_heats_the_toolhead);
     RUN_TEST(test_a_target_is_refused_over_the_limit_or_without_a_toolhead);

@@ -96,6 +96,7 @@ class Toolhead
     bool heat_armed_ = false; // a target of 0 has arrived since this start
     thermal::PidGains gains_{};
     thermal::Pid pid_;
+    thermal::Relay relay_; // of a calibration (#263); its result until a target of 0
     thermal::DutyAccumulator heater_out_;
     float heater_duty_ = 0.0f;
     float celsius_sum_ = 0.0f; // of the readings since the last period of the PID

@@ -36,8 +36,10 @@ version, size or CRC is refused with a status of its own. A copy of a format tha
 not know does not hide an older valid copy. A migration between versions is written when a field
 changes, not before. The partition that holds the copies is decided in #25.
 
-Until `web` writes it, `tools/make_config_blob.py` makes a blob from a JSON file for the bench,
-and the flash tool writes it into a sector of `config`.
+`tools/make_config_blob.py` makes a blob from a JSON file for the bench, and the flash tool writes
+it into a sector of `config`. The firmware writes one for `SAVE_CONFIG` alone: the configuration it
+booted with and the calibrated gains, into the copy it did not read, read back before the board
+resets ([ADR 0032](../adr/0032-configuration-written-by-the-firmware.md)).
 
 The blob is not edited by hand. A text form is the import and export format only. Its parser lives
 at or beside `web`, converts to `MachineConfig`, validates, and writes the blob. Nothing below
