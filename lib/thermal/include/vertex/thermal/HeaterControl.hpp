@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cstdint>
+
 // The control of a heater (#261): a PID and the software duty of an output that is on or off.
 namespace vertex::thermal
 {
@@ -28,6 +30,32 @@ class Pid
     float slope_c_s_ = 0.0f;
     float last_c_ = 0.0f;
     bool started_ = false;
+};
+
+// The calibration of a heater by the relay method (#263): full power under the target and off over
+// it; the amplitude and the period of the oscillation give the gains by Ziegler and Nichols.
+class Relay
+{
+  public:
+    void start(float target_c);
+    void reset() { *this = Relay(); } // not active, not done
+    // One period of `dt_s`: the duty, 0 or 1. 0 once done or not active.
+    float update(float temp_c, float dt_s);
+    bool active() const { return active_; } // started, done or not
+    bool done() const;
+    PidGains gains() const; // zeros until done
+
+  private:
+    static constexpr uint8_t CYCLES = 3; // averaged
+    bool active_ = false;
+    bool heating_ = false;
+    float target_c_ = 0.0f;
+    float high_c_ = 0.0f;
+    float low_c_ = 0.0f;
+    float since_off_s_ = 0.0f;
+    uint8_t switch_offs_ = 0;
+    float period_sum_s_ = 0.0f;
+    float amplitude_sum_c_ = 0.0f;
 };
 
 // A duty as on and off slots of equal length: the mean of the slots is the duty.
