@@ -295,6 +295,27 @@ void test_a_bed_has_60_s_to_gain_2_degc()
     TEST_ASSERT_UINT32_WITHIN(2, 6001, samples);
 }
 
+// The integral alone, 40 degC under the target: it waits while the heater climbs by itself.
+void test_no_integration_while_rising_faster_than_the_limit()
+{
+    thermal::Pid pid{0.1f};
+    const thermal::PidGains only_i{0.0f, 0.5f, 0.0f};
+    float temp = 20.0f;
+    float out = 0.0f;
+    for (int i = 0; i < 30; ++i) { // 1 degC/s, for the slope to be known
+        out = pid.update(temp += 0.1f, 60.0f, 0.1f, only_i);
+    }
+    const float rising = out;
+    for (int i = 0; i < 30; ++i) {
+        out = pid.update(temp += 0.1f, 60.0f, 0.1f, only_i);
+    }
+    TEST_ASSERT_EQUAL_FLOAT(rising, out);
+    for (int i = 0; i < 100; ++i) { // at rest
+        out = pid.update(temp, 60.0f, 0.1f, only_i);
+    }
+    TEST_ASSERT_TRUE(out > rising + 0.1f);
+}
+
 int main()
 {
     UNITY_BEGIN();
@@ -318,5 +339,6 @@ int main()
     RUN_TEST(test_the_thermistor_of_the_bed);
     RUN_TEST(test_the_limits_of_the_bed);
     RUN_TEST(test_a_bed_has_60_s_to_gain_2_degc);
+    RUN_TEST(test_no_integration_while_rising_faster_than_the_limit);
     return UNITY_END();
 }

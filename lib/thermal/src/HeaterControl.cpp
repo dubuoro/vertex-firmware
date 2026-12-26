@@ -30,9 +30,11 @@ float Pid::update(float temp_c, float target_c, float dt_s, const PidGains& gain
     const float error = target_c - temp_c;
     const float rest = gains.kp * error - gains.kd * slope_c_s_;
     const float integral = within(integral_ + gains.ki * error * dt_s, 0.0f, FULL);
-    // Frozen while the output is saturated and the error pushes the same way.
+    // Frozen while the output is saturated and the error pushes the same way, and while the rise
+    // is over the limit.
     const float wanted = rest + integral;
-    if (!(wanted > FULL && error > 0.0f) && !(wanted < 0.0f && error < 0.0f)) {
+    const bool climbing = error > 0.0f && slope_c_s_ > integrate_to_c_s_;
+    if (!climbing && !(wanted > FULL && error > 0.0f) && !(wanted < 0.0f && error < 0.0f)) {
         integral_ = integral;
     }
     return within((rest + integral_) / FULL, 0.0f, 1.0f);
