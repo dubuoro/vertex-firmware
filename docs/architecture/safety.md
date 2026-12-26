@@ -77,7 +77,8 @@ The faults of the bed are these:
 
 The bed target is cleared, and said, at every stop and when the toolhead is lost, latched, in error
 or being updated. While the gate is on, the planner task watches the state task as during a move: no
-pass for 100 ms is `estop(Watchdog)`.
+pass for 100 ms is `estop(Watchdog)`. The temperature of the bed, for its PID and for `M105`, is the mean of
+the last 1 s, the window of its PWM; the protection takes each reading.
 
 A flash write suspends both cores, so none is made while the machine moves or the bed has a target:
 the motion claim and the flash claim exclude each other ([ADR 0014](../adr/0014-flash-write-gate.md)).
@@ -128,10 +129,14 @@ the motion claim and the flash claim exclude each other ([ADR 0014](../adr/0014-
   rising edges with `DRIVER_ENABLE` low, 3 to 7 ms after it fell, in seven cases; Y showed some later.
   Whether a driver counts any of these edges was not determined, and the shaft on X was not seen to
   move.
-- **The gate of the bed at a reset was not measured with the MOSFET module connected** (#168). The
-  main board has no pull-down on GPIO 38, which was read high with nothing driving it; the module has
-  one. The duty of the bed is made in software, so no PWM survives a reset. The bed stays
-  disconnected until the gate is measured.
+- **The gate of the bed stayed low with the MOSFET module connected** (#168), which has a pull-down
+  of its own; the main board has none. GPIO 38 never rose across a reset by the task watchdog, and
+  across a reset over USB showed only pulses of one sample (42 ns) during the boot. With the 24 V on
+  and the logic unpowered, the analyser read the same 28 kHz signal on GPIO 38 and on GPIO 2, and
+  the LED of the module stayed off. The duty of the bed is made in software, one on and one off in
+  each second, so no PWM survives a reset.
+- **At 60 °C the bed peaked at 63.3 °C**, 0.3 over the 3 °C asked for, and then held 59.1 to
+  61.0 °C (#262). The gains are not tuned on this bed (#263).
 - **The protection of the hotend ran on the board with a resistor for the sensor** (#258); its 100 ms
   were not measured. With the hotend connected the control (#261) held 200 °C between 199.7 and
   200.4 °C for over 5 minutes after a peak of 204.5 °C, and peaked at 233.6 °C for a target of
