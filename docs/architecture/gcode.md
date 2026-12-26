@@ -118,6 +118,19 @@ X and Y, an acceleration below 50 mm/s² and an advance above the configured max
 | `M190`                   | `S R`                | Set it after the moves end; answered within 2 °C of it, at once under 35 °C              |
 | `SET_HEATER_TEMPERATURE` | `HEATER=`, `TARGET=` | As `M104` with `HEATER=extruder`, as `M140` with `heater_bed`                            |
 | `TURN_OFF_HEATERS`       | not read             | Both targets 0                                                                           |
+| `PID_CALIBRATE`          | `HEATER=`, `TARGET=` | Tune a heater, both words required. Answered with the gains when the relay ends          |
+| `SAVE_CONFIG`            | not read             | Write the calibrated gains to the configuration and reset the board                      |
+
+`PID_CALIBRATE` is taken in `IDLE` with nothing under way and both heaters off, and holds the line
+as `M109` does. The heater is at full power under the target and off over it, 1 °C each side; the
+first cycle is dropped and the next three give the gains by Ziegler and Nichols, on the scale of
+Klipper. The answer is `// PID_CALIBRATE: kp= ki= kd=` and `ok`, with the heater off.
+`TURN_OFF_HEATERS`, a stop, a lost target or 20 minutes end it. A gain over 1000 is refused and
+not kept.
+
+`SAVE_CONFIG` is taken in `IDLE` with a gain calibrated since boot, nothing under way and both
+heaters off. It changes the gains and no other value, and the board reads them after its reset
+([configuration](configuration.md) §4).
 
 A target above 0 needs the toolhead up and out of `ESTOP` and `ERROR`, and that of the hotend needs
 it synchronised too. A bed target above 0 is `!! rejected` while flash is being written. A tool other

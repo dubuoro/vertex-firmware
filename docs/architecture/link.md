@@ -21,8 +21,9 @@ frame whose identifier is known but whose length is not the message's is ignored
 | `0x011`    | `HELLO_TOOLHEAD`   | toolhead | 5      | The identifier of the firmware build, the state of the toolhead (one byte of `TopState`; bit 7: the time map is locked) |
 | `0x012`    | `DRIVER`           | main     | 5      | Run and hold current of the extruder driver, mA RMS; bit 0 of the last byte: the drivers are enabled                    |
 | `0x013`    | `FAN`              | main     | 4      | Part cooler: duty and minimum duty, of 255, one byte each; kick time, ms                                                |
-| `0x014`    | `HEAT`             | main     | 7      | Hotend: target in °C, one byte, 0 is off; Kp, Ki and Kd, two bytes each, in steps of 1/64                               |
+| `0x014`    | `HEAT`             | main     | 8      | Hotend: target in °C, one byte, 0 is off; Kp, Ki and Kd, two bytes each, in steps of 1/64; bit 0: calibrate at it       |
 | `0x015`    | `TEMP`             | toolhead | 3      | Hotend: temperature, two bytes, in steps of 0.1 °C, signed; heater duty, of 255                                         |
+| `0x016`    | `PID_RESULT`       | toolhead | 6      | Hotend: Kp, Ki and Kd of a calibration, two bytes each, in steps of 1/64                                                |
 | `0x020`    | `TOOLHEAD_DROPPED` | toolhead | 4      | Frames the receive ring of the toolhead refused since boot (§3)                                                         |
 | `0x3F0`    | `BOOT_REQUEST`     | main     | 1      | The byte `0x02`: enter the bootloader ([update](update.md) §2)                                                          |
 
@@ -71,6 +72,9 @@ equal in the two images of one checkout; it does not change with a document, a t
   changes. A toolhead takes a target above 0 only after one of 0 since its own start, so one that
   reset unseen stays off ([ADR 0031](../adr/0031-hotend-target-over-the-link.md)). The others are
   not in the messages above yet.
+- A `HEAT` with the calibration bit is taken under the same rule. The toolhead runs the relay
+  instead of its PID, turns the heater off when it ends and sends `PID_RESULT` after each `TEMP`
+  until a `HEAT` of 0. The main board takes the first one of the calibration it asked for.
 - The toolhead sends `TEMP` each 500 ms after the handshake, latched or not, with the mean of the
   readings since the period before. A reading that cannot be a temperature sends none. The main
   board takes the value as unknown after 2 s without one.

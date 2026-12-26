@@ -80,6 +80,10 @@ or being updated. While the gate is on, the planner task watches the state task 
 pass for 100 ms is `estop(Watchdog)`. The temperature of the bed, for its PID and for `M105`, is the mean of
 the last 1 s, the window of its PWM; the protection takes each reading.
 
+A calibration (`PID_CALIBRATE`) replaces the PID of one heater by a relay and changes nothing else:
+the faults above act during it, its target is cleared as any other, and the main board ends it
+after 20 minutes.
+
 A flash write suspends both cores, so none is made while the machine moves or the bed has a target:
 the motion claim and the flash claim exclude each other ([ADR 0014](../adr/0014-flash-write-gate.md)).
 
