@@ -4482,6 +4482,127 @@ void test_a_toolhead_that_restarts_comes_back_with_the_heater_off()
     TEST_ASSERT_FALSE(rig.tool_heater.on());
 }
 
+// Both sensors swinging around 200 and 60 degC, with the main board in the loop: the hotend each
+// second, the bed each four.
+void swingHeaters(Rig& rig, uint32_t seconds)
+{
+    constexpr thermal::Thermistor BED{3950.0F, 100000.0F, 33000.0F};
+    const uint32_t second = passesFor(rig, 1.0F);
+    for (uint32_t s = 0; s < seconds; ++s) {
+        rig.tool_sensor.count =
+            thermal::countAt(s % 2U != 0 ? 210.0F : 190.0F, thermal::HOTEND_THERMISTOR);
+        rig.bed_sensor.count = thermal::countAt((s / 4U) % 2U != 0 ? 70.0F : 50.0F, BED);
+        rig.run(second);
+    }
+}
+
+void expectHeatersOff(Rig& rig)
+{
+    rig.run(passesFor(rig, 0.3F));
+    TEST_ASSERT_EQUAL_FLOAT(0.0F, rig.main.bedTarget());
+    TEST_ASSERT_EQUAL_UINT8(0, rig.main.hotendTarget());
+    TEST_ASSERT_FALSE(rig.bed_heater.on());
+    TEST_ASSERT_FALSE(rig.tool_heater.on());
+}
+
+void test_pid_calibrate_of_the_bed_answers_with_the_gains()
+{
+    static Rig rig;
+    bootWithReading(rig);
+    const size_t before = rig.console.answers();
+    (void)answer(rig, "PID_CALIBRATE HEATER=heater_bed TARGET=60");
+    TEST_ASSERT_EQUAL(before, rig.console.answers());
+    TEST_ASSERT_EQUAL_FLOAT(60.0F, rig.main.bedTarget());
+    TEST_ASSERT_EQUAL_STRING("ok T:26.4 /0.0 B:25.0 /60.0", answer(rig, "M105"));
+    TEST_ASSERT_EQUAL_STRING("!! busy", answer(rig, "G28"));
+    swingHeaters(rig, 60);
+    TEST_ASSERT_TRUE(rig.console.wrote("// PID_CALIBRATE: kp="));
+    TEST_ASSERT_EQUAL_STRING("ok", rig.console.lastOutput());
+    expectHeatersOff(rig);
+}
+
+void test_pid_calibrate_of_the_hotend_answers_with_the_gains()
+{
+    static Rig rig;
+    bootWithReading(rig);
+    (void)answer(rig, "PID_CALIBRATE HEATER=extruder TARGET=200");
+    TEST_ASSERT_EQUAL_UINT8(200, rig.main.hotendTarget());
+    TEST_ASSERT_FALSE(rig.console.wrote("PID_CALIBRATE: kp="));
+    swingHeaters(rig, 20);
+    TEST_ASSERT_TRUE(rig.console.wrote("// PID_CALIBRATE: kp="));
+    TEST_ASSERT_EQUAL_STRING("ok", rig.console.lastOutput());
+    expectHeatersOff(rig);
+}
+
+void test_pid_calibrate_is_refused()
+{
+    static Rig rig;
+    bootWithReading(rig);
+    TEST_ASSERT_EQUAL_STRING("!! hotend target over 245",
+                             answer(rig, "PID_CALIBRATE HEATER=extruder TARGET=300"));
+    TEST_ASSERT_EQUAL_STRING("!! hotend target over 245",
+                             answer(rig, "PID_CALIBRATE HEATER=extruder TARGET=0"));
+    TEST_ASSERT_EQUAL_STRING("!! bed target too high",
+                             answer(rig, "PID_CALIBRATE HEATER=heater_bed TARGET=200"));
+    TEST_ASSERT_EQUAL_STRING("!! bed target too high",
+                             answer(rig, "PID_CALIBRATE HEATER=heater_bed TARGET=0"));
+    TEST_ASSERT_EQUAL_STRING("ok", answer(rig, "M104 S50"));
+    TEST_ASSERT_EQUAL_STRING("!! rejected",
+                             answer(rig, "PID_CALIBRATE HEATER=heater_bed TARGET=60"));
+    TEST_ASSERT_EQUAL_STRING("ok", answer(rig, "M104 S0"));
+    TEST_ASSERT_EQUAL_STRING("ok", answer(rig, "M140 S50"));
+    TEST_ASSERT_EQUAL_STRING("!! rejected",
+                             answer(rig, "PID_CALIBRATE HEATER=extruder TARGET=200"));
+    TEST_ASSERT_EQUAL_STRING("ok", answer(rig, "M140 S0"));
+    TEST_ASSERT_EQUAL_STRING("ok", answer(rig, "G1 X10 F600"));
+    TEST_ASSERT_EQUAL_STRING("!! rejected",
+                             answer(rig, "PID_CALIBRATE HEATER=extruder TARGET=200"));
+    (void)answer(rig, "M112", 5);
+    TEST_ASSERT_EQUAL_STRING("!! rejected",
+                             answer(rig, "PID_CALIBRATE HEATER=extruder TARGET=200"));
+}
+
+void test_a_calibration_ends_with_turn_off_heaters_and_with_a_stop()
+{
+    static Rig rig;
+    bootWithReading(rig);
+    for (const char* line : {"PID_CALIBRATE HEATER=heater_bed TARGET=60",
+                             "PID_CALIBRATE HEATER=extruder TARGET=200"}) {
+        (void)answer(rig, line);
+        (void)answer(rig, "TURN_OFF_HEATERS");
+        TEST_ASSERT_EQUAL_STRING_MESSAGE("!! calibration stopped", rig.console.lastOutput(), line);
+        expectHeatersOff(rig);
+    }
+    (void)answer(rig, "PID_CALIBRATE HEATER=heater_bed TARGET=60");
+    (void)answer(rig, "M112", 5);
+    expectHeatersOff(rig);
+    TEST_ASSERT_EQUAL_STRING("!! rejected", answer(rig, "M104 S50")); // nothing is held
+}
+
+void test_a_toolhead_that_restarts_ends_a_calibration()
+{
+    static Rig rig;
+    bootWithReading(rig);
+    (void)answer(rig, "PID_CALIBRATE HEATER=extruder TARGET=200");
+    rig.restartToolhead();
+    swingHeaters(rig, 3);
+    TEST_ASSERT_TRUE(rig.console.wrote("!! calibration stopped"));
+    expectHeatersOff(rig);
+}
+
+void test_a_calibration_that_does_not_end_times_out()
+{
+    static Rig rig;
+    bootWithReading(rig);
+    (void)answer(rig, "PID_CALIBRATE HEATER=heater_bed TARGET=60");
+    rig.bed_sensor.count = thermal::countAt(60.0F, {3950.0F, 100000.0F, 33000.0F});
+    rig.run(passesFor(rig, 1199.0F));
+    TEST_ASSERT_FALSE(rig.console.wrote("!! calibration timeout"));
+    rig.run(passesFor(rig, 2.0F));
+    TEST_ASSERT_TRUE(rig.console.wrote("!! calibration timeout"));
+    expectHeatersOff(rig);
+}
+
 int main()
 {
     UNITY_BEGIN();
@@ -4701,6 +4822,12 @@ int main()
     RUN_TEST(test_the_hotend_fan_runs_latched_and_without_a_reading);
     RUN_TEST(test_the_heater_takes_the_duty_of_the_pid);
     RUN_TEST(test_the_toolhead_tunes_the_hotend_by_the_relay);
+    RUN_TEST(test_pid_calibrate_of_the_bed_answers_with_the_gains);
+    RUN_TEST(test_pid_calibrate_of_the_hotend_answers_with_the_gains);
+    RUN_TEST(test_pid_calibrate_is_refused);
+    RUN_TEST(test_a_calibration_ends_with_turn_off_heaters_and_with_a_stop);
+    RUN_TEST(test_a_toolhead_that_restarts_ends_a_calibration);
+    RUN_TEST(test_a_calibration_that_does_not_end_times_out);
     RUN_TEST(test_a_calibration_needs_a_zero_first_and_ends_with_a_stop);
     RUN_TEST(test_a_target_needs_a_zero_first_and_stays_under_the_limit);
     RUN_TEST(test_the_target_of_the_main_board_heats_the_toolhead);

@@ -298,6 +298,14 @@ void MainBoard::handleFrame(const hal::CanFrame& frame)
         hotend_reported_ = true;
         hotend_read_at_ = ports_.clock.now();
         break;
+    case proto::MessageType::PidResult:
+        // Only of the calibration under way, and only the first.
+        if (calibrating_ && calibrating_heater_ == HOTEND && !hotend_found_) {
+            hotend_result_ = {proto::pidResultGain(frame, 0), proto::pidResultGain(frame, 1),
+                              proto::pidResultGain(frame, 2)};
+            hotend_found_ = true;
+        }
+        break;
     case proto::MessageType::StreamStopped:
         stopForStream(proto::streamStopOf(frame));
         break;
@@ -565,15 +573,16 @@ void MainBoard::sendHeat()
         return;
     }
     const core::HeaterConfig& hotend = config_.hotend;
-    if (ports_.can.send(proto::makeHeat(hotend_c_, hotend.pid_kp, hotend.pid_ki, hotend.pid_kd)) ==
-        core::Status::Ok) {
+    const bool calibrate = calibrating_ && calibrating_heater_ == HOTEND && hotend_c_ != 0;
+    if (ports_.can.send(proto::makeHeat(hotend_c_, hotend.pid_kp, hotend.pid_ki, hotend.pid_kd,
+                                        calibrate)) == core::Status::Ok) {
         heat_due_ = false;
         heat_said_ = hotend_c_;
     }
 }
 
 // A target the board drops by itself is said, or the cold hotend looks like a fault of its own.
-core::Status MainBoard::setBedTarget(float celsius)
+core::Status MainBoard::setBedTarget(float celsius, bool calibrate)
 {
     if (celsius > 0.0F) {
         const bool running = state_ == core::TopState::Idle || state_ == core::TopState::Active;
@@ -591,7 +600,7 @@ core::Status MainBoard::setBedTarget(float celsius)
             return claimed;
         }
     }
-    const core::Status status = bed_.setTarget(celsius);
+    const core::Status status = calibrate ? bed_.calibrate(celsius) : bed_.setTarget(celsius);
     releaseMotionIfStopped();
     return status;
 }
@@ -1223,7 +1232,9 @@ bool MainBoard::mustWait(const gcode::Command& command) const
     case gcode::CommandType::Resume:
     case gcode::CommandType::ReportTemp:
     case gcode::CommandType::HeatersOff:
-        return false;
+    case gcode::CommandType::PidCalibrate:
+    case gcode::CommandType::SaveConfig:
+        return false; // refused at once when it cannot run
     case gcode::CommandType::Move:
         return homing() || (moving() && ports_.motion.full());
     case gcode::CommandType::Limits:
@@ -1342,6 +1353,11 @@ void MainBoard::perform(gcode::Command command)
         }
         break;
     case gcode::CommandType::PidCalibrate:
+        status = startCalibration(command);
+        if (status == core::Status::Ok) {
+            return; // answered with the gains
+        }
+        break;
     case gcode::CommandType::SaveConfig:
         status = core::Status::Rejected;
         break;
@@ -1417,13 +1433,17 @@ void MainBoard::retryHeld()
         return;
     }
     reply_ = held_by_;
-    if (!dwelling_ && !heating_ && mustWait(held_)) {
+    if (!dwelling_ && !heating_ && !calibrating_ && mustWait(held_)) {
         return;
     }
     // A stop from another task or an interrupt may land anywhere in a pass, and ends a wait without
     // the line being done: the next pass drops it with that answer (#195). Looked at after
     // mustWait, which a stop makes false.
     if (ports_.latch.tripped()) {
+        return;
+    }
+    if (calibrating_) {
+        pollCalibration();
         return;
     }
     if (dwelling_) {
@@ -1467,6 +1487,103 @@ void MainBoard::dropHeld()
     holding_ = false;
     dwelling_ = false;
     heating_ = false;
+    if (calibrating_) {
+        calibrating_ = false;
+        if (calibrating_heater_ == BED) {
+            bed_.off();
+        } else {
+            hotend_c_ = 0;
+        }
+    }
+}
+
+// From IDLE with nothing under way and both heaters off; the line is held until the relay ends.
+core::Status MainBoard::startCalibration(const gcode::Command& command)
+{
+    if (ports_.latch.tripped() || state_ != core::TopState::Idle || underway() || updating() ||
+        holding_ || hotend_c_ != 0 || bed_.target() > 0.0F) {
+        return core::Status::Rejected;
+    }
+    if (command.bed) {
+        // A target of 0 would be taken as off.
+        if (!(command.celsius > 0.0F)) {
+            return core::Status::BedTargetRange;
+        }
+        const core::Status status = setBedTarget(command.celsius, true);
+        if (status != core::Status::Ok) {
+            return status;
+        }
+    } else {
+        if (!(command.celsius >= 1.0F && command.celsius < 255.0F)) {
+            return core::Status::HotendTargetRange;
+        }
+        const uint8_t celsius = static_cast<uint8_t>(command.celsius + 0.5F);
+        const core::Status status = setHotendTarget(celsius);
+        if (status != core::Status::Ok) {
+            return status;
+        }
+        calibrate_c_ = celsius;
+        hotend_found_ = false;
+        heat_due_ = true;
+    }
+    calibrating_ = true;
+    calibrating_heater_ = command.bed ? BED : HOTEND;
+    calibrate_end_ = ports_.clock.now() + CALIBRATE_LIMIT;
+    held_ = command;
+    held_by_ = reply_;
+    holding_ = true;
+    return core::Status::Ok;
+}
+
+void MainBoard::pollCalibration()
+{
+    thermal::PidGains found{};
+    bool done = false;
+    bool stopped = false;
+    if (calibrating_heater_ == BED) {
+        done = bed_.calibrated(found);
+        stopped = !done && !bed_.calibrating();
+    } else {
+        done = hotend_found_;
+        found = hotend_result_;
+        stopped = !done && hotend_c_ != calibrate_c_;
+    }
+    if (done) {
+        dropHeld();
+        finishCalibration(found);
+    } else if (stopped) {
+        dropHeld();
+        reply("!! calibration stopped");
+    } else if (!(ports_.clock.now() < calibrate_end_)) {
+        dropHeld();
+        reply("!! calibration timeout");
+    }
+}
+
+// A result the configuration would refuse is not kept; an earlier one stays.
+void MainBoard::finishCalibration(const thermal::PidGains& found)
+{
+    if (!detail::inRange(found.kp, 0.0F, limits::PID_MAX) || !detail::inRange(found.ki, 0.0F, limits::PID_MAX) ||
+        !detail::inRange(found.kd, 0.0F, limits::PID_MAX)) {
+        reply("!! calibration out of range");
+        return;
+    }
+    tuned_[calibrating_heater_] = found;
+    has_tuned_[calibrating_heater_] = true;
+    char text[80] = "// PID_CALIBRATE:";
+    char* at = text + sizeof "// PID_CALIBRATE:" - 1;
+    const auto add = [&at](const char* name, float value) {
+        while (*name != '\0') {
+            *at++ = *name++;
+        }
+        at = writeFixed(at, value, 3);
+    };
+    add(" kp=", found.kp);
+    add(" ki=", found.ki);
+    add(" kd=", found.kd);
+    *at = '\0';
+    reply(text);
+    reply("ok");
 }
 
 void MainBoard::reportIgnored(const char* word)
