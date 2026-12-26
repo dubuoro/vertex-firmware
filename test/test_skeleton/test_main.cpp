@@ -4643,7 +4643,11 @@ void test_save_config_writes_the_gains_to_the_other_copy_and_resets()
     TEST_ASSERT_EQUAL_FLOAT(validConfig().hotend.pid_kp, saved.hotend.pid_kp);
     TEST_ASSERT_EQUAL_FLOAT(validConfig().bed_max_temp_c, saved.bed_max_temp_c);
     TEST_ASSERT_EQUAL_UINT32(0, rig.main_reset.count()); // the answer leaves first
-    TEST_ASSERT_EQUAL_STRING("!! rejected", answer(rig, "SAVE_CONFIG"));
+    // Nothing starts that the reset would cut.
+    for (const char* line : {"SAVE_CONFIG", "M104 S50", "G1 X1", "UPDATE_TOOLHEAD"}) {
+        TEST_ASSERT_EQUAL_STRING_MESSAGE("!! busy", answer(rig, line, 1), line);
+    }
+    TEST_ASSERT_EQUAL_UINT8(0, rig.main.hotendTarget());
     rig.run(passesFor(rig, 0.2F));
     TEST_ASSERT_EQUAL_UINT32(1, rig.main_reset.count());
 }
@@ -4672,6 +4676,27 @@ void test_save_config_is_refused_and_a_failed_write_keeps_the_copy()
     TEST_ASSERT_EQUAL_UINT32(0, rig.main_reset.count());
     rig.store.failWrites(false);
     TEST_ASSERT_EQUAL_STRING("ok", answer(rig, "SAVE_CONFIG"));
+}
+
+// The next line is read before the pass that would have told the toolhead its target of 0.
+void test_a_calibration_right_after_another_runs_its_own_relay()
+{
+    static Rig rig;
+    bootWithReading(rig);
+    (void)answer(rig, "PID_CALIBRATE HEATER=extruder TARGET=200");
+    const uint32_t second = passesFor(rig, 1.0F);
+    for (uint32_t i = 0; !rig.console.wrote("PID_CALIBRATE: kp=") && i < 20U * second; ++i) {
+        rig.tool_sensor.count =
+            thermal::countAt((i / second) % 2U != 0 ? 210.0F : 190.0F, thermal::HOTEND_THERMISTOR);
+        rig.pass();
+    }
+    TEST_ASSERT_TRUE(rig.console.wrote("PID_CALIBRATE: kp="));
+    rig.console.type("PID_CALIBRATE HEATER=extruder TARGET=150");
+    rig.tool_sensor.count = thermal::countAt(100.0F, thermal::HOTEND_THERMISTOR);
+    rig.run(passesFor(rig, 1.2F));
+    // A relay of its own: on, under the new target, and no result yet.
+    TEST_ASSERT_EQUAL_UINT8(150, rig.main.hotendTarget());
+    TEST_ASSERT_TRUE(rig.tool_heater.on());
 }
 
 int main()
@@ -4899,6 +4924,7 @@ int main()
     RUN_TEST(test_a_calibration_ends_with_turn_off_heaters_and_with_a_stop);
     RUN_TEST(test_a_toolhead_that_restarts_ends_a_calibration);
     RUN_TEST(test_a_calibration_that_does_not_end_times_out);
+    RUN_TEST(test_a_calibration_right_after_another_runs_its_own_relay);
     RUN_TEST(test_save_config_writes_the_gains_to_the_other_copy_and_resets);
     RUN_TEST(test_save_config_is_refused_and_a_failed_write_keeps_the_copy);
     RUN_TEST(test_a_calibration_needs_a_zero_first_and_ends_with_a_stop);

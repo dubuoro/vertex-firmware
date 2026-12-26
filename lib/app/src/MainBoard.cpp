@@ -1189,7 +1189,8 @@ void MainBoard::runLine(const char* line, hal::IConsole& from)
     if (command.type == gcode::CommandType::None) {
         return;
     }
-    if (updating() && command.type != gcode::CommandType::EmergencyStop) {
+    // A reset on its way would cut what started here.
+    if ((updating() || reset_pending_) && command.type != gcode::CommandType::EmergencyStop) {
         reply("!! busy");
         return;
     }
@@ -1524,6 +1525,14 @@ core::Status MainBoard::startCalibration(const gcode::Command& command)
         if (status != core::Status::Ok) {
             return status;
         }
+        // The zero that ended the calibration before may not have left yet: without it the
+        // toolhead keeps that relay and its result.
+        const core::HeaterConfig& hotend = config_.hotend;
+        if (ports_.can.send(proto::makeHeat(0, hotend.pid_kp, hotend.pid_ki, hotend.pid_kd)) !=
+            core::Status::Ok) {
+            hotend_c_ = 0;
+            return core::Status::Rejected;
+        }
         calibrate_c_ = celsius;
         hotend_found_ = false;
         heat_due_ = true;
@@ -1594,7 +1603,7 @@ core::Status MainBoard::saveConfig()
 {
     if ((!has_tuned_[BED] && !has_tuned_[HOTEND]) || ports_.latch.tripped() ||
         state_ != core::TopState::Idle || underway() || updating() || holding_ || hotend_c_ != 0 ||
-        bed_.target() > 0.0F || reset_pending_) {
+        bed_.target() > 0.0F) {
         return core::Status::Rejected;
     }
     core::MachineConfig next = config_;
