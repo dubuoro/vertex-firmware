@@ -1341,6 +1341,10 @@ void MainBoard::perform(gcode::Command command)
             return; // answered at the temperature
         }
         break;
+    case gcode::CommandType::PidCalibrate:
+    case gcode::CommandType::SaveConfig:
+        status = core::Status::Rejected;
+        break;
     case gcode::CommandType::HeatersOff:
         status = setHotendTarget(0);
         (void)setBedTarget(0.0F); // a 0 is never refused

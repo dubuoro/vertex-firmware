@@ -4170,6 +4170,102 @@ void test_the_heater_takes_the_duty_of_the_pid()
     TEST_ASSERT_EQUAL_FLOAT(0.0f, heaterShare(rig, 1.0f));
 }
 
+// A hotend that swings between 190 and 210 degC each second, under a main board that only sends
+// SYNC. Counts the PID_RESULT that arrive and keeps the last one.
+struct Swing
+{
+    Rig& rig;
+    uint32_t results = 0;
+    hal::CanFrame last{};
+    uint32_t on_when_cold = 0;
+    uint32_t on_when_hot = 0;
+
+    void run(uint32_t seconds)
+    {
+        const uint32_t second = passesFor(rig, 1.0f);
+        const uint32_t period = passesFor(rig, 0.1f);
+        for (uint32_t s = 0; s < seconds; ++s) {
+            const bool hot = s % 2U != 0;
+            rig.tool_sensor.count =
+                thermal::countAt(hot ? 210.0f : 190.0f, thermal::HOTEND_THERMISTOR);
+            for (uint32_t i = 0; i < second; ++i) {
+                if (i % period == 0) {
+                    TEST_ASSERT_EQUAL(Status::Ok,
+                                      rig.bus.a().send(proto::makeSync(rig.clock.now())));
+                }
+                rig.pass(false);
+                // After the first mean of 100 ms of this second.
+                if (i > 2U * period && rig.tool_heater.on()) {
+                    ++(hot ? on_when_hot : on_when_cold);
+                }
+                hal::CanFrame frame;
+                while (rig.bus.a().receive(frame)) {
+                    if (proto::classify(frame) == proto::MessageType::PidResult) {
+                        ++results;
+                        last = frame;
+                    }
+                }
+            }
+        }
+    }
+};
+
+void calibrate(Rig& rig, uint8_t celsius)
+{
+    TEST_ASSERT_EQUAL(Status::Ok, rig.bus.a().send(proto::makeHeat(0, 0, 0, 0)));
+    TEST_ASSERT_EQUAL(Status::Ok, rig.bus.a().send(proto::makeHeat(celsius, 0, 0, 0, true)));
+}
+
+void test_the_toolhead_tunes_the_hotend_by_the_relay()
+{
+    static Rig rig;
+    rig.boot();
+    calibrate(rig, 200);
+    Swing swing{rig};
+    swing.run(6);
+    TEST_ASSERT_TRUE(swing.on_when_cold > 0);
+    TEST_ASSERT_EQUAL_UINT32(0, swing.on_when_hot);
+    TEST_ASSERT_EQUAL_UINT32(0, swing.results);
+    swing.run(8);
+    TEST_ASSERT_TRUE(swing.results > 0);
+    // a = 10 degC, Tu = 2 s: Kp = 0.6 * 4 * 127.5 / (pi * 10)
+    TEST_ASSERT_FLOAT_WITHIN(0.5f, 9.74f, proto::pidResultGain(swing.last, 0));
+    TEST_ASSERT_FLOAT_WITHIN(0.5f, 9.74f, proto::pidResultGain(swing.last, 1));
+    TEST_ASSERT_FLOAT_WITHIN(0.2f, 2.44f, proto::pidResultGain(swing.last, 2));
+    // Done: it stays off while the calibration is still asked for.
+    swing.on_when_cold = 0;
+    TEST_ASSERT_EQUAL(Status::Ok, rig.bus.a().send(proto::makeHeat(200, 0, 0, 0, true)));
+    swing.run(4);
+    TEST_ASSERT_EQUAL_UINT32(0, swing.on_when_cold);
+    // And a target of 0 forgets it.
+    TEST_ASSERT_EQUAL(Status::Ok, rig.bus.a().send(proto::makeHeat(0, 0, 0, 0)));
+    swing.run(1);
+    swing.results = 0;
+    swing.run(3);
+    TEST_ASSERT_EQUAL_UINT32(0, swing.results);
+}
+
+void test_a_calibration_needs_a_zero_first_and_ends_with_a_stop()
+{
+    static Rig rig;
+    rig.boot();
+    rig.restartToolhead();
+    TEST_ASSERT_EQUAL(Status::Ok,
+                      rig.bus.a().send(proto::makeHello(proto::MessageId::HelloMain, VERSION)));
+    TEST_ASSERT_EQUAL(Status::Ok, rig.bus.a().send(proto::makeHeat(200, 0, 0, 0, true)));
+    Swing swing{rig};
+    swing.run(3);
+    TEST_ASSERT_EQUAL_UINT32(0, swing.on_when_cold);
+    calibrate(rig, 200);
+    swing.run(3);
+    TEST_ASSERT_TRUE(swing.on_when_cold > 0);
+    TEST_ASSERT_EQUAL(Status::Ok, rig.bus.a().send(proto::makeEstop(EstopReason::Remote)));
+    swing.run(1);
+    swing.on_when_cold = 0;
+    swing.run(3);
+    TEST_ASSERT_EQUAL_UINT32(0, swing.on_when_cold);
+}
+
 void test_a_target_needs_a_zero_first_and_stays_under_the_limit()
 {
     static Rig rig;
@@ -4604,6 +4700,8 @@ int main()
     RUN_TEST(test_the_hotend_fan_follows_the_temperature_with_no_main_board);
     RUN_TEST(test_the_hotend_fan_runs_latched_and_without_a_reading);
     RUN_TEST(test_the_heater_takes_the_duty_of_the_pid);
+    RUN_TEST(test_the_toolhead_tunes_the_hotend_by_the_relay);
+    RUN_TEST(test_a_calibration_needs_a_zero_first_and_ends_with_a_stop);
     RUN_TEST(test_a_target_needs_a_zero_first_and_stays_under_the_limit);
     RUN_TEST(test_the_target_of_the_main_board_heats_the_toolhead);
     RUN_TEST(test_a_target_is_refused_over_the_limit_or_without_a_toolhead);
