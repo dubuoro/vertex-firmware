@@ -44,7 +44,8 @@ class BedHeater
     hal::IHeater& heater_;
     const core::EstopLatch& latch_;
     thermal::HeaterProtection protection_{thermal::Limits{}};
-    thermal::Pid pid_;
+    // At full power the bed rose 0.3 degC/s, and peaked 3.3 degC over a target of 60 (#262).
+    thermal::Pid pid_{0.1F};
     uint8_t slot_ = 0;         // of the window of 1 s, in samples
     float window_duty_ = 0.0F; // held for the whole window: one on and one off
     thermal::PidGains gains_{};
