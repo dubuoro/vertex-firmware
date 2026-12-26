@@ -27,10 +27,22 @@ core::Status BedHeater::setTarget(float celsius)
         return core::Status::BedTargetRange;
     }
     if (celsius > 0.0F) {
+        relay_.reset();
         target_c_ = celsius;
     } else {
         off();
     }
+    return core::Status::Ok;
+}
+
+core::Status BedHeater::calibrate(float celsius)
+{
+    if (!(celsius > 0.0F && celsius <= highest_c_)) {
+        return core::Status::BedTargetRange;
+    }
+    off();
+    target_c_ = celsius;
+    relay_.start(celsius);
     return core::Status::Ok;
 }
 
@@ -40,6 +52,7 @@ void BedHeater::off()
     target_c_ = 0.0F;
     duty_ = 0.0F;
     pid_.reset();
+    relay_.reset();
     slot_ = 0;
 }
 
@@ -76,7 +89,18 @@ thermal::Fault BedHeater::poll(core::Tick now)
             total += blocks_[i];
         }
         mean_c_ = total / static_cast<float>(block_count_);
-        duty_ = pid_.update(mean_c_, target_c_, PID_PERIOD_S, gains_);
+        if (relay_.active()) {
+            duty_ = relay_.update(mean_c_, PID_PERIOD_S);
+            if (relay_.done() && target_c_ > 0.0F) {
+                // Off without off(), which would forget the result.
+                heater_.off();
+                target_c_ = 0.0F;
+                slot_ = 0;
+                window_duty_ = 0.0F;
+            }
+        } else {
+            duty_ = pid_.update(mean_c_, target_c_, PID_PERIOD_S, gains_);
+        }
         pid_sum_ = 0.0F;
         pid_count_ = 0;
     }

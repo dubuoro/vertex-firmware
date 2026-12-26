@@ -26,6 +26,15 @@ class BedHeater
     void configure(const core::HeaterConfig& config, float max_temp_c);
     // 0 is off. Over the highest is refused, not clamped.
     [[nodiscard]] core::Status setTarget(float celsius);
+    // Tune by the relay method at this target (#263). The range of setTarget, and above 0.
+    [[nodiscard]] core::Status calibrate(float celsius);
+    bool calibrating() const { return relay_.active() && !relay_.done(); }
+    // The gains of a calibration that ended, until off() or a new target.
+    bool calibrated(thermal::PidGains& out) const
+    {
+        out = relay_.gains();
+        return relay_.done();
+    }
     float target() const { return target_c_; }
     float highestTarget() const { return highest_c_; }
     // Each pass of the state task; acts each 10 ms. A fault leaves the pin low.
@@ -46,6 +55,7 @@ class BedHeater
     thermal::HeaterProtection protection_{thermal::Limits{}};
     // At full power the bed rose 0.3 degC/s, and peaked 3.3 degC over a target of 60 (#262).
     thermal::Pid pid_{0.1F};
+    thermal::Relay relay_;
     uint8_t slot_ = 0;         // of the window of 1 s, in samples
     float window_duty_ = 0.0F; // held for the whole window: one on and one off
     thermal::PidGains gains_{};

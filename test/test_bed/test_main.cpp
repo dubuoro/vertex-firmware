@@ -67,6 +67,50 @@ void ok(core::Status status)
 
 } // namespace
 
+void test_a_calibration_tunes_the_bed_and_leaves_it_off()
+{
+    Rig rig;
+    thermal::PidGains gains{};
+    TEST_ASSERT_FALSE(rig.bed.calibrated(gains));
+    ok(rig.bed.calibrate(60.0f));
+    TEST_ASSERT_TRUE(rig.bed.calibrating());
+    TEST_ASSERT_EQUAL_FLOAT(60.0f, rig.bed.target());
+    for (int i = 0; rig.bed.calibrating() && i < 120000; ++i) {
+        is(Fault::None, rig.pass());
+    }
+    TEST_ASSERT_TRUE(rig.bed.calibrated(gains));
+    TEST_ASSERT_TRUE(gains.kp > 0.0f && gains.ki > 0.0f && gains.kd > 0.0f);
+    TEST_ASSERT_TRUE(rig.peak > 61.0f); // the relay swung around the target
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, rig.bed.target());
+    TEST_ASSERT_FALSE(rig.heater.on());
+    is(Fault::None, rig.run(5.0f));
+    TEST_ASSERT_FALSE(rig.heater.on());
+    ok(rig.bed.setTarget(50.0f)); // a new target forgets the result
+    TEST_ASSERT_FALSE(rig.bed.calibrated(gains));
+}
+
+void test_a_calibration_is_refused_out_of_range_and_ends_with_off_or_a_fault()
+{
+    Rig rig;
+    thermal::PidGains gains{};
+    for (const float target : {0.0f, -1.0f, rig.bed.highestTarget() + 1.0f}) {
+        TEST_ASSERT_EQUAL(static_cast<int>(core::Status::BedTargetRange),
+                          static_cast<int>(rig.bed.calibrate(target)));
+    }
+    TEST_ASSERT_FALSE(rig.bed.calibrating());
+    ok(rig.bed.calibrate(60.0f));
+    is(Fault::None, rig.run(2.0f));
+    TEST_ASSERT_TRUE(rig.heater.on());
+    rig.bed.off();
+    TEST_ASSERT_FALSE(rig.bed.calibrating());
+    TEST_ASSERT_FALSE(rig.heater.on());
+    TEST_ASSERT_FALSE(rig.bed.calibrated(gains));
+    ok(rig.bed.calibrate(60.0f));
+    rig.sensor.fail = true;
+    is(Fault::Sensor, rig.run(1.0f));
+    TEST_ASSERT_FALSE(rig.bed.calibrating());
+}
+
 void test_holds_60_within_1_for_10_min_with_overshoot_at_most_3()
 {
     Rig rig;
@@ -201,5 +245,7 @@ int main()
     RUN_TEST(test_the_reading_is_the_mean_of_the_last_1_s);
     RUN_TEST(test_off_clears_the_target_and_the_pin);
     RUN_TEST(test_the_pin_switches_on_at_most_once_a_second);
+    RUN_TEST(test_a_calibration_tunes_the_bed_and_leaves_it_off);
+    RUN_TEST(test_a_calibration_is_refused_out_of_range_and_ends_with_off_or_a_fault);
     return UNITY_END();
 }
