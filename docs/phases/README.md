@@ -220,7 +220,7 @@ the main board. No heater is connected until its protection holds on the bench. 
 | The bed has the protections of the hotend and holds its target within the limit                  | host and bench | #262  |
 | `PID_CALIBRATE` tunes the hotend and the bed, and stores only on command                         | host and bench | #263  |
 | `M104`, `M105`, `M109`, `M140` and `M190` act, and the web interface shows the temperatures      | host and bench | #264  |
-| A flash write of the toolhead is refused while it heats                                          | host and bench | #118  |
+| The toolhead writes no flash, and a check of its sources holds it                                | host           | #118  |
 
 ## Report skeleton
 
