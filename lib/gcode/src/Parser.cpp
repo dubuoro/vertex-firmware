@@ -1,5 +1,7 @@
 #include "vertex/gcode/Parser.hpp"
 
+#include <cstddef>
+
 namespace vertex::gcode
 {
 
