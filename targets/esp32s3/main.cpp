@@ -154,13 +154,13 @@ extern "C" void app_main()
     (void)bed_sensor.init();
     static platform::EndStops endstops;
     VERTEX_ALWAYS_ASSERT(endstops.init(steps) == Status::Ok);
-    static vertex::app::MainBoard board({clock, can, drivers, driver_bus, watchdog, reset, steps,
-                                         store, config_gate, board_console, web, latch, interlock, motion,
-                                         endstops, bed_sensor, bed_gate, &extrusion, &extrusion},
-                                        {vertex::core::BUILD_ID,
-                                         WATCHDOG_TIMEOUT,
-                                         DRIVER_SENSE_MILLIOHM,
-                                         {VERTEX_TOOLHEAD_IMAGE, sizeof VERTEX_TOOLHEAD_IMAGE}});
+    static vertex::app::MainBoard board(
+        {clock, can, drivers, driver_bus, watchdog, reset, steps, store, config_gate, board_console,
+         web, latch, interlock, motion, endstops, bed_sensor, bed_gate, &extrusion, &extrusion},
+        {vertex::core::BUILD_ID,
+         WATCHDOG_TIMEOUT,
+         DRIVER_SENSE_MILLIOHM,
+         {VERTEX_TOOLHEAD_IMAGE, sizeof VERTEX_TOOLHEAD_IMAGE}});
 #ifdef VERTEX_BENCH
     bench_console.setBoard(board);
 #endif

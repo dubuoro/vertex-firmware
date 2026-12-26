@@ -1565,7 +1565,8 @@ void MainBoard::pollCalibration()
 // A result the configuration would refuse is not kept; an earlier one stays.
 void MainBoard::finishCalibration(const thermal::PidGains& found)
 {
-    if (!detail::inRange(found.kp, 0.0F, limits::PID_MAX) || !detail::inRange(found.ki, 0.0F, limits::PID_MAX) ||
+    if (!detail::inRange(found.kp, 0.0F, limits::PID_MAX) ||
+        !detail::inRange(found.ki, 0.0F, limits::PID_MAX) ||
         !detail::inRange(found.kd, 0.0F, limits::PID_MAX)) {
         reply("!! calibration out of range");
         return;

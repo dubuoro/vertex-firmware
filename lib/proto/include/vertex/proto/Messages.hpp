@@ -25,10 +25,10 @@ enum class MessageId : uint16_t {
     MainBoot = 0x00F,      // the main board is starting: before each HELLO_MAIN in INIT (#259)
     HelloMain = 0x010,
     HelloToolhead = 0x011,
-    Driver = 0x012, // main board to toolhead: the setup of the extruder driver
-    Fan = 0x013,    // main board to toolhead: the part cooler
-    Heat = 0x014,   // main board to toolhead: the target of the hotend and its gains (ADR 0031)
-    Temp = 0x015,   // toolhead to main board: the temperature of the hotend and its duty
+    Driver = 0x012,    // main board to toolhead: the setup of the extruder driver
+    Fan = 0x013,       // main board to toolhead: the part cooler
+    Heat = 0x014,      // main board to toolhead: the target of the hotend and its gains (ADR 0031)
+    Temp = 0x015,      // toolhead to main board: the temperature of the hotend and its duty
     PidResult = 0x016, // toolhead to main board: the gains a calibration found
     ToolheadDropped = 0x020,
     BootRequest = 0x3F0, // the admin identifier of Katapult (update section 2)

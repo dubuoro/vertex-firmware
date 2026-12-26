@@ -198,9 +198,9 @@ class MainBoard
     static constexpr float HOTEND_REACHED_C = 2.0F;         // the band that ends an M109
     // shortcut: a target under this is not waited for, as a warm room never cools to it.
     static constexpr uint8_t HOTEND_WAIT_MIN_C = 50;
-    static constexpr float BED_WAIT_MIN_C = 35.0F; // the same, for the bed
+    static constexpr float BED_WAIT_MIN_C = 35.0F;               // the same, for the bed
     static constexpr core::Ticks CALIBRATE_LIMIT{2'400'000'000}; // 20 minutes
-    static constexpr uint8_t BED = 0; // of the results of a calibration
+    static constexpr uint8_t BED = 0;                            // of the results of a calibration
     static constexpr uint8_t HOTEND = 1;
 
     MainBoardPorts ports_;

@@ -90,9 +90,9 @@ struct Rig
     explicit Rig(uint32_t tool_version = VERSION, bool with_config = true,
                  uint32_t image_bytes = TOOL_IMAGE_BYTES)
         : main_dog(clock), endstops(steps), tool_dog(tool_clock),
-          main({clock, bus.a(), main_drivers, tmc, main_dog, main_reset, steps, store, flash, console, web,
-                main_latch, interlock, motion, endstops, bed_sensor, bed_heater, &extruded,
-                &stream},
+          main({clock, bus.a(), main_drivers, tmc, main_dog, main_reset, steps, store, flash,
+                console, web, main_latch, interlock, motion, endstops, bed_sensor, bed_heater,
+                &extruded, &stream},
                {VERSION, core::Ticks(2'000'000), 110, {TOOL_IMAGE, image_bytes}}),
           tool({tool_clock, bus.b(), extruder, tool_dog, tool_reset, tool_boot, tool_latch,
                 tool_steps, tool_tmc, tool_sensor, tool_heater, tool_part_fan, tool_hotend_fan},
