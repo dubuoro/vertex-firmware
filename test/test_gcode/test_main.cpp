@@ -329,6 +329,23 @@ void test_the_temperature_lines_are_read()
     }
 }
 
+void test_the_calibration_lines_are_read()
+{
+    Command c;
+    TEST_ASSERT_EQUAL(Status::Ok, parseLine("PID_CALIBRATE HEATER=heater_bed TARGET=60", c));
+    TEST_ASSERT_EQUAL(CommandType::PidCalibrate, c.type);
+    TEST_ASSERT_TRUE(c.bed);
+    TEST_ASSERT_EQUAL_FLOAT(60.0F, c.celsius);
+    TEST_ASSERT_EQUAL(Status::Ok, parseLine("pid_calibrate TARGET=200 HEATER=extruder", c));
+    TEST_ASSERT_EQUAL(CommandType::PidCalibrate, c.type);
+    TEST_ASSERT_FALSE(c.bed);
+    TEST_ASSERT_EQUAL_FLOAT(200.0F, c.celsius);
+    TEST_ASSERT_EQUAL(Status::ParseError, parseLine("PID_CALIBRATE HEATER=extruder", c));
+    TEST_ASSERT_EQUAL(Status::Unsupported, parseLine("PID_CALIBRATE TARGET=200", c));
+    TEST_ASSERT_EQUAL(Status::Ok, parseLine("SAVE_CONFIG", c));
+    TEST_ASSERT_EQUAL(CommandType::SaveConfig, c.type);
+}
+
 Command run(gcode::Interpreter& interpreter, const char* line, const float (&at)[3],
             float e_mm = 0.0F)
 {
@@ -429,6 +446,7 @@ int main()
     RUN_TEST(test_the_two_lines_of_the_part_cooler);
     RUN_TEST(test_fan_and_slicer_lines_are_ignored_by_name);
     RUN_TEST(test_the_temperature_lines_are_read);
+    RUN_TEST(test_the_calibration_lines_are_read);
     RUN_TEST(test_the_state_commands_are_read_without_their_words);
     RUN_TEST(test_the_feed_is_modal_and_scaled_by_the_speed_factor);
     RUN_TEST(test_relative_mode_and_the_offset_give_machine_targets);
