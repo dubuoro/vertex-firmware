@@ -212,7 +212,6 @@ the main board. No heater is connected until its protection holds on the bench. 
 | Criterion                                                                                        | Where          | Issue |
 | ------------------------------------------------------------------------------------------------ | -------------- | ----- |
 | The toolhead cuts the hotend on a bad sensor, over-temperature, no rise and a lost target        | host and bench | #258  |
-| The open sensor and the short are captured apart, and the ADC conversion is timed                | bench          | #68   |
 | A stop, a lost link, a hung loop and a reset leave both heaters off; toolhead watchdog confirmed | host and bench | #259  |
 | The hotend fan follows the temperature, and the part cooler starts at its lowest duty            | host and bench | #260  |
 | The hotend holds its target within the limit                                                     | host and bench | #261  |
