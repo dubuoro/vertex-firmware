@@ -335,7 +335,8 @@ core::Status parsePrintFile(const char* p, Command& out)
         ++p;
     }
     size_t length = 0;
-    while (*p != '\0' && (quoted ? *p != '"' : !endsWord(*p))) {
+    // A `;` of the name is part of it: cut there, another file would be printed.
+    while (*p != '\0' && (quoted ? *p != '"' : !isSpace(*p))) {
         if (*p == '\\' || length + 1U >= PATH_CAPACITY) {
             return core::Status::ParseError;
         }

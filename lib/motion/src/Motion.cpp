@@ -157,6 +157,7 @@ void Motion::restart()
     pause_state_.store(PauseState::None);
     asked_.store(0);
     cutting_.store(false);
+    dropping_.store(false); // a drop not yet taken is of the stream that ends here
     Request r{};
     r.restart = true;
     restarts_.fetch_add(1);

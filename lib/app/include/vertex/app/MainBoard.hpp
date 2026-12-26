@@ -143,6 +143,7 @@ class MainBoard
     // Ends the job: the move under way is braked and what is queued dropped, then finishJob().
     void endJob(JobResult result, const char* why);
     void stopJob();
+    void dropWaitingTargets();            // an operator line that waits to heat sets 0 instead
     void setJobMessage(const char* text); // said when the job has ended
     void finishJob(JobResult result);
     void pollJob();

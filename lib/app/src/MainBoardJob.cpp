@@ -137,6 +137,14 @@ core::Status MainBoard::resumeJob()
     return core::Status::Ok;
 }
 
+void MainBoard::dropWaitingTargets()
+{
+    if (pending_by_ != nullptr && (pending_.type == gcode::CommandType::HotendTarget ||
+                                   pending_.type == gcode::CommandType::BedTarget)) {
+        pending_.celsius = 0.0F;
+    }
+}
+
 void MainBoard::setJobMessage(const char* text)
 {
     std::strncpy(job_message_, text, sizeof job_message_ - 1U);
@@ -150,6 +158,7 @@ void MainBoard::endJob(JobResult result, const char* why)
         dropHeld(); // or it would join the queue that is about to be dropped
     }
     job_.stop();
+    dropWaitingTargets();
     dropHeatTargets();
 }
 
@@ -165,7 +174,8 @@ void MainBoard::stopJob()
         if (ports_.motion.dropping()) {
             return;
         }
-        for (uint8_t a = 0; a < core::AXIS_COUNT; ++a) {
+        // Ended meanwhile, by a lost driver, the position is lost with it.
+        for (uint8_t a = 0; moving() && a < core::AXIS_COUNT; ++a) {
             position_mm_[a] = ports_.motion.droppedAt(a);
         }
         job_drop_ = Drop::Done;
@@ -234,8 +244,9 @@ void MainBoard::pollJob()
         return;
     }
     char line[96];
-    for (uint8_t i = 0; i < LINES_PER_PASS && facets_.job == core::JobState::Running && !holding_ &&
-                        job_.readLine(line, sizeof line);
+    for (uint8_t i = 0;
+         i < LINES_PER_PASS && ending_ == JobResult::None &&
+         facets_.job == core::JobState::Running && !holding_ && job_.readLine(line, sizeof line);
          ++i) {
         runLine(line, job_);
     }

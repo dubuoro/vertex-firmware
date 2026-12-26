@@ -4979,6 +4979,92 @@ void test_a_file_does_not_rewrite_the_board_that_reads_it()
     expectJobError(rig, "job error at line 2");
 }
 
+// --- Found by the review of the job
+// ---------------------------------------------------------------
+
+void test_nothing_of_a_file_runs_after_its_own_cancel()
+{
+    Rig rig;
+    rig.boot();
+    runUntilSynced(rig);
+    startJob(rig, "CANCEL_PRINT\nM104 S200\nG1 X50 F600\n");
+    runToJobEnd(rig);
+    TEST_ASSERT_TRUE(rig.main.jobResult() == app::JobResult::Cancelled);
+    TEST_ASSERT_EQUAL_UINT8(0, rig.main.hotendTarget());
+    TEST_ASSERT_EQUAL_UINT32(0, rig.steps.edges());
+}
+
+void test_a_cancel_does_not_wait_for_a_homing()
+{
+    Rig rig;
+    rig.boot(false);
+    rig.endstops.place(0, 200 * 80);
+    startJob(rig, "G28 X\n");
+    rig.run(10);
+    rig.console.type("CANCEL_PRINT");
+    rig.run(3);
+    TEST_ASSERT_EQUAL(core::JobState::None, rig.main.facets().job);
+    TEST_ASSERT_EQUAL(core::Activity::None, rig.main.facets().activity);
+}
+
+void test_heaters_off_reaches_a_target_that_waits()
+{
+    Rig rig;
+    rig.boot(false);
+    runUntilSynced(rig);
+    rig.endstops.place(0, 20 * 80);
+    startJob(rig, "G28 X\n");
+    rig.run(5);
+    rig.console.type("M104 S200"); // waits for the homing
+    rig.run(1);
+    rig.console.type("TURN_OFF_HEATERS");
+    runToJobEnd(rig);
+    TEST_ASSERT_EQUAL_UINT8(0, rig.main.hotendTarget());
+}
+
+void test_a_job_that_loses_its_heaters_ends()
+{
+    Rig rig;
+    rig.boot();
+    runUntilSynced(rig);
+    startJob(rig, "M104 S200\nG4 S100\nG1 X1 F600\n");
+    rig.run(20);
+    rig.console.type("M25");
+    rig.run(5);
+    rig.bus.cut();
+    rig.run(300);
+    TEST_ASSERT_EQUAL(core::JobState::None, rig.main.facets().job);
+    TEST_ASSERT_TRUE(rig.main.jobResult() == app::JobResult::Error);
+}
+
+void test_a_long_line_that_is_ignored_does_not_end_the_job()
+{
+    Rig rig;
+    rig.boot();
+    startJob(rig,
+             "EXCLUDE_OBJECT_DEFINE NAME=a POLYGON=" + std::string(200, '1') + "\nG1 X1 F600\n");
+    runToJobEnd(rig);
+    TEST_ASSERT_TRUE(rig.main.jobResult() == app::JobResult::Complete);
+    TEST_ASSERT_EQUAL_UINT32(80, rig.steps.edges());
+}
+
+void test_a_move_ended_while_its_queue_is_being_dropped_ends_the_job()
+{
+    Rig rig;
+    rig.boot();
+    startJob(rig, "G1 X100 F600\n");
+    rig.run(100);
+    rig.console.type("CANCEL_PRINT");
+    for (uint32_t i = 0; i < 2'000 && rig.motion.pauseState() != motion::PauseState::Held; ++i) {
+        rig.run(1);
+    }
+    rig.serve = false; // the motion task has not taken the request yet
+    rig.tmc.powerCycle(0);
+    rig.run(100);
+    rig.serve = true;
+    runToJobEnd(rig);
+}
+
 int main()
 {
     UNITY_BEGIN();
@@ -5233,5 +5319,11 @@ int main()
     RUN_TEST(test_a_job_homes_and_turns_the_motors_off);
     RUN_TEST(test_the_operator_target_replaces_the_one_a_job_waits_for);
     RUN_TEST(test_a_file_does_not_rewrite_the_board_that_reads_it);
+    RUN_TEST(test_nothing_of_a_file_runs_after_its_own_cancel);
+    RUN_TEST(test_a_cancel_does_not_wait_for_a_homing);
+    RUN_TEST(test_heaters_off_reaches_a_target_that_waits);
+    RUN_TEST(test_a_job_that_loses_its_heaters_ends);
+    RUN_TEST(test_a_long_line_that_is_ignored_does_not_end_the_job);
+    RUN_TEST(test_a_move_ended_while_its_queue_is_being_dropped_ends_the_job);
     return UNITY_END();
 }

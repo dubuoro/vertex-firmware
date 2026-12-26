@@ -1126,7 +1126,8 @@ void MainBoard::advanceHoming()
 
 void MainBoard::finishMoveIfDone()
 {
-    if (!underway() || ports_.latch.tripped()) {
+    // A job that is dropping its queue reads where the move stopped before it ends.
+    if (!underway() || ports_.latch.tripped() || job_drop_ == Drop::Asked) {
         return;
     }
     if (ports_.motion.starved()) {
@@ -1267,6 +1268,7 @@ bool MainBoard::mustWait(const gcode::Command& command) const
     case gcode::CommandType::HeatersOff:
     case gcode::CommandType::PidCalibrate:
     case gcode::CommandType::SaveConfig:
+    case gcode::CommandType::CancelPrint:
         return false; // refused at once when it cannot run
     case gcode::CommandType::Move:
         return homing() || (moving() && ports_.motion.full());
@@ -1401,6 +1403,7 @@ void MainBoard::perform(gcode::Command command)
     case gcode::CommandType::HeatersOff:
         status = setHotendTarget(0);
         (void)setBedTarget(0.0F); // a 0 is never refused
+        dropWaitingTargets();
         // An M109 still waiting for the moves would set its target after this: it ends instead,
         // with no target to match, in the pass that answers this line.
         if (holding_ && held_.type == gcode::CommandType::HotendWait) {
@@ -1849,6 +1852,11 @@ void MainBoard::poll()
         ports_.stream->poll(ports_.clock.now(), ports_.can); // after SYNC, which goes first
     }
     sendDriver(); // after what moved or stopped the drivers in this pass
+    // A job does not print on without the heat it had: a resume would extrude cold.
+    if (jobActive() && ending_ == JobResult::None && !ports_.latch.tripped() &&
+        toolheadStatus() != core::Status::Ok && (hotend_c_ != 0 || bed_.target() > 0.0F)) {
+        endJob(JobResult::Error, "!! job error: toolhead unavailable");
+    }
     // A target does not outlast a stop, nor a toolhead that cannot take it.
     if (ports_.latch.tripped() || updating() || toolheadStatus() != core::Status::Ok) {
         dropHeatTargets();

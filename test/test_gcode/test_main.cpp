@@ -449,6 +449,9 @@ void test_a_path_that_is_not_under_the_card_is_refused()
         TEST_ASSERT_EQUAL_MESSAGE(Status::ParseError, parseLine(line, c), line);
     }
     TEST_ASSERT_EQUAL(Status::Ok, parseLine("SDCARD_PRINT_FILE FILENAME=a..b.gcode", c));
+    // Not cut at a `;` of the name: another file would be printed.
+    TEST_ASSERT_EQUAL(Status::Ok, parseLine("SDCARD_PRINT_FILE FILENAME=part;v2.gcode", c));
+    TEST_ASSERT_EQUAL_STRING("part;v2.gcode", c.path);
 }
 
 void test_the_modes_of_a_source_are_reset_alone()

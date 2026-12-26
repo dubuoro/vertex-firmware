@@ -2,6 +2,8 @@
 
 #include <cstring>
 
+#include "vertex/gcode/Parser.hpp"
+
 namespace vertex::app
 {
 
@@ -43,6 +45,14 @@ bool JobSource::take(char c)
         return false;
     }
     if (length_ + 1 >= LINE || c == '\0') {
+        // The words of an ignored command are not read, however long: slicers name each object.
+        text_[length_] = '\0';
+        gcode::Command command;
+        if (c != '\0' && gcode::parseLine(text_, command) == core::Status::Ok &&
+            command.type == gcode::CommandType::Ignored) {
+            comment_ = true; // the rest of it
+            return false;
+        }
         fault_ = Fault::LineTooLong; // a cut line is another command
         number_ = ends_ + 1;
         return false;
