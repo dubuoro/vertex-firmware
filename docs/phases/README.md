@@ -30,8 +30,9 @@ for it.
 | 6     | Extrusion               | Extruder steps over CAN, synchronised with XYZ, pressure advance                              | Done     |
 | 7     | Thermal and safety      | Thermal protection and control on both boards, heaters enabled                                | Done     |
 | 8     | Storage and jobs        | SD card, config and state persistence, job execution, upload                                  | Proposed |
-| 9     | Integration and release | First print end to end, soak tests, safety issues closed                                      | Proposed |
-| 10    | Input shaping           | Per-axis shaper in the step generator, calibration                                            | Deferred |
+| 9     | Bed mesh                | Mesh probed by hand, stored and compensated in Z                                              | Proposed |
+| 10    | Integration and release | First print end to end, soak tests, safety issues closed                                      | Proposed |
+| 11    | Input shaping           | Per-axis shaper in the step generator, calibration                                            | Deferred |
 
 Notes on the order:
 
@@ -43,6 +44,8 @@ Notes on the order:
 - Web (phase 4) runs while motion is running, so WiFi load on step generation is exercised
   from the start. Phase 0 measures it first.
 - Phases 2 to 4 are all testable on the host, so they can overlap.
+- Bed mesh (phase 9) follows storage, which keeps the mesh, and precedes the first print. It is
+  probed by hand; the inductive probe (#150) is not part of it.
 - Input shaping is deferred, but phase 0 has to show the step generator can host it (below).
 
 ### Phase 0 exit criteria
@@ -188,7 +191,7 @@ until the toolhead writes, are not part of the phase.
 
 Phase 6 is DONE when each row below holds and is written in `06-extrusion.md`. A limit is written
 in its issue before it is measured. The heaters are not part of the phase, so every bench row runs
-with no filament loaded. The input shaper (phase 10), a step pulse made by the timer in hardware
+with no filament loaded. The input shaper (phase 11), a step pulse made by the timer in hardware
 (#66) and the gate of the toolhead's flash writes (#118) are not part of it either.
 
 | Criterion                                                                                       | Where          | Issue |

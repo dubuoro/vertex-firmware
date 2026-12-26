@@ -23,7 +23,7 @@ In scope:
 Out of scope:
 
 - The G-code parser and the extended commands (phase 3), the web interface (phase 4).
-- The extruder and pressure advance (phases 5 and 6), input shaping (phase 10). The structure of
+- The extruder and pressure advance (phases 5 and 6), input shaping (phase 11). The structure of
   ADR 0007 leaves room for them.
 - The toolhead and the CAN link: no change. A probe on Z, on either board, is not part of it.
 - Heaters, which stay disconnected.

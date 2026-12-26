@@ -106,7 +106,7 @@ on Z and 60 mm/s on the extruder. One run of each case. Figures of `!fill`; a sh
 - No run ended in an e-stop, so no underrun occurred.
 - The longest pass of the long move is not of the advance: it was longer with `K=0`.
 - Not measured: segments shorter than 0.5 mm, a speed above 200 mm/s on short segments, and the
-  input shaper, which is of phase 10.
+  input shaper, which is of phase 11.
 
 ### Depth of the segment queue of the toolhead (#65, #248)
 
@@ -150,7 +150,7 @@ On the bench:
 
 ## Carried forward
 
-- The cost of the input shaper (#151, phase 10).
+- The cost of the input shaper (#151, phase 11).
 - A step pulse made by the timer in hardware (#66) and the gate of the flash writes of the toolhead
   (#118).
 - The residual of the clock map on the two boards is not measured, so the unlock at 20 us stands on
