@@ -5,21 +5,22 @@ Firmware for a two-board 3D printer: an ESP32-S3 main board and a BTT EBB42 tool
 generator, the G-code console, the web interface and the CAN link between the boards. One
 repository builds both firmware images and a host build used for tests and simulation.
 
-> **This firmware cannot print yet, and it is not ready for use.** It has no heating and no
-> thermal protection. It has run on one bench machine only, with pins and part numbers of that
-> machine. Read the code and the documents before putting it on any hardware.
+> **This firmware cannot print yet, and it is not ready for use.** No print with filament was made.
+> Its heating and thermal protection have run on one bench machine only, with pins and part numbers
+> of that machine. Read the code and the documents before putting it on any hardware.
 
 ## Status
 
-Phase 7 (Thermal and safety) is open. Progress and exit criteria are in [docs/phases](docs/phases/README.md).
+Phase 7 (Thermal and safety) is done; no phase is open. Progress and exit criteria are in [docs/phases](docs/phases/README.md).
 
-| Works on the bench machine                                                  | Not there yet                  |
-| --------------------------------------------------------------------------- | ------------------------------ |
-| Planned, pausable motion of X, Y and Z, with homing and e-stop              | Heaters and thermal protection |
-| G-code from the serial console or from Mainsail, served over Wi-Fi          | Printing with filament         |
-| CAN link to the toolhead, with its watchdog and its update over the cable   | SD card, print jobs, upload    |
-| The extruder in step with XYZ, with pressure advance (no filament yet)      | Input shaping                  |
-| Extruder steps on the toolhead, within 22 us of the X steps of the main one | A first print                  |
+| Works on the bench machine                                                  | Not there yet               |
+| --------------------------------------------------------------------------- | --------------------------- |
+| Planned, pausable motion of X, Y and Z, with homing and e-stop              | Printing with filament      |
+| G-code from the serial console or from Mainsail, served over Wi-Fi          | SD card, print jobs, upload |
+| CAN link to the toolhead, with its watchdog and its update over the cable   | Input shaping               |
+| The extruder in step with XYZ, with pressure advance (no filament yet)      | A first print               |
+| Extruder steps on the toolhead, within 22 us of the X steps of the main one |                             |
+| Hotend and bed held at temperature, with thermal protection and fans        |                             |
 
 ## Design in short
 
