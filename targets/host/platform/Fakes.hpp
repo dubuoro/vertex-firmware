@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <cstring>
 #include <functional>
+#include <string>
 #include <vector>
 
 #include "vertex/core/EstopLatch.hpp"
@@ -27,6 +28,7 @@
 #include "vertex/hal/IFlash.hpp"
 #include "vertex/hal/IHeater.hpp"
 #include "vertex/hal/IHeaterSensor.hpp"
+#include "vertex/hal/IJobFile.hpp"
 #include "vertex/hal/IStepOutput.hpp"
 #include "vertex/hal/IStepTimer.hpp"
 #include "vertex/hal/ITickSource.hpp"
@@ -859,6 +861,47 @@ class FakeStepTimer final : public hal::IStepTimer
     uint32_t deadline_ = 0;
     bool stepping_ = false;
     bool timing_ = false;
+};
+
+// A file of the card held in memory: it is read `chunk` bytes at a time, has nothing buffered while
+// `waiting`, and fails at the byte `fail_at`.
+class FakeJobFile final : public hal::IJobFile
+{
+  public:
+    std::string content;
+    std::string path;
+    size_t chunk = 64;
+    size_t fail_at = SIZE_MAX;
+    bool waiting = false;
+    bool is_open = false;
+
+    void open(const char* name) override
+    {
+        path = name;
+        at_ = 0;
+        is_open = true;
+    }
+    Read read(char* out, size_t capacity, size_t& got) override
+    {
+        got = 0;
+        if (!is_open || at_ >= fail_at) {
+            return Read::Error;
+        }
+        if (waiting) {
+            return Read::Wait;
+        }
+        if (at_ == content.size()) {
+            return Read::End;
+        }
+        for (; got < capacity && got < chunk && at_ < content.size() && at_ < fail_at; ++got) {
+            out[got] = content[at_++];
+        }
+        return Read::Data;
+    }
+    void close() override { is_open = false; }
+
+  private:
+    size_t at_ = 0;
 };
 
 } // namespace vertex::host
