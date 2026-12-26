@@ -29,6 +29,7 @@ enum class MessageId : uint16_t {
     Fan = 0x013,    // main board to toolhead: the part cooler
     Heat = 0x014,   // main board to toolhead: the target of the hotend and its gains (ADR 0031)
     Temp = 0x015,   // toolhead to main board: the temperature of the hotend and its duty
+    PidResult = 0x016, // toolhead to main board: the gains a calibration found
     ToolheadDropped = 0x020,
     BootRequest = 0x3F0, // the admin identifier of Katapult (update section 2)
 };
@@ -53,6 +54,7 @@ enum class MessageType : uint8_t {
     Fan,
     Heat,
     Temp,
+    PidResult,
 };
 
 // The SYNC period: also the heartbeat of the link (state §5).
@@ -246,12 +248,15 @@ constexpr uint16_t fanKickMs(const hal::CanFrame& f)
 inline constexpr float HEAT_GAIN_STEPS = 64.0f;
 inline constexpr uint8_t MAX_HEAT_C = 245; // the highest target of the hotend
 
-constexpr hal::CanFrame makeHeat(uint8_t celsius, float kp, float ki, float kd)
+// `calibrate` asks the toolhead to tune at this target instead of holding it.
+constexpr hal::CanFrame makeHeat(uint8_t celsius, float kp, float ki, float kd,
+                                 bool calibrate = false)
 {
     hal::CanFrame f;
     f.id = static_cast<uint32_t>(MessageId::Heat);
-    f.dlc = 7;
+    f.dlc = 8;
     f.data[0] = celsius;
+    f.data[7] = calibrate ? 1 : 0;
     const float gains[] = {kp, ki, kd};
     for (uint8_t i = 0; i < 3; ++i) {
         const auto raw = static_cast<uint16_t>(gains[i] * HEAT_GAIN_STEPS + 0.5f);
@@ -259,6 +264,11 @@ constexpr hal::CanFrame makeHeat(uint8_t celsius, float kp, float ki, float kd)
         f.data[2U + 2U * i] = static_cast<uint8_t>(raw >> 8U);
     }
     return f;
+}
+
+constexpr bool heatCalibrate(const hal::CanFrame& f)
+{
+    return (f.data[7] & 1U) != 0;
 }
 
 constexpr uint8_t heatCelsius(const hal::CanFrame& f)
@@ -282,6 +292,29 @@ constexpr float heatKi(const hal::CanFrame& f)
 constexpr float heatKd(const hal::CanFrame& f)
 {
     return heatGain(f, 2);
+}
+
+// The gains of a calibration of the hotend, in the steps of HEAT. One that does not fit is held at
+// the highest, which is over what the configuration takes.
+constexpr hal::CanFrame makePidResult(float kp, float ki, float kd)
+{
+    hal::CanFrame f;
+    f.id = static_cast<uint32_t>(MessageId::PidResult);
+    f.dlc = 6;
+    const float gains[] = {kp, ki, kd};
+    for (uint8_t i = 0; i < 3; ++i) {
+        const float steps = gains[i] * HEAT_GAIN_STEPS + 0.5f;
+        const auto raw = static_cast<uint16_t>(steps < 65535.0f ? steps : 65535.0f);
+        f.data[2U * i] = static_cast<uint8_t>(raw & 0xFFU);
+        f.data[1U + 2U * i] = static_cast<uint8_t>(raw >> 8U);
+    }
+    return f;
+}
+
+constexpr float pidResultGain(const hal::CanFrame& f, uint8_t i)
+{
+    const auto raw = static_cast<uint16_t>(f.data[2U * i] | (f.data[1U + 2U * i] << 8U));
+    return static_cast<float>(raw) / HEAT_GAIN_STEPS;
 }
 
 // The hotend as the toolhead reads it: the temperature in steps of 0.1 degC and the duty of the
@@ -391,7 +424,9 @@ constexpr MessageType classify(const hal::CanFrame& f)
     case static_cast<uint32_t>(MessageId::Fan):
         return f.dlc == 4 ? MessageType::Fan : MessageType::Unknown;
     case static_cast<uint32_t>(MessageId::Heat):
-        return f.dlc == 7 ? MessageType::Heat : MessageType::Unknown;
+        return f.dlc == 8 ? MessageType::Heat : MessageType::Unknown;
+    case static_cast<uint32_t>(MessageId::PidResult):
+        return f.dlc == 6 ? MessageType::PidResult : MessageType::Unknown;
     case static_cast<uint32_t>(MessageId::Temp):
         return f.dlc == 3 ? MessageType::Temp : MessageType::Unknown;
     case static_cast<uint32_t>(MessageId::BootRequest):
