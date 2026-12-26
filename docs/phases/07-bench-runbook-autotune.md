@@ -45,13 +45,20 @@ image has no network.
 
 ## Refusals, cold
 
-| Step | Command                                      | Expected                                                    |
-| ---- | -------------------------------------------- | ----------------------------------------------------------- |
-| 1    | `PID_CALIBRATE HEATER=extruder TARGET=300`   | `!! hotend target over 245`                                 |
-| 2    | `PID_CALIBRATE HEATER=heater_bed TARGET=200` | `!! bed target too high`                                    |
-| 3    | `SAVE_CONFIG`                                | `!! rejected`                                               |
-| 4    | `PID_CALIBRATE HEATER=heater_bed TARGET=60`  | no answer yet; `M105` shows `B: /60.0`                      |
-| 5    | `TURN_OFF_HEATERS`                           | `ok`, then `!! calibration stopped`; `M105` shows `B: /0.0` |
+| Step | Command                                      | Expected                    |
+| ---- | -------------------------------------------- | --------------------------- |
+| 1    | `PID_CALIBRATE HEATER=extruder TARGET=300`   | `!! hotend target over 245` |
+| 2    | `PID_CALIBRATE HEATER=heater_bed TARGET=200` | `!! bed target too high`    |
+| 3    | `SAVE_CONFIG`                                | `!! rejected`               |
+
+## Start and stop
+
+Both steps switch the bed on for a moment.
+
+| Step | Command                                     | Expected                                                    |
+| ---- | ------------------------------------------- | ----------------------------------------------------------- |
+| 4    | `PID_CALIBRATE HEATER=heater_bed TARGET=60` | no answer yet; `M105` shows `B: /60.0`                      |
+| 5    | `TURN_OFF_HEATERS`                          | `ok`, then `!! calibration stopped`; `M105` shows `B: /0.0` |
 
 ## Calibration
 
