@@ -90,7 +90,7 @@ struct Rig
     explicit Rig(uint32_t tool_version = VERSION, bool with_config = true,
                  uint32_t image_bytes = TOOL_IMAGE_BYTES)
         : main_dog(clock), endstops(steps), tool_dog(tool_clock),
-          main({clock, bus.a(), main_drivers, tmc, main_dog, main_reset, steps, store, console, web,
+          main({clock, bus.a(), main_drivers, tmc, main_dog, main_reset, steps, store, flash, console, web,
                 main_latch, interlock, motion, endstops, bed_sensor, bed_heater, &extruded,
                 &stream},
                {VERSION, core::Ticks(2'000'000), 110, {TOOL_IMAGE, image_bytes}}),
@@ -209,6 +209,7 @@ struct Rig
     host::FakeConsole web;
     core::EstopLatch main_latch;
     core::FlashInterlock interlock;
+    storage::FlashGate flash{store, interlock};
     motion::Motion motion;
     host::FakeDriverEnable extruder;
     host::FakeWatchdog tool_dog;
@@ -4603,6 +4604,76 @@ void test_a_calibration_that_does_not_end_times_out()
     expectHeatersOff(rig);
 }
 
+// The copy in use after a save: the newer of the two.
+core::MachineConfig stored(Rig& rig, uint32_t& sequence, int& which)
+{
+    storage::BlobBytes a{};
+    storage::BlobBytes b{};
+    TEST_ASSERT_EQUAL(Status::Ok, rig.store.read(0, a.data(), a.size()));
+    TEST_ASSERT_EQUAL(Status::Ok, rig.store.read(1, b.data(), b.size()));
+    core::MachineConfig config{};
+    TEST_ASSERT_EQUAL(Status::Ok, storage::chooseCopy(a, b, config, sequence, which));
+    return config;
+}
+
+void calibrateBed(Rig& rig)
+{
+    (void)answer(rig, "PID_CALIBRATE HEATER=heater_bed TARGET=60");
+    swingHeaters(rig, 60);
+    TEST_ASSERT_EQUAL_STRING("ok", rig.console.lastOutput());
+}
+
+void test_save_config_writes_the_gains_to_the_other_copy_and_resets()
+{
+    static Rig rig;
+    bootWithReading(rig);
+    TEST_ASSERT_EQUAL(Status::Ok, rig.bus.b().send(proto::makePidResult(1.0F, 2.0F, 3.0F)));
+    rig.run(3);
+    TEST_ASSERT_EQUAL_STRING("!! rejected", answer(rig, "SAVE_CONFIG")); // nothing calibrated
+    calibrateBed(rig);
+    TEST_ASSERT_EQUAL_STRING("ok", answer(rig, "SAVE_CONFIG"));
+    uint32_t sequence = 0;
+    int which = 0;
+    const core::MachineConfig saved = stored(rig, sequence, which);
+    TEST_ASSERT_EQUAL_UINT32(2, sequence);
+    TEST_ASSERT_EQUAL(1, which);
+    TEST_ASSERT_TRUE(saved.bed.pid_kp > 0.0F);
+    TEST_ASSERT_TRUE(saved.bed.pid_kp < validConfig().bed.pid_kp ||
+                     saved.bed.pid_kp > validConfig().bed.pid_kp);
+    TEST_ASSERT_EQUAL_FLOAT(validConfig().hotend.pid_kp, saved.hotend.pid_kp);
+    TEST_ASSERT_EQUAL_FLOAT(validConfig().bed_max_temp_c, saved.bed_max_temp_c);
+    TEST_ASSERT_EQUAL_UINT32(0, rig.main_reset.count()); // the answer leaves first
+    TEST_ASSERT_EQUAL_STRING("!! rejected", answer(rig, "SAVE_CONFIG"));
+    rig.run(passesFor(rig, 0.2F));
+    TEST_ASSERT_EQUAL_UINT32(1, rig.main_reset.count());
+}
+
+void test_save_config_is_refused_and_a_failed_write_keeps_the_copy()
+{
+    static Rig rig;
+    bootWithReading(rig);
+    calibrateBed(rig);
+    // A second calibration that fails leaves the first result.
+    (void)answer(rig, "PID_CALIBRATE HEATER=heater_bed TARGET=60");
+    (void)answer(rig, "TURN_OFF_HEATERS");
+    TEST_ASSERT_EQUAL_STRING("ok", answer(rig, "M104 S50"));
+    TEST_ASSERT_EQUAL_STRING("!! rejected", answer(rig, "SAVE_CONFIG"));
+    TEST_ASSERT_EQUAL_STRING("ok", answer(rig, "M104 S0"));
+    TEST_ASSERT_EQUAL_STRING("ok", answer(rig, "G1 X10 F600"));
+    TEST_ASSERT_EQUAL_STRING("!! rejected", answer(rig, "SAVE_CONFIG"));
+    rig.run(passesFor(rig, 3.0F));
+    rig.store.failWrites(true);
+    TEST_ASSERT_EQUAL_STRING("!! save failed", answer(rig, "SAVE_CONFIG"));
+    uint32_t sequence = 0;
+    int which = 0;
+    (void)stored(rig, sequence, which);
+    TEST_ASSERT_EQUAL_UINT32(1, sequence);
+    rig.run(passesFor(rig, 0.2F));
+    TEST_ASSERT_EQUAL_UINT32(0, rig.main_reset.count());
+    rig.store.failWrites(false);
+    TEST_ASSERT_EQUAL_STRING("ok", answer(rig, "SAVE_CONFIG"));
+}
+
 int main()
 {
     UNITY_BEGIN();
@@ -4828,6 +4899,8 @@ int main()
     RUN_TEST(test_a_calibration_ends_with_turn_off_heaters_and_with_a_stop);
     RUN_TEST(test_a_toolhead_that_restarts_ends_a_calibration);
     RUN_TEST(test_a_calibration_that_does_not_end_times_out);
+    RUN_TEST(test_save_config_writes_the_gains_to_the_other_copy_and_resets);
+    RUN_TEST(test_save_config_is_refused_and_a_failed_write_keeps_the_copy);
     RUN_TEST(test_a_calibration_needs_a_zero_first_and_ends_with_a_stop);
     RUN_TEST(test_a_target_needs_a_zero_first_and_stays_under_the_limit);
     RUN_TEST(test_the_target_of_the_main_board_heats_the_toolhead);

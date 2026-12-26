@@ -108,7 +108,7 @@ const char* updateText(UpdateError error)
 }
 
 // For the answer to leave the console before the reset.
-constexpr core::Ticks UPDATE_RESET_DELAY{200'000}; // 100 ms
+constexpr core::Ticks RESET_DELAY{200'000}; // 100 ms
 
 } // namespace
 
@@ -141,10 +141,8 @@ core::Status MainBoard::init()
     if (status == core::Status::Ok) {
         status = ports_.store.read(1, b.data(), b.size());
     }
-    uint32_t sequence = 0;
-    int which = 0;
     if (status == core::Status::Ok) {
-        status = storage::chooseCopy(a, b, config_, sequence, which);
+        status = storage::chooseCopy(a, b, config_, sequence_, copy_);
     }
     if (status == core::Status::Ok) {
         status = validate(config_);
@@ -941,7 +939,7 @@ void MainBoard::pollUpdate()
     case UpdateStep::Done:
         // ERROR has no other exit, and a reset gives both boards a normal handshake.
         update_by_->writeLine("ok");
-        reset_at_ = ports_.clock.now() + UPDATE_RESET_DELAY;
+        reset_at_ = ports_.clock.now() + RESET_DELAY;
         reset_pending_ = true;
         break;
     case UpdateStep::Failed:
@@ -1359,7 +1357,11 @@ void MainBoard::perform(gcode::Command command)
         }
         break;
     case gcode::CommandType::SaveConfig:
-        status = core::Status::Rejected;
+        status = saveConfig();
+        if (status == core::Status::IoError) {
+            reply("!! save failed");
+            return;
+        }
         break;
     case gcode::CommandType::HeatersOff:
         status = setHotendTarget(0);
@@ -1584,6 +1586,51 @@ void MainBoard::finishCalibration(const thermal::PidGains& found)
     *at = '\0';
     reply(text);
     reply("ok");
+}
+
+// The copy in use is never written: a save that fails, or a power cut in it, leaves it whole.
+core::Status MainBoard::saveConfig()
+{
+    if ((!has_tuned_[BED] && !has_tuned_[HOTEND]) || ports_.latch.tripped() ||
+        state_ != core::TopState::Idle || underway() || updating() || holding_ || hotend_c_ != 0 ||
+        bed_.target() > 0.0F || reset_pending_) {
+        return core::Status::Rejected;
+    }
+    core::MachineConfig next = config_;
+    if (has_tuned_[BED]) {
+        next.bed.pid_kp = tuned_[BED].kp;
+        next.bed.pid_ki = tuned_[BED].ki;
+        next.bed.pid_kd = tuned_[BED].kd;
+    }
+    if (has_tuned_[HOTEND]) {
+        next.hotend.pid_kp = tuned_[HOTEND].kp;
+        next.hotend.pid_ki = tuned_[HOTEND].ki;
+        next.hotend.pid_kd = tuned_[HOTEND].kd;
+    }
+    const core::Status valid = validate(next);
+    if (valid != core::Status::Ok) {
+        return valid;
+    }
+    const storage::BlobBytes blob = storage::writeBlob(next, sequence_ + 1U);
+    const uint8_t target = static_cast<uint8_t>(1 - copy_);
+    storage::BlobBytes back{};
+    core::Status status = ports_.flash.erase(target);
+    if (status == core::Status::Ok) {
+        status = ports_.flash.write(target * static_cast<uint32_t>(hal::FLASH_SECTOR_BYTES),
+                                    blob.data(), blob.size());
+    }
+    if (status == core::Status::Ok) {
+        status = ports_.store.read(target, back.data(), back.size());
+    }
+    if (status == core::Status::Rejected) {
+        return status; // another holds the flash
+    }
+    if (status != core::Status::Ok || back != blob) {
+        return core::Status::IoError;
+    }
+    reset_at_ = ports_.clock.now() + RESET_DELAY;
+    reset_pending_ = true;
+    return core::Status::Ok;
 }
 
 void MainBoard::reportIgnored(const char* word)

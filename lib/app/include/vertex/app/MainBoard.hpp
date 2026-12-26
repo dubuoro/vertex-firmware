@@ -26,6 +26,7 @@
 #include "vertex/hal/ITickSource.hpp"
 #include "vertex/hal/IWatchdog.hpp"
 #include "vertex/motion/Motion.hpp"
+#include "vertex/storage/FlashGate.hpp"
 
 namespace vertex::app
 {
@@ -40,6 +41,7 @@ struct MainBoardPorts
     hal::IBoardReset& reset;
     hal::IStepOutput& steps;
     hal::IBlobStore& store;
+    storage::FlashGate& flash; // writes the copies `store` reads
     hal::IConsole& console;
     hal::IConsole& web_console; // the second source of command lines
     core::EstopLatch& latch;
@@ -167,6 +169,8 @@ class MainBoard
     void advanceHoming();
     [[nodiscard]] core::Status startCalibration(const gcode::Command& command);
     void pollCalibration();
+    // Writes the calibrated gains to the copy not in use, and resets the board (#263).
+    [[nodiscard]] core::Status saveConfig();
     void finishCalibration(const thermal::PidGains& found);
     void sendPeriodic();
     void sendFollowUp();
@@ -228,6 +232,8 @@ class MainBoard
     thermal::PidGains hotend_result_{};
     thermal::PidGains tuned_[2]{}; // kept for SAVE_CONFIG
     bool has_tuned_[2] = {false, false};
+    uint32_t sequence_ = 0; // of the copy the configuration was read from
+    int copy_ = 0;
     float awaited_bed_c_ = 0.0F;
     float e_mm_ = 0.0F; // the E the file reads where the last accepted line ends
     core::TopState state_ = core::TopState::Init;

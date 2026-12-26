@@ -23,6 +23,7 @@
 #include "vertex/hal/IDriverBus.hpp"
 #include "vertex/hal/IDriverEnable.hpp"
 #include "vertex/hal/IEndStops.hpp"
+#include "vertex/hal/IFlash.hpp"
 #include "vertex/hal/IFan.hpp"
 #include "vertex/hal/IHeater.hpp"
 #include "vertex/hal/IHeaterSensor.hpp"
@@ -601,7 +602,8 @@ class FakeConsole final : public hal::IConsole
     size_t in_head_ = 0, in_count_ = 0, out_head_ = 0, out_count_ = 0, answers_ = 0;
 };
 
-class FakeBlobStore final : public hal::IBlobStore
+// The two copies, readable as the store and writable as the flash under them (sector = copy).
+class FakeBlobStore final : public hal::IBlobStore, public hal::IFlash
 {
   public:
     static constexpr size_t COPY_BYTES = 256;
@@ -630,9 +632,32 @@ class FakeBlobStore final : public hal::IBlobStore
     }
     void failReads(bool fail) { fail_reads_ = fail; }
 
+    core::Status erase(uint32_t sector) override
+    {
+        VERTEX_ASSERT(sector < hal::BLOB_COPY_COUNT);
+        if (fail_writes_) {
+            return core::Status::IoError;
+        }
+        copies_[sector].fill(0xFF);
+        return core::Status::Ok;
+    }
+    core::Status write(uint32_t offset, const uint8_t* data, size_t size) override
+    {
+        const size_t copy = offset / hal::FLASH_SECTOR_BYTES;
+        const size_t at = offset % hal::FLASH_SECTOR_BYTES;
+        VERTEX_ASSERT(copy < hal::BLOB_COPY_COUNT && at + size <= COPY_BYTES);
+        if (fail_writes_) {
+            return core::Status::IoError;
+        }
+        std::memcpy(copies_[copy].data() + at, data, size);
+        return core::Status::Ok;
+    }
+    void failWrites(bool fail) { fail_writes_ = fail; }
+
   private:
     std::array<std::array<uint8_t, COPY_BYTES>, hal::BLOB_COPY_COUNT> copies_{};
     bool fail_reads_ = false;
+    bool fail_writes_ = false;
 };
 
 // Three TMC2209 on one wire, addresses 0 to 2, starting in the microstep that the pins gave on the
