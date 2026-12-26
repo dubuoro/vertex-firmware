@@ -71,8 +71,9 @@ equal in the two images of one checkout; it does not change with a document, a t
   changes. A toolhead takes a target above 0 only after one of 0 since its own start, so one that
   reset unseen stays off ([ADR 0031](../adr/0031-hotend-target-over-the-link.md)). The others are
   not in the messages above yet.
-- The toolhead sends `TEMP` each 500 ms after the handshake, latched or not. A reading that cannot
-  be a temperature sends none. The main board takes the value as unknown after 2 s without one.
+- The toolhead sends `TEMP` each 500 ms after the handshake, latched or not, with the mean of the
+  readings since the period before. A reading that cannot be a temperature sends none. The main
+  board takes the value as unknown after 2 s without one.
 
 ## 3. SYNC
 

@@ -3841,6 +3841,20 @@ void test_the_toolhead_reports_the_temperature_and_the_report_goes_stale()
     TEST_ASSERT_FALSE(rig.main.hotendReading().known);
 }
 
+// A frame carries the mean of the readings since the one before, not the last of them.
+void test_the_reported_temperature_is_the_mean_of_the_readings()
+{
+    static Rig rig;
+    rig.boot();
+    const uint32_t half = passesFor(rig, 0.025f);
+    for (uint32_t i = 0; i < 60; ++i) {
+        rig.tool_sensor.count = i % 2 == 0 ? 3900 : 3400; // 26 and 71 degC
+        rig.run(half);
+    }
+    TEST_ASSERT_TRUE(rig.main.hotendReading().known);
+    TEST_ASSERT_FLOAT_WITHIN(6.0f, 49.0f, rig.main.hotendReading().celsius);
+}
+
 // Types a line and returns what the console said last, after `passes`.
 const char* answer(Rig& rig, const char* line, uint32_t passes = 3)
 {
@@ -3894,8 +3908,8 @@ void test_m109_holds_the_line_until_the_temperature()
     TEST_ASSERT_EQUAL_UINT8(100, rig.main.hotendTarget());
     TEST_ASSERT_EQUAL_STRING("!! busy", answer(rig, "M104 S50"));
     TEST_ASSERT_EQUAL_STRING("ok T:26.4 /100.0", answer(rig, "M105"));
-    rig.tool_sensor.count = 2450; // about 100 degC
-    rig.run(passesFor(rig, 0.6f));
+    rig.tool_sensor.count = 2450;  // about 100 degC
+    rig.run(passesFor(rig, 1.1f)); // a whole period of the mean
     TEST_ASSERT_FLOAT_WITHIN(2.0f, 100.0f, rig.main.hotendReading().celsius);
     TEST_ASSERT_EQUAL_STRING("ok", rig.console.lastOutput());
     TEST_ASSERT_EQUAL_STRING("ok", answer(rig, "M109 S0"));
@@ -4456,6 +4470,7 @@ int main()
     RUN_TEST(test_a_circle_file_returns_to_where_it_started_and_puts_out_its_steps);
     RUN_TEST(test_a_sliced_file_runs_to_its_end_and_puts_out_its_steps);
     RUN_TEST(test_the_toolhead_reports_the_temperature_and_the_report_goes_stale);
+    RUN_TEST(test_the_reported_temperature_is_the_mean_of_the_readings);
     RUN_TEST(test_m104_sets_the_target_and_m105_reports_it);
     RUN_TEST(test_a_bed_target_is_refused_and_a_zero_is_ignored);
     RUN_TEST(test_m109_holds_the_line_until_the_temperature);

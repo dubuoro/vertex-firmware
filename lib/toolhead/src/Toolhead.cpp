@@ -143,12 +143,14 @@ void Toolhead::watchHeater(core::Tick now)
     const bool read = ports_.sensor.read(count) == core::Status::Ok;
     // With no reading that can be a temperature the hotend may be hot: the fan runs.
     const thermal::Limits limits{};
-    celsius_valid_ = read && count > limits.short_count && count < limits.open_count;
-    if (!celsius_valid_) {
+    if (!read || count <= limits.short_count || count >= limits.open_count) {
+        report_sum_ = 0.0f; // no mean across a reading that is none
+        report_count_ = 0;
         ports_.hotend_fan.set(255);
     } else {
         const float celsius = thermal::celsius(count);
-        celsius_ = celsius;
+        report_sum_ += celsius;
+        ++report_count_;
         if (celsius > FAN_ON_C) {
             ports_.hotend_fan.set(255);
         } else if (celsius < FAN_OFF_C) {
@@ -373,13 +375,21 @@ void Toolhead::handleFrame(const hal::CanFrame& frame)
 // Latched or not: a hotend stays hot after a stop. With no reading there is no frame.
 void Toolhead::reportTemp(core::Tick now)
 {
-    if (state_ == core::TopState::Init || mismatched_ || !celsius_valid_ || now < next_temp_) {
+    if (now < next_temp_) {
         return;
     }
     next_temp_ = now + TEMP_PERIOD;
+    // The mean of the period, so that the value shown moves less than one reading (#280).
+    const uint16_t readings = report_count_;
+    const float celsius = readings > 0 ? report_sum_ / static_cast<float>(readings) : 0.0f;
+    report_sum_ = 0.0f;
+    report_count_ = 0;
+    if (state_ == core::TopState::Init || mismatched_ || readings == 0) {
+        return;
+    }
     const float duty = heater_target_c_ > 0.0f ? heater_duty_ : 0.0f;
     // A frame not taken is left to the next period.
-    (void)ports_.can.send(proto::makeTemp(celsius_, static_cast<uint8_t>(duty * 255.0f + 0.5f)));
+    (void)ports_.can.send(proto::makeTemp(celsius, static_cast<uint8_t>(duty * 255.0f + 0.5f)));
 }
 
 void Toolhead::poll()
