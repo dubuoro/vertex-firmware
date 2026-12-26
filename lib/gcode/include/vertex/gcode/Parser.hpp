@@ -54,6 +54,7 @@ constexpr uint8_t PATH_CAPACITY = 96; // a line of the board is shorter
 struct Command
 {
     CommandType type = CommandType::None;
+    bool unknown = false;  // a refused line whose first word is no command; `name` says which
     uint8_t axis_mask = 0; // bit 0 X, bit 1 Y, bit 2 Z
     float value_mm[AXES] = {0.0F, 0.0F, 0.0F};
     bool has_feed = false;

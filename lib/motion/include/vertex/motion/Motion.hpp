@@ -67,6 +67,11 @@ class Motion
     void pause();
     // State context. Plays what is held, from rest. Rejected unless the state is Held.
     [[nodiscard]] core::Status resume();
+    // State context. Drops what is held and the moves queued behind it. Rejected unless the state
+    // is Held; done when dropping() is false, and then droppedAt() says where the axes stopped.
+    [[nodiscard]] core::Status drop();
+    bool dropping() const { return dropping_.load(std::memory_order_acquire); }
+    float droppedAt(uint8_t axis) const { return dropped_mm_[axis]; }
     // Held from the moment the brake has left the parts; None again if it left nothing to hold.
     PauseState pauseState() const { return pause_state_.load(); }
     // From the request to the end of the last brake, 0 before one.
@@ -179,6 +184,9 @@ class Motion
     // before it.
     static constexpr uint32_t ASK_PAUSE = 1;
     static constexpr uint32_t ASK_RESUME = 2;
+    static constexpr uint32_t ASK_DROP = 4;
+    std::atomic<bool> dropping_{false};
+    float dropped_mm_[core::AXIS_COUNT] = {}; // written before dropping_ is released
     std::atomic<uint32_t> asked_{0};
     std::atomic<bool> cutting_{false}; // from the request to the cut being made
     std::atomic<uint32_t> request_fill_{0};

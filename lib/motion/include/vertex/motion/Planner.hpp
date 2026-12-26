@@ -56,6 +56,13 @@ class Planner
     void setPosition(const float mm[core::AXIS_COUNT], uint8_t mask);
     // Drops every block held, popped or not. The position stays at the end of the last move added.
     void discard();
+    // With a brake stopped and all of it put out: drops what was not, and the position is where
+    // the axes stopped.
+    void drop();
+    float positionMm(uint8_t axis) const
+    {
+        return static_cast<float>(position_[axis]) / steps_per_mm_[axis];
+    }
     // Frees the n oldest popped blocks.
     void release(uint32_t n);
     uint32_t poppedCount() const { return popped_; }

@@ -34,7 +34,7 @@ class JobSource final : public hal::IConsole
     uint32_t line() const { return number_; }        // of the file, of the line handed over last
 
   private:
-    static constexpr size_t LINE = 96;  // the longest line the board takes, with its NUL
+    static constexpr size_t LINE = 96; // the longest line the board takes, with its NUL
     static constexpr size_t CHUNK = 256;
     // Read in one call at most, so that a long run of comments does not hold the state task.
     static constexpr size_t PER_CALL = 4096;

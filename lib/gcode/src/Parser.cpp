@@ -457,6 +457,7 @@ core::Status parse(const char* p, Command& out)
         return core::Status::Ok;
     }
     if (!readName(p, out.name)) {
+        out.unknown = true;
         return core::Status::Unsupported;
     }
     for (const Code& code : CODES) {
@@ -500,6 +501,7 @@ core::Status parse(const char* p, Command& out)
     for (const char* c = out.name; *c != '\0'; ++c) {
         extended = extended || *c == '_';
     }
+    out.unknown = true;
     return code || extended ? core::Status::Unsupported : core::Status::ParseError;
 }
 
@@ -510,7 +512,12 @@ core::Status parseLine(const char* line, Command& out)
     out = Command{};
     const core::Status status = parse(line, out);
     if (status != core::Status::Ok) {
-        out = Command{};
+        Command refused;
+        refused.unknown = out.unknown;
+        for (uint8_t i = 0; refused.unknown && i + 1U < NAME_CAPACITY; ++i) {
+            refused.name[i] = out.name[i];
+        }
+        out = refused;
     }
     return status;
 }

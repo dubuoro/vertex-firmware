@@ -229,7 +229,8 @@ extern "C" void app_main()
             restarting = false;
             // A move or an update of the toolhead started since it was asked stops it: a reset
             // inside a command of the update leaves the bootloader deaf.
-            if (board.state() != vertex::core::TopState::Active && !board.updating()) {
+            if (board.state() != vertex::core::TopState::Active && !board.updating() &&
+                board.facets().job == vertex::core::JobState::None) {
                 reset.reset();
             }
         }

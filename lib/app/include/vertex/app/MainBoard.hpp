@@ -5,6 +5,7 @@
 #include "vertex/app/BedHeater.hpp"
 #include "vertex/app/ExtrusionStream.hpp"
 #include "vertex/app/Homing.hpp"
+#include "vertex/app/JobSource.hpp"
 #include "vertex/app/ToolheadUpdate.hpp"
 #include "vertex/core/EstopLatch.hpp"
 #include "vertex/core/FlashInterlock.hpp"
@@ -22,6 +23,7 @@
 #include "vertex/hal/IDriverBus.hpp"
 #include "vertex/hal/IDriverEnable.hpp"
 #include "vertex/hal/IEndStops.hpp"
+#include "vertex/hal/IJobFile.hpp"
 #include "vertex/hal/IStepOutput.hpp"
 #include "vertex/hal/ITickSource.hpp"
 #include "vertex/hal/IWatchdog.hpp"
@@ -50,6 +52,7 @@ struct MainBoardPorts
     hal::IEndStops& endstops;
     hal::IHeaterSensor& bed_sensor; // the thermistor of the bed
     hal::IHeater& bed_heater;
+    hal::IJobFile& job_file;                     // of the card, read by a job
     motion::IExtrusionSink* extrusion = nullptr; // where motion puts E
     ExtrusionStream* stream = nullptr;           // what sends it, of the same object on the board
 };
@@ -65,6 +68,9 @@ struct MainBoardSettings
     // None in an image built without the toolhead's, which then refuses the update.
     ToolheadImage toolhead_image = {};
 };
+
+// How the last job ended; None before one ends and while one runs.
+enum class JobResult : uint8_t { None, Complete, Cancelled, Error };
 
 // The composition root of the main board for the walking skeleton (#30): boot into INIT, read and
 // validate the configuration, the handshake with the toolhead, IDLE, moves of up to three axes from
@@ -86,6 +92,7 @@ class MainBoard
     core::TopState state() const { return state_; }
     const core::Facets& facets() const { return facets_; }
     core::LinkState link() const { return link_; }
+    JobResult jobResult() const { return job_result_; }
     // The state the toolhead last reported in its hello, which answers every one the main board
     // sends (link §2). Not known until the first answer, and not cleared by a silence.
     // The update under way, or done and waiting for the reset of this board: no link is kept, and
@@ -127,6 +134,19 @@ class MainBoard
     void reportToolheadDrops(uint32_t dropped);
     void trySendEstop();
     void runLine(const char* line, hal::IConsole& from);
+    // A line of a console while a job runs: it tunes the job and moves nothing.
+    void runOperatorLine(const gcode::Command& command);
+    void runPending();
+    [[nodiscard]] core::Status startJob(const gcode::Command& command);
+    [[nodiscard]] core::Status pauseJob();
+    [[nodiscard]] core::Status resumeJob();
+    // Ends the job: the move under way is braked and what is queued dropped, then finishJob().
+    void endJob(JobResult result, const char* why);
+    void stopJob();
+    void setJobMessage(const char* text); // said when the job has ended
+    void finishJob(JobResult result);
+    void pollJob();
+    bool jobActive() const { return facets_.job != core::JobState::None; }
     // Answers the line being run, on the console it came from.
     void reply(const char* text) { reply_->writeLine(text); }
     // A line that answers no command goes to every console.
@@ -236,6 +256,14 @@ class MainBoard
     int copy_ = 0;
     float awaited_bed_c_ = 0.0F;
     float e_mm_ = 0.0F; // the E the file reads where the last accepted line ends
+    JobSource job_;
+    JobResult job_result_ = JobResult::None;
+    JobResult ending_ = JobResult::None;           // not None while the move of an ended job stops
+    char job_message_[96] = {};                    // said when the job has ended
+    enum class Drop : uint8_t { No, Asked, Done }; // of what an ended job had queued
+    Drop job_drop_ = Drop::No;
+    gcode::Command pending_{}; // an operator line that waits for room, ahead of the file
+    hal::IConsole* pending_by_ = nullptr;
     core::TopState state_ = core::TopState::Init;
     core::Facets facets_{};
     core::LinkState link_ = core::LinkState::Down;

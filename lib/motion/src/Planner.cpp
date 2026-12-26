@@ -355,6 +355,20 @@ void Planner::discard()
     front_lock_v2_ = 0.0F;
 }
 
+void Planner::drop()
+{
+    for (uint32_t i = 0; i < count_; ++i) {
+        const Block& b = slot(i);
+        for (uint8_t a = 0; a < core::AXIS_COUNT; ++a) {
+            const int32_t rest = b.k_last[a] - b.k_first[a];
+            position_[a] -= b.steps[a] < 0 ? -rest : rest;
+        }
+    }
+    discard();
+    have_last_ = false;
+    e_rem_ = 0.0F;
+}
+
 void Planner::release(uint32_t n)
 {
     head_ = (head_ + n) % CAPACITY;

@@ -4,6 +4,7 @@
 #include <cstring>
 
 #include "vertex/app/config_validation.hpp"
+#include "vertex/app/job_text.hpp"
 #include "vertex/app/state_table.hpp"
 #include "vertex/proto/Messages.hpp"
 #include "vertex/proto/Tmc2209.hpp"
@@ -114,7 +115,8 @@ constexpr core::Ticks RESET_DELAY{200'000}; // 100 ms
 
 MainBoard::MainBoard(const MainBoardPorts& ports, const MainBoardSettings& settings)
     : ports_(ports), settings_(settings), bed_(ports.bed_sensor, ports.bed_heater, ports.latch),
-      update_(ports.can, ports.clock), reply_(&ports.console), held_by_(&ports.console)
+      update_(ports.can, ports.clock), reply_(&ports.console), held_by_(&ports.console),
+      job_(ports.job_file)
 {
 }
 
@@ -1178,6 +1180,9 @@ void MainBoard::notify(const char* text)
 {
     ports_.console.writeLine(text);
     ports_.web_console.writeLine(text);
+    if (jobActive() && text[0] == '!' && text[1] == '!') {
+        job_.writeLine(text); // ends it
+    }
 }
 
 void MainBoard::runLine(const char* line, hal::IConsole& from)
@@ -1185,16 +1190,42 @@ void MainBoard::runLine(const char* line, hal::IConsole& from)
     reply_ = &from;
     gcode::Command command;
     const core::Status parsed = gcode::parseLine(line, command);
+    const bool from_job = &from == &job_;
     if (parsed != core::Status::Ok) {
+        // As Klipper: a command not known is said, and the file goes on.
+        if (from_job && command.unknown) {
+            char text[96];
+            composeJobText(text, sizeof text, "// unknown command at line ", job_.line(),
+                           command.name);
+            notify(text);
+            job_.answered();
+            return;
+        }
         reply(errorText(parsed));
         return;
     }
     if (command.type == gcode::CommandType::None) {
+        if (from_job) {
+            job_.answered();
+        }
         return;
     }
     // A reset on its way would cut what started here.
     if ((updating() || reset_pending_) && command.type != gcode::CommandType::EmergencyStop) {
         reply("!! busy");
+        return;
+    }
+    // A file does not reset, rewrite or recalibrate the board that reads it.
+    if (from_job && (command.type == gcode::CommandType::SaveConfig ||
+                     command.type == gcode::CommandType::PidCalibrate ||
+                     command.type == gcode::CommandType::ToolheadUpdate ||
+                     command.type == gcode::CommandType::ToolheadReset ||
+                     command.type == gcode::CommandType::SetPosition)) {
+        reply(errorText(core::Status::Rejected));
+        return;
+    }
+    if (jobActive() && !from_job) {
+        runOperatorLine(command);
         return;
     }
     // While a line waits, only what stops or restarts the motion passes it, and the modes of the
@@ -1259,7 +1290,7 @@ bool MainBoard::mustWait(const gcode::Command& command) const
 void MainBoard::perform(gcode::Command command)
 {
     core::Status status = core::Status::Ok;
-    interpreter_.select(reply_ == &ports_.web_console ? 1U : 0U);
+    interpreter_.select(reply_ == &ports_.web_console ? 1U : (reply_ == &job_ ? 2U : 0U));
     switch (command.type) {
     case gcode::CommandType::None:
     case gcode::CommandType::Accepted:
@@ -1424,10 +1455,20 @@ void MainBoard::perform(gcode::Command command)
         }
         break;
     case gcode::CommandType::Pause:
-        status = pauseMove();
+        status = jobActive() ? pauseJob() : pauseMove();
         break;
     case gcode::CommandType::Resume:
-        status = resumeMove();
+        status = jobActive() ? resumeJob() : resumeMove();
+        break;
+    case gcode::CommandType::PrintFile:
+        status = startJob(command);
+        break;
+    case gcode::CommandType::CancelPrint:
+        if (!jobActive() || ending_ != JobResult::None) {
+            status = core::Status::Rejected;
+        } else {
+            endJob(JobResult::Cancelled, "// job cancelled");
+        }
         break;
     }
     reply(status == core::Status::Ok ? "ok" : errorText(status));
@@ -1439,6 +1480,10 @@ void MainBoard::retryHeld()
         return;
     }
     reply_ = held_by_;
+    // A paused job starts nothing: its line that waits, unless it is a wait already under way.
+    if (held_by_ == &job_ && facets_.job == core::JobState::Paused && !dwelling_ && !heating_) {
+        return;
+    }
     if (!dwelling_ && !heating_ && !calibrating_ && mustWait(held_)) {
         return;
     }
@@ -1786,7 +1831,10 @@ void MainBoard::poll()
         }
         facets_.activity = core::Activity::None;
         facets_.homed_mask = 0;
-        facets_.job = core::JobState::None;
+        if (jobActive()) {
+            setJobMessage("// job ended: estop");
+            finishJob(JobResult::Error);
+        }
         if (ports_.latch.reason() != core::EstopReason::Remote && !estop_sent_) {
             estop_notify_pending_ = true;
         }
@@ -1812,7 +1860,9 @@ void MainBoard::poll()
     pollMotionBeat();
     finishMoveIfDone();
     releaseMotionIfStopped();
-    retryHeld(); // last: the answer goes in the pass that makes the room or ends the moves
+    runPending();
+    retryHeld(); // the answer goes in the pass that makes the room or ends the moves
+    pollJob();   // last: it takes the next line of the file as soon as the last is answered
 }
 
 } // namespace vertex::app

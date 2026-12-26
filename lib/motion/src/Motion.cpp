@@ -32,6 +32,7 @@ void Motion::init(const core::MachineConfig& config, IExtrusionSink* sink)
     pause_state_.store(PauseState::None);
     asked_.store(0);
     cutting_.store(false);
+    dropping_.store(false);
     last_pause_ticks_.store(0);
     publishFan(0);
     for (uint8_t a = 0; a < core::AXIS_COUNT; ++a) {
@@ -190,6 +191,16 @@ core::Status Motion::resume()
     return core::Status::Ok;
 }
 
+core::Status Motion::drop()
+{
+    if (pause_state_.load() != PauseState::Held) {
+        return core::Status::Rejected;
+    }
+    dropping_.store(true, std::memory_order_release);
+    asked_.fetch_or(ASK_DROP);
+    return core::Status::Ok;
+}
+
 bool Motion::ready() const
 {
     return restarts_.load() == 0 && !cutting_.load() && parts_.size() > 0;
@@ -259,6 +270,19 @@ void Motion::service()
     // A restart still queued comes first: the pause was asked of the stream it starts.
     if (restarts_.load() == 0) {
         const uint32_t asked = asked_.exchange(0);
+        if ((asked & ASK_DROP) != 0) {
+            while (requests_.peek(0) != nullptr) {
+                requests_.drop(); // no restart among them: none is queued here
+            }
+            planner_.drop();
+            braking_ = false;
+            for (uint8_t a = 0; a < core::AXIS_COUNT; ++a) {
+                dropped_mm_[a] = planner_.positionMm(a);
+            }
+            planning_.store(false);
+            pause_state_.store(PauseState::None);
+            dropping_.store(false, std::memory_order_release);
+        }
         if ((asked & ASK_RESUME) != 0) {
             planner_.resume();
             braking_ = false;
