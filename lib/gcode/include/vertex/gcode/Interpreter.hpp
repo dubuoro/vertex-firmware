@@ -12,8 +12,14 @@ namespace vertex::gcode
 class Interpreter
 {
   public:
-    static constexpr uint8_t SOURCES = 2;
+    static constexpr uint8_t SOURCES = 3; // the two consoles and the file of a job
 
+    // The modes of a source back to those at boot, and nothing saved.
+    void reset(uint8_t source)
+    {
+        modes_[source] = Modes{};
+        has_saved_[source] = false;
+    }
     // Whose modes the next apply() reads and changes. Below SOURCES.
     void select(uint8_t source) { source_ = source; }
     // Applies a mode change, or turns a Move into machine mm and a feed. `position_mm` is where the

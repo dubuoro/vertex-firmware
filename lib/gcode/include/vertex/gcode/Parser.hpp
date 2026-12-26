@@ -42,11 +42,14 @@ enum class CommandType : uint8_t {
     HeatersOff,      // TURN_OFF_HEATERS
     PidCalibrate,    // PID_CALIBRATE: the heater in bed, the target in celsius
     SaveConfig,      // SAVE_CONFIG: write the calibrated gains
+    PrintFile,       // SDCARD_PRINT_FILE: start a job from the file at `path`
+    CancelPrint,     // CANCEL_PRINT: end the job
     Ignored,         // slicer lines; `name` says which
 };
 
 constexpr uint8_t AXES = 3;
 constexpr uint8_t NAME_CAPACITY = 32;
+constexpr uint8_t PATH_CAPACITY = 96; // a line of the board is shorter
 
 struct Command
 {
@@ -67,6 +70,7 @@ struct Command
     float celsius = 0.0F;          // a temperature target, 0 for off
     bool bed = false;              // the heater of a PID_CALIBRATE
     char name[NAME_CAPACITY] = {}; // the first word, upper case
+    char path[PATH_CAPACITY] = {}; // of SDCARD_PRINT_FILE, from the root of the card
 };
 
 // The subset of gcode §3. Letters may be either case and `;` starts a comment. A number
