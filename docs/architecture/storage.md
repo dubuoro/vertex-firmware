@@ -103,6 +103,8 @@ One upload is served and one waits; a further one is refused.
 - An upload is written to `.upload.part` and renamed when whole, over a file of that name. A cut, a
   refusal or a write error removes it. A reset leaves it, and the next upload writes over it.
 - An upload of under 10 KB in 10 s is refused, as it holds the turn of the others.
+- An upload is taken at 100 KB/s at most: the card task waits between pieces, since core 0 has no
+  time left for an upload at full speed ([resources](resources.md) §3).
 - During a job every change is refused, and an upload under way when one starts is refused. Listing
   goes on.
 - A folder is answered in one message of up to 32 KB; one that does not fit is an error.

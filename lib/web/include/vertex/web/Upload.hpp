@@ -25,6 +25,8 @@ class Upload
     // Counts what arrived at `now`. False, and refused, once under 10 KB arrive in 10 s: one
     // upload is served at a time, and this one holds the turn of the others.
     bool keepsPace(core::Tick now, size_t received);
+    // How long the receiver waits after `received` bytes to stay under RATE.
+    core::Ticks holdFor(core::Tick now, size_t received);
     // A job started, or the connection was cut.
     void refuse(int status, const char* message);
     // Places the file or discards it, writes the body of the HTTP answer and the notification of
@@ -36,6 +38,8 @@ class Upload
     enum class Part : uint8_t { Other, File, Root, Path };
     static constexpr size_t BUFFER = 1024; // the longest headers of a part
     static constexpr size_t BOUNDARY = 70; // RFC 2046
+    // Bytes a second. Faster leaves core 0 no time and the watchdog resets the board (#312).
+    static constexpr uint64_t RATE = 102400;
 
     // Takes what it can of buffer_; false when more is needed or the upload is refused.
     bool step();
@@ -56,6 +60,7 @@ class Upload
     uint32_t size_ = 0;
     core::Tick window_{}; // when the count of the pace started
     size_t arrived_ = 0;  // since then
+    core::Tick due_{};    // when what arrived is paid at RATE
     bool pacing_ = false;
     bool filed_ = false; // the temporary file holds one
     int status_ = 0;     // of a refusal, 0 with none
