@@ -421,6 +421,58 @@ void test_a_code_needs_no_space_and_may_have_leading_zeros()
     TEST_ASSERT_EQUAL(CommandType::EmergencyStop, c.type);
 }
 
+void test_the_lines_of_a_job_are_read()
+{
+    Command c;
+    TEST_ASSERT_EQUAL(Status::Ok, parseLine("SDCARD_PRINT_FILE FILENAME=cube.gcode", c));
+    TEST_ASSERT_TRUE(c.type == CommandType::PrintFile);
+    TEST_ASSERT_EQUAL_STRING("cube.gcode", c.path);
+    TEST_ASSERT_EQUAL(Status::Ok,
+                      parseLine("sdcard_print_file filename=\"my parts/Cube 1.gcode\"", c));
+    TEST_ASSERT_EQUAL_STRING("my parts/Cube 1.gcode", c.path);
+    TEST_ASSERT_EQUAL(Status::Ok, parseLine("CANCEL_PRINT", c));
+    TEST_ASSERT_TRUE(c.type == CommandType::CancelPrint);
+}
+
+void test_a_path_that_is_not_under_the_card_is_refused()
+{
+    Command c;
+    const char* const bad[] = {"SDCARD_PRINT_FILE",
+                               "SDCARD_PRINT_FILE FILENAME=",
+                               "SDCARD_PRINT_FILE FILENAME=../a.gcode",
+                               "SDCARD_PRINT_FILE FILENAME=a/../b.gcode",
+                               "SDCARD_PRINT_FILE FILENAME=a\\b.gcode",
+                               "SDCARD_PRINT_FILE FILENAME=\"a.gcode",
+                               "SDCARD_PRINT_FILE FILENAME=a.gcode more",
+                               "SDCARD_PRINT_FILE NAME=a.gcode"};
+    for (const char* line : bad) {
+        TEST_ASSERT_EQUAL_MESSAGE(Status::ParseError, parseLine(line, c), line);
+    }
+    TEST_ASSERT_EQUAL(Status::Ok, parseLine("SDCARD_PRINT_FILE FILENAME=a..b.gcode", c));
+    // Not cut at a `;` of the name: another file would be printed.
+    TEST_ASSERT_EQUAL(Status::Ok, parseLine("SDCARD_PRINT_FILE FILENAME=part;v2.gcode", c));
+    TEST_ASSERT_EQUAL_STRING("part;v2.gcode", c.path);
+}
+
+void test_the_modes_of_a_source_are_reset_alone()
+{
+    gcode::Interpreter interpreter;
+    const float at[gcode::AXES] = {10.0F, 0.0F, 0.0F};
+    Command c;
+    for (uint8_t source = 0; source < gcode::Interpreter::SOURCES; ++source) {
+        interpreter.select(source);
+        TEST_ASSERT_EQUAL(Status::Ok, parseLine("G91", c));
+        TEST_ASSERT_EQUAL(Status::Ok, interpreter.apply(c, at, 0.0F));
+    }
+    interpreter.reset(2);
+    for (uint8_t source = 0; source < 3; ++source) {
+        interpreter.select(source);
+        TEST_ASSERT_EQUAL(Status::Ok, parseLine("G1 X1", c));
+        TEST_ASSERT_EQUAL(Status::Ok, interpreter.apply(c, at, 0.0F));
+        TEST_ASSERT_EQUAL_FLOAT(source == 2 ? 1.0F : 11.0F, c.value_mm[0]);
+    }
+}
+
 int main()
 {
     UNITY_BEGIN();
@@ -451,5 +503,8 @@ int main()
     RUN_TEST(test_the_feed_is_modal_and_scaled_by_the_speed_factor);
     RUN_TEST(test_relative_mode_and_the_offset_give_machine_targets);
     RUN_TEST(test_a_code_needs_no_space_and_may_have_leading_zeros);
+    RUN_TEST(test_the_lines_of_a_job_are_read);
+    RUN_TEST(test_a_path_that_is_not_under_the_card_is_refused);
+    RUN_TEST(test_the_modes_of_a_source_are_reset_alone);
     return UNITY_END();
 }

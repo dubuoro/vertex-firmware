@@ -2,14 +2,17 @@
 
 #include <atomic>
 #include <cstdint>
+#include <memory>
 
 #include "esp_cpu.h"
+#include "esp_heap_caps.h"
 #include "esp_rom_sys.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
 #include "Platform.hpp"
 #include "vertex/core/Heartbeat.hpp"
+#include "vertex/core/assertion.hpp"
 
 namespace vertex::platform
 {
@@ -106,6 +109,13 @@ void motionTask(void* context)
 }
 
 } // namespace
+
+motion::Motion::Store& motionStore()
+{
+    void* const memory = heap_caps_malloc(sizeof(motion::Motion::Store), MALLOC_CAP_SPIRAM);
+    VERTEX_ALWAYS_ASSERT(memory != nullptr);
+    return *new (memory) motion::Motion::Store{};
+}
 
 core::Status startMotionTask(motion::Motion& motion, StepOutput& steps,
                              const hal::ITickSource& clock,

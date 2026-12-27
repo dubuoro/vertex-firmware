@@ -1,6 +1,6 @@
 # Storage
 
-What the main board keeps in its 16 MB of flash, how an update rolls back, and how a print state
+What the main board keeps in its 16 MB of flash and on its SD card, how an update rolls back, and how a print state
 survives a power cut without a flash write while the machine moves. This document is the design as it
 is now; the reasoning and the measurements are in [ADR 0009](../adr/0009-flash-layout.md) and the
 [phase 0 report](../phases/00-spikes.md) (#25). The cuts of the measurements are resets of the chip,
@@ -81,3 +81,11 @@ through the ESP-IDF functions would be refused and counted.
 - The `config` partition and where the toolhead keeps its own configuration (#24).
 - A real power cut, an image different from the running one, and a print state written while the
   planner is running: none was measured.
+
+## 7. The SD card
+
+A FAT card on SPI2 at 20 MHz ([hardware](hardware.md)) holds the files of jobs. It is mounted at
+boot; with no card, or one that does not mount, the console says `sd not mounted`, the board works
+without it and a job ends with `read failed`. A card put in later is seen after a restart. A task of
+its own reads a file ahead into 4 KB, so that no other task waits for the card. Nothing is written to
+the card.

@@ -29,6 +29,8 @@ class Planner
     static constexpr float MIN_JOB_ACCEL_MM_S2 = 50.0F;
     static constexpr float MIN_BLOCK_S = 71.0e-6F;
 
+    // The queue is the caller's: large, and only this context touches it.
+    explicit Planner(Block (&queue)[CAPACITY]) : queue_(queue) {}
     // Empties the queue and takes the position as zero.
     void init(const core::MachineConfig& config);
 
@@ -56,6 +58,13 @@ class Planner
     void setPosition(const float mm[core::AXIS_COUNT], uint8_t mask);
     // Drops every block held, popped or not. The position stays at the end of the last move added.
     void discard();
+    // With a brake stopped and all of it put out: drops what was not, and the position is where
+    // the axes stopped.
+    void drop();
+    float positionMm(uint8_t axis) const
+    {
+        return static_cast<float>(position_[axis]) / steps_per_mm_[axis];
+    }
     // Frees the n oldest popped blocks.
     void release(uint32_t n);
     uint32_t poppedCount() const { return popped_; }
@@ -82,7 +91,7 @@ class Planner
     void push(const int32_t delta[LANES], float feed_mm_s, float e_ratio, bool follows);
     void recalculate(uint32_t added);
 
-    Block queue_[CAPACITY];
+    Block (&queue_)[CAPACITY];
     uint32_t head_ = 0;   // the oldest block held, popped or not
     uint32_t popped_ = 0; // popped and not released
     uint32_t count_ = 0;  // not popped

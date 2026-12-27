@@ -142,6 +142,28 @@ than `T0` and a heater other than `extruder` and `heater_bed` are `!! unsupporte
 These are answered `// ignored:` with the word, then `ok`, and their words are not read: `M73`,
 `M221`, `EXCLUDE_OBJECT_DEFINE`, `EXCLUDE_OBJECT_START` and `EXCLUDE_OBJECT_END`.
 
+### 3.7 Jobs from the SD card
+
+| Command             | Words       | Behaviour                                                                        |
+| ------------------- | ----------- | -------------------------------------------------------------------------------- |
+| `SDCARD_PRINT_FILE` | `FILENAME=` | Start the file, from the root of the card. Quotes allow spaces. Only from `IDLE` |
+| `CANCEL_PRINT`      | not read    | End the job: the move under way is braked and what is queued is dropped          |
+
+A name with `..` or a backslash is `!! parse`. The file is read line by line as a third console, with
+its own distance modes and feed; comments are dropped before the limit of 95 characters. `M25` and
+`M24` pause and resume it, with the head where it stops. What the job becomes is in
+[state](state.md) §8.
+
+- A command of the file that is not in this document is said as
+  `// unknown command at line N: NAME`, and the file goes on.
+- Any other `!!` answer to a line of the file, or a `!!` notice, ends the job. So do `SAVE_CONFIG`,
+  `PID_CALIBRATE`, `UPDATE_TOOLHEAD`, `M998` and `M999` in a file.
+- A console takes, while a job runs: `M112`, `M25`, `M24`, `CANCEL_PRINT`, `M104`, `M140`, `M106`,
+  `M107`, `M220`, `M204`, `SET_VELOCITY_LIMIT`, `M900`, `SET_PRESSURE_ADVANCE`, `M105`, `M114`,
+  `M115`, `TURN_OFF_HEATERS` and the ignored lines. Any other line is `!! busy`. One that needs room
+  in the queue waits ahead of the next line of the file.
+- An `M104` or `M140` of a console replaces the target that an `M109` or `M190` of the file waits for.
+
 ## 4. Scripts of the web interface
 
 A script of `printer.gcode.script` is sent line by line, each after the `ok` of the one before,

@@ -1,5 +1,7 @@
 #include "vertex/gcode/Parser.hpp"
 
+#include <cstddef>
+
 namespace vertex::gcode
 {
 
@@ -121,6 +123,8 @@ constexpr Code CODES[] = {
     {"SAVE_GCODE_STATE", CommandType::SaveState},
     {"RESTORE_GCODE_STATE", CommandType::RestoreState},
     {"UPDATE_TOOLHEAD", CommandType::ToolheadUpdate},
+    {"SDCARD_PRINT_FILE", CommandType::PrintFile},
+    {"CANCEL_PRINT", CommandType::CancelPrint},
     {"EXCLUDE_OBJECT_DEFINE", CommandType::Ignored},
     {"EXCLUDE_OBJECT_START", CommandType::Ignored},
     {"EXCLUDE_OBJECT_END", CommandType::Ignored},
@@ -316,6 +320,48 @@ core::Status parseHeaterTemperature(const char* p, Command& out)
     return calibrate && !target ? core::Status::ParseError : core::Status::Ok;
 }
 
+// SDCARD_PRINT_FILE FILENAME=name, in quotes when it has spaces. The path comes from outside and
+// stays under the root of the card: no `..` part and no backslash.
+core::Status parsePrintFile(const char* p, Command& out)
+{
+    while (isSpace(*p)) {
+        ++p;
+    }
+    for (const char* key = "FILENAME="; *key != '\0'; ++key, ++p) {
+        if (upper(*p) != *key) {
+            return core::Status::ParseError;
+        }
+    }
+    const bool quoted = *p == '"';
+    if (quoted) {
+        ++p;
+    }
+    size_t length = 0;
+    // A `;` of the name is part of it: cut there, another file would be printed.
+    while (*p != '\0' && (quoted ? *p != '"' : !isSpace(*p))) {
+        if (*p == '\\' || length + 1U >= PATH_CAPACITY) {
+            return core::Status::ParseError;
+        }
+        out.path[length++] = *p++;
+    }
+    if (quoted && *p++ != '"') {
+        return core::Status::ParseError;
+    }
+    while (isSpace(*p)) {
+        ++p;
+    }
+    if (length == 0 || (*p != '\0' && *p != ';')) {
+        return core::Status::ParseError;
+    }
+    for (size_t i = 0; i + 1 < length; ++i) {
+        if (out.path[i] == '.' && out.path[i + 1] == '.' && (i == 0 || out.path[i - 1] == '/') &&
+            (i + 2 == length || out.path[i + 2] == '/')) {
+            return core::Status::ParseError;
+        }
+    }
+    return core::Status::Ok;
+}
+
 // The words of a G or M code.
 core::Status parseWords(const char* p, Command& out)
 {
@@ -414,6 +460,7 @@ core::Status parse(const char* p, Command& out)
         return core::Status::Ok;
     }
     if (!readName(p, out.name)) {
+        out.unknown = true;
         return core::Status::Unsupported;
     }
     for (const Code& code : CODES) {
@@ -427,8 +474,11 @@ core::Status parse(const char* p, Command& out)
             // MOVE=1 of a restore moves nothing.
             if (code.type == CommandType::Ignored || code.type == CommandType::SaveState ||
                 code.type == CommandType::RestoreState || code.type == CommandType::HeatersOff ||
-                code.type == CommandType::SaveConfig) {
+                code.type == CommandType::SaveConfig || code.type == CommandType::CancelPrint) {
                 return core::Status::Ok;
+            }
+            if (code.type == CommandType::PrintFile) {
+                return parsePrintFile(p, out);
             }
             if (same(code.name, "SET_PRESSURE_ADVANCE")) {
                 return parsePressureAdvance(p, out);
@@ -454,6 +504,7 @@ core::Status parse(const char* p, Command& out)
     for (const char* c = out.name; *c != '\0'; ++c) {
         extended = extended || *c == '_';
     }
+    out.unknown = true;
     return code || extended ? core::Status::Unsupported : core::Status::ParseError;
 }
 
@@ -464,7 +515,12 @@ core::Status parseLine(const char* line, Command& out)
     out = Command{};
     const core::Status status = parse(line, out);
     if (status != core::Status::Ok) {
-        out = Command{};
+        Command refused;
+        refused.unknown = out.unknown;
+        for (uint8_t i = 0; refused.unknown && i + 1U < NAME_CAPACITY; ++i) {
+            refused.name[i] = out.name[i];
+        }
+        out = refused;
     }
     return status;
 }

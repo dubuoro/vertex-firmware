@@ -20,8 +20,10 @@ void tearDown() {}
 namespace
 {
 
-Motion engine; // static: the planner and the prepared parts
-motion::Planner reference;
+Motion::Store engine_store; // static: the planner queue and the prepared parts
+Motion engine{engine_store};
+motion::Block reference_queue[motion::Planner::CAPACITY];
+motion::Planner reference{reference_queue};
 
 constexpr uint64_t FIRST_TICK = motion::RING_TICKS + motion::LEAD_TICKS;
 

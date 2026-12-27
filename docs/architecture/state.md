@@ -172,7 +172,24 @@ the latch and restarts at `INIT`. It is not a `clear`.
 `complete` and `cancelled` are not internal states; `web` derives them from the result of the last
 job and keeps it. `clear` is offered as `RESTART`, and the reset of the board as `FIRMWARE_RESTART`.
 
-## 8. Not decided
+## 8. A job
+
+The job facet is `RUNNING` or `PAUSED` while the top state goes between `IDLE` and `ACTIVE` as each
+line of the file asks. It starts from `IDLE`, and ends in one of three results, kept until the next
+start:
+
+| Result      | When                                                                       | Heaters and part cooler |
+| ----------- | -------------------------------------------------------------------------- | ----------------------- |
+| `complete`  | The file ended and its last move reached the pins                          | As the file left them   |
+| `cancelled` | `CANCEL_PRINT`                                                             | Off                     |
+| `error`     | A refused line, a lost driver, a card that failed, a line too long, a stop | Off                     |
+
+A cancel or an error brakes the move under way along its path and drops what is queued once the
+brake is held, so the axes stay homed at a known position. The move ends when the brake has reached
+the pins. A homing under way stops at once. A pause takes no new line of the file; a move under way
+is braked and held, and a wait under way goes on.
+
+## 9. Not decided
 
 - A main board whose toolhead never answers the handshake stays in `INIT` and asks again; whether it gives
   up is not decided ([link messages](link.md) §2).

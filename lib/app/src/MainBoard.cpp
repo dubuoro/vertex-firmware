@@ -4,6 +4,7 @@
 #include <cstring>
 
 #include "vertex/app/config_validation.hpp"
+#include "vertex/app/job_text.hpp"
 #include "vertex/app/state_table.hpp"
 #include "vertex/proto/Messages.hpp"
 #include "vertex/proto/Tmc2209.hpp"
@@ -114,7 +115,8 @@ constexpr core::Ticks RESET_DELAY{200'000}; // 100 ms
 
 MainBoard::MainBoard(const MainBoardPorts& ports, const MainBoardSettings& settings)
     : ports_(ports), settings_(settings), bed_(ports.bed_sensor, ports.bed_heater, ports.latch),
-      update_(ports.can, ports.clock), reply_(&ports.console), held_by_(&ports.console)
+      update_(ports.can, ports.clock), reply_(&ports.console), held_by_(&ports.console),
+      job_(ports.job_file)
 {
 }
 
@@ -439,7 +441,7 @@ void MainBoard::sendPeriodic()
     }
     hal::CanFrame frame;
     if (state_ == core::TopState::Init && config_ok_) {
-        // No answer is not an error yet: the main board stays in INIT and asks again (state §8).
+        // No answer is not an error yet: the main board stays in INIT and asks again (state §9).
         // MAIN_BOOT first: the toolhead is told before an answer of it can end INIT (ADR 0029).
         if (ports_.can.send(proto::makeMainBoot()) != core::Status::Ok) {
             return;
@@ -1124,7 +1126,8 @@ void MainBoard::advanceHoming()
 
 void MainBoard::finishMoveIfDone()
 {
-    if (!underway() || ports_.latch.tripped()) {
+    // A job that is dropping its queue reads where the move stopped before it ends.
+    if (!underway() || ports_.latch.tripped() || job_drop_ == Drop::Asked) {
         return;
     }
     if (ports_.motion.starved()) {
@@ -1178,6 +1181,9 @@ void MainBoard::notify(const char* text)
 {
     ports_.console.writeLine(text);
     ports_.web_console.writeLine(text);
+    if (jobActive() && text[0] == '!' && text[1] == '!') {
+        job_.writeLine(text); // ends it
+    }
 }
 
 void MainBoard::runLine(const char* line, hal::IConsole& from)
@@ -1185,16 +1191,42 @@ void MainBoard::runLine(const char* line, hal::IConsole& from)
     reply_ = &from;
     gcode::Command command;
     const core::Status parsed = gcode::parseLine(line, command);
+    const bool from_job = &from == &job_;
     if (parsed != core::Status::Ok) {
+        // As Klipper: a command not known is said, and the file goes on.
+        if (from_job && command.unknown) {
+            char text[96];
+            composeJobText(text, sizeof text, "// unknown command at line ", job_.line(),
+                           command.name);
+            notify(text);
+            job_.answered();
+            return;
+        }
         reply(errorText(parsed));
         return;
     }
     if (command.type == gcode::CommandType::None) {
+        if (from_job) {
+            job_.answered();
+        }
         return;
     }
     // A reset on its way would cut what started here.
     if ((updating() || reset_pending_) && command.type != gcode::CommandType::EmergencyStop) {
         reply("!! busy");
+        return;
+    }
+    // A file does not reset, rewrite or recalibrate the board that reads it.
+    if (from_job && (command.type == gcode::CommandType::SaveConfig ||
+                     command.type == gcode::CommandType::PidCalibrate ||
+                     command.type == gcode::CommandType::ToolheadUpdate ||
+                     command.type == gcode::CommandType::ToolheadReset ||
+                     command.type == gcode::CommandType::SetPosition)) {
+        reply(errorText(core::Status::Rejected));
+        return;
+    }
+    if (jobActive() && !from_job) {
+        runOperatorLine(command);
         return;
     }
     // While a line waits, only what stops or restarts the motion passes it, and the modes of the
@@ -1236,6 +1268,7 @@ bool MainBoard::mustWait(const gcode::Command& command) const
     case gcode::CommandType::HeatersOff:
     case gcode::CommandType::PidCalibrate:
     case gcode::CommandType::SaveConfig:
+    case gcode::CommandType::CancelPrint:
         return false; // refused at once when it cannot run
     case gcode::CommandType::Move:
         return homing() || (moving() && ports_.motion.full());
@@ -1259,7 +1292,7 @@ bool MainBoard::mustWait(const gcode::Command& command) const
 void MainBoard::perform(gcode::Command command)
 {
     core::Status status = core::Status::Ok;
-    interpreter_.select(reply_ == &ports_.web_console ? 1U : 0U);
+    interpreter_.select(reply_ == &ports_.web_console ? 1U : (reply_ == &job_ ? 2U : 0U));
     switch (command.type) {
     case gcode::CommandType::None:
     case gcode::CommandType::Accepted:
@@ -1370,6 +1403,7 @@ void MainBoard::perform(gcode::Command command)
     case gcode::CommandType::HeatersOff:
         status = setHotendTarget(0);
         (void)setBedTarget(0.0F); // a 0 is never refused
+        dropWaitingTargets();
         // An M109 still waiting for the moves would set its target after this: it ends instead,
         // with no target to match, in the pass that answers this line.
         if (holding_ && held_.type == gcode::CommandType::HotendWait) {
@@ -1424,10 +1458,20 @@ void MainBoard::perform(gcode::Command command)
         }
         break;
     case gcode::CommandType::Pause:
-        status = pauseMove();
+        status = jobActive() ? pauseJob() : pauseMove();
         break;
     case gcode::CommandType::Resume:
-        status = resumeMove();
+        status = jobActive() ? resumeJob() : resumeMove();
+        break;
+    case gcode::CommandType::PrintFile:
+        status = startJob(command);
+        break;
+    case gcode::CommandType::CancelPrint:
+        if (!jobActive() || ending_ != JobResult::None) {
+            status = core::Status::Rejected;
+        } else {
+            endJob(JobResult::Cancelled, "// job cancelled");
+        }
         break;
     }
     reply(status == core::Status::Ok ? "ok" : errorText(status));
@@ -1439,6 +1483,10 @@ void MainBoard::retryHeld()
         return;
     }
     reply_ = held_by_;
+    // A paused job starts nothing: its line that waits, unless it is a wait already under way.
+    if (held_by_ == &job_ && facets_.job == core::JobState::Paused && !dwelling_ && !heating_) {
+        return;
+    }
     if (!dwelling_ && !heating_ && !calibrating_ && mustWait(held_)) {
         return;
     }
@@ -1786,7 +1834,10 @@ void MainBoard::poll()
         }
         facets_.activity = core::Activity::None;
         facets_.homed_mask = 0;
-        facets_.job = core::JobState::None;
+        if (jobActive()) {
+            setJobMessage("// job ended: estop");
+            finishJob(JobResult::Error);
+        }
         if (ports_.latch.reason() != core::EstopReason::Remote && !estop_sent_) {
             estop_notify_pending_ = true;
         }
@@ -1801,6 +1852,11 @@ void MainBoard::poll()
         ports_.stream->poll(ports_.clock.now(), ports_.can); // after SYNC, which goes first
     }
     sendDriver(); // after what moved or stopped the drivers in this pass
+    // A job does not print on without the heat it had: a resume would extrude cold.
+    if (jobActive() && ending_ == JobResult::None && !ports_.latch.tripped() &&
+        toolheadStatus() != core::Status::Ok && (hotend_c_ != 0 || bed_.target() > 0.0F)) {
+        endJob(JobResult::Error, "!! job error: toolhead unavailable");
+    }
     // A target does not outlast a stop, nor a toolhead that cannot take it.
     if (ports_.latch.tripped() || updating() || toolheadStatus() != core::Status::Ok) {
         dropHeatTargets();
@@ -1812,7 +1868,9 @@ void MainBoard::poll()
     pollMotionBeat();
     finishMoveIfDone();
     releaseMotionIfStopped();
-    retryHeld(); // last: the answer goes in the pass that makes the room or ends the moves
+    runPending();
+    retryHeld(); // the answer goes in the pass that makes the room or ends the moves
+    pollJob();   // last: it takes the next line of the file as soon as the last is answered
 }
 
 } // namespace vertex::app

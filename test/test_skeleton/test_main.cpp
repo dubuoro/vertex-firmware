@@ -90,9 +90,9 @@ struct Rig
     explicit Rig(uint32_t tool_version = VERSION, bool with_config = true,
                  uint32_t image_bytes = TOOL_IMAGE_BYTES)
         : main_dog(clock), endstops(steps), tool_dog(tool_clock),
-          main({clock, bus.a(), main_drivers, tmc, main_dog, main_reset, steps, store, flash,
-                console, web, main_latch, interlock, motion, endstops, bed_sensor, bed_heater,
-                &extruded, &stream},
+          main({clock,    bus.a(),    main_drivers, tmc,      main_dog,   main_reset, steps,
+                store,    flash,      console,      web,      main_latch, interlock,  motion,
+                endstops, bed_sensor, bed_heater,   job_file, &extruded,  &stream},
                {VERSION, core::Ticks(2'000'000), 110, {TOOL_IMAGE, image_bytes}}),
           tool({tool_clock, bus.b(), extruder, tool_dog, tool_reset, tool_boot, tool_latch,
                 tool_steps, tool_tmc, tool_sensor, tool_heater, tool_part_fan, tool_hotend_fan},
@@ -210,7 +210,8 @@ struct Rig
     core::EstopLatch main_latch;
     core::FlashInterlock interlock;
     storage::FlashGate flash{store, interlock};
-    motion::Motion motion;
+    motion::Motion::Store motion_store;
+    motion::Motion motion{motion_store};
     host::FakeDriverEnable extruder;
     host::FakeWatchdog tool_dog;
     host::FakeBoardReset tool_reset;
@@ -224,6 +225,7 @@ struct Rig
     host::FakeHeater bed_heater;
     host::FakeFan tool_part_fan;
     host::FakeFan tool_hotend_fan;
+    host::FakeJobFile job_file;
     app::MainBoard main;
     toolhead::Toolhead tool;
     uint32_t tool_version_ = VERSION;
@@ -4726,6 +4728,344 @@ void test_a_lost_driver_ends_a_calibration_and_says_so()
     expectHeatersOff(rig);
 }
 
+// --- A job from a file of the card ---------------------------------------------------------------
+
+void startJob(Rig& rig, const std::string& content)
+{
+    rig.job_file.content = content;
+    rig.console.type("SDCARD_PRINT_FILE FILENAME=a.gcode");
+    rig.run(1); // the first line of the file is taken in the same pass
+    TEST_ASSERT_TRUE(rig.console.wrote("ok"));
+}
+
+void runToJobEnd(Rig& rig)
+{
+    for (uint32_t i = 0; i < 20'000 && rig.main.facets().job != core::JobState::None; ++i) {
+        rig.run(1);
+    }
+    TEST_ASSERT_EQUAL(core::JobState::None, rig.main.facets().job);
+    rig.run(50);
+}
+
+// Ten short moves up and down: more than the queue holds at once, so a line of the job waits.
+std::string zigzag(unsigned pairs)
+{
+    std::string file;
+    for (unsigned i = 0; i < pairs; ++i) {
+        file += "G1 X1 F600\nG1 X0 F600\n";
+    }
+    return file;
+}
+
+void test_a_job_runs_its_file_to_the_end_with_every_step()
+{
+    Rig rig;
+    rig.boot();
+    typeAndWait(rig, "G91"); // of the console: the file has its own modes
+    startJob(rig, "; a header\nG1 X10 F6000\nG1 X20\n\nG1 X5 ; back\n");
+    TEST_ASSERT_EQUAL(core::JobState::Running, rig.main.facets().job);
+    TEST_ASSERT_EQUAL_STRING("a.gcode", rig.job_file.path.c_str());
+    runToJobEnd(rig);
+    TEST_ASSERT_TRUE(rig.main.jobResult() == app::JobResult::Complete);
+    TEST_ASSERT_EQUAL(TopState::Idle, rig.main.state());
+    TEST_ASSERT_EQUAL_UINT32((10 + 10 + 15) * 80, rig.steps.edges());
+    TEST_ASSERT_EQUAL_FLOAT(5.0F, rig.main.position(0));
+    TEST_ASSERT_TRUE(rig.console.wrote("job complete"));
+    TEST_ASSERT_FALSE(rig.job_file.is_open);
+}
+
+void test_a_job_starts_from_idle_alone()
+{
+    Rig rig;
+    rig.boot();
+    startLongMove(rig);
+    rig.console.type("SDCARD_PRINT_FILE FILENAME=a.gcode");
+    rig.run(1);
+    TEST_ASSERT_TRUE(rig.console.wrote("!!"));
+    TEST_ASSERT_EQUAL(core::JobState::None, rig.main.facets().job);
+    rig.console.type("CANCEL_PRINT");
+    rig.run(1);
+    TEST_ASSERT_EQUAL_STRING_MESSAGE("!! rejected", rig.console.lastOutput(), "no job");
+}
+
+void test_an_unknown_command_is_said_and_the_job_goes_on()
+{
+    Rig rig;
+    rig.boot();
+    startJob(rig, "T0\nM201 X500\nTIMELAPSE_TAKE_FRAME\nG1 X1 F600\n");
+    runToJobEnd(rig);
+    TEST_ASSERT_TRUE(rig.main.jobResult() == app::JobResult::Complete);
+    TEST_ASSERT_TRUE(rig.console.wrote("unknown command at line 3: TIMELAPSE_TAKE_FRAME"));
+    TEST_ASSERT_EQUAL_UINT32(80, rig.steps.edges());
+}
+
+void expectJobError(Rig& rig, const char* said)
+{
+    runToJobEnd(rig);
+    TEST_ASSERT_TRUE(rig.main.jobResult() == app::JobResult::Error);
+    TEST_ASSERT_TRUE_MESSAGE(rig.console.wrote(said), said);
+    const uint32_t edges = rig.steps.edges();
+    rig.run(100);
+    TEST_ASSERT_EQUAL_UINT32(edges, rig.steps.edges());
+    TEST_ASSERT_EQUAL_FLOAT(0.0F, rig.main.bedTarget());
+}
+
+void test_a_refused_line_ends_the_job_and_the_heat()
+{
+    Rig rig;
+    rig.boot();
+    startJob(rig, "M140 S60\nG1 X10 F600\nG1 X999\nG1 X20\n");
+    expectJobError(rig, "job error at line 3");
+    TEST_ASSERT_EQUAL(TopState::Idle, rig.main.state());
+    // The position said is where the head is: the move under way was braked.
+    TEST_ASSERT_EQUAL_FLOAT(static_cast<float>(rig.steps.edges()) / 80.0F, rig.main.position(0));
+}
+
+void test_a_card_that_fails_or_a_line_too_long_ends_the_job()
+{
+    {
+        Rig rig;
+        rig.boot();
+        rig.job_file.fail_at = 20;
+        startJob(rig, "G1 X1 F600\nG1 X2\nG1 X3\nG1 X4\n");
+        expectJobError(rig, "read failed");
+    }
+    Rig rig;
+    rig.boot();
+    startJob(rig, "G1 X1 F600\nG1 X" + std::string(100, '1') + "\n");
+    expectJobError(rig, "line too long");
+}
+
+void test_an_estop_ends_the_job_as_an_error()
+{
+    Rig rig;
+    rig.boot();
+    startJob(rig, "G1 X100 F600\n");
+    rig.run(30);
+    rig.console.type("M112");
+    rig.run(5);
+    TEST_ASSERT_EQUAL(TopState::Estop, rig.main.state());
+    TEST_ASSERT_EQUAL(core::JobState::None, rig.main.facets().job);
+    TEST_ASSERT_TRUE(rig.main.jobResult() == app::JobResult::Error);
+}
+
+void test_a_paused_job_resumes_with_every_step()
+{
+    Rig rig;
+    rig.boot();
+    startJob(rig, zigzag(40) + "G1 X10 F600\n");
+    rig.run(30);
+    rig.console.type("M25");
+    rig.run(100);
+    TEST_ASSERT_EQUAL(core::JobState::Paused, rig.main.facets().job);
+    const uint32_t held = rig.steps.edges();
+    rig.run(300);
+    TEST_ASSERT_EQUAL_UINT32(held, rig.steps.edges());
+    rig.console.type("M24");
+    rig.run(1);
+    TEST_ASSERT_EQUAL(core::JobState::Running, rig.main.facets().job);
+    runToJobEnd(rig);
+    TEST_ASSERT_EQUAL_UINT32((40 * 2 + 10) * 80, rig.steps.edges());
+}
+
+void test_a_job_paused_in_a_wait_takes_no_line_until_it_resumes()
+{
+    Rig rig;
+    rig.boot();
+    startJob(rig, "G4 S1\nG1 X10 F600\n");
+    rig.run(10);
+    rig.console.type("M25");
+    rig.run(200);
+    TEST_ASSERT_EQUAL(core::JobState::Paused, rig.main.facets().job);
+    TEST_ASSERT_EQUAL_UINT32(0, rig.steps.edges());
+    rig.console.type("M24");
+    runToJobEnd(rig);
+    TEST_ASSERT_EQUAL_UINT32(800, rig.steps.edges());
+}
+
+void expectCancelled(Rig& rig)
+{
+    runToJobEnd(rig);
+    TEST_ASSERT_TRUE(rig.main.jobResult() == app::JobResult::Cancelled);
+    TEST_ASSERT_EQUAL(TopState::Idle, rig.main.state());
+    TEST_ASSERT_EQUAL_UINT8(7, rig.main.facets().homed_mask);
+    const uint32_t edges = rig.steps.edges();
+    TEST_ASSERT_TRUE(edges > 0 && edges < 8000);
+    TEST_ASSERT_EQUAL_FLOAT(static_cast<float>(edges) / 80.0F, rig.main.position(0));
+    // What was queued is gone, and the way back from where the head is takes as many steps.
+    typeAndWait(rig, "G1 X0 F600");
+    finishMoves(rig);
+    TEST_ASSERT_EQUAL_UINT32(2 * edges, rig.steps.edges());
+}
+
+void test_a_cancelled_job_stops_where_it_says_it_is()
+{
+    Rig rig;
+    rig.boot();
+    startJob(rig, "M106 S255\nG1 X100 F600\nG1 X110\n");
+    rig.run(100);
+    rig.console.type("CANCEL_PRINT");
+    expectCancelled(rig);
+    TEST_ASSERT_TRUE(rig.console.wrote("job cancelled") || rig.console.wrote("ok"));
+}
+
+void test_a_paused_job_is_cancelled()
+{
+    Rig rig;
+    rig.boot();
+    startJob(rig, "G1 X100 F600\nG1 X110\n");
+    rig.run(100);
+    rig.console.type("M25");
+    rig.run(100);
+    rig.console.type("CANCEL_PRINT");
+    expectCancelled(rig);
+}
+
+void test_an_operator_tunes_a_job_and_moves_nothing()
+{
+    Rig rig;
+    rig.boot();
+    startJob(rig, zigzag(60));
+    rig.run(30);
+    for (const char* line : {"M104 S0", "M220 S100", "M140 S0"}) {
+        typeAndWait(rig, line);
+    }
+    typeAndWait(rig, "M106 S128"); // needs room in the queue: waits ahead of the file
+    for (const char* line : {"G1 X5", "G28", "G91", "M998 X0", "SAVE_CONFIG", "M84", "M109 S200",
+                             "SDCARD_PRINT_FILE FILENAME=b.gcode"}) {
+        const size_t before = rig.console.answers();
+        rig.console.type(line);
+        rig.run(1);
+        TEST_ASSERT_TRUE_MESSAGE(rig.console.answers() > before, line);
+        TEST_ASSERT_EQUAL_STRING_MESSAGE("!! busy", rig.console.lastOutput(), line);
+    }
+    TEST_ASSERT_EQUAL(core::JobState::Running, rig.main.facets().job);
+    runToJobEnd(rig);
+    TEST_ASSERT_TRUE(rig.main.jobResult() == app::JobResult::Complete);
+    TEST_ASSERT_EQUAL_UINT32(60 * 2 * 80, rig.steps.edges());
+}
+
+void test_a_job_homes_and_turns_the_motors_off()
+{
+    Rig rig;
+    rig.boot(false);
+    rig.endstops.place(0, 80 * 80); // 80 mm at 80 steps/mm
+    startJob(rig, "G28 X\nG1 X5 F600\nM84\n");
+    runToJobEnd(rig);
+    TEST_ASSERT_TRUE_MESSAGE(rig.main.jobResult() == app::JobResult::Complete,
+                             rig.console.lastOutput());
+    TEST_ASSERT_FALSE(rig.main_drivers.enabled());
+    TEST_ASSERT_EQUAL_FLOAT(5.0F, rig.main.position(0));
+}
+
+void test_the_operator_target_replaces_the_one_a_job_waits_for()
+{
+    Rig rig;
+    rig.boot();
+    startJob(rig, "M190 S60\nG1 X1 F600\n");
+    rig.run(50);
+    TEST_ASSERT_EQUAL_UINT32(0, rig.steps.edges()); // the bed reads 25 degC
+    typeAndWait(rig, "M140 S0");
+    runToJobEnd(rig);
+    TEST_ASSERT_TRUE_MESSAGE(rig.main.jobResult() == app::JobResult::Complete,
+                             rig.console.lastOutput());
+    TEST_ASSERT_EQUAL_UINT32(80, rig.steps.edges());
+}
+
+void test_a_file_does_not_rewrite_the_board_that_reads_it()
+{
+    Rig rig;
+    rig.boot();
+    startJob(rig, "M400\nSAVE_CONFIG\n");
+    expectJobError(rig, "job error at line 2");
+}
+
+// --- Found by the review of the job
+// ---------------------------------------------------------------
+
+void test_nothing_of_a_file_runs_after_its_own_cancel()
+{
+    Rig rig;
+    rig.boot();
+    runUntilSynced(rig);
+    startJob(rig, "CANCEL_PRINT\nM104 S200\nG1 X50 F600\n");
+    runToJobEnd(rig);
+    TEST_ASSERT_TRUE(rig.main.jobResult() == app::JobResult::Cancelled);
+    TEST_ASSERT_EQUAL_UINT8(0, rig.main.hotendTarget());
+    TEST_ASSERT_EQUAL_UINT32(0, rig.steps.edges());
+}
+
+void test_a_cancel_does_not_wait_for_a_homing()
+{
+    Rig rig;
+    rig.boot(false);
+    rig.endstops.place(0, 200 * 80);
+    startJob(rig, "G28 X\n");
+    rig.run(10);
+    rig.console.type("CANCEL_PRINT");
+    rig.run(3);
+    TEST_ASSERT_EQUAL(core::JobState::None, rig.main.facets().job);
+    TEST_ASSERT_EQUAL(core::Activity::None, rig.main.facets().activity);
+}
+
+void test_heaters_off_reaches_a_target_that_waits()
+{
+    Rig rig;
+    rig.boot(false);
+    runUntilSynced(rig);
+    rig.endstops.place(0, 20 * 80);
+    startJob(rig, "G28 X\n");
+    rig.run(5);
+    rig.console.type("M104 S200"); // waits for the homing
+    rig.run(1);
+    rig.console.type("TURN_OFF_HEATERS");
+    runToJobEnd(rig);
+    TEST_ASSERT_EQUAL_UINT8(0, rig.main.hotendTarget());
+}
+
+void test_a_job_that_loses_its_heaters_ends()
+{
+    Rig rig;
+    rig.boot();
+    runUntilSynced(rig);
+    startJob(rig, "M104 S200\nG4 S100\nG1 X1 F600\n");
+    rig.run(20);
+    rig.console.type("M25");
+    rig.run(5);
+    rig.bus.cut();
+    rig.run(300);
+    TEST_ASSERT_EQUAL(core::JobState::None, rig.main.facets().job);
+    TEST_ASSERT_TRUE(rig.main.jobResult() == app::JobResult::Error);
+}
+
+void test_a_long_line_that_is_ignored_does_not_end_the_job()
+{
+    Rig rig;
+    rig.boot();
+    startJob(rig,
+             "EXCLUDE_OBJECT_DEFINE NAME=a POLYGON=" + std::string(200, '1') + "\nG1 X1 F600\n");
+    runToJobEnd(rig);
+    TEST_ASSERT_TRUE(rig.main.jobResult() == app::JobResult::Complete);
+    TEST_ASSERT_EQUAL_UINT32(80, rig.steps.edges());
+}
+
+void test_a_move_ended_while_its_queue_is_being_dropped_ends_the_job()
+{
+    Rig rig;
+    rig.boot();
+    startJob(rig, "G1 X100 F600\n");
+    rig.run(100);
+    rig.console.type("CANCEL_PRINT");
+    for (uint32_t i = 0; i < 2'000 && rig.motion.pauseState() != motion::PauseState::Held; ++i) {
+        rig.run(1);
+    }
+    rig.serve = false; // the motion task has not taken the request yet
+    rig.tmc.powerCycle(0);
+    rig.run(100);
+    rig.serve = true;
+    runToJobEnd(rig);
+}
+
 int main()
 {
     UNITY_BEGIN();
@@ -4966,5 +5306,25 @@ int main()
     RUN_TEST(test_every_stop_turns_the_heater_off);
     RUN_TEST(test_a_lost_link_cuts_the_heater);
     RUN_TEST(test_no_heat_before_the_handshake_or_in_error);
+    RUN_TEST(test_a_job_runs_its_file_to_the_end_with_every_step);
+    RUN_TEST(test_a_job_starts_from_idle_alone);
+    RUN_TEST(test_an_unknown_command_is_said_and_the_job_goes_on);
+    RUN_TEST(test_a_refused_line_ends_the_job_and_the_heat);
+    RUN_TEST(test_a_card_that_fails_or_a_line_too_long_ends_the_job);
+    RUN_TEST(test_an_estop_ends_the_job_as_an_error);
+    RUN_TEST(test_a_paused_job_resumes_with_every_step);
+    RUN_TEST(test_a_job_paused_in_a_wait_takes_no_line_until_it_resumes);
+    RUN_TEST(test_a_cancelled_job_stops_where_it_says_it_is);
+    RUN_TEST(test_a_paused_job_is_cancelled);
+    RUN_TEST(test_an_operator_tunes_a_job_and_moves_nothing);
+    RUN_TEST(test_a_job_homes_and_turns_the_motors_off);
+    RUN_TEST(test_the_operator_target_replaces_the_one_a_job_waits_for);
+    RUN_TEST(test_a_file_does_not_rewrite_the_board_that_reads_it);
+    RUN_TEST(test_nothing_of_a_file_runs_after_its_own_cancel);
+    RUN_TEST(test_a_cancel_does_not_wait_for_a_homing);
+    RUN_TEST(test_heaters_off_reaches_a_target_that_waits);
+    RUN_TEST(test_a_job_that_loses_its_heaters_ends);
+    RUN_TEST(test_a_long_line_that_is_ignored_does_not_end_the_job);
+    RUN_TEST(test_a_move_ended_while_its_queue_is_being_dropped_ends_the_job);
     return UNITY_END();
 }

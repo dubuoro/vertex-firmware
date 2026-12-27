@@ -287,6 +287,12 @@ bool Planner::pop(PlannedBlock& out)
     if (count_ == 0) {
         return false;
     }
+    // The blocks of an incomplete batch are planned before planned part runs out: its
+    // last block comes to rest, and theirs would each start from rest.
+    if (pending_ != 0 && count_ < pending_ + PASS_ALWAYS_BELOW) {
+        recalculate(pending_);
+        pending_ = 0;
+    }
     out.block = slot(0);
     out.v_in = std::sqrt(out.block.entry_v2);
     const float exit_v2 = count_ > 1 ? slot(1).entry_v2 : 0.0F;
@@ -353,6 +359,20 @@ void Planner::discard()
     braking_ = false;
     brake_v_ = 0.0F;
     front_lock_v2_ = 0.0F;
+}
+
+void Planner::drop()
+{
+    for (uint32_t i = 0; i < count_; ++i) {
+        const Block& b = slot(i);
+        for (uint8_t a = 0; a < core::AXIS_COUNT; ++a) {
+            const int32_t rest = b.k_last[a] - b.k_first[a];
+            position_[a] -= b.steps[a] < 0 ? -rest : rest;
+        }
+    }
+    discard();
+    have_last_ = false;
+    e_rem_ = 0.0F;
 }
 
 void Planner::release(uint32_t n)

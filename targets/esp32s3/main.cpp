@@ -10,6 +10,7 @@
 #include "platform/MotionTask.hpp"
 #include "platform/Network.hpp"
 #include "platform/Platform.hpp"
+#include "platform/SdCard.hpp"
 #include "platform/StepOutput.hpp"
 #include "platform/WebServer.hpp"
 #include "vertex/app/MainBoard.hpp"
@@ -111,7 +112,7 @@ extern "C" void app_main()
     static platform::Watchdog watchdog;
     static platform::BoardReset reset;
     static platform::BlobStore store;
-    static vertex::motion::Motion motion;
+    static vertex::motion::Motion motion(platform::motionStore());
     static vertex::app::ExtrusionStream extrusion;
 
     VERTEX_ALWAYS_ASSERT(clock.init() == Status::Ok);
@@ -152,11 +153,17 @@ extern "C" void app_main()
     static platform::BedSensor bed_sensor;
     // Not asserted: a sensor that cannot be read is a fault the board stops on, and says.
     (void)bed_sensor.init();
+    static platform::SdCard sd;
+    // Before the board starts its watchdog: a card that does not answer takes its time to fail.
+    if (sd.init() != Status::Ok) {
+        console.writeLine("sd not mounted");
+    }
     static platform::EndStops endstops;
     VERTEX_ALWAYS_ASSERT(endstops.init(steps) == Status::Ok);
     static vertex::app::MainBoard board(
-        {clock, can, drivers, driver_bus, watchdog, reset, steps, store, config_gate, board_console,
-         web, latch, interlock, motion, endstops, bed_sensor, bed_gate, &extrusion, &extrusion},
+        {clock,    can,         drivers,       driver_bus, watchdog,   reset,     steps,
+         store,    config_gate, board_console, web,        latch,      interlock, motion,
+         endstops, bed_sensor,  bed_gate,      sd,         &extrusion, &extrusion},
         {vertex::core::BUILD_ID,
          WATCHDOG_TIMEOUT,
          DRIVER_SENSE_MILLIOHM,
@@ -229,7 +236,8 @@ extern "C" void app_main()
             restarting = false;
             // A move or an update of the toolhead started since it was asked stops it: a reset
             // inside a command of the update leaves the bootloader deaf.
-            if (board.state() != vertex::core::TopState::Active && !board.updating()) {
+            if (board.state() != vertex::core::TopState::Active && !board.updating() &&
+                board.facets().job == vertex::core::JobState::None) {
                 reset.reset();
             }
         }

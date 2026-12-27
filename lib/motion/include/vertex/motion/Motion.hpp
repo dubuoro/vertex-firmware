@@ -37,6 +37,23 @@ class Motion
     static constexpr uint32_t BRAKE_ROOM = 8; // parts kept free for the brake
     static constexpr uint32_t E_BATCH = 32;   // steps of E in one push
 
+    // The E steps of a part still to be handed to the sink: those under `limit`, from k_next on.
+    struct EPart
+    {
+        PartTiming timing;
+        int32_t k_next;
+        uint64_t limit;
+        bool smooth;
+    };
+    // What only the motion context touches, never the step interrupt, so that a board may keep it
+    // in slower memory (#302).
+    struct Store
+    {
+        Block queue[Planner::CAPACITY];
+        EPart e_parts[PARTS];
+    };
+    explicit Motion(Store& store) : planner_(store.queue), e_parts_(store.e_parts) {}
+
     // Before the other contexts run. The position is zero. With no sink, E is planned and dropped.
     void init(const core::MachineConfig& config, IExtrusionSink* sink = nullptr);
 
@@ -67,6 +84,11 @@ class Motion
     void pause();
     // State context. Plays what is held, from rest. Rejected unless the state is Held.
     [[nodiscard]] core::Status resume();
+    // State context. Drops what is held and the moves queued behind it. Rejected unless the state
+    // is Held; done when dropping() is false, and then droppedAt() says where the axes stopped.
+    [[nodiscard]] core::Status drop();
+    bool dropping() const { return dropping_.load(std::memory_order_acquire); }
+    float droppedAt(uint8_t axis) const { return dropped_mm_[axis]; }
     // Held from the moment the brake has left the parts; None again if it left nothing to hold.
     PauseState pauseState() const { return pause_state_.load(); }
     // From the request to the end of the last brake, 0 before one.
@@ -115,14 +137,6 @@ class Motion
         uint64_t tick;
         uint32_t epoch;
         uint8_t level;
-    };
-    // The E steps of a part still to be handed to the sink: those under `limit`, from k_next on.
-    struct EPart
-    {
-        PartTiming timing;
-        int32_t k_next;
-        uint64_t limit;
-        bool smooth;
     };
     // What the motion context keeps of a part to set it up again at a cut, in step with the popped
     // blocks of the planner.
@@ -179,6 +193,9 @@ class Motion
     // before it.
     static constexpr uint32_t ASK_PAUSE = 1;
     static constexpr uint32_t ASK_RESUME = 2;
+    static constexpr uint32_t ASK_DROP = 4;
+    std::atomic<bool> dropping_{false};
+    float dropped_mm_[core::AXIS_COUNT] = {}; // written before dropping_ is released
     std::atomic<uint32_t> asked_{0};
     std::atomic<bool> cutting_{false}; // from the request to the cut being made
     std::atomic<uint32_t> request_fill_{0};
@@ -208,7 +225,7 @@ class Motion
     uint8_t fan_before_ = 0; // the one before it, for a pause that cuts that part off
     uint64_t fan_tick_ = 0;
     bool fan_waits_ = false;
-    EPart e_parts_[PARTS] = {};
+    EPart (&e_parts_)[PARTS];
     uint32_t e_head_ = 0;
     uint32_t e_count_ = 0;
     bool e_run_ = false; // the sink has steps of a run that is not ended

@@ -205,9 +205,34 @@ void test_a_failed_read_is_a_sensor_fault_with_the_pin_low()
     ok(rig.bed.setTarget(60.0f));
     is(Fault::None, rig.run(1.0f));
     rig.sensor.fail = true;
+    is(Fault::None, rig.pass());
+    TEST_ASSERT_FALSE(rig.heater.on()); // low from the first bad sample
+    is(Fault::None, rig.pass());
     is(Fault::Sensor, rig.pass());
     TEST_ASSERT_FALSE(rig.heater.on());
     TEST_ASSERT_FALSE(rig.bed.reading().known);
+}
+
+// Noise on the input, one sample or two, is not a sensor fault (#303); three in a row are.
+void test_only_three_bad_samples_in_a_row_are_a_fault()
+{
+    Rig rig;
+    ok(rig.bed.setTarget(60.0f));
+    is(Fault::None, rig.run(1.0f));
+    for (int burst = 0; burst < 10; ++burst) {
+        for (int i = 0; i < 2; ++i) {
+            rig.sensor.count = 3847; // saturated, as an open sensor
+            is(Fault::None, rig.pass());
+            TEST_ASSERT_FALSE(rig.heater.on());
+        }
+        is(Fault::None, rig.pass()); // a good one starts the count again
+    }
+    for (int i = 0; i < 2; ++i) {
+        rig.sensor.count = 3847;
+        is(Fault::None, rig.pass());
+    }
+    rig.sensor.count = 3847;
+    is(Fault::Sensor, rig.pass());
 }
 
 // The window of the PWM, so that both halves of its switching are in every reading.
@@ -243,6 +268,7 @@ int main()
     RUN_TEST(test_a_tripped_latch_leaves_the_pin_low);
     RUN_TEST(test_a_stop_as_the_pin_rises_leaves_it_low);
     RUN_TEST(test_a_failed_read_is_a_sensor_fault_with_the_pin_low);
+    RUN_TEST(test_only_three_bad_samples_in_a_row_are_a_fault);
     RUN_TEST(test_the_reading_is_the_mean_of_the_last_1_s);
     RUN_TEST(test_off_clears_the_target_and_the_pin);
     RUN_TEST(test_the_pin_switches_on_at_most_once_a_second);
