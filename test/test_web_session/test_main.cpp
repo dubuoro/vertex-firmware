@@ -230,12 +230,16 @@ void test_the_status_tells_the_job()
     view.print_s = 60;
     rig.machine.snapshot.job = vertex::core::JobState::Running;
     rig.call("printer.objects.query", JOB_OBJECTS);
-    const char* const running[] = {
-        "\"filename\":\"dir/a b.gcode\"", "\"total_duration\":90",
-        "\"print_duration\":60",           "\"file_path\":\"dir/a b.gcode\"",
-        "\"progress\":0.500",              "\"is_active\":true",
-        "\"file_position\":1500000",       "\"file_size\":3000000",
-        "\"is_paused\":false",             "\"display_status\":{\"progress\":0.500"};
+    const char* const running[] = {"\"filename\":\"dir/a b.gcode\"",
+                                   "\"total_duration\":90",
+                                   "\"print_duration\":60",
+                                   "\"file_path\":\"dir/a b.gcode\"",
+                                   "\"progress\":0.500",
+                                   "\"is_active\":true",
+                                   "\"file_position\":1500000",
+                                   "\"file_size\":3000000",
+                                   "\"is_paused\":false",
+                                   "\"display_status\":{\"progress\":0.500"};
     for (const char* part : running) {
         ASSERT_HOLDS(rig.sink.last(), part);
     }
@@ -298,11 +302,8 @@ void test_a_job_is_started_paused_resumed_and_cancelled()
 
 void test_a_file_name_cannot_add_a_line_nor_be_cut()
 {
-    const char* const bad[] = {"{}",
-                               "{\"filename\":\"\"}",
-                               "{\"filename\":\"a\\\"b\"}",
-                               "{\"filename\":\"a\\nM112\"}",
-                               "{\"filename\":\"a\\tb\"}"};
+    const char* const bad[] = {"{}", "{\"filename\":\"\"}", "{\"filename\":\"a\\\"b\"}",
+                               "{\"filename\":\"a\\nM112\"}", "{\"filename\":\"a\\tb\"}"};
     Rig rig;
     for (const char* params : bad) {
         rig.call("printer.print.start", params);

@@ -559,8 +559,8 @@ void Session::script(Writer& out, const char* id, int params, bool batched)
 void Session::print(Writer& out, const char* id, int params, bool batched)
 {
     char name[gcode::PATH_CAPACITY];
-    bool good = reader_.string(reader_.member(params, "filename"), name, sizeof name) &&
-                name[0] != '\0';
+    bool good =
+        reader_.string(reader_.member(params, "filename"), name, sizeof name) && name[0] != '\0';
     // A quote would end the name and a control character the line.
     for (const char* c = name; good && *c != '\0'; ++c) {
         good = static_cast<unsigned char>(*c) >= 0x20U && *c != '"';

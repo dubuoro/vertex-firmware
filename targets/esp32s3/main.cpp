@@ -84,6 +84,14 @@ vertex::web::Snapshot snapshotOf(const vertex::app::MainBoard& board)
     out.bed_power = bed.power;
     out.bed_target_c = board.bedTarget();
     out.bed_max_target_c = board.bedHighestTarget();
+    const auto job = board.jobInfo();
+    out.job_view.result = board.jobResult();
+    out.job_view.position = job.position;
+    out.job_view.size = job.size;
+    out.job_view.total_s = job.total_s;
+    out.job_view.print_s = job.print_s;
+    std::snprintf(out.job_view.file, sizeof out.job_view.file, "%s", job.file);
+    std::snprintf(out.job_view.message, sizeof out.job_view.message, "%s", job.message);
     return out;
 }
 
