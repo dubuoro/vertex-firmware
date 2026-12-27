@@ -88,24 +88,30 @@ A FAT card on SPI2 at 20 MHz ([hardware](hardware.md)) holds the files of jobs. 
 boot, in three tries at most, and the console says on which one when not the first; with no card, or
 one that does not mount, it says `sd not mounted`, the board works without it and a job ends with
 `read failed`. A card put in later is seen after a restart. A task of
-its own reads a file ahead into 4 KB, so that no other task waits for the card. Nothing is written to
-the card.
+its own reads a file ahead into 4 KB, so that no other task waits for the card. The job writes nothing
+to the card.
 
-## 6. The files of the card
+## 8. The files of the card
 
-Mainsail lists the folders of the card, makes folders and uploads files into them. One task on core 1
-does all of it, over `hal::ICardStore`, so that neither the state task nor the server that reads the
-e-stop waits for the card. The server hands it each upload, as an asynchronous request, and each call
-on the files; the session queues up to 64 calls, one under way at a time.
-One upload is served and one waits; a further one is refused.
+Mainsail lists the folders of the card, makes folders, uploads and downloads files, and deletes,
+renames and moves files and folders. One task on core 1 does all of it, over `hal::ICardStore`, so
+that neither the state task nor the server that reads the e-stop waits for the card. The server hands it each upload and download, as an asynchronous request,
+and each call on the files; the session queues up to 64 calls, one under way at a time, and they go
+on during a transfer. One transfer is served and one waits; a further one is refused.
 
 - A path has at most 95 characters from the root of the card, with no `..`, backslash, quote or
   control character. Names that start with a point are not listed and are not uploaded.
 - An upload is written to `.upload.part` and renamed when whole, over a file of that name. A cut, a
   refusal or a write error removes it. A reset leaves it, and the next upload writes over it.
-- An upload of under 10 KB in 10 s is refused, as it holds the turn of the others.
-- An upload is taken at 150 KB/s at most: the card task waits between pieces, since core 0 has no
-  time left for an upload at full speed ([resources](resources.md) §3).
-- During a job every change is refused, and an upload under way when one starts is refused. Listing
-  goes on.
+- A transfer of under 10 KB in 10 s is cut, as it holds the turn of the others.
+- An upload is taken, and a download sent, at 150 KB/s at most: the card task waits between pieces,
+  since core 0 has no time left for an upload at full speed ([resources](resources.md) §3).
+- An upload with `print` is started once saved, as the print button does. When the machine refuses
+  it the file stays and the console tells; with the console busy the start is dropped.
+- A download is `GET /server/files/gcodes/<path>`. One that fails is closed short of its size.
+- A folder is deleted with all it holds, and only when the call has `force`. A failure keeps what is
+  left. Nothing is moved over a name that is there, nor a folder into itself.
+- FatFS locks what is open (`CONFIG_FATFS_FS_LOCK`): a file being read is not deleted or renamed.
+- During a job every change is refused; an upload, or the delete of a folder, under way when one
+  starts ends there. Listing and download go on.
 - A folder is answered in one message of up to 32 KB; one that does not fit is an error.

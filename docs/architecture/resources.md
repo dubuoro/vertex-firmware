@@ -29,9 +29,9 @@ measurements are in [ADR 0008](../adr/0008-main-board-resources.md) and the
   timer of lwIP is 50 ms, so that a lost frame is sent again after about 0.3 s, doubled at each
   loss that follows (#310). It
   allocates from the heap while it runs, as WiFi and lwIP do.
-- What the web asks of the card, listing, folders and uploads, is done by one task on core 1, at
+- What the web asks of the card, file calls, uploads and downloads, is done by one task on core 1, at
   priority 4, below the reader of a job, with a stack of 6,144 B and a write buffer of 4 KB in
-  internal RAM ([storage](storage.md) §6). The file calls that wait, up to 64, are in PSRAM.
+  internal RAM ([storage](storage.md) §8). The file calls that wait, up to 64, are in PSRAM.
 - A second `esp_http_server` on port 80 serves the files of `www`, mapped and read through the
   cache: core 0, the same priority, four sockets. A client that is slow to take a file holds only
   this server. lwIP has 20 sockets: those of the two servers, three more that each takes for itself, and four to

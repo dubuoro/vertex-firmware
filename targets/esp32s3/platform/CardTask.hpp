@@ -18,8 +18,8 @@
 namespace vertex::platform
 {
 
-// The task that does what the web asks of the card, file calls and uploads, so that the server task
-// waits for neither. One instance.
+// The task that does what the web asks of the card, file calls, uploads and downloads, so that the
+// server task waits for none. One instance.
 class CardTask final : public web::IFiles
 {
   public:
@@ -28,13 +28,14 @@ class CardTask final : public web::IFiles
     // Takes its memory and starts the task; at boot.
     [[nodiscard]] core::Status init();
 
-    // The calls of web::IFiles and upload() are of the server task.
+    // The calls of web::IFiles and transfer() are of the server task.
     bool request(const web::FileCall& call) override;
     bool done(web::FileDone& out) override;
     void release() override;
-    // Takes over an upload, `request` being the copy of the async handler; it waits for the one
-    // under way. False when one already waits: the request stays the caller's then.
-    [[nodiscard]] bool upload(httpd_req_t* request);
+    // Takes over an upload (POST) or a download (GET), `request` being the copy of the async
+    // handler; it waits for the one under way. False when one already waits: the request stays the
+    // caller's then.
+    [[nodiscard]] bool transfer(httpd_req_t* request);
 
   private:
     static constexpr size_t REPLY = 32768; // a folder of 100 entries with long names
@@ -43,14 +44,22 @@ class CardTask final : public web::IFiles
 
     struct Work
     {
-        httpd_req_t* upload; // null for the call
+        httpd_req_t* transfer; // null for the call
     };
 
     static void task(void* self);
     void run();
-    void serve(httpd_req_t* request);
+    void receive(httpd_req_t* request);
+    void send(httpd_req_t* request);
+    // False when the client does not take all of it.
+    bool sendAll(httpd_req_t* request, const char* data, size_t length);
+    void sendFile(httpd_req_t* request, uint32_t size);
+    // Counts a piece of a transfer and waits what its rate asks. False when it crawls.
+    bool pace(size_t bytes);
+    // Lets the browser read the answer, the page being of another port.
+    void allowOrigin(httpd_req_t* request);
     void runCall();
-    // Runs a call that waits behind the upload under way.
+    // Runs a call that waits behind the transfer under way.
     void runWaiting();
     // Gives the server task what is in reply_ and notice_, and waits until it has sent it.
     void publish(uint8_t client);
@@ -62,8 +71,8 @@ class CardTask final : public web::IFiles
     web::FileCall call_{};
     bool calling_ = false; // of the server task
     bool told_ = false;    // done() was answered and not yet released, of the server task
-    static constexpr uint8_t UPLOADS = 2; // the one served and one that waits
-    std::atomic<uint8_t> uploads_{0};
+    static constexpr uint8_t TRANSFERS = 2; // the one served and one that waits
+    std::atomic<uint8_t> transfers_{0};
     std::atomic<bool> ready_{false}; // reply_ and notice_ are the server task's
     uint8_t client_ = 0;
     char* reply_ = nullptr;
