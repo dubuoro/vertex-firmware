@@ -229,6 +229,10 @@ extern "C" void app_main()
     vertex::core::Tick restart_at;
     for (;;) {
         board.poll();
+        char path[vertex::gcode::PATH_CAPACITY];
+        if (web.readStart(path)) {
+            board.startFromWeb(path);
+        }
         web.publish(snapshotOf(board));
         // With no server nobody takes the answers, and the loss is nothing to report.
         if (serving && web.lost() != lost) {

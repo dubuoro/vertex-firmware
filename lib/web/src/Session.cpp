@@ -559,27 +559,29 @@ void Session::script(Writer& out, const char* id, int params, bool batched)
 void Session::print(Writer& out, const char* id, int params, bool batched)
 {
     char name[gcode::PATH_CAPACITY];
-    bool good =
-        reader_.string(reader_.member(params, "filename"), name, sizeof name) && name[0] != '\0';
-    // A quote would end the name and a control character the line.
-    for (const char* c = name; good && *c != '\0'; ++c) {
-        good = static_cast<unsigned char>(*c) >= 0x20U && *c != '"';
-    }
-    if (!good) {
+    if (!reader_.string(reader_.member(params, "filename"), name, sizeof name) ||
+        !gcode::validPath(name)) {
         writeError(out, id, 400, "!! bad filename");
         return;
     }
-    char text[SCRIPT] = {};
-    Writer line(text, LINE);
-    line.raw("SDCARD_PRINT_FILE FILENAME=\"");
-    line.raw(name);
-    line.raw("\"");
-    // shortcut: a name over 66 characters does not fit a line; to be lifted with the upload (#293).
-    if (!line.ok()) {
-        writeError(out, id, 400, "!! line too long");
+    if (batched) {
+        writeError(out, id, 400, "No script in a batch");
         return;
     }
-    run(out, id, text, batched);
+    if (running_ || unowned_ != 0 || restore_ || !machine_.start(name)) {
+        busy_ = true;
+        writeError(out, id, 400, "!! busy");
+        return;
+    }
+    // Waited for as a script of no further line.
+    script_[0] = '\0';
+    std::memcpy(id_, id, std::strlen(id) + 1);
+    next_ = 0;
+    owner_ = from_;
+    sent_ = gcode::CommandType::PrintFile;
+    running_ = true;
+    waiting_ = true;
+    saved_ = false;
 }
 
 void Session::run(Writer& out, const char* id, const char (&text)[SCRIPT], bool batched)

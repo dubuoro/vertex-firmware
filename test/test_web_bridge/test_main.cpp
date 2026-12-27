@@ -204,6 +204,17 @@ void test_a_socket_error_fails_at_once()
 
 } // namespace
 
+void test_a_start_crosses_to_the_board_with_its_path()
+{
+    static Bridge bridge(countStop);
+    char path[vertex::gcode::PATH_CAPACITY] = {};
+    TEST_ASSERT_FALSE(bridge.readStart(path));
+    TEST_ASSERT_TRUE(bridge.start("dir/a.gcode"));
+    TEST_ASSERT_TRUE(bridge.readStart(path));
+    TEST_ASSERT_EQUAL_STRING("dir/a.gcode", path);
+    TEST_ASSERT_FALSE(bridge.readStart(path));
+}
+
 int main()
 {
     UNITY_BEGIN();
@@ -221,5 +232,6 @@ int main()
     RUN_TEST(test_a_message_taken_in_parts_is_sent_whole);
     RUN_TEST(test_a_message_that_is_not_taken_in_time_fails);
     RUN_TEST(test_a_socket_error_fails_at_once);
+    RUN_TEST(test_a_start_crosses_to_the_board_with_its_path);
     return UNITY_END();
 }

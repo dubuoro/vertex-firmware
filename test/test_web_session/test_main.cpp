@@ -36,6 +36,15 @@ class FakeMachine final : public vertex::web::IMachine
         std::snprintf(out, capacity, "%s", answers_[read_++ % 16]);
         return true;
     }
+    bool start(const char* path) override
+    {
+        if (!taking) {
+            return false;
+        }
+        std::snprintf(started, sizeof started, "%s", path);
+        ++starts;
+        return true;
+    }
     void stop() override { ++stops; }
     void restart() override { ++restarts; }
 
@@ -48,6 +57,8 @@ class FakeMachine final : public vertex::web::IMachine
     char lines[16][96] = {};
     size_t count = 0;
     bool taking = true;
+    char started[96] = {};
+    int starts = 0;
     int stops = 0;
     int restarts = 0;
 
@@ -274,7 +285,8 @@ void test_a_job_is_started_paused_resumed_and_cancelled()
 {
     Rig rig;
     rig.call("printer.print.start", "{\"filename\":\"dir/a b.gcode\"}");
-    TEST_ASSERT_EQUAL_STRING("SDCARD_PRINT_FILE FILENAME=\"dir/a b.gcode\"", rig.machine.lines[0]);
+    TEST_ASSERT_EQUAL_STRING("dir/a b.gcode", rig.machine.started);
+    TEST_ASSERT_EQUAL(0, rig.machine.count);
     rig.machine.say("ok");
     rig.poll();
     ASSERT_HOLDS(rig.sink.last(), "\"id\":7,\"result\":\"ok\"");
@@ -313,13 +325,25 @@ void test_a_file_name_cannot_add_a_line_nor_be_cut()
     TEST_ASSERT_EQUAL(0, rig.machine.stops);
 
     char params[128];
-    std::snprintf(params, sizeof params, "{\"filename\":\"%s\"}", std::string(67, 'n').c_str());
+    std::snprintf(params, sizeof params, "{\"filename\":\"%s\"}", std::string(96, 'n').c_str());
     rig.call("printer.print.start", params);
-    ASSERT_HOLDS(rig.sink.last(), "!! line too long");
-    TEST_ASSERT_EQUAL(0, rig.machine.count);
-    std::snprintf(params, sizeof params, "{\"filename\":\"%s\"}", std::string(66, 'n').c_str());
+    ASSERT_HOLDS(rig.sink.last(), "!! bad filename");
+    rig.call("printer.print.start", "{\"filename\":\"a/../b\"}");
+    ASSERT_HOLDS(rig.sink.last(), "!! bad filename");
+    TEST_ASSERT_EQUAL(0, rig.machine.starts);
+    std::snprintf(params, sizeof params, "{\"filename\":\"%s\"}", std::string(95, 'n').c_str());
     rig.call("printer.print.start", params);
-    TEST_ASSERT_EQUAL(1, rig.machine.count);
+    TEST_ASSERT_EQUAL(1, rig.machine.starts);
+    TEST_ASSERT_EQUAL_STRING(std::string(95, 'n').c_str(), rig.machine.started);
+}
+
+void test_a_start_waits_for_no_script()
+{
+    Rig rig;
+    rig.script("G28");
+    rig.call("printer.print.start", "{\"filename\":\"a.gcode\"}");
+    ASSERT_HOLDS(rig.sink.before(), "!! busy");
+    TEST_ASSERT_EQUAL(0, rig.machine.starts);
 }
 
 void test_a_cancel_passes_a_script_that_waits()
@@ -814,6 +838,7 @@ int main()
     RUN_TEST(test_the_whole_status_with_the_longest_job_fits);
     RUN_TEST(test_a_job_is_started_paused_resumed_and_cancelled);
     RUN_TEST(test_a_file_name_cannot_add_a_line_nor_be_cut);
+    RUN_TEST(test_a_start_waits_for_no_script);
     RUN_TEST(test_a_cancel_passes_a_script_that_waits);
     RUN_TEST(test_a_cancel_with_no_job_does_not_pass_a_script_that_waits);
     RUN_TEST(test_a_script_is_run_one_line_at_a_time);

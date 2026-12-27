@@ -41,6 +41,23 @@ bool Bridge::submit(const char* line)
     return lines_.push(item);
 }
 
+bool Bridge::start(const char* path)
+{
+    Path item;
+    copyLine(item.text, sizeof item.text, path);
+    return starts_.push(item);
+}
+
+bool Bridge::readStart(char (&path)[gcode::PATH_CAPACITY])
+{
+    Path item;
+    if (!starts_.pop(item)) {
+        return false;
+    }
+    copyLine(path, sizeof path, item.text);
+    return true;
+}
+
 bool Bridge::readLine(char* out, size_t capacity)
 {
     Line item;

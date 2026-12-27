@@ -1,4 +1,5 @@
 // Host test of the G-code subset of phase 1 (gcode/Parser.hpp).
+#include <string>
 #include <unity.h>
 #include <utility>
 
@@ -428,6 +429,17 @@ void test_the_last_job_is_cleared_by_its_command()
     TEST_ASSERT_TRUE(command.type == gcode::CommandType::ResetFile);
 }
 
+void test_a_path_stays_under_the_root_of_the_card()
+{
+    TEST_ASSERT_TRUE(gcode::validPath("a.gcode"));
+    TEST_ASSERT_TRUE(gcode::validPath("dir/a..b.gcode"));
+    TEST_ASSERT_TRUE(gcode::validPath(std::string(95, 'n').c_str()));
+    TEST_ASSERT_FALSE(gcode::validPath(std::string(96, 'n').c_str()));
+    for (const char* bad : {"", "..", "a/../b", "../b", "a/..", "a\\b", "a\"b", "a\nb", "a\tb"}) {
+        TEST_ASSERT_FALSE_MESSAGE(gcode::validPath(bad), bad);
+    }
+}
+
 void test_the_lines_of_a_job_are_read()
 {
     Command c;
@@ -511,6 +523,7 @@ int main()
     RUN_TEST(test_relative_mode_and_the_offset_give_machine_targets);
     RUN_TEST(test_a_code_needs_no_space_and_may_have_leading_zeros);
     RUN_TEST(test_the_lines_of_a_job_are_read);
+    RUN_TEST(test_a_path_stays_under_the_root_of_the_card);
     RUN_TEST(test_the_last_job_is_cleared_by_its_command);
     RUN_TEST(test_a_path_that_is_not_under_the_card_is_refused);
     RUN_TEST(test_the_modes_of_a_source_are_reset_alone);

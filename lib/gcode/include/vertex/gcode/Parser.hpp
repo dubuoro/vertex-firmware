@@ -81,4 +81,8 @@ struct Command
 // M112 are not read.
 [[nodiscard]] core::Status parseLine(const char* line, Command& out);
 
+// Whether `path` names a file from the root of the card: not empty, under PATH_CAPACITY, with no
+// `..` part, backslash, quote or control character. It is checked wherever a path comes in.
+[[nodiscard]] bool validPath(const char* path);
+
 } // namespace vertex::gcode

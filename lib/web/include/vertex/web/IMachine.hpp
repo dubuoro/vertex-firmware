@@ -54,6 +54,9 @@ class IMachine
     [[nodiscard]] virtual bool submit(const char* line) = 0;
     // The next line written to that console, false when there is none.
     [[nodiscard]] virtual bool answer(char* out, size_t capacity) = 0;
+    // Starts the job of a file, as a line of this console that names it: answered by answer().
+    // False when it cannot be taken now.
+    [[nodiscard]] virtual bool start(const char* path) = 0;
     // The e-stop, at once: it does not wait behind the lines.
     virtual void stop() = 0;
     // A chip reset (state §6).
