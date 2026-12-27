@@ -28,6 +28,7 @@ class SdCard final : public hal::IJobFile
     void open(const char* path) override;
     Read read(char* out, size_t capacity, size_t& got) override;
     void close() override;
+    uint32_t size() const override { return size_.load(std::memory_order_acquire); }
 
   private:
     // Reads 6 ms at the longest (#23), so this is well ahead of a print. Internal RAM, which has
@@ -52,6 +53,7 @@ class SdCard final : public hal::IJobFile
     uint32_t wanted_ = 0;              // state task alone
     std::atomic<uint32_t> served_{0};  // the request the stream buffer holds the bytes of
     std::atomic<End> end_{End::No};    // of that request
+    std::atomic<uint32_t> size_{0};    // of the file opened last
     QueueHandle_t requests_ = nullptr; // one place: a newer request replaces one not taken
     StreamBufferHandle_t ahead_ = nullptr;
 

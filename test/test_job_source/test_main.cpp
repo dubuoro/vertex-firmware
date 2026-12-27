@@ -125,6 +125,15 @@ void test_a_start_forgets_the_job_before()
     TEST_ASSERT_EQUAL_UINT32(1, rig.job.line());
 }
 
+void test_the_position_is_the_bytes_taken()
+{
+    Rig rig("; a\nG1 X1\r\n", 64);
+    TEST_ASSERT_EQUAL_UINT32(0, rig.job.position());
+    TEST_ASSERT_EQUAL_STRING("G1 X1", rig.next().c_str());
+    TEST_ASSERT_EQUAL_STRING("", rig.next().c_str());
+    TEST_ASSERT_EQUAL_UINT32(11, rig.job.position());
+}
+
 } // namespace
 
 int main(int, char**)
@@ -138,5 +147,6 @@ int main(int, char**)
     RUN_TEST(test_a_read_failure_is_a_fault);
     RUN_TEST(test_a_refusal_is_kept_and_stops_the_lines);
     RUN_TEST(test_a_start_forgets_the_job_before);
+    RUN_TEST(test_the_position_is_the_bytes_taken);
     return UNITY_END();
 }

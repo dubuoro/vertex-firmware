@@ -4774,6 +4774,48 @@ void test_a_job_runs_its_file_to_the_end_with_every_step()
     TEST_ASSERT_FALSE(rig.job_file.is_open);
 }
 
+void test_a_job_tells_its_file_bytes_and_time()
+{
+    Rig rig;
+    rig.boot();
+    const std::string file = "G4 P3000\n";
+    startJob(rig, file);
+    TEST_ASSERT_EQUAL_STRING("a.gcode", rig.main.jobInfo().file);
+    TEST_ASSERT_EQUAL_UINT32(file.size(), rig.main.jobInfo().size);
+    runToJobEnd(rig);
+    const auto done = rig.main.jobInfo();
+    TEST_ASSERT_EQUAL_UINT32(file.size(), done.position);
+    TEST_ASSERT_UINT32_WITHIN(1, 3, done.total_s);
+    TEST_ASSERT_UINT32_WITHIN(1, 3, done.print_s);
+    TEST_ASSERT_EQUAL_STRING("", done.message);
+    rig.run(passesFor(rig, 5.0F));
+    TEST_ASSERT_EQUAL_UINT32(done.total_s, rig.main.jobInfo().total_s); // frozen
+}
+
+void test_the_print_time_of_a_job_excludes_its_pauses()
+{
+    Rig rig;
+    rig.boot();
+    startJob(rig, "G4 P1000\nG4 P3000\n");
+    rig.console.type("M25");
+    rig.run(passesFor(rig, 5.0F));
+    TEST_ASSERT_EQUAL(core::JobState::Paused, rig.main.facets().job);
+    rig.console.type("M24");
+    runToJobEnd(rig);
+    TEST_ASSERT_UINT32_WITHIN(1, 8, rig.main.jobInfo().total_s);
+    TEST_ASSERT_UINT32_WITHIN(1, 3, rig.main.jobInfo().print_s);
+}
+
+void test_a_failed_job_keeps_its_message()
+{
+    Rig rig;
+    rig.boot();
+    startJob(rig, "G1 X5000\n");
+    runToJobEnd(rig);
+    TEST_ASSERT_TRUE(rig.main.jobResult() == app::JobResult::Error);
+    TEST_ASSERT_NOT_NULL(std::strstr(rig.main.jobInfo().message, "!! job error at line 1"));
+}
+
 void test_a_job_starts_from_idle_alone()
 {
     Rig rig;
@@ -5307,6 +5349,9 @@ int main()
     RUN_TEST(test_a_lost_link_cuts_the_heater);
     RUN_TEST(test_no_heat_before_the_handshake_or_in_error);
     RUN_TEST(test_a_job_runs_its_file_to_the_end_with_every_step);
+    RUN_TEST(test_a_job_tells_its_file_bytes_and_time);
+    RUN_TEST(test_the_print_time_of_a_job_excludes_its_pauses);
+    RUN_TEST(test_a_failed_job_keeps_its_message);
     RUN_TEST(test_a_job_starts_from_idle_alone);
     RUN_TEST(test_an_unknown_command_is_said_and_the_job_goes_on);
     RUN_TEST(test_a_refused_line_ends_the_job_and_the_heat);

@@ -899,6 +899,7 @@ class FakeJobFile final : public hal::IJobFile
         return Read::Data;
     }
     void close() override { is_open = false; }
+    uint32_t size() const override { return static_cast<uint32_t>(content.size()); }
 
   private:
     size_t at_ = 0;
