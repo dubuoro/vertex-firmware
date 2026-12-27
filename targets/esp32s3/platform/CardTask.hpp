@@ -51,11 +51,13 @@ class CardTask final : public web::IFiles
     void run();
     void receive(httpd_req_t* request);
     void send(httpd_req_t* request);
-    // False when the client does not take all of it.
+    // False when the client does not take all of it, or crawls.
     bool sendAll(httpd_req_t* request, const char* data, size_t length);
     void sendFile(httpd_req_t* request, uint32_t size);
-    // Counts a piece of a transfer and waits what its rate asks. False when it crawls.
-    bool pace(size_t bytes);
+    // Counts what passed of a transfer; false when it crawls.
+    bool keepsPace(size_t bytes);
+    // Waits what the rate asks after `bytes`.
+    void hold(size_t bytes);
     // Lets the browser read the answer, the page being of another port.
     void allowOrigin(httpd_req_t* request);
     void runCall();

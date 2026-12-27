@@ -14,6 +14,11 @@ constexpr UBaseType_t PRIORITY = 4; // below the reader of a job
 // Receives or sends in a row that time out before a transfer is given up, at 1 s each.
 constexpr int PATIENCE = 10;
 
+core::Tick tickNow()
+{
+    return core::Tick(static_cast<uint64_t>(esp_timer_get_time()) * 2U);
+}
+
 const char* statusLine(int status)
 {
     switch (status) {
@@ -138,15 +143,16 @@ void CardTask::runWaiting()
     }
 }
 
-bool CardTask::pace(size_t bytes)
+bool CardTask::keepsPace(size_t bytes)
 {
-    const core::Tick now(static_cast<uint64_t>(esp_timer_get_time()) * 2U);
-    if (!pace_.keeps(now, bytes)) {
-        return false;
-    }
-    // Core 0 carries what this passes: unheld, it has no time to spare (#312).
-    vTaskDelay(pdMS_TO_TICKS(static_cast<uint32_t>(pace_.holdFor(now, bytes).count() / 2000U)));
-    return true;
+    return pace_.keeps(tickNow(), bytes);
+}
+
+// Core 0 carries what this passes: unheld, it has no time to spare (#312).
+void CardTask::hold(size_t bytes)
+{
+    const uint64_t ticks = pace_.holdFor(tickNow(), bytes).count();
+    vTaskDelay(pdMS_TO_TICKS(static_cast<uint32_t>(ticks / 2000U)));
 }
 
 void CardTask::allowOrigin(httpd_req_t* request)
@@ -185,10 +191,11 @@ void CardTask::receive(httpd_req_t* request)
         quiet = 0;
         left -= static_cast<size_t>(got);
         (void)upload_.feed(receive_, static_cast<size_t>(got));
-        if (!pace(static_cast<size_t>(got))) {
+        if (!keepsPace(static_cast<size_t>(got))) {
             upload_.refuse(400, "upload too slow");
             break;
         }
+        hold(static_cast<size_t>(got));
     }
 
     // A job may have started during the last wait: its file is not to be replaced under it.
@@ -221,7 +228,7 @@ bool CardTask::sendAll(httpd_req_t* request, const char* data, size_t length)
         if (sent == HTTPD_SOCK_ERR_TIMEOUT && ++quiet < PATIENCE) {
             continue;
         }
-        if (sent <= 0) {
+        if (sent <= 0 || !keepsPace(static_cast<size_t>(sent))) {
             return false;
         }
         quiet = 0;
@@ -243,14 +250,15 @@ void CardTask::sendFile(httpd_req_t* request, uint32_t size)
         "Content-Disposition: attachment\r\nCache-Control: no-cache\r\n%s%s%s\r\n",
         static_cast<unsigned long>(size), origin ? "Access-Control-Allow-Origin: " : "",
         origin ? origin_ : "", origin ? "\r\n" : "");
-    bool sent = sendAll(request, reply_, static_cast<size_t>(length));
     pace_.begin();
+    bool sent = sendAll(request, reply_, static_cast<size_t>(length));
     while (sent && size != 0) {
         runWaiting();
         size_t got = 0;
         sent =
             store_.readFile(receive_, size < RECEIVE ? size : RECEIVE, got) == core::Status::Ok &&
-            got != 0 && sendAll(request, reinterpret_cast<const char*>(receive_), got) && pace(got);
+            got != 0 && sendAll(request, reinterpret_cast<const char*>(receive_), got);
+        hold(got);
         size -= static_cast<uint32_t>(got);
     }
     // Closed short of its size, the browser knows that the file is not whole.

@@ -10,7 +10,7 @@ namespace vertex::hal
 
 struct CardEntry
 {
-    char name[96];
+    char name[256];
     uint32_t size;
     uint32_t modified; // seconds, as the card holds it
     bool folder;

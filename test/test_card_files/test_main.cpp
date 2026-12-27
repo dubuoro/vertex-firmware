@@ -176,6 +176,20 @@ void test_a_folder_is_deleted_with_what_it_holds()
     TEST_ASSERT_EQUAL(1, rig.card.files.size());
 }
 
+// A PC writes names longer than the web can ask for: not listed, and no obstacle to a delete.
+void test_a_long_name_does_not_keep_its_folder()
+{
+    Rig rig;
+    const std::string longest(200, 'n');
+    rig.card.folders.insert("dir");
+    rig.card.files["dir/" + longest] = "x";
+    rig.list("gcodes/dir");
+    TEST_ASSERT_NULL(std::strstr(rig.reply, "nnn"));
+    rig.call(web::FileCall::Kind::DeleteDir, "gcodes/dir");
+    ASSERT_HOLDS(rig.reply, "\"action\":\"delete_dir\"");
+    TEST_ASSERT_TRUE(rig.card.files.empty());
+}
+
 // The clients read again a folder of which a part is gone.
 void test_a_delete_that_fails_midway_keeps_the_rest_and_is_told()
 {
@@ -266,6 +280,16 @@ void test_a_folder_does_not_go_into_itself()
     }
     rig.move("gcodes//dir", "gcodes/dir/x");
     rig.refused("400");
+    // "peças" and "PEÇAS".
+    rig.card.folders.insert({"pe\xC3\xA7"
+                             "as",
+                             "PE\xC3\x87"
+                             "AS"});
+    rig.move("gcodes/pe\xC3\xA7"
+             "as",
+             "gcodes/PE\xC3\x87"
+             "AS/x");
+    rig.refused("400");
 }
 
 void test_the_case_of_a_name_is_changed()
@@ -326,6 +350,7 @@ int main(int, char**)
     RUN_TEST(test_no_folder_is_made_during_a_job);
     RUN_TEST(test_a_file_is_deleted_and_told);
     RUN_TEST(test_a_folder_is_deleted_with_what_it_holds);
+    RUN_TEST(test_a_long_name_does_not_keep_its_folder);
     RUN_TEST(test_a_delete_that_fails_midway_keeps_the_rest_and_is_told);
     RUN_TEST(test_a_job_that_starts_stops_the_delete_of_a_folder);
     RUN_TEST(test_a_file_and_a_folder_are_moved_and_told);

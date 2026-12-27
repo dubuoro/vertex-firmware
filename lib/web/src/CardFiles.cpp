@@ -42,7 +42,9 @@ bool writeEntries(Writer& out, hal::ICardStore& card, const char* path, bool fol
     hal::CardEntry entry{};
     bool first = true;
     while (card.nextEntry(entry)) {
-        if (entry.folder != folders || entry.name[0] == '.') {
+        // A name longer than a path of the web could not be asked for.
+        if (entry.folder != folders || entry.name[0] == '.' ||
+            std::strlen(entry.name) >= gcode::PATH_CAPACITY) {
             continue;
         }
         out.raw(first ? "{" : ",{");
@@ -127,11 +129,16 @@ int hexDigit(char c)
 }
 
 // Whether `path` is inside `folder`, for a card that takes no notice of the case.
-// shortcut: a folder named by its short alias (NAME~1) or by another case of an accent is not
-// recognised; to be done by the cluster of the folder if a client ever sends one.
+// Any two bytes outside ASCII are taken for the same letter: that refuses a rare move between names
+// that differ by an accent alone, where the other mistake loses the folder.
+// shortcut: a folder named by its short alias (NAME~1) is not recognised; to be done by the cluster
+// of the folder if a client ever sends one.
 bool inside(const char* folder, const char* path)
 {
-    while (*folder != '\0' && lower(*folder) == lower(*path)) {
+    const auto same = [](char a, char b) {
+        return lower(a) == lower(b) || ((a & 0x80) != 0 && (b & 0x80) != 0);
+    };
+    while (*folder != '\0' && same(*folder, *path)) {
         ++folder;
         ++path;
     }
@@ -143,7 +150,8 @@ bool inside(const char* folder, const char* path)
 const char* deleteTree(hal::ICardStore& card, const char* path, const std::atomic<bool>& job_active,
                        bool& changed)
 {
-    char at[256]; // a card written by a PC holds paths longer than those of the web
+    // A card written by a PC holds paths longer than those of the web.
+    char at[gcode::PATH_CAPACITY + sizeof(hal::CardEntry::name)];
     const size_t top = std::strlen(path);
     size_t length = top;
     std::memcpy(at, path, top + 1);

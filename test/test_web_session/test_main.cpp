@@ -472,6 +472,10 @@ void test_an_uploaded_file_is_started_when_the_console_is_free()
     rig.poll();
     TEST_ASSERT_EQUAL(1, rig.machine.starts);
     TEST_ASSERT_EQUAL_STRING("a.gcode", rig.machine.started);
+    // Until the machine answers it, a script would take that answer for its own.
+    const size_t lines = rig.machine.count;
+    rig.call("printer.gcode.script", "{\"script\":\"G28\"}");
+    TEST_ASSERT_EQUAL(lines, rig.machine.count);
     // A refusal of the machine reaches the console.
     rig.machine.say("!! homing needed");
     rig.poll();
