@@ -69,6 +69,25 @@ void test_the_extruder_holds_its_speed_when_the_path_is_tiny_against_its_filamen
     TEST_ASSERT_TRUE(popped().block.nominal_v * (1250.0F / 0.5F) <= 30.01F);
 }
 
+// The adds of a long queue are planned in batches: those of the last, incomplete batch too before
+// their turn comes, or the move brakes to rest at every block of its end.
+void test_the_end_of_a_long_queue_does_not_stop_between_its_blocks()
+{
+    for (float length = 160.0F; length <= 240.0F; length += 5.0F) {
+        planner.init(config());
+        TEST_ASSERT_EQUAL(Status::Ok, add(length, 0.0F, 0.0F));
+        PlannedBlock pb;
+        TEST_ASSERT_TRUE(planner.pop(pb));
+        uint32_t stops = 0;
+        for (PlannedBlock next; planner.pop(next); pb = next) {
+            stops += pb.v_out > 0.0F ? 0U : 1U;
+            planner.release(1);
+        }
+        TEST_ASSERT_EQUAL_UINT32(0, stops);
+        TEST_ASSERT_FLOAT_WITHIN(0.1F, 0.0F, pb.v_out); // the last one does
+    }
+}
+
 void test_collinear_blocks_keep_the_speed()
 {
     planner.init(config());
@@ -555,5 +574,6 @@ int main()
     RUN_TEST(test_no_block_of_a_path_of_short_segments_is_shorter_than_the_minimum);
     RUN_TEST(test_job_limits_lower_the_speed_and_the_acceleration_and_never_raise_them);
     RUN_TEST(test_a_job_acceleration_near_zero_is_held_at_the_floor);
+    RUN_TEST(test_the_end_of_a_long_queue_does_not_stop_between_its_blocks);
     return UNITY_END();
 }

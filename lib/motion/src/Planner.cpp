@@ -287,6 +287,12 @@ bool Planner::pop(PlannedBlock& out)
     if (count_ == 0) {
         return false;
     }
+    // The blocks of an incomplete batch are planned before planned part runs out: its
+    // last block comes to rest, and theirs would each start from rest.
+    if (pending_ != 0 && count_ < pending_ + PASS_ALWAYS_BELOW) {
+        recalculate(pending_);
+        pending_ = 0;
+    }
     out.block = slot(0);
     out.v_in = std::sqrt(out.block.entry_v2);
     const float exit_v2 = count_ > 1 ? slot(1).entry_v2 : 0.0F;
