@@ -38,8 +38,9 @@ class Upload
     enum class Part : uint8_t { Other, File, Root, Path };
     static constexpr size_t BUFFER = 1024; // the longest headers of a part
     static constexpr size_t BOUNDARY = 70; // RFC 2046
-    // Bytes a second. Faster leaves core 0 no time and the watchdog resets the board (#312).
-    static constexpr uint64_t RATE = 102400;
+    // Bytes a second. With a page loading, core 0 is 40% idle at this rate and at the 30% of its
+    // budget at 200 KB/s (#315); unheld, the watchdog resets the board (#312).
+    static constexpr uint64_t RATE = 153600;
 
     // Takes what it can of buffer_; false when more is needed or the upload is refused.
     bool step();

@@ -5,6 +5,8 @@
 #include <cstdint>
 
 #include "vertex/core/SpscRing.hpp"
+#include "vertex/core/State.hpp"
+#include "vertex/core/Tick.hpp"
 #include "vertex/hal/IConsole.hpp"
 #include "vertex/web/IMachine.hpp"
 #include "vertex/web/Session.hpp"
@@ -32,8 +34,11 @@ class Bridge final : public IMachine, public hal::IConsole
     void writeLine(const char* text) override;
     // The path of a start(), false when none waits.
     [[nodiscard]] bool readStart(char (&path)[gcode::PATH_CAPACITY]);
+    // Asked every pass, with the job of now. Whether a snapshot is owed: every PERIOD, and at once
+    // after an answer or a change of the job, so that the server reads no state older than either.
+    [[nodiscard]] bool due(core::Tick now, core::JobState job);
     void publish(const Snapshot& snapshot);
-    // Whether the last publish() held a job; of any task.
+    // Whether the last due() was told of a job; of any task.
     bool jobActive() const { return job_.load(std::memory_order_acquire); }
     // True once for each restart() asked.
     bool restartWanted() { return restart_.exchange(false, std::memory_order_acq_rel); }
@@ -51,7 +56,9 @@ class Bridge final : public IMachine, public hal::IConsole
         char text[gcode::PATH_CAPACITY];
     };
 
-    static constexpr uint8_t FRESH = 4; // beside the index of the buffer in flight
+    // The server reads every 20 ms; a snapshot each pass took 9% of core 0 in an upload (#315).
+    static constexpr core::Ticks PERIOD{20'000}; // 10 ms
+    static constexpr uint8_t FRESH = 4;          // beside the index of the buffer in flight
 
     void (*stop_)();
     std::atomic<bool> restart_{false};
@@ -64,8 +71,10 @@ class Bridge final : public IMachine, public hal::IConsole
     // side retries or waits for the other.
     Snapshot snapshots_[3];
     std::atomic<uint8_t> flight_{1};
-    uint8_t write_ = 0; // the state task alone
-    uint8_t read_ = 2;  // the server task alone
+    uint8_t write_ = 0; // the state task alone, as the two below
+    core::Tick due_at_{};
+    core::JobState told_ = core::JobState::None;
+    uint8_t read_ = 2; // the server task alone
 };
 
 } // namespace vertex::web

@@ -187,11 +187,11 @@ void test_an_upload_that_crawls_is_given_up()
     TEST_ASSERT_TRUE(rig.upload.keepsPace(core::Tick(1000 * SECOND), 1));
 }
 
-void test_the_receiver_is_held_to_100_kb_a_second()
+void test_the_receiver_is_held_to_150_kb_a_second()
 {
     Rig rig;
     const auto hold = [&rig](uint64_t at) {
-        return rig.upload.holdFor(core::Tick(at), 10240).count(); // 10 KB are worth 0.1 s
+        return rig.upload.holdFor(core::Tick(at), 15360).count(); // 15 KB are worth 0.1 s
     };
     TEST_ASSERT_TRUE(rig.upload.begin(TYPE));
     TEST_ASSERT_EQUAL_UINT64(0, hold(SECOND));
@@ -230,7 +230,7 @@ int main(int, char**)
     RUN_TEST(test_a_file_of_the_name_of_a_folder_leaves_the_folder);
     RUN_TEST(test_a_refusal_from_outside_discards_the_file);
     RUN_TEST(test_an_upload_that_crawls_is_given_up);
-    RUN_TEST(test_the_receiver_is_held_to_100_kb_a_second);
+    RUN_TEST(test_the_receiver_is_held_to_150_kb_a_second);
     RUN_TEST(test_only_multipart_with_a_boundary_is_taken);
     return UNITY_END();
 }
