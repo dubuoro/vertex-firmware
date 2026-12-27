@@ -85,58 +85,222 @@ void list(hal::ICardStore& card, const FileCall& call, const char* path, char* r
     }
 }
 
+// The last part of a path. One that starts with a point is not listed.
+const char* nameOf(const char* path)
+{
+    const char* slash = std::strrchr(path, '/');
+    return slash == nullptr ? path : slash + 1;
+}
+
+bool listed(const char* path)
+{
+    const char first = nameOf(path)[0];
+    return first != '\0' && first != '.';
+}
+
+// Whether FAT reads each part of the path as it is written: it drops an empty part, and the points
+// and spaces that end one.
+bool plain(const char* path)
+{
+    char before = '/';
+    for (const char* p = path;; ++p) {
+        if ((*p == '/' || *p == '\0') && (before == '/' || before == '.' || before == ' ')) {
+            return false;
+        }
+        if (*p == '\0') {
+            return true;
+        }
+        before = *p;
+    }
+}
+
+char lower(char c)
+{
+    return c >= 'A' && c <= 'Z' ? static_cast<char>(c + 32) : c;
+}
+
+// Whether `path` is inside `folder`, for a card that takes no notice of the case.
+// shortcut: a folder named by its short alias (NAME~1) or by another case of an accent is not
+// recognised; to be done by the cluster of the folder if a client ever sends one.
+bool inside(const char* folder, const char* path)
+{
+    while (*folder != '\0' && lower(*folder) == lower(*path)) {
+        ++folder;
+        ++path;
+    }
+    return *folder == '\0' && *path == '/';
+}
+
+// Deletes `path` and all it holds, null when it did and why not otherwise. `changed` tells whether
+// anything is gone.
+const char* deleteTree(hal::ICardStore& card, const char* path, const std::atomic<bool>& job_active,
+                       bool& changed)
+{
+    char at[256]; // a card written by a PC holds paths longer than those of the web
+    const size_t top = std::strlen(path);
+    size_t length = top;
+    std::memcpy(at, path, top + 1);
+    const auto toParent = [&at, &length] {
+        while (at[--length] != '/') {
+        }
+        at[length] = '\0';
+    };
+    for (;;) {
+        if (card.openDir(at) != core::Status::Ok) {
+            return "folder not deleted";
+        }
+        hal::CardEntry entry{};
+        bool deeper = false;
+        while (!deeper && card.nextEntry(entry)) {
+            const size_t size = std::strlen(entry.name);
+            if (job_active.load(std::memory_order_acquire) || length + size + 2 > sizeof at) {
+                card.closeDir();
+                return "folder not deleted";
+            }
+            at[length] = '/';
+            std::memcpy(at + length + 1, entry.name, size + 1);
+            length += size + 1;
+            deeper = entry.folder;
+            if (!deeper) {
+                if (card.remove(at) != core::Status::Ok) {
+                    card.closeDir();
+                    return "folder not deleted";
+                }
+                changed = true;
+                toParent();
+            }
+        }
+        card.closeDir();
+        if (deeper) {
+            continue;
+        }
+        if (card.remove(at) != core::Status::Ok) {
+            return "folder not deleted";
+        }
+        changed = true;
+        if (length == top) {
+            return nullptr;
+        }
+        toParent();
+    }
+}
+
 } // namespace
 
-void writeFileChange(Writer& out, const char* action, const char* path, uint32_t size)
+void writeFileChange(Writer& out, const char* action, const char* path, uint32_t size,
+                     const char* source)
 {
     out.raw("\"item\":{\"path\":");
     out.text(path);
     out.raw(",\"root\":\"gcodes\",\"modified\":0,\"size\":");
     out.integer(size);
-    out.raw(",\"permissions\":\"rw\"},\"action\":");
+    out.raw(",\"permissions\":\"rw\"}");
+    if (source != nullptr) {
+        out.raw(",\"source_item\":{\"path\":");
+        out.text(source);
+        out.raw(",\"root\":\"gcodes\"}");
+    }
+    out.raw(",\"action\":");
     out.text(action);
 }
 
 void writeFileNotice(char* out, size_t capacity, const char* action, const char* path,
-                     uint32_t size)
+                     uint32_t size, const char* source)
 {
     Writer notice(out, capacity);
     notice.raw("{\"jsonrpc\":\"2.0\",\"method\":\"notify_filelist_changed\",\"params\":[{");
-    writeFileChange(notice, action, path, size);
+    writeFileChange(notice, action, path, size, source);
     notice.raw("}]}");
 }
 
-void runFileCall(hal::ICardStore& card, const FileCall& call, bool job_active, char* reply,
-                 size_t reply_size, char* notice, size_t notice_size)
+void runFileCall(hal::ICardStore& card, const FileCall& call, const std::atomic<bool>& job_active,
+                 char* reply, size_t reply_size, char* notice, size_t notice_size)
 {
     notice[0] = '\0';
+    const auto refuse = [&](int code, const char* message) {
+        writeError(reply, reply_size, call.id, code, message);
+    };
     const char* path = onCard(call.path);
     if (path == nullptr) {
-        writeError(reply, reply_size, call.id, 400, "bad path");
+        refuse(400, "bad path");
         return;
     }
     if (call.kind == FileCall::Kind::List) {
         list(card, call, path, reply, reply_size);
         return;
     }
-    if (job_active) {
-        writeError(reply, reply_size, call.id, 403, "a job is running");
+    if (job_active.load(std::memory_order_acquire)) {
+        refuse(403, "a job is running");
         return;
     }
-    // A name that starts with a point is not listed.
-    const char* slash = std::strrchr(path, '/');
-    const char* name = slash == nullptr ? path : slash + 1;
-    if (path[0] == '\0' || name[0] == '.' || card.makeDir(path) != core::Status::Ok) {
-        writeError(reply, reply_size, call.id, 400, "folder not made");
+    hal::CardEntry entry{};
+    const bool making = call.kind == FileCall::Kind::MakeDir;
+    if (!listed(path) || (!making && card.find(path, entry) != core::Status::Ok)) {
+        refuse(400, making ? "folder not made" : "not found");
         return;
+    }
+    const char* action = "create_dir";
+    const char* source = nullptr;
+    switch (call.kind) {
+    case FileCall::Kind::List:
+        break;
+    case FileCall::Kind::MakeDir:
+        if (card.makeDir(path) != core::Status::Ok) {
+            refuse(400, "folder not made");
+            return;
+        }
+        break;
+    case FileCall::Kind::DeleteFile:
+        if (entry.folder || card.remove(path) != core::Status::Ok) {
+            refuse(400, "file not deleted");
+            return;
+        }
+        action = "delete_file";
+        entry.size = 0;
+        break;
+    case FileCall::Kind::DeleteDir: {
+        bool changed = false;
+        const char* error =
+            entry.folder ? deleteTree(card, path, job_active, changed) : "not a folder";
+        if (error != nullptr) {
+            const bool job = job_active.load(std::memory_order_acquire);
+            refuse(job ? 403 : 400, job ? "a job is running" : error);
+            // Told as a folder that appears, the clients read it again.
+            if (changed) {
+                writeFileNotice(notice, notice_size, "create_dir", path, 0);
+            }
+            return;
+        }
+        action = "delete_dir";
+        break;
+    }
+    case FileCall::Kind::Move: {
+        const char* dest = onCard(call.dest);
+        if (dest == nullptr || !listed(dest) || !plain(path) || !plain(dest)) {
+            refuse(400, "bad path");
+            return;
+        }
+        if (entry.folder && inside(path, dest)) {
+            refuse(400, "a folder does not go into itself");
+            return;
+        }
+        if (card.rename(path, dest) != core::Status::Ok) {
+            refuse(400, "not moved: the name may be taken");
+            return;
+        }
+        action = entry.folder ? "move_dir" : "move_file";
+        source = path;
+        path = dest;
+        break;
+    }
     }
     Writer out(reply, reply_size);
     out.raw("{\"jsonrpc\":\"2.0\",\"id\":");
     out.raw(call.id);
     out.raw(",\"result\":{");
-    writeFileChange(out, "create_dir", path, 0);
+    writeFileChange(out, action, path, entry.size, source);
     out.raw("}}");
-    writeFileNotice(notice, notice_size, "create_dir", path, 0);
+    writeFileNotice(notice, notice_size, action, path, entry.size, source);
 }
 
 } // namespace vertex::web

@@ -120,7 +120,7 @@ void CardTask::run()
 
 void CardTask::runCall()
 {
-    web::runFileCall(store_, call_, machine_.jobActive(), reply_, REPLY, notice_, sizeof notice_);
+    web::runFileCall(store_, call_, machine_.jobFlag(), reply_, REPLY, notice_, sizeof notice_);
     publish(call_.client);
 }
 

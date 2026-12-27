@@ -84,6 +84,37 @@ core::Status CardStore::makeDir(const char* path)
                                                                         : core::Status::IoError;
 }
 
+core::Status CardStore::find(const char* path, hal::CardEntry& out)
+{
+    out = {};
+    char full[PATH];
+    struct stat info{};
+    if (!onMount(full, sizeof full, path) || ::stat(full, &info) != 0) {
+        return core::Status::IoError;
+    }
+    out.folder = S_ISDIR(info.st_mode);
+    out.size = out.folder ? 0U : static_cast<uint32_t>(info.st_size);
+    return core::Status::Ok;
+}
+
+core::Status CardStore::remove(const char* path)
+{
+    // The unlink of FatFS takes an empty folder too.
+    char full[PATH];
+    return onMount(full, sizeof full, path) && ::unlink(full) == 0 ? core::Status::Ok
+                                                                   : core::Status::IoError;
+}
+
+core::Status CardStore::rename(const char* from, const char* to)
+{
+    char old[PATH];
+    char full[PATH];
+    return onMount(old, sizeof old, from) && onMount(full, sizeof full, to) &&
+                   ::rename(old, full) == 0
+               ? core::Status::Ok
+               : core::Status::IoError;
+}
+
 core::Status CardStore::create()
 {
     discard();
@@ -151,6 +182,44 @@ void CardStore::discard()
     }
     held_ = 0;
     (void)::unlink(TEMPORARY);
+}
+
+core::Status CardStore::openFile(const char* path, uint32_t& size)
+{
+    closeFile();
+    char full[PATH];
+    struct stat info{};
+    if (block_ == nullptr || !onMount(full, sizeof full, path)) {
+        return core::Status::IoError;
+    }
+    read_ = ::open(full, O_RDONLY);
+    if (read_ < 0 || ::fstat(read_, &info) != 0) {
+        closeFile();
+        return core::Status::IoError;
+    }
+    size = static_cast<uint32_t>(info.st_size);
+    return core::Status::Ok;
+}
+
+core::Status CardStore::readFile(uint8_t* out, size_t capacity, size_t& got)
+{
+    got = 0;
+    const ssize_t read =
+        read_ < 0 ? -1 : ::read(read_, block_, capacity < BLOCK ? capacity : BLOCK);
+    if (read < 0) {
+        return core::Status::IoError;
+    }
+    got = static_cast<size_t>(read);
+    std::memcpy(out, block_, got);
+    return core::Status::Ok;
+}
+
+void CardStore::closeFile()
+{
+    if (read_ >= 0) {
+        (void)::close(read_);
+        read_ = -1;
+    }
 }
 
 core::Status CardStore::space(uint64_t& total, uint64_t& free)

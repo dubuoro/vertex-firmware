@@ -246,20 +246,8 @@ void Session::call(Writer& out, int request, bool batched)
         script(out, id, params, batched);
         return;
     }
-    // The files of the card are read by their own task; any other root is answered here, empty.
-    const bool listing = std::strcmp(method, "server.files.get_directory") == 0;
-    if (listing || std::strcmp(method, "server.files.post_directory") == 0) {
-        char path[sizeof FileCall::path] = {};
-        const bool read = reader_.string(reader_.member(params, "path"), path, sizeof path);
-        if (!listing || std::strncmp(path, "gcodes", 6) == 0) {
-            if (!read) {
-                writeError(out, id, 400, "bad path");
-            } else {
-                file(out, id, listing ? FileCall::Kind::List : FileCall::Kind::MakeDir, path,
-                     batched);
-            }
-            return;
-        }
+    if (file(out, id, method, params, batched)) {
+        return;
     }
     if (std::strcmp(method, "printer.print.start") == 0) {
         print(out, id, params, batched);
@@ -555,23 +543,60 @@ void Session::writeStatus(Writer& out, uint32_t objects)
     out.raw("}");
 }
 
-void Session::file(Writer& out, const char* id, FileCall::Kind kind, const char* path, bool batched)
+bool Session::file(Writer& out, const char* id, const char* method, int params, bool batched)
 {
+    struct Row
+    {
+        const char* method;
+        FileCall::Kind kind;
+    };
+    constexpr Row CALLS[] = {{"server.files.get_directory", FileCall::Kind::List},
+                             {"server.files.post_directory", FileCall::Kind::MakeDir},
+                             {"server.files.delete_file", FileCall::Kind::DeleteFile},
+                             {"server.files.delete_directory", FileCall::Kind::DeleteDir},
+                             {"server.files.move", FileCall::Kind::Move}};
+    const Row* row = nullptr;
+    for (const Row& each : CALLS) {
+        row = std::strcmp(method, each.method) == 0 ? &each : row;
+    }
+    if (row == nullptr) {
+        return false;
+    }
+    const bool moving = row->kind == FileCall::Kind::Move;
+    FileCall call;
+    const bool read =
+        reader_.string(reader_.member(params, moving ? "source" : "path"), call.path,
+                       sizeof call.path) &&
+        (!moving || reader_.string(reader_.member(params, "dest"), call.dest, sizeof call.dest));
+    // The files of the card are read by their own task; any other root is listed by result(),
+    // empty.
+    if (row->kind == FileCall::Kind::List && std::strncmp(call.path, "gcodes", 6) != 0) {
+        return false;
+    }
+    if (!read) {
+        writeError(out, id, 400, "bad path");
+        return true;
+    }
+    if (row->kind == FileCall::Kind::DeleteDir &&
+        !reader_.equals(reader_.member(params, "force"), "true")) {
+        writeError(out, id, 400, "a folder is deleted with force only");
+        return true;
+    }
     // A batch is answered as a whole, and these are answered later.
     if (batched) {
         writeError(out, id, 400, "No file call in a batch");
-        return;
+        return true;
     }
     if (queued_ == FILE_QUEUE) {
         writeError(out, id, 400, "!! busy");
-        return;
+        return true;
     }
-    FileCall& call = queue_[queued_++];
-    call.kind = kind;
+    call.kind = row->kind;
     call.client = from_;
     std::memcpy(call.id, id, std::strlen(id) + 1);
-    std::memcpy(call.path, path, std::strlen(path) + 1);
+    queue_[queued_++] = call;
     pumpFiles();
+    return true;
 }
 
 void Session::pumpFiles()

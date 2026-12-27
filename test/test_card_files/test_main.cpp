@@ -1,4 +1,5 @@
-// The listing and the new folders of the card, as Mainsail asks for them (#293).
+// The listing and the changes of the card, as Mainsail asks for them (#293).
+#include <atomic>
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -20,12 +21,15 @@ namespace
 
 struct Rig
 {
-    void call(web::FileCall::Kind kind, const char* path, bool job = false)
+    void call(web::FileCall::Kind kind, const char* path, bool active = false,
+              const char* dest = "")
     {
+        job = active;
         web::FileCall file{};
         file.kind = kind;
         std::snprintf(file.id, sizeof file.id, "7");
         std::snprintf(file.path, sizeof file.path, "%s", path);
+        std::snprintf(file.dest, sizeof file.dest, "%s", dest);
         web::runFileCall(card, file, job, reply, sizeof reply, notice, sizeof notice);
         web::Reader reader;
         if (std::strlen(reply) < 1000) {
@@ -33,8 +37,19 @@ struct Rig
         }
     }
     void list(const char* path) { call(web::FileCall::Kind::List, path); }
+    void move(const char* from, const char* to)
+    {
+        call(web::FileCall::Kind::Move, from, false, to);
+    }
+    // The call was refused, with nothing told to the clients.
+    void refused(const char* code)
+    {
+        ASSERT_HOLDS(reply, (std::string("\"error\":{\"code\":") + code).c_str());
+        TEST_ASSERT_EQUAL_STRING("", notice);
+    }
 
     host::FakeCardStore card;
+    std::atomic<bool> job{false};
     char reply[32768] = {};
     char notice[512] = {};
 };
@@ -120,6 +135,160 @@ void test_no_folder_is_made_during_a_job()
     ASSERT_HOLDS(rig.reply, "\"result\":");
 }
 
+void test_a_file_is_deleted_and_told()
+{
+    Rig rig;
+    rig.card.files["a.gcode"] = "1234";
+    rig.card.folders.insert("dir");
+    rig.call(web::FileCall::Kind::DeleteFile, "gcodes/a.gcode");
+    TEST_ASSERT_TRUE(rig.card.files.empty());
+    ASSERT_HOLDS(rig.reply, "\"item\":{\"path\":\"a.gcode\",\"root\":\"gcodes\"");
+    ASSERT_HOLDS(rig.reply, "\"action\":\"delete_file\"");
+    ASSERT_HOLDS(rig.notice, "\"action\":\"delete_file\"");
+    for (const char* bad : {"gcodes", "gcodes/", "gcodes/dir", "gcodes/none", "gcodes/dir/../dir",
+                            "gcodes/.upload.part", "config/a"}) {
+        rig.call(web::FileCall::Kind::DeleteFile, bad);
+        rig.refused("400");
+    }
+    TEST_ASSERT_EQUAL(1, rig.card.folders.size());
+}
+
+void fillFolder(host::FakeCardStore& card)
+{
+    card.folders = {"dir", "dir/deep", "dir/deep/er", "other"};
+    card.files = {{"dir/.hidden", "x"},  {"dir/a", "x"}, {"dir/deep/b", "x"},
+                  {"dir/deep/er/c", ""}, {"dir/z", "x"}, {"directory.gcode", "x"}};
+}
+
+void test_a_folder_is_deleted_with_what_it_holds()
+{
+    Rig rig;
+    fillFolder(rig.card);
+    rig.call(web::FileCall::Kind::DeleteDir, "gcodes/dir");
+    ASSERT_HOLDS(rig.reply, "\"action\":\"delete_dir\"");
+    ASSERT_HOLDS(rig.notice, "\"action\":\"delete_dir\"");
+    TEST_ASSERT_EQUAL(1, rig.card.folders.size());
+    TEST_ASSERT_EQUAL(1, rig.card.files.size());
+    for (const char* bad : {"gcodes", "gcodes/", "gcodes/directory.gcode", "gcodes/none"}) {
+        rig.call(web::FileCall::Kind::DeleteDir, bad);
+        rig.refused("400");
+    }
+    TEST_ASSERT_EQUAL(1, rig.card.files.size());
+}
+
+// The clients read again a folder of which a part is gone.
+void test_a_delete_that_fails_midway_keeps_the_rest_and_is_told()
+{
+    Rig rig;
+    fillFolder(rig.card);
+    rig.card.stuck = "dir/deep/b";
+    rig.call(web::FileCall::Kind::DeleteDir, "gcodes/dir");
+    ASSERT_HOLDS(rig.reply, "\"error\":{\"code\":400");
+    ASSERT_HOLDS(rig.notice, "\"item\":{\"path\":\"dir\"");
+    ASSERT_HOLDS(rig.notice, "\"action\":\"create_dir\"");
+    TEST_ASSERT_EQUAL(1, rig.card.files.count("dir/deep/b"));
+}
+
+void test_a_job_that_starts_stops_the_delete_of_a_folder()
+{
+    Rig rig;
+    fillFolder(rig.card);
+    rig.card.on_removed = [&rig] { rig.job = true; };
+    rig.call(web::FileCall::Kind::DeleteDir, "gcodes/dir");
+    ASSERT_HOLDS(rig.reply, "\"error\":{\"code\":403");
+    TEST_ASSERT_EQUAL(5, rig.card.files.size());
+}
+
+void test_a_file_and_a_folder_are_moved_and_told()
+{
+    Rig rig;
+    fillFolder(rig.card);
+    rig.move("gcodes/dir/a", "gcodes/other/b c.gcode");
+    TEST_ASSERT_EQUAL(1, rig.card.files.count("other/b c.gcode"));
+    ASSERT_HOLDS(rig.reply, "\"item\":{\"path\":\"other/b c.gcode\",\"root\":\"gcodes\"");
+    ASSERT_HOLDS(rig.reply, "\"size\":1");
+    ASSERT_HOLDS(rig.reply, "\"source_item\":{\"path\":\"dir/a\",\"root\":\"gcodes\"}");
+    ASSERT_HOLDS(rig.notice, "\"source_item\":{\"path\":\"dir/a\",\"root\":\"gcodes\"}");
+    ASSERT_HOLDS(rig.notice, "\"action\":\"move_file\"");
+    rig.move("gcodes/dir", "gcodes/other/dir");
+    TEST_ASSERT_EQUAL(1, rig.card.files.count("other/dir/deep/b"));
+    ASSERT_HOLDS(rig.notice, "\"action\":\"move_dir\"");
+    // One name that starts as the other is not inside it.
+    rig.move("gcodes/other", "gcodes/other2");
+    ASSERT_HOLDS(rig.notice, "\"action\":\"move_dir\"");
+}
+
+void test_the_longest_paths_fit_the_notice()
+{
+    Rig rig;
+    rig.card.files[std::string(95, 'a')] = "x";
+    rig.move(("gcodes/" + std::string(95, 'a')).c_str(),
+             ("gcodes/" + std::string(95, 'b')).c_str());
+    web::Reader reader;
+    TEST_ASSERT_TRUE_MESSAGE(reader.parse(rig.notice, std::strlen(rig.notice)), rig.notice);
+}
+
+void test_a_move_over_a_name_or_out_of_the_root_is_refused()
+{
+    Rig rig;
+    fillFolder(rig.card);
+    const auto files = rig.card.files;
+    const char* const bad[][2] = {
+        {"gcodes/dir/a", "gcodes/dir/z"},
+        {"gcodes/dir/a", "gcodes/other"},
+        {"gcodes/dir/a", "gcodes/../a"},
+        {"gcodes/dir/a", "config/a"},
+        {"gcodes/dir/a", "gcodes"},
+        {"gcodes/dir/a", "gcodes/.a"},
+        {"gcodes/dir/a", "gcodes/other/"},
+        {"gcodes/none", "gcodes/b"},
+        {"gcodes", "gcodes/b"},
+        {"gcodes/dir/.hidden", "gcodes/b"},
+        {"gcodes/dir/a", "gcodes/none/a"},
+    };
+    for (const auto& row : bad) {
+        rig.move(row[0], row[1]);
+        rig.refused("400");
+    }
+    TEST_ASSERT_TRUE(files == rig.card.files);
+}
+
+// FAT takes no notice of the case, of a point or space that ends a name, nor of a double slash.
+void test_a_folder_does_not_go_into_itself()
+{
+    Rig rig;
+    fillFolder(rig.card);
+    rig.card.folders.insert({"DIR", "dir.", "dir ", "dir/"});
+    for (const char* bad : {"gcodes/dir/deep/x", "gcodes/dir/x", "gcodes/DIR/x", "gcodes/dir./x",
+                            "gcodes/dir /x", "gcodes/dir//x"}) {
+        rig.move("gcodes/dir", bad);
+        rig.refused("400");
+    }
+    rig.move("gcodes//dir", "gcodes/dir/x");
+    rig.refused("400");
+}
+
+void test_the_case_of_a_name_is_changed()
+{
+    Rig rig;
+    rig.card.files["part.gcode"] = "x";
+    rig.move("gcodes/part.gcode", "gcodes/Part.gcode");
+    TEST_ASSERT_EQUAL(1, rig.card.files.count("Part.gcode"));
+    ASSERT_HOLDS(rig.notice, "\"action\":\"move_file\"");
+}
+
+void test_nothing_is_deleted_or_moved_during_a_job()
+{
+    Rig rig;
+    fillFolder(rig.card);
+    for (const auto kind : {web::FileCall::Kind::DeleteFile, web::FileCall::Kind::DeleteDir,
+                            web::FileCall::Kind::Move}) {
+        rig.call(kind, "gcodes/dir", true, "gcodes/x");
+        rig.refused("403");
+    }
+    TEST_ASSERT_EQUAL(6, rig.card.files.size());
+}
+
 } // namespace
 
 int main(int, char**)
@@ -131,5 +300,15 @@ int main(int, char**)
     RUN_TEST(test_a_path_outside_the_root_is_refused);
     RUN_TEST(test_a_folder_is_made_and_told);
     RUN_TEST(test_no_folder_is_made_during_a_job);
+    RUN_TEST(test_a_file_is_deleted_and_told);
+    RUN_TEST(test_a_folder_is_deleted_with_what_it_holds);
+    RUN_TEST(test_a_delete_that_fails_midway_keeps_the_rest_and_is_told);
+    RUN_TEST(test_a_job_that_starts_stops_the_delete_of_a_folder);
+    RUN_TEST(test_a_file_and_a_folder_are_moved_and_told);
+    RUN_TEST(test_the_longest_paths_fit_the_notice);
+    RUN_TEST(test_a_move_over_a_name_or_out_of_the_root_is_refused);
+    RUN_TEST(test_a_folder_does_not_go_into_itself);
+    RUN_TEST(test_the_case_of_a_name_is_changed);
+    RUN_TEST(test_nothing_is_deleted_or_moved_during_a_job);
     return UNITY_END();
 }

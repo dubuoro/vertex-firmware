@@ -436,6 +436,33 @@ void test_a_folder_is_answered_when_the_card_has_it()
     TEST_ASSERT_TRUE(rig.files.last.kind == vertex::web::FileCall::Kind::MakeDir);
 }
 
+void test_the_changes_of_the_files_go_to_the_card()
+{
+    using Kind = vertex::web::FileCall::Kind;
+    Rig rig;
+    rig.call("server.files.delete_file", "{\"path\":\"gcodes/a\"}");
+    TEST_ASSERT_TRUE(rig.files.last.kind == Kind::DeleteFile);
+    TEST_ASSERT_EQUAL_STRING("gcodes/a", rig.files.last.path);
+    rig.files.answer("{\"id\":7}");
+    rig.poll();
+    rig.call("server.files.move", "{\"source\":\"gcodes/a\",\"dest\":\"gcodes/b\"}");
+    TEST_ASSERT_TRUE(rig.files.last.kind == Kind::Move);
+    TEST_ASSERT_EQUAL_STRING("gcodes/a", rig.files.last.path);
+    TEST_ASSERT_EQUAL_STRING("gcodes/b", rig.files.last.dest);
+    rig.files.answer("{\"id\":7}");
+    rig.poll();
+    rig.call("server.files.delete_directory", "{\"path\":\"gcodes/d\",\"force\":true}");
+    TEST_ASSERT_TRUE(rig.files.last.kind == Kind::DeleteDir);
+    rig.files.answer("{\"id\":7}");
+    rig.poll();
+    // Without its consent a client loses no file of a folder; and a move names both ends.
+    rig.call("server.files.delete_directory", "{\"path\":\"gcodes/d\"}");
+    ASSERT_HOLDS(rig.sink.last(), "\"error\"");
+    rig.call("server.files.move", "{\"source\":\"gcodes/a\"}");
+    ASSERT_HOLDS(rig.sink.last(), "\"error\"");
+    TEST_ASSERT_EQUAL(3, rig.files.requests);
+}
+
 void test_the_root_of_the_cards_can_be_written()
 {
     Rig rig;
@@ -964,6 +991,7 @@ int main()
     RUN_TEST(test_the_status_follows_the_state_of_the_machine);
     RUN_TEST(test_a_subscriber_gets_the_status_once_a_second);
     RUN_TEST(test_a_folder_is_answered_when_the_card_has_it);
+    RUN_TEST(test_the_changes_of_the_files_go_to_the_card);
     RUN_TEST(test_the_root_of_the_cards_can_be_written);
     RUN_TEST(test_file_calls_are_queued_up_to_a_limit);
     RUN_TEST(test_a_file_call_is_not_taken_in_a_batch);
