@@ -12,6 +12,7 @@
 #include "CardStore.hpp"
 #include "vertex/web/Bridge.hpp"
 #include "vertex/web/CardFiles.hpp"
+#include "vertex/web/Catalog.hpp"
 #include "vertex/web/Pace.hpp"
 #include "vertex/web/Upload.hpp"
 
@@ -33,8 +34,8 @@ class CardTask final : public web::IFiles
     bool done(web::FileDone& out) override;
     void release() override;
     // Takes over an upload (POST) or a download (GET), `request` being the copy of the async
-    // handler; it waits for the one under way. False when one already waits: the request stays the
-    // caller's then.
+    // handler; it waits for those before it, a picture for the piece under way alone. False when
+    // too many wait: the request stays the caller's then.
     [[nodiscard]] bool transfer(httpd_req_t* request);
 
   private:
@@ -53,7 +54,13 @@ class CardTask final : public web::IFiles
     void send(httpd_req_t* request);
     // False when the client does not take all of it, or crawls.
     bool sendAll(httpd_req_t* request, const char* data, size_t length);
+    // The header of an answer of `size` bytes; false as sendAll().
+    bool sendHeader(httpd_req_t* request, const char* type, uint32_t size);
     void sendFile(httpd_req_t* request, uint32_t size);
+    // Between the pieces of another transfer too, whose pace it then counts in.
+    void sendPicture(httpd_req_t* request);
+    void sendMissing(httpd_req_t* request);
+    void complete(httpd_req_t* request);
     // Counts what passed of a transfer; false when it crawls.
     bool keepsPace(size_t bytes);
     // Waits what the rate asks after `bytes`.
@@ -61,25 +68,30 @@ class CardTask final : public web::IFiles
     // Lets the browser read the answer, the page being of another port.
     void allowOrigin(httpd_req_t* request);
     void runCall();
-    // Runs a call that waits behind the transfer under way.
+    // Reads a file that the catalog does not know and tells the clients.
+    void readNext();
+    // Runs a call, or sends a picture, that waits behind the transfer under way.
     void runWaiting();
     // Gives the server task what is in reply_ and notice_, and waits until it has sent it.
     void publish(uint8_t client);
 
     const web::Bridge& machine_;
     CardStore store_;
-    web::Upload upload_{store_};
+    web::Catalog catalog_;
+    web::Upload upload_{store_, catalog_};
     web::Pace pace_;
     web::FileCall call_{};
     bool calling_ = false; // of the server task
     bool told_ = false;    // done() was answered and not yet released, of the server task
-    static constexpr uint8_t TRANSFERS = 2; // the one served and one that waits
+    // One served and the others waiting: a browser asks for six pictures at once.
+    static constexpr uint8_t TRANSFERS = 6;
     std::atomic<uint8_t> transfers_{0};
     std::atomic<bool> ready_{false}; // reply_ and notice_ are the server task's
     uint8_t client_ = 0;
     char* reply_ = nullptr;
     uint8_t* receive_ = nullptr;
     char notice_[512] = {};
+    char print_[gcode::PATH_CAPACITY] = {}; // told with the notice of an upload, and of no other
     char origin_[64] = {};
     char type_[128] = {};
     QueueHandle_t work_ = nullptr;

@@ -551,6 +551,8 @@ bool Session::file(Writer& out, const char* id, const char* method, int params, 
         FileCall::Kind kind;
     };
     constexpr Row CALLS[] = {{"server.files.get_directory", FileCall::Kind::List},
+                             {"server.files.metadata", FileCall::Kind::Metadata},
+                             {"server.files.metascan", FileCall::Kind::Metascan},
                              {"server.files.post_directory", FileCall::Kind::MakeDir},
                              {"server.files.delete_file", FileCall::Kind::DeleteFile},
                              {"server.files.delete_directory", FileCall::Kind::DeleteDir},
@@ -563,10 +565,15 @@ bool Session::file(Writer& out, const char* id, const char* method, int params, 
         return false;
     }
     const bool moving = row->kind == FileCall::Kind::Move;
+    // These two name a file from the root of the card.
+    const bool named =
+        row->kind == FileCall::Kind::Metadata || row->kind == FileCall::Kind::Metascan;
     FileCall call;
+    const size_t root = named ? 7 : 0;
+    std::memcpy(call.path, "gcodes/", root);
     const bool read =
-        reader_.string(reader_.member(params, moving ? "source" : "path"), call.path,
-                       sizeof call.path) &&
+        reader_.string(reader_.member(params, named ? "filename" : (moving ? "source" : "path")),
+                       call.path + root, sizeof call.path - root) &&
         (!moving || reader_.string(reader_.member(params, "dest"), call.dest, sizeof call.dest));
     // The files of the card are read by their own task; any other root is listed by result(),
     // empty.

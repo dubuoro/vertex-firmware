@@ -7,6 +7,7 @@
 
 #include "../../targets/host/platform/Fakes.hpp"
 #include "vertex/web/CardFiles.hpp"
+#include "vertex/web/Catalog.hpp"
 #include "vertex/web/Json.hpp"
 
 using namespace vertex;
@@ -30,7 +31,7 @@ struct Rig
         std::snprintf(file.id, sizeof file.id, "7");
         std::snprintf(file.path, sizeof file.path, "%s", path);
         std::snprintf(file.dest, sizeof file.dest, "%s", dest);
-        web::runFileCall(card, file, job, reply, sizeof reply, notice, sizeof notice);
+        web::runFileCall(card, catalog, file, job, reply, sizeof reply, notice, sizeof notice);
         web::Reader reader;
         if (std::strlen(reply) < 1000) {
             TEST_ASSERT_TRUE_MESSAGE(reader.parse(reply, std::strlen(reply)), reply);
@@ -49,6 +50,7 @@ struct Rig
     }
 
     host::FakeCardStore card;
+    web::Catalog catalog; // with no memory: test_metadata gives it some
     std::atomic<bool> job{false};
     char reply[32768] = {};
     char notice[512] = {};

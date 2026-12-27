@@ -5,6 +5,7 @@
 #include <unity.h>
 
 #include "../../targets/host/platform/Fakes.hpp"
+#include "vertex/web/Catalog.hpp"
 #include "vertex/web/Pace.hpp"
 #include "vertex/web/Upload.hpp"
 
@@ -58,7 +59,8 @@ struct Rig
     }
 
     host::FakeCardStore card;
-    web::Upload upload{card};
+    web::Catalog catalog;
+    web::Upload upload{card, catalog};
     char reply[512] = {};
     char notice[512] = {};
 };
@@ -103,14 +105,20 @@ void test_a_file_is_printed_when_asked_and_saved()
     const std::string file = part("file", DATA, "a.gcode");
     const std::string end = "------Bound123--\r\n";
     Rig rig;
+    char path[gcode::PATH_CAPACITY];
+    const auto taken = [&rig, &path] {
+        rig.upload.takePrint(path);
+        return static_cast<const char*>(path);
+    };
     TEST_ASSERT_EQUAL(201, rig.send(file + part("print", "true") + end));
-    TEST_ASSERT_EQUAL_STRING("a.gcode", rig.upload.toPrint());
+    TEST_ASSERT_EQUAL_STRING("a.gcode", taken());
+    TEST_ASSERT_EQUAL_STRING("", taken()); // once: a later notice starts nothing
     ASSERT_HOLDS(rig.reply, "\"print_started\":true");
     TEST_ASSERT_EQUAL(201, rig.send(file + part("print", "false") + end));
-    TEST_ASSERT_EQUAL_STRING("", rig.upload.toPrint());
+    TEST_ASSERT_EQUAL_STRING("", taken());
     rig.card.fail_write = true;
     rig.refused(rig.send(file + part("print", "true") + end), 500);
-    TEST_ASSERT_EQUAL_STRING("", rig.upload.toPrint());
+    TEST_ASSERT_EQUAL_STRING("", taken());
 }
 
 void test_an_empty_file_with_no_path_replaces_the_one_there()
@@ -217,6 +225,21 @@ void test_a_transfer_is_held_to_150_kb_a_second()
     TEST_ASSERT_EQUAL_UINT64(0, hold(20 * SECOND));
 }
 
+// A board without a clock gives every file the same date, and the size may be the same too.
+void test_the_file_replaced_is_forgotten()
+{
+    Rig rig;
+    static web::CatalogEntry entries[web::Catalog::CAPACITY];
+    uint8_t piece[64];
+    rig.catalog.begin(entries, piece, sizeof piece);
+    web::CatalogEntry* entry = rig.catalog.enter("a.gcode", 3, 0);
+    TEST_ASSERT_NOT_NULL(entry);
+    rig.catalog.read(rig.card, *entry);
+    TEST_ASSERT_NULL(rig.catalog.unknown());
+    TEST_ASSERT_EQUAL(201, rig.send(body("a.gcode", "abc")));
+    TEST_ASSERT_FALSE(rig.catalog.enter("a.gcode", 3, 0)->known);
+}
+
 void test_only_multipart_with_a_boundary_is_taken()
 {
     Rig rig;
@@ -242,6 +265,7 @@ int main(int, char**)
     RUN_TEST(test_a_file_of_the_name_of_a_folder_leaves_the_folder);
     RUN_TEST(test_a_refusal_from_outside_discards_the_file);
     RUN_TEST(test_a_transfer_that_crawls_is_given_up);
+    RUN_TEST(test_the_file_replaced_is_forgotten);
     RUN_TEST(test_a_transfer_is_held_to_150_kb_a_second);
     RUN_TEST(test_only_multipart_with_a_boundary_is_taken);
     return UNITY_END();
