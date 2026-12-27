@@ -246,6 +246,21 @@ void Session::call(Writer& out, int request, bool batched)
         script(out, id, params, batched);
         return;
     }
+    // The files of the card are read by their own task; any other root is answered here, empty.
+    const bool listing = std::strcmp(method, "server.files.get_directory") == 0;
+    if (listing || std::strcmp(method, "server.files.post_directory") == 0) {
+        char path[sizeof FileCall::path] = {};
+        const bool read = reader_.string(reader_.member(params, "path"), path, sizeof path);
+        if (!listing || std::strncmp(path, "gcodes", 6) == 0) {
+            if (!read) {
+                writeError(out, id, 400, "bad path");
+            } else {
+                file(out, id, listing ? FileCall::Kind::List : FileCall::Kind::MakeDir, path,
+                     batched);
+            }
+            return;
+        }
+    }
     if (std::strcmp(method, "printer.print.start") == 0) {
         print(out, id, params, batched);
         return;
@@ -351,7 +366,7 @@ bool Session::result(Writer& out, const char* method, int params)
         out.raw("{\"dirs\":[],\"files\":[],\"disk_usage\":{\"total\":0,\"used\":0,\"free\":0},"
                 "\"root_info\":{\"name\":\"gcodes\",\"permissions\":\"r\"}}");
     } else if (is("server.files.roots")) {
-        out.raw("[{\"name\":\"gcodes\",\"path\":\"/gcodes\",\"permissions\":\"r\"},"
+        out.raw("[{\"name\":\"gcodes\",\"path\":\"/gcodes\",\"permissions\":\"rw\"},"
                 "{\"name\":\"config\",\"path\":\"/config\",\"permissions\":\"r\"}]");
     } else if (is("server.webcams.list")) {
         out.raw("{\"webcams\":[]}");
@@ -538,6 +553,55 @@ void Session::writeStatus(Writer& out, uint32_t objects)
         out.raw("}");
     }
     out.raw("}");
+}
+
+void Session::file(Writer& out, const char* id, FileCall::Kind kind, const char* path, bool batched)
+{
+    // A batch is answered as a whole, and these are answered later.
+    if (batched) {
+        writeError(out, id, 400, "No file call in a batch");
+        return;
+    }
+    if (queued_ == FILE_QUEUE) {
+        writeError(out, id, 400, "!! busy");
+        return;
+    }
+    FileCall& call = queue_[queued_++];
+    call.kind = kind;
+    call.client = from_;
+    std::memcpy(call.id, id, std::strlen(id) + 1);
+    std::memcpy(call.path, path, std::strlen(path) + 1);
+    pumpFiles();
+}
+
+void Session::pumpFiles()
+{
+    if (calling_ || queued_ == 0 || !files_.request(queue_[0])) {
+        return;
+    }
+    calling_ = true;
+    caller_ = queue_[0].client;
+    --queued_;
+    std::memmove(&queue_[0], &queue_[1], queued_ * sizeof queue_[0]);
+}
+
+void Session::serveFiles(ISink& sink)
+{
+    FileDone done{};
+    if (files_.done(done)) {
+        if (done.reply[0] != '\0') {
+            if (!forget_) {
+                sink.send(done.client, done.reply, std::strlen(done.reply));
+            }
+            calling_ = false;
+            forget_ = false;
+        }
+        for (uint8_t client = 0; done.notice[0] != '\0' && client < CLIENTS; ++client) {
+            sink.send(client, done.notice, std::strlen(done.notice));
+        }
+        files_.release();
+    }
+    pumpFiles();
 }
 
 void Session::script(Writer& out, const char* id, int params, bool batched)
@@ -751,6 +815,7 @@ void Session::poll(core::Tick now, ISink& sink)
 {
     now_ = now;
     drain(sink);
+    serveFiles(sink);
     notifyState(sink);
     // After the answers owed: while the line of this console waits, the board would refuse it.
     if (restore_ && unowned_ == 0 && machine_.submit("RESTORE_GCODE_STATE")) {
@@ -798,6 +863,14 @@ void Session::notifyState(ISink& sink)
 void Session::reset(uint8_t client)
 {
     subscribed_[client] = 0;
+    uint8_t kept = 0;
+    for (uint8_t i = 0; i < queued_; ++i) {
+        if (queue_[i].client != client) {
+            queue_[kept++] = queue_[i];
+        }
+    }
+    queued_ = kept;
+    forget_ = forget_ || (calling_ && caller_ == client);
     if (client != owner_) {
         return;
     }

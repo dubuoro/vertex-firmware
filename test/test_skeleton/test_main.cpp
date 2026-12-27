@@ -2340,6 +2340,14 @@ class WebPort final : public web::IMachine
     Rig& rig_;
 };
 
+class NoFiles final : public web::IFiles
+{
+  public:
+    bool request(const web::FileCall& /*call*/) override { return false; }
+    bool done(web::FileDone& /*out*/) override { return false; }
+    void release() override {}
+};
+
 class LastMessage final : public web::ISink
 {
   public:
@@ -2355,7 +2363,8 @@ void test_the_jog_of_the_interface_moves_the_axis_and_leaves_the_modes()
     static Rig rig;
     rig.boot();
     static WebPort port(rig);
-    static web::Session session(port);
+    static NoFiles files;
+    static web::Session session(port, files);
     static LastMessage sink;
     rig.console.type("M998 X0 Y0 Z0");
     rig.run(1);

@@ -20,6 +20,29 @@ struct FileCall
     char path[104] = {}; // as Moonraker names it: "gcodes" and the path on the card
 };
 
+// What the card task has done: the answer of a call, to its client, or "" for an upload; and a
+// notification for every client, or "".
+struct FileDone
+{
+    uint8_t client;
+    const char* reply;
+    const char* notice;
+};
+
+// The files of the card as the session sees them. No call blocks.
+class IFiles
+{
+  public:
+    // False while a call is under way.
+    [[nodiscard]] virtual bool request(const FileCall& call) = 0;
+    // True once for each thing done, whose texts are kept until release().
+    [[nodiscard]] virtual bool done(FileDone& out) = 0;
+    virtual void release() = 0;
+
+  protected:
+    ~IFiles() = default;
+};
+
 // The whole JSON-RPC response into `reply`, and into `notice` the notification for every client,
 // or "". Every change is refused while a job runs.
 void runFileCall(hal::ICardStore& card, const FileCall& call, bool job_active, char* reply,
