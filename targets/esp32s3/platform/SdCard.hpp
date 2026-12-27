@@ -25,6 +25,9 @@ class SdCard final : public hal::IJobFile
     // restart tries again. Blocks: at boot only.
     [[nodiscard]] core::Status init();
 
+    // Mounts tried by init.
+    uint8_t tries() const { return tries_; }
+
     void open(const char* path) override;
     Read read(char* out, size_t capacity, size_t& got) override;
     void close() override;
@@ -43,6 +46,7 @@ class SdCard final : public hal::IJobFile
     static constexpr size_t BLOCK = 2048;
     static constexpr uint32_t STACK = 4096;
     static constexpr size_t PATH = 104; // the mount point and a path of a line
+    static constexpr uint8_t TRIES = 3;
 
     enum class End : uint8_t { No, Done, Failed };
     struct Request
@@ -56,6 +60,7 @@ class SdCard final : public hal::IJobFile
     void ask(const char* path);
 
     bool mounted_ = false;
+    uint8_t tries_ = 0;
     uint32_t wanted_ = 0;             // state task alone
     std::atomic<uint32_t> served_{0}; // the request the stream buffer holds the bytes of
     std::atomic<End> end_{End::No};   // of that request

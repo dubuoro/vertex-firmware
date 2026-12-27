@@ -53,8 +53,15 @@ core::Status SdCard::init()
     mount.max_files = 4; // the job, the upload and what FatFS opens for them
 
     sdmmc_card_t* card = nullptr;
-    mounted_ = spi_bus_initialize(SPI2_HOST, &bus, SDSPI_DEFAULT_DMA) == ESP_OK &&
-               esp_vfs_fat_sdspi_mount(MOUNT, &host, &slot, &mount, &card) == ESP_OK;
+    if (spi_bus_initialize(SPI2_HOST, &bus, SDSPI_DEFAULT_DMA) == ESP_OK) {
+        // A card that stopped answering took CMD0 again after a reset (#305): a new try may do.
+        while (!mounted_ && tries_ < TRIES) {
+            if (tries_++ > 0) {
+                vTaskDelay(pdMS_TO_TICKS(100));
+            }
+            mounted_ = esp_vfs_fat_sdspi_mount(MOUNT, &host, &slot, &mount, &card) == ESP_OK;
+        }
+    }
 
     // The task runs with no card too: it answers every request with a failure.
     const bool reading =

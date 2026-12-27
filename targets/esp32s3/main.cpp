@@ -166,6 +166,10 @@ extern "C" void app_main()
     // Before the board starts its watchdog: a card that does not answer takes its time to fail.
     if (sd.init() != Status::Ok) {
         console.writeLine("sd not mounted");
+    } else if (sd.tries() > 1) {
+        char line[] = "sd mounted on try 0";
+        line[sizeof line - 2] = static_cast<char>('0' + sd.tries());
+        console.writeLine(line);
     }
     static platform::CardTask card_files(web);
     if (card_files.init() != Status::Ok) {
