@@ -112,7 +112,7 @@ extern "C" void app_main()
     static platform::Watchdog watchdog;
     static platform::BoardReset reset;
     static platform::BlobStore store;
-    static vertex::motion::Motion motion;
+    static vertex::motion::Motion motion(platform::motionStore());
     static vertex::app::ExtrusionStream extrusion;
 
     VERTEX_ALWAYS_ASSERT(clock.init() == Status::Ok);

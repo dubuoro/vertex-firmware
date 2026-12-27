@@ -37,6 +37,23 @@ class Motion
     static constexpr uint32_t BRAKE_ROOM = 8; // parts kept free for the brake
     static constexpr uint32_t E_BATCH = 32;   // steps of E in one push
 
+    // The E steps of a part still to be handed to the sink: those under `limit`, from k_next on.
+    struct EPart
+    {
+        PartTiming timing;
+        int32_t k_next;
+        uint64_t limit;
+        bool smooth;
+    };
+    // What only the motion context touches, never the step interrupt, so that a board may keep it
+    // in slower memory (#302).
+    struct Store
+    {
+        Block queue[Planner::CAPACITY];
+        EPart e_parts[PARTS];
+    };
+    explicit Motion(Store& store) : planner_(store.queue), e_parts_(store.e_parts) {}
+
     // Before the other contexts run. The position is zero. With no sink, E is planned and dropped.
     void init(const core::MachineConfig& config, IExtrusionSink* sink = nullptr);
 
@@ -120,14 +137,6 @@ class Motion
         uint64_t tick;
         uint32_t epoch;
         uint8_t level;
-    };
-    // The E steps of a part still to be handed to the sink: those under `limit`, from k_next on.
-    struct EPart
-    {
-        PartTiming timing;
-        int32_t k_next;
-        uint64_t limit;
-        bool smooth;
     };
     // What the motion context keeps of a part to set it up again at a cut, in step with the popped
     // blocks of the planner.
@@ -216,7 +225,7 @@ class Motion
     uint8_t fan_before_ = 0; // the one before it, for a pause that cuts that part off
     uint64_t fan_tick_ = 0;
     bool fan_waits_ = false;
-    EPart e_parts_[PARTS] = {};
+    EPart (&e_parts_)[PARTS];
     uint32_t e_head_ = 0;
     uint32_t e_count_ = 0;
     bool e_run_ = false; // the sink has steps of a run that is not ended

@@ -13,6 +13,10 @@
 namespace vertex::platform
 {
 
+// Once, at boot: the motion queues in PSRAM, which only the motion task touches (#302). Asserts
+// without it.
+[[nodiscard]] motion::Motion::Store& motionStore();
+
 // Once: a task on core 1 that calls service() every tick, 1 ms. It also watches `state_passes`, the
 // passes of the state task: with the output running and no pass for 100 ms it cuts the outputs
 // (#26).

@@ -16,7 +16,8 @@ void tearDown() {}
 namespace
 {
 
-Planner planner; // static: 256 blocks
+vertex::motion::Block queue[Planner::CAPACITY]; // static: 256 blocks
+Planner planner{queue};
 
 core::MachineConfig config(float accel = 1000.0F)
 {

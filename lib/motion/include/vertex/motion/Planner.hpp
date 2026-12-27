@@ -29,6 +29,8 @@ class Planner
     static constexpr float MIN_JOB_ACCEL_MM_S2 = 50.0F;
     static constexpr float MIN_BLOCK_S = 71.0e-6F;
 
+    // The queue is the caller's: large, and only this context touches it.
+    explicit Planner(Block (&queue)[CAPACITY]) : queue_(queue) {}
     // Empties the queue and takes the position as zero.
     void init(const core::MachineConfig& config);
 
@@ -89,7 +91,7 @@ class Planner
     void push(const int32_t delta[LANES], float feed_mm_s, float e_ratio, bool follows);
     void recalculate(uint32_t added);
 
-    Block queue_[CAPACITY];
+    Block (&queue_)[CAPACITY];
     uint32_t head_ = 0;   // the oldest block held, popped or not
     uint32_t popped_ = 0; // popped and not released
     uint32_t count_ = 0;  // not popped

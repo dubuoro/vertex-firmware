@@ -54,3 +54,19 @@ CONFIG_FATFS_LFN_STACK=y
 CONFIG_FATFS_API_ENCODING_UTF_8=y
 # The sector of a card; 4096 would take as much for the volume and for each open file.
 CONFIG_FATFS_SECTOR_512=y
+
+# Internal RAM (#302): WiFi and lwIP try the 8 MB of octal PSRAM first. The project's own malloc
+# stays internal. The SPI master runs from flash: the SD card is not read during a flash write.
+CONFIG_SPIRAM=y
+CONFIG_SPIRAM_MODE_OCT=y
+CONFIG_SPIRAM_SPEED_80M=y
+CONFIG_SPIRAM_USE_CAPS_ALLOC=y
+CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y
+CONFIG_SPI_MASTER_IN_IRAM=n
+CONFIG_SPI_MASTER_ISR_IN_IRAM=n
+# With PSRAM the IDF raises the WiFi buffers, which stay internal: they are pinned here, and the
+# static TX buffers, the only kind it then allows, are few. FATFS stays internal.
+CONFIG_ESP_WIFI_STATIC_RX_BUFFER_NUM=10
+CONFIG_ESP_WIFI_RX_BA_WIN=6
+CONFIG_ESP_WIFI_STATIC_TX_BUFFER_NUM=6
+CONFIG_FATFS_ALLOC_PREFER_EXTRAM=n

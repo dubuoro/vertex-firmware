@@ -210,7 +210,8 @@ struct Rig
     core::EstopLatch main_latch;
     core::FlashInterlock interlock;
     storage::FlashGate flash{store, interlock};
-    motion::Motion motion;
+    motion::Motion::Store motion_store;
+    motion::Motion motion{motion_store};
     host::FakeDriverEnable extruder;
     host::FakeWatchdog tool_dog;
     host::FakeBoardReset tool_reset;
