@@ -85,8 +85,9 @@ through the ESP-IDF functions would be refused and counted.
 ## 7. The SD card
 
 A FAT card on SPI2 at 20 MHz ([hardware](hardware.md)) holds the files of jobs. It is mounted at
-boot; with no card, or one that does not mount, the console says `sd not mounted`, the board works
-without it and a job ends with `read failed`. A card put in later is seen after a restart. A task of
+boot, in three tries at most, and the console says on which one when not the first; with no card, or
+one that does not mount, it says `sd not mounted`, the board works without it and a job ends with
+`read failed`. A card put in later is seen after a restart. A task of
 its own reads a file ahead into 4 KB, so that no other task waits for the card. Nothing is written to
 the card.
 
