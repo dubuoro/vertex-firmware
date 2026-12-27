@@ -4,6 +4,7 @@
 #include <cerrno>
 #include <cstdint>
 #include <memory>
+#include <netinet/tcp.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
@@ -217,6 +218,12 @@ esp_err_t onOpen(httpd_req_t* request)
 {
     const int fd = httpd_req_to_sockfd(request);
     if (httpd_sess_set_send_override(request->handle, fd, sendNow) != ESP_OK) {
+        return ESP_FAIL;
+    }
+    // The server sends a frame in two parts, and the second is held for the acknowledgement of the
+    // first: an answer took 59 ms where it takes 7 (#310).
+    const int on = 1;
+    if (setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &on, sizeof on) != 0) {
         return ESP_FAIL;
     }
     serverOf(request->handle).opened(fd);
