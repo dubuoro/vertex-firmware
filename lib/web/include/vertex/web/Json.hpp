@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 
 #define JSMN_STRICT
 #define JSMN_PARENT_LINKS
@@ -55,7 +56,8 @@ class Writer
     void raw(const char* text, size_t length);
     void text(const char* value); // quoted and escaped; a control character becomes a space
     void number(float value);     // three decimals, clamped to a million
-    void integer(unsigned value);
+    void integer(unsigned value) { wide(value); }
+    void wide(uint64_t value);
     bool ok() const { return ok_; }
     size_t size() const { return size_; }
     const char* data() const { return buffer_; }
