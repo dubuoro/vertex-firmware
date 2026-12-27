@@ -42,6 +42,9 @@ class ICardStore
     virtual core::Status commit(const char* path) = 0;
     // Removes it; does nothing when there is none.
     virtual void discard() = 0;
+    // A part of any file, whatever else is open. `got` is 0 at its end.
+    virtual core::Status readAt(const char* path, uint32_t offset, uint8_t* out, size_t capacity,
+                                size_t& got) = 0;
     // Opens a file to be read, in place of the one that was.
     virtual core::Status openFile(const char* path, uint32_t& size) = 0;
     // `got` is 0 at the end of the file.

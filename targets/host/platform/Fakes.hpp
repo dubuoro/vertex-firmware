@@ -917,6 +917,8 @@ class FakeCardStore final : public hal::ICardStore
     std::string temporary;
     bool writing = false;
     bool fail_write = false;
+    bool fail_read = false;
+    int reads = 0;                    // of readAt()
     std::string stuck;                // a path that is not removed
     std::function<void()> on_removed; // after each thing removed
     uint64_t total = 1000;
@@ -1052,6 +1054,20 @@ class FakeCardStore final : public hal::ICardStore
     {
         temporary.clear();
         writing = false;
+    }
+    core::Status readAt(const char* path, uint32_t offset, uint8_t* out, size_t capacity,
+                        size_t& got) override
+    {
+        ++reads;
+        got = 0;
+        const auto file = files.find(path);
+        if (file == files.end() || fail_read) {
+            return core::Status::IoError;
+        }
+        if (offset < file->second.size()) {
+            got = file->second.copy(reinterpret_cast<char*>(out), capacity, offset);
+        }
+        return core::Status::Ok;
     }
     core::Status openFile(const char* path, uint32_t& size) override
     {
