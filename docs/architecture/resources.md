@@ -67,7 +67,8 @@ separate measurements. 18 interrupts are free, and 3 of the 5 AHB DMA channels.
 
 The largest free block is 31 KB and is not covered by the RAM budget. The ring and its descriptors
 take about 65 KB of internal RAM. An upload held to 150 KB/s leaves core 0 68% idle, and 40% with
-a page loading; at 200 KB/s it is 63% and 33%, and at 300 KB/s 54% and 26% (one file of 2 MB each). The
+`GET /` alone in a loop; at 200 KB/s it is 63% and 33%, and at 300 KB/s 54% and 26% (one file of 2 MB
+each). At 150 KB/s with the scripts of Mainsail loading too it is 19%, under the budget. The
 card task takes 48% of core 1 at 150 KB/s and 67% at 300 KB/s.
 
 ### 3.1 The build
@@ -87,13 +88,18 @@ mounted).
 
 The module has 8 MB of octal PSRAM. It holds what WiFi and lwIP allocate, which try it first, and
 the queue of the planner and the E parts, and the buffers of the files of the web (32 KB of answer
-and 8 KB of upload), allocated at boot. The project's `malloc` stays internal.
+and 8 KB of upload), allocated at boot. The object of the WebSocket server, with its answer and its
+message, and the stacks of the two `esp_http_server` tasks, 8,192 and 4,096 B, are there too: neither
+task writes the flash. The stack and the write buffer of the card task stay internal, since the SD
+driver gives both to DMA and would copy them through internal RAM taken from the heap at each command.
+The project's `malloc` stays internal.
 The SPI master of the SD card runs from flash, and the WiFi buffers, internal, are pinned at 10
 static RX, 6 static TX and an RX block ack window of 6
 ([ADR 0036](../adr/0036-psram-for-network-and-planner-queue.md)).
 
-The internal RAM free, lowest since boot, is 64,460 B under 20 `GET /` a second and one WebSocket
-client for 180 s, with the card mounted and no job open, and 63,760 B over jobs with no web load.
+The internal RAM free, lowest since boot, is 65,128 B over page loads, uploads of 2 MB, a job of
+dwells and e-stops from the web, with the card mounted, on a build with diagnostics that take RAM of their
+own.
 No soak has run with these settings.
 
 ## 4. Rules
