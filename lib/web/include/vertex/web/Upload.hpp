@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "vertex/core/Tick.hpp"
 #include "vertex/gcode/Parser.hpp"
 #include "vertex/hal/ICardStore.hpp"
 
@@ -21,6 +22,9 @@ class Upload
     [[nodiscard]] bool begin(const char* content_type);
     // False once the upload is refused; its file is discarded then.
     bool feed(const uint8_t* data, size_t length);
+    // Counts what arrived at `now`. False, and refused, once under 10 KB arrive in 10 s: one
+    // upload is served at a time, and this one holds the turn of the others.
+    bool keepsPace(core::Tick now, size_t received);
     // A job started, or the connection was cut.
     void refuse(int status, const char* message);
     // Places the file or discards it, writes the body of the HTTP answer and the notification of
@@ -50,6 +54,9 @@ class Upload
     char path_[gcode::PATH_CAPACITY] = {};
     char root_[16] = {};
     uint32_t size_ = 0;
+    core::Tick window_{}; // when the count of the pace started
+    size_t arrived_ = 0;  // since then
+    bool pacing_ = false;
     bool filed_ = false; // the temporary file holds one
     int status_ = 0;     // of a refusal, 0 with none
     const char* message_ = "";

@@ -95,12 +95,14 @@ the card.
 Mainsail lists the folders of the card, makes folders and uploads files into them. One task on core 1
 does all of it, over `hal::ICardStore`, so that neither the state task nor the server that reads the
 e-stop waits for the card. The server hands it each upload, as an asynchronous request, and each call
-on the files; the session queues up to 16 calls, one under way at a time.
+on the files; the session queues up to 64 calls, one under way at a time.
+One upload is served and one waits; a further one is refused.
 
 - A path has at most 95 characters from the root of the card, with no `..`, backslash, quote or
   control character. Names that start with a point are not listed and are not uploaded.
 - An upload is written to `.upload.part` and renamed when whole, over a file of that name. A cut, a
   refusal or a write error removes it. A reset leaves it, and the next upload writes over it.
+- An upload of under 10 KB in 10 s is refused, as it holds the turn of the others.
 - During a job every change is refused, and an upload under way when one starts is refused. Listing
   goes on.
 - A folder is answered in one message of up to 32 KB; one that does not fit is an error.

@@ -6,6 +6,7 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
+#include "esp_heap_caps.h"
 #include "esp_http_server.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -29,13 +30,15 @@ constexpr uint64_t POLL_PERIOD_US = 20'000;
 // task reads no e-stop meanwhile (#186).
 constexpr int64_t SEND_LIMIT_US = 100'000;
 
+using FileQueue = web::FileCall[web::Session::FILE_QUEUE];
+
 // The sockets of the clients and the one session they share. Every member is of the server task,
 // except the flag of the queued poll.
 class Server final : public web::ISink
 {
   public:
-    Server(web::IMachine& machine, CardTask& files, const hal::ITickSource& clock)
-        : card(files), session_(machine, files), clock_(clock)
+    Server(web::IMachine& machine, CardTask& files, FileQueue& queue, const hal::ITickSource& clock)
+        : card(files), session_(machine, files, queue), clock_(clock)
     {
     }
 
@@ -253,7 +256,12 @@ void keep(void*) {}
 
 core::Status startWebServer(web::IMachine& machine, CardTask& card, const hal::ITickSource& clock)
 {
-    static Server server(machine, card, clock);
+    static auto* const queue =
+        static_cast<FileQueue*>(heap_caps_malloc(sizeof(FileQueue), MALLOC_CAP_SPIRAM));
+    if (queue == nullptr) {
+        return core::Status::IoError;
+    }
+    static Server server(machine, card, *queue, clock);
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wmissing-field-initializers"
     httpd_config_t config = HTTPD_DEFAULT_CONFIG();

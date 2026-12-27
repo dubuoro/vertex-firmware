@@ -161,6 +161,32 @@ void test_a_refusal_from_outside_discards_the_file()
     TEST_ASSERT_TRUE(rig.card.temporary.empty());
 }
 
+constexpr uint64_t SECOND = 2'000'000; // ticks
+
+void test_an_upload_that_crawls_is_given_up()
+{
+    const std::string sent = body("a.gcode", DATA);
+    const auto* bytes = reinterpret_cast<const uint8_t*>(sent.data());
+    Rig rig;
+    TEST_ASSERT_TRUE(rig.upload.begin(TYPE));
+    TEST_ASSERT_TRUE(rig.upload.feed(bytes, 100));
+    // 2 KB a second, for a minute.
+    for (uint64_t s = 0; s <= 60; ++s) {
+        TEST_ASSERT_TRUE(rig.upload.keepsPace(core::Tick(s * SECOND), 2048));
+    }
+    // Then one byte a second.
+    bool kept = true;
+    for (uint64_t s = 61; s <= 90 && kept; ++s) {
+        kept = rig.upload.keepsPace(core::Tick(s * SECOND), 1);
+    }
+    TEST_ASSERT_FALSE(kept);
+    rig.refused(rig.upload.finish(rig.reply, sizeof rig.reply, rig.notice, sizeof rig.notice), 400);
+    ASSERT_HOLDS(rig.reply, "too slow");
+    // The next upload starts its own count.
+    TEST_ASSERT_TRUE(rig.upload.begin(TYPE));
+    TEST_ASSERT_TRUE(rig.upload.keepsPace(core::Tick(1000 * SECOND), 1));
+}
+
 void test_only_multipart_with_a_boundary_is_taken()
 {
     Rig rig;
@@ -184,6 +210,7 @@ int main(int, char**)
     RUN_TEST(test_a_cut_or_a_card_that_fails_keeps_the_file_there);
     RUN_TEST(test_a_file_of_the_name_of_a_folder_leaves_the_folder);
     RUN_TEST(test_a_refusal_from_outside_discards_the_file);
+    RUN_TEST(test_an_upload_that_crawls_is_given_up);
     RUN_TEST(test_only_multipart_with_a_boundary_is_taken);
     return UNITY_END();
 }

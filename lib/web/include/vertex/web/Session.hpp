@@ -23,9 +23,13 @@ class Session
     static constexpr size_t LINE = 96; // the longest line the board takes
     static constexpr uint8_t CLIENTS = 2;
 
-    static constexpr uint8_t FILE_QUEUE = 16; // Mainsail asks for every folder at once
+    static constexpr uint8_t FILE_QUEUE = 64; // Mainsail asks for every folder at once
 
-    Session(IMachine& machine, IFiles& files) : machine_(machine), files_(files) {}
+    // `queue` holds the file calls that wait: 10 KB, which the board takes from its PSRAM.
+    Session(IMachine& machine, IFiles& files, FileCall (&queue)[FILE_QUEUE])
+        : machine_(machine), files_(files), queue_(queue)
+    {
+    }
 
     // `client` is below CLIENTS, here and in reset().
     void receive(uint8_t client, const char* message, size_t length, ISink& sink);
@@ -65,7 +69,7 @@ class Session
 
     IMachine& machine_;
     IFiles& files_;
-    FileCall queue_[FILE_QUEUE] = {};
+    FileCall (&queue_)[FILE_QUEUE];
     uint8_t queued_ = 0;
     bool calling_ = false; // a call is under way in the card task
     uint8_t caller_ = 0;   // the client of that call

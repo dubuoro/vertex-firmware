@@ -55,6 +55,7 @@ bool Upload::begin(const char* content_type)
     path_[0] = '\0';
     root_[0] = '\0';
     size_ = 0;
+    pacing_ = false;
     filed_ = false;
     status_ = 0;
     const char* boundary = std::strstr(content_type, "boundary=");
@@ -74,6 +75,28 @@ bool Upload::begin(const char* content_type)
     // The first boundary has no line end before it.
     std::memcpy(buffer_, "\r\n", 2);
     held_ = 2;
+    return true;
+}
+
+bool Upload::keepsPace(core::Tick now, size_t received)
+{
+    constexpr uint64_t WINDOW = 20'000'000; // 10 s of 0.5 us ticks
+    constexpr size_t LEAST = 10240;
+    if (!pacing_) {
+        pacing_ = true;
+        window_ = now;
+        arrived_ = 0;
+    }
+    arrived_ += received;
+    if (now.count() - window_.count() < WINDOW) {
+        return true;
+    }
+    if (arrived_ < LEAST) {
+        refuse(400, "upload too slow");
+        return false;
+    }
+    window_ = now;
+    arrived_ = 0;
     return true;
 }
 

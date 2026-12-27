@@ -31,8 +31,8 @@ class CardTask final : public web::IFiles
     bool request(const web::FileCall& call) override;
     bool done(web::FileDone& out) override;
     void release() override;
-    // Takes over an upload, `request` being the copy of the async handler. False when one is under
-    // way; the request stays the caller's then.
+    // Takes over an upload, `request` being the copy of the async handler; it waits for the one
+    // under way. False when one already waits: the request stays the caller's then.
     [[nodiscard]] bool upload(httpd_req_t* request);
 
   private:
@@ -60,7 +60,8 @@ class CardTask final : public web::IFiles
     web::FileCall call_{};
     bool calling_ = false; // of the server task
     bool told_ = false;    // done() was answered and not yet released, of the server task
-    std::atomic<bool> uploading_{false};
+    static constexpr uint8_t UPLOADS = 2; // the one served and one that waits
+    std::atomic<uint8_t> uploads_{0};
     std::atomic<bool> ready_{false}; // reply_ and notice_ are the server task's
     uint8_t client_ = 0;
     char* reply_ = nullptr;

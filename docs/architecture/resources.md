@@ -28,10 +28,11 @@ measurements are in [ADR 0008](../adr/0008-main-board-resources.md) and the
   allocates from the heap while it runs, as WiFi and lwIP do.
 - What the web asks of the card, listing, folders and uploads, is done by one task on core 1, at
   priority 4, below the reader of a job, with a stack of 6,144 B and a write buffer of 4 KB in
-  internal RAM ([storage](storage.md) §6).
+  internal RAM ([storage](storage.md) §6). The file calls that wait, up to 64, are in PSRAM.
 - A second `esp_http_server` on port 80 serves the files of `www`, mapped and read through the
   cache: core 0, the same priority, four sockets. A client that is slow to take a file holds only
-  this server. lwIP has 16 sockets, enough for the two servers and their own three each.
+  this server. lwIP has 20 sockets: those of the two servers, three more that each takes for itself, and four to
+  spare.
 - The fill takes 9.8% of core 1 over moves of 800 mm at 40,000 steps/s on three axes, and at most
   97 us for a 512 us buffer. The tasks on core 1 take about 37% under the load of experiment 8, so
   the whole core is about 47%, an estimate: the run-time statistics do not separate interrupt time.

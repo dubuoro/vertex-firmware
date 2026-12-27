@@ -136,7 +136,7 @@ class Sink final : public vertex::web::ISink
 
 struct Rig
 {
-    Rig() : session(machine, files)
+    Rig() : session(machine, files, queue)
     {
         machine.snapshot.state = TopState::Idle;
         for (int a = 0; a < 3; ++a) {
@@ -166,6 +166,7 @@ struct Rig
 
     FakeMachine machine;
     FakeFiles files;
+    vertex::web::FileCall queue[Session::FILE_QUEUE] = {};
     Sink sink;
     Session session;
     Tick now{};
@@ -442,20 +443,22 @@ void test_the_root_of_the_cards_can_be_written()
     ASSERT_HOLDS(rig.sink.last(), "\"path\":\"/gcodes\",\"permissions\":\"rw\"");
 }
 
+// A card copied from a PC may hold many folders, and Mainsail asks for all of them at once.
 void test_file_calls_are_queued_up_to_a_limit()
 {
     Rig rig;
-    for (int i = 0; i < 17; ++i) {
+    static_assert(Session::FILE_QUEUE >= 64, "folders of a card");
+    for (int i = 0; i < 1 + Session::FILE_QUEUE; ++i) {
         rig.call("server.files.get_directory", GCODES);
     }
-    TEST_ASSERT_EQUAL(0, rig.sink.count); // one under way and 16 queued
+    TEST_ASSERT_EQUAL(0, rig.sink.count); // one under way and the rest queued
     rig.call("server.files.get_directory", GCODES);
     ASSERT_HOLDS(rig.sink.last(), "!! busy");
-    for (int i = 0; i < 17; ++i) {
+    for (int i = 0; i < 1 + Session::FILE_QUEUE; ++i) {
         rig.files.answer("{\"id\":7}");
         rig.poll();
     }
-    TEST_ASSERT_EQUAL(17, rig.files.requests);
+    TEST_ASSERT_EQUAL(1 + Session::FILE_QUEUE, rig.files.requests);
 }
 
 void test_a_file_call_is_not_taken_in_a_batch()

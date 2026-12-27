@@ -1,6 +1,7 @@
 #include "CardTask.hpp"
 
 #include "esp_heap_caps.h"
+#include "esp_timer.h"
 
 namespace vertex::platform
 {
@@ -31,7 +32,7 @@ core::Status CardTask::init()
 {
     reply_ = static_cast<char*>(heap_caps_malloc(REPLY, MALLOC_CAP_SPIRAM));
     receive_ = static_cast<uint8_t*>(heap_caps_malloc(RECEIVE, MALLOC_CAP_SPIRAM));
-    work_ = xQueueCreate(2, sizeof(Work)); // a call and an upload
+    work_ = xQueueCreate(1 + UPLOADS, sizeof(Work)); // a call and the uploads
     if (reply_ == nullptr || receive_ == nullptr || work_ == nullptr ||
         store_.init() != core::Status::Ok) {
         return core::Status::IoError;
@@ -49,21 +50,23 @@ bool CardTask::request(const web::FileCall& call)
     }
     call_ = call;
     const Work work{nullptr};
-    calling_ = xQueueSend(work_, &work, 0) == pdTRUE;
+    // Ahead of an upload that waits, where runWaiting() looks.
+    calling_ = xQueueSendToFront(work_, &work, 0) == pdTRUE;
     return calling_;
 }
 
 bool CardTask::upload(httpd_req_t* request)
 {
-    if (handle_ == nullptr || uploading_.exchange(true, std::memory_order_acq_rel)) {
+    if (handle_ == nullptr) {
         return false;
     }
     const Work work{request};
-    if (xQueueSend(work_, &work, 0) != pdTRUE) {
-        uploading_.store(false, std::memory_order_release);
-        return false;
+    if (uploads_.fetch_add(1, std::memory_order_acq_rel) < UPLOADS &&
+        xQueueSend(work_, &work, 0) == pdTRUE) {
+        return true;
     }
-    return true;
+    uploads_.fetch_sub(1, std::memory_order_acq_rel);
+    return false;
 }
 
 bool CardTask::done(web::FileDone& out)
@@ -159,6 +162,10 @@ void CardTask::serve(httpd_req_t* request)
         quiet = 0;
         left -= static_cast<size_t>(got);
         (void)upload_.feed(receive_, static_cast<size_t>(got));
+        const core::Tick now(static_cast<uint64_t>(esp_timer_get_time()) * 2U);
+        if (!upload_.keepsPace(now, static_cast<size_t>(got))) {
+            break;
+        }
     }
 
     // A job may have started during the last wait: its file is not to be replaced under it.
@@ -178,7 +185,7 @@ void CardTask::serve(httpd_req_t* request)
         (void)httpd_sess_trigger_close(request->handle, httpd_req_to_sockfd(request));
     }
     (void)httpd_req_async_handler_complete(request);
-    uploading_.store(false, std::memory_order_release);
+    uploads_.fetch_sub(1, std::memory_order_acq_rel);
     if (notice_[0] != '\0') {
         reply_[0] = '\0';
         publish(0);
