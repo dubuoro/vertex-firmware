@@ -56,8 +56,9 @@ class MetadataReader
     bool wanted_ = false; // one that a browser shows
 };
 
-// Reads the head and the tail of the file at `path`, by `piece` of `capacity` bytes.
-void readMetadata(hal::ICardStore& card, const char* path, uint32_t size, uint8_t* piece,
+// Reads the head and the tail of the file at `path`, by `piece` of `capacity` bytes. False when the
+// card fails.
+bool readMetadata(hal::ICardStore& card, const char* path, uint32_t size, uint8_t* piece,
                   size_t capacity, Metadata& out);
 
 // The base64 of a picture, with the marks of its lines, given in pieces of any size.

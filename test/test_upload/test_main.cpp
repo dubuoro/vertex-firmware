@@ -234,7 +234,8 @@ void test_the_file_replaced_is_forgotten()
     rig.catalog.begin(entries, piece, sizeof piece);
     web::CatalogEntry* entry = rig.catalog.enter("a.gcode", 3, 0);
     TEST_ASSERT_NOT_NULL(entry);
-    rig.catalog.read(rig.card, *entry);
+    rig.card.files["a.gcode"] = "G28";
+    TEST_ASSERT_TRUE(rig.catalog.read(rig.card, *entry));
     TEST_ASSERT_NULL(rig.catalog.unknown());
     TEST_ASSERT_EQUAL(201, rig.send(body("a.gcode", "abc")));
     TEST_ASSERT_FALSE(rig.catalog.enter("a.gcode", 3, 0)->known);

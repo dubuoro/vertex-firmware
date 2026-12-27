@@ -24,6 +24,9 @@ namespace vertex::platform
 class CardTask final : public web::IFiles
 {
   public:
+    // One served and the others waiting: a browser asks for six pictures at once.
+    static constexpr uint8_t TRANSFERS = 6;
+
     explicit CardTask(const web::Bridge& machine) : machine_(machine) {}
 
     // Takes its memory and starts the task; at boot.
@@ -83,8 +86,6 @@ class CardTask final : public web::IFiles
     web::FileCall call_{};
     bool calling_ = false; // of the server task
     bool told_ = false;    // done() was answered and not yet released, of the server task
-    // One served and the others waiting: a browser asks for six pictures at once.
-    static constexpr uint8_t TRANSFERS = 6;
     std::atomic<uint8_t> transfers_{0};
     std::atomic<bool> ready_{false}; // reply_ and notice_ are the server task's
     uint8_t client_ = 0;

@@ -121,8 +121,9 @@ The list and `server.files.metadata` also say the estimated time and the picture
 in the comments of a file:
 
 - A catalog in PSRAM holds them for up to 512 files, from the boot on. A list enters the files it finds
-  and opens none. An upload, a delete or a move drops what it changes, and a file of another size or
-  date is read again. With the catalog full, a further file is listed without them.
+  and opens none. An upload or a delete drops what it changes, a move keeps it under the new name, and
+  a file of another size or date is read again. With the catalog full, a further file is listed
+  without them.
 - With nothing else to do and no job, the card task reads one unknown file every 100 ms and tells the
   clients with `modify_file`. A metadata call reads an unknown file at once, during a job too.
 - The head of a file is read to its first command, 256 KB at most, and its last 64 KB are searched for
@@ -131,4 +132,4 @@ in the comments of a file:
   offers the large one as 48x48 too, since Mainsail takes its icon from those sizes alone.
 - A picture is `GET /server/files/gcodes/<folder>/.thumbs/<id>`, decoded from the G-code as it is sent.
   Nothing is written to the card. It goes between the pieces of a longer transfer, at the same rate.
-- A list that does not fit with them is sent without them.
+- A list that does not fit with them is sent without them: a folder of about 100 files with pictures.

@@ -144,7 +144,7 @@ void MetadataReader::close()
     }
 }
 
-void readMetadata(hal::ICardStore& card, const char* path, uint32_t size, uint8_t* piece,
+bool readMetadata(hal::ICardStore& card, const char* path, uint32_t size, uint8_t* piece,
                   size_t capacity, Metadata& out)
 {
     out = {};
@@ -154,16 +154,17 @@ void readMetadata(hal::ICardStore& card, const char* path, uint32_t size, uint8_
         for (uint32_t at = from; at < limit; at += static_cast<uint32_t>(got)) {
             const uint32_t left = limit - at;
             if (card.readAt(path, at, piece, left < capacity ? left : capacity, got) !=
-                    core::Status::Ok ||
-                got == 0 || !(head ? reader.head(piece, got) : reader.tail(piece, got))) {
-                return;
+                core::Status::Ok) {
+                return false;
+            }
+            if (got == 0 || !(head ? reader.head(piece, got) : reader.tail(piece, got))) {
+                break;
             }
         }
+        return true;
     };
-    read(0, size < HEAD ? size : HEAD, true);
-    if (out.estimate_s == 0) {
-        read(size < TAIL ? 0 : size - TAIL, size, false);
-    }
+    return read(0, size < HEAD ? size : HEAD, true) &&
+           (out.estimate_s != 0 || read(size < TAIL ? 0 : size - TAIL, size, false));
 }
 
 bool PictureReader::decode(const uint8_t* data, size_t length, uint8_t* out, size_t& made)

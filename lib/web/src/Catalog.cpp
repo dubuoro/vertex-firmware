@@ -96,6 +96,27 @@ void Catalog::drop(const char* path)
     }
 }
 
+void Catalog::move(const char* from, const char* to)
+{
+    const size_t start = std::strlen(to);
+    for (size_t i = 0; i < count_;) {
+        char* path = entries_[i].path;
+        const size_t length = startsWith(path, from);
+        if (length == 0 || (path[length] != '\0' && path[length] != '/')) {
+            ++i;
+            continue;
+        }
+        const size_t rest = std::strlen(path + length) + 1;
+        if (start + rest > sizeof entries_[i].path) {
+            entries_[i] = entries_[--count_];
+            continue;
+        }
+        std::memmove(path + start, path + length, rest);
+        std::memcpy(path, to, start);
+        ++i;
+    }
+}
+
 CatalogEntry* Catalog::unknown()
 {
     for (size_t i = 0; i < count_; ++i) {
@@ -106,10 +127,14 @@ CatalogEntry* Catalog::unknown()
     return nullptr;
 }
 
-void Catalog::read(hal::ICardStore& card, CatalogEntry& entry)
+bool Catalog::read(hal::ICardStore& card, CatalogEntry& entry)
 {
-    readMetadata(card, entry.path, entry.size, piece_, piece_size_, entry.data);
+    if (!readMetadata(card, entry.path, entry.size, piece_, piece_size_, entry.data)) {
+        entry = entries_[--count_];
+        return false;
+    }
     entry.known = true;
+    return true;
 }
 
 } // namespace vertex::web

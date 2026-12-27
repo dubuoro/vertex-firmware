@@ -173,6 +173,7 @@ void CardTask::runWaiting()
         runCall();
     } else {
         sendPicture(work.transfer);
+        pace_.begin(); // a slow client of a picture does not cut the transfer around it
     }
 }
 

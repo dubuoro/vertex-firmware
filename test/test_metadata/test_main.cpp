@@ -318,15 +318,43 @@ void test_what_moves_or_goes_is_forgotten()
     TEST_ASSERT_TRUE(known("c.gcode"));
     TEST_ASSERT_FALSE(known("d/a.gcode"));
     fill();
-    rig.call(Kind::Move, "gcodes/d", "gcodes/e");
+    // Mainsail moves what it holds of a folder and asks for none of it: the names of the pictures
+    // stay good.
+    const uint32_t id = rig.catalog.enter("d/a.gcode", 4, 0)->id;
+    rig.call(Kind::Move, "gcodes/d", "gcodes/longer");
+    TEST_ASSERT_TRUE(known("longer/a.gcode"));
+    TEST_ASSERT_TRUE(known("dd/b.gcode"));
+    TEST_ASSERT_EQUAL_STRING("longer/a.gcode", rig.catalog.byId(id)->path);
     TEST_ASSERT_FALSE(known("d/a.gcode"));
     fill();
+    rig.catalog.move("d", std::string(88, 'n').c_str()); // 88, a point and "a.gcode": 96
+    TEST_ASSERT_TRUE(known("c.gcode"));
+    TEST_ASSERT_NULL(rig.catalog.unknown());
+    fill();
     rig.call(Kind::Move, "gcodes/c.gcode", "gcodes/d/c.gcode");
+    TEST_ASSERT_TRUE(known("d/c.gcode"));
     TEST_ASSERT_FALSE(known("c.gcode"));
     fill();
     rig.catalog.drop("C.GCODE"); // the card takes no notice of the case
     TEST_ASSERT_FALSE(known("c.gcode"));
     TEST_ASSERT_TRUE(known("d/a.gcode"));
+}
+
+void test_a_file_that_was_not_read_is_tried_again()
+{
+    Rig rig;
+    rig.card.files["a.gcode"] = orca();
+    rig.card.fail_read = true;
+    rig.call(Kind::List, "gcodes");
+    TEST_ASSERT_TRUE(rig.next());
+    TEST_ASSERT_EQUAL_STRING("", rig.notice);
+    TEST_ASSERT_FALSE(rig.next()); // not in a loop: a card that is gone would keep the task busy
+    rig.call(Kind::Metadata, "gcodes/a.gcode");
+    ASSERT_HOLDS(rig.reply, "\"result\":{\"filename\":\"a.gcode\"");
+    rig.card.fail_read = false;
+    rig.call(Kind::List, "gcodes");
+    TEST_ASSERT_TRUE(rig.next());
+    ASSERT_HOLDS(rig.notice, "a.gcode");
 }
 
 void test_a_full_catalog_takes_no_more()
@@ -361,6 +389,7 @@ int main(int, char**)
     RUN_TEST(test_the_metadata_of_a_file_is_read_when_asked);
     RUN_TEST(test_a_picture_is_found_by_the_name_given);
     RUN_TEST(test_what_moves_or_goes_is_forgotten);
+    RUN_TEST(test_a_file_that_was_not_read_is_tried_again);
     RUN_TEST(test_a_full_catalog_takes_no_more);
     return UNITY_END();
 }

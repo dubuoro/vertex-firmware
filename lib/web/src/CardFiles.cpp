@@ -207,8 +207,8 @@ void describe(hal::ICardStore& card, Catalog& catalog, const FileCall& call, con
         catalog.drop(path);
     }
     CatalogEntry* entry = catalog.enter(path, file.size, file.modified);
-    if (entry != nullptr && !entry->known) {
-        catalog.read(card, *entry);
+    if (entry != nullptr && !entry->known && !catalog.read(card, *entry)) {
+        entry = nullptr;
     }
     Writer out(reply, size);
     out.raw("{\"jsonrpc\":\"2.0\",\"id\":");
@@ -362,7 +362,9 @@ bool readNextFile(hal::ICardStore& card, Catalog& catalog, char* notice, size_t 
     if (entry == nullptr) {
         return false;
     }
-    catalog.read(card, *entry);
+    if (!catalog.read(card, *entry)) {
+        return true;
+    }
     const Metadata& data = entry->data;
     if (data.estimate_s != 0 || data.small.length != 0 || data.large.length != 0) {
         writeFileNotice(notice, notice_size, "modify_file", entry->path, entry->size,
@@ -482,8 +484,7 @@ void runFileCall(hal::ICardStore& card, Catalog& catalog, const FileCall& call,
             refuse(400, "not moved: the name may be taken");
             return;
         }
-        catalog.drop(path);
-        catalog.drop(dest);
+        catalog.move(path, dest);
         action = entry.folder ? "move_dir" : "move_file";
         source = path;
         path = dest;

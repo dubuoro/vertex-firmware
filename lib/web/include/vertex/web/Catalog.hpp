@@ -43,10 +43,13 @@ class Catalog
     const CatalogEntry* byId(uint32_t id) const;
     // Forgets a file, or all that is in a folder.
     void drop(const char* path);
+    // A file or a folder has another name. Its pictures keep theirs, which the clients hold.
+    void move(const char* from, const char* to);
     // One that was not read; null when there is none.
     CatalogEntry* unknown();
-    // Reads the file of an entry. One that cannot be read is known to say nothing.
-    void read(hal::ICardStore& card, CatalogEntry& entry);
+    // Reads the file of an entry. False when the card fails: the entry is gone then, and the next
+    // list enters it again.
+    bool read(hal::ICardStore& card, CatalogEntry& entry);
 
   private:
     CatalogEntry* entries_ = nullptr;
