@@ -119,10 +119,11 @@ the motion claim and the flash claim exclude each other ([ADR 0014](../adr/0014-
 
 ## 4. Limits that are known
 
-- **`STEP` of the three axes reads high for 137 ms after a reset**, until the firmware configures the
-  pins: 137.1 to 137.5 ms in ten resets over USB in the middle of a move, with no edge after it in the
-  2.4 s watched. `DRIVER_ENABLE` has no pull resistor and read high, drivers off, from 2 to 4 us before
-  `STEP` rose. That both pins float in that time, and that the analyser reads a floating input as high,
+- **`STEP` reads high for up to 333 ms after a reset**, until the firmware configures the pins: `STEP`
+  of Y read high for 286 to 333 ms in ten resets over USB with the machine at rest, with one pulse and
+  `DRIVER_ENABLE` high, drivers off, all along. The IDF memory test of the PSRAM is off: with it the
+  same time was 699 to 751 ms. In ten resets in the middle of a move, on an earlier firmware,
+  `DRIVER_ENABLE`, which has no pull resistor, read high from 2 to 4 us before `STEP` rose. That both pins float in that time, and that the analyser reads a floating input as high,
   is inferred; the voltage was not measured. An axis loses its mark at a reset, so a step taken then
   does not move a position that is in use.
 - **`DRIVER_ENABLE` can read low, drivers armed, after a reset.** In the phase 0 spike, with the motor
@@ -130,7 +131,8 @@ the motion claim and the flash claim exclude each other ([ADR 0014](../adr/0014-
   with the supply on. The watchdog interrupt drives the line high at the expiry, and the reset that
   follows lets it float. It was decided that no resistor is added for now.
 - **At power-up with the motor supply on**, `STEP` rose 25 to 95 us before `DRIVER_ENABLE` read high
-  and stayed high for 133 to 139 ms, in nine power-ups. **At power-down**, `STEP` of X showed 2 to 34
+  and stayed high for 133 to 139 ms, in nine power-ups of an earlier firmware; the time at power-up
+  was not measured since. **At power-down**, `STEP` of X showed 2 to 34
   rising edges with `DRIVER_ENABLE` low, 3 to 7 ms after it fell, in seven cases; Y showed some later.
   Whether a driver counts any of these edges was not determined, and the shaft on X was not seen to
   move.

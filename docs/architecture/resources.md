@@ -14,8 +14,8 @@ measurements are in [ADR 0008](../adr/0008-main-board-resources.md) and the
 - The planner and the preparation of the parts run in one task on core 1, the motion task: priority
   `configMAX_PRIORITIES - 2`, a stack of 4,096 B, woken every 1 ms tick. It prepares up to 64
   parts and up to 32 ms ahead of the buffer being written, and the fill reads them with integers
-  only. The planner and
-  the prepared parts take 45,920 B of internal RAM, from the linker map.
+  only. Its state and the prepared parts take 47,768 B of internal RAM, from the linker map; the
+  queue of the planner and the E parts, 49,664 B, are in PSRAM (§3.2).
 - **Core 0 runs the network and the rest**: WiFi, lwIP, the HTTP and WebSocket server, the upload,
   and the CAN node (TWAI). WiFi and lwIP allocate from the heap while they run; rule 5 of
   `CLAUDE.md` holds for the code of the project, not for theirs.
@@ -71,12 +71,24 @@ and the task watchdog on the idle tasks of both cores, with panic. Putting lwIP 
 points of core 0 and costs about 15 KB; the cache costs about 16 KB and is what lets the board carry
 the load.
 
+### 3.2 PSRAM
+
+The module has 8 MB of octal PSRAM. It holds what WiFi and lwIP allocate, which try it first, and
+the queue of the planner and the E parts, allocated at boot. The project's `malloc` stays internal.
+The SPI master of the SD card runs from flash, and the WiFi buffers, internal, are pinned at 10
+static RX, 6 static TX and an RX block ack window of 6
+([ADR 0036](../adr/0036-psram-for-network-and-planner-queue.md)).
+
+The internal RAM free, lowest since boot, is 64,460 B under 20 `GET /` a second and one WebSocket
+client for 180 s, with the card mounted and no job open, and 63,760 B over jobs with no web load.
+No soak has run with these settings.
+
 ## 4. Rules
 
 - A call that walks the task list (`uxTaskGetSystemState`, the run-time statistics) is not made while
   the machine moves: a snapshot delayed the fill interrupt by 1.5 ms and cost a buffer of lookahead.
 - Everything reachable from the step interrupts, the e-stop included, is in IRAM and internal RAM
-  ([conventions](conventions.md) §6).
+  ([conventions](conventions.md) §6). Nothing of it is in PSRAM.
 
 ## 5. Not decided
 
@@ -87,5 +99,5 @@ the load.
 - 80,000 steps/s and above with the print path on core 1, a soak with the parser as a task of its own
   and the statistics off, a direct measurement of the whole of core 1, and the real planner and
   generator in place of the stand-in ([motion](../adr/0007-motion-architecture.md), #20).
-- The SD card that did not mount at 2 of 6 boots, the TMC drivers that stayed silent after a watchdog
+- The SD card that does not mount on some boots (#305), the TMC drivers that stayed silent after a watchdog
   reset until VM was cycled, and the TMC read errors of about 0.08%: none has a cause.
