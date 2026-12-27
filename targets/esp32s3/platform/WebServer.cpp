@@ -179,7 +179,14 @@ esp_err_t onTransfer(httpd_req_t* request)
     // No header is set before this: the copy would carry it, pointing into this stack.
     CardTask& card = *static_cast<CardTask*>(request->user_ctx);
     httpd_req_t* kept = nullptr;
-    if (httpd_req_async_handler_begin(request, &kept) != ESP_OK) {
+    // The copies, one for each picture a browser asks for at once, take the internal RAM under its
+    // budget; the server takes them with malloc. What another task takes meanwhile may go to PSRAM
+    // too, but for what is small, such as a lock (ADR 0036).
+    constexpr size_t SMALL = 128;
+    heap_caps_malloc_extmem_enable(SMALL);
+    const esp_err_t copied = httpd_req_async_handler_begin(request, &kept);
+    heap_caps_malloc_extmem_enable(SIZE_MAX); // internal alone, as before
+    if (copied != ESP_OK) {
         return ESP_FAIL;
     }
     if (!card.transfer(kept)) {

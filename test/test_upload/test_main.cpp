@@ -220,9 +220,12 @@ void test_a_transfer_is_held_to_150_kb_a_second()
     // A stall earns one piece and no burst.
     TEST_ASSERT_EQUAL_UINT64(0, hold(20 * SECOND));
     TEST_ASSERT_EQUAL_UINT64(SECOND / 10, hold(20 * SECOND));
-    // The next one owes nothing of this one.
+    // The next one goes on at the rate: small ones in a row are held as a large one is.
     pace.begin();
-    TEST_ASSERT_EQUAL_UINT64(0, hold(20 * SECOND));
+    TEST_ASSERT_EQUAL_UINT64(SECOND * 2 / 10, hold(20 * SECOND));
+    // Come later, it owes nothing.
+    pace.begin();
+    TEST_ASSERT_EQUAL_UINT64(0, hold(21 * SECOND));
 }
 
 // A board without a clock gives every file the same date, and the size may be the same too.

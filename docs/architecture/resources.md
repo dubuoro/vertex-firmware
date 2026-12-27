@@ -78,6 +78,12 @@ A download at the same limit (1 MB, 144 KB/s) leaves core 0 71% idle, 59% with a
 card at about 32 KB/s takes the same 11 s with a download and without one. The stack of the card
 task has 1,532 B never used after transfers, moves and the delete of a folder during a download.
 
+Pictures count as 15 KB each at the least in the same limit, 10 a second. Asked for without a pause they
+leave core 0 66% idle alone, and 17 to 27% with the scripts of Mainsail loading, which alone leave 29 to
+43%: under the budget, as a download is (19%). Without that count core 0 had nothing left and the
+watchdog reset the board. Reading what the slicer wrote in the 146 files of a card takes about 20 s
+after a boot.
+
 ### 3.1 The build
 
 The image is built with the 16 KB instruction cache and lwIP in flash, `CONFIG_COMPILER_OPTIMIZATION_PERF`
@@ -99,14 +105,15 @@ and 8 KB of upload) and the catalog of the card, 80 KB, allocated at boot. The o
 message, and the stacks of the two `esp_http_server` tasks, 8,192 and 4,096 B, are there too: neither
 task writes the flash. The stack and the write buffer of the card task stay internal, since the SD
 driver gives both to DMA and would copy them through internal RAM taken from the heap at each command.
-The project's `malloc` stays internal.
+The project's `malloc` stays internal, but for the copies of the requests that the web server hands to
+the card task.
 The SPI master of the SD card runs from flash, and the WiFi buffers, internal, are pinned at 10
 static RX, 6 static TX and an RX block ack window of 6
 ([ADR 0036](../adr/0036-psram-for-network-and-planner-queue.md)).
 
-The internal RAM free, lowest since boot, is 65,128 B over page loads, uploads of 2 MB, a job of
-dwells and e-stops from the web, with the card mounted, on a build with diagnostics that take RAM of their
-own.
+The internal RAM free, lowest since boot, is 58,996 B over page loads, uploads and downloads of 1 MB,
+five or six pictures at once and a job of dwells from the web, with the card mounted, on a build with
+diagnostics that take RAM of their own.
 No soak has run with these settings.
 
 ## 4. Rules

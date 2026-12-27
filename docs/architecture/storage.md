@@ -131,5 +131,6 @@ in the comments of a file:
 - PNG and JPG pictures are taken, one of 30 to 64 pixels a side and one larger. A file with no small one
   offers the large one as 48x48 too, since Mainsail takes its icon from those sizes alone.
 - A picture is `GET /server/files/gcodes/<folder>/.thumbs/<id>`, decoded from the G-code as it is sent.
-  Nothing is written to the card. It goes between the pieces of a longer transfer, at the same rate.
+  Nothing is written to the card. It goes between the pieces of a longer transfer, at the same rate, and
+  counts as 15 KB at the least: 10 pictures a second.
 - A list that does not fit with them is sent without them: a folder of about 100 files with pictures.

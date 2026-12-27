@@ -13,6 +13,10 @@ namespace
 constexpr UBaseType_t PRIORITY = 4; // below the reader of a job
 // Receives or sends in a row that time out before a transfer is given up, at 1 s each.
 constexpr int PATIENCE = 10;
+// What a picture costs of the rate at the least, 10 a second: a request costs core 0 more than its
+// few bytes do. Unheld, pictures and a page loading left it nothing, and the watchdog reset the
+// board.
+constexpr size_t PICTURE = 15360;
 // Between two files read for the catalog, for the clients to ask for what the last one says.
 constexpr uint32_t READ_EVERY_MS = 100;
 
@@ -313,6 +317,7 @@ void CardTask::sendPicture(httpd_req_t* request)
     if (!web::findPicture(request->uri, catalog_, place)) {
         sendMissing(request);
         complete(request);
+        hold(PICTURE);
         return;
     }
     web::PictureReader reader;
@@ -338,6 +343,9 @@ void CardTask::sendPicture(httpd_req_t* request)
         (void)httpd_sess_trigger_close(request->handle, httpd_req_to_sockfd(request));
     }
     complete(request);
+    if (place.picture.length < PICTURE) {
+        hold(PICTURE - place.picture.length);
+    }
 }
 
 void CardTask::sendMissing(httpd_req_t* request)

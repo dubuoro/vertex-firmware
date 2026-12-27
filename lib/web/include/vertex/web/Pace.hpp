@@ -13,12 +13,9 @@ namespace vertex::web
 class Pace
 {
   public:
-    // A new transfer, which owes nothing of the last.
-    void begin()
-    {
-        counting_ = false;
-        due_ = {};
-    }
+    // A new transfer, which is given its own time to pass. The rate goes on from the last: many
+    // small ones in a row would not be held otherwise.
+    void begin() { counting_ = false; }
 
     // Counts what passed at `now`. False once under 10 KB pass in 10 s: one transfer is served at a
     // time, and this one holds the turn of the others.
