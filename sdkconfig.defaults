@@ -43,6 +43,10 @@ CONFIG_HTTPD_WS_POST_HANDSHAKE_CB_SUPPORT=y
 # Two servers, each with three sockets of its own beside its clients.
 CONFIG_LWIP_MAX_SOCKETS=20
 
+# A lost frame is sent again after three steps of twice this, doubled each time: at the default of
+# 250 ms, one loss held an answer for 1.5 s and four in a row for 22 s (#310).
+CONFIG_LWIP_TCP_TMR_INTERVAL=50
+
 # 16 MB flash (hardware.md 1) and the layout of storage 1.
 CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
 # Four data lines: at two, a miss of the instruction cache costs the tasks twice their cycles under

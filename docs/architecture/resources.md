@@ -25,7 +25,9 @@ measurements are in [ADR 0008](../adr/0008-main-board-resources.md) and the
 - The WebSocket server is `esp_http_server`: one task on core 0, at priority 1,
   with a stack of 8,192 B and six sockets, woken every 20 ms to carry the session on. The state task hands it a snapshot every 10 ms, and at
   once after an answer or a change of the job. A client
-  that does not take a message within 100 ms is closed. It
+  that does not take a message within 100 ms is closed. Its sockets have `TCP_NODELAY`, and the TCP
+  timer of lwIP is 50 ms, so that a lost frame is sent again after about 0.3 s, doubled at each
+  loss that follows (#310). It
   allocates from the heap while it runs, as WiFi and lwIP do.
 - What the web asks of the card, listing, folders and uploads, is done by one task on core 1, at
   priority 4, below the reader of a job, with a stack of 6,144 B and a write buffer of 4 KB in
