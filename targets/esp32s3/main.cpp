@@ -5,6 +5,7 @@
 
 #include "platform/Bench.hpp"
 #include "platform/CanBus.hpp"
+#include "platform/CardTask.hpp"
 #include "platform/FileServer.hpp"
 #include "platform/HaltNotifier.hpp"
 #include "platform/MotionTask.hpp"
@@ -166,6 +167,10 @@ extern "C" void app_main()
     if (sd.init() != Status::Ok) {
         console.writeLine("sd not mounted");
     }
+    static platform::CardTask card_files(web);
+    if (card_files.init() != Status::Ok) {
+        console.writeLine("sd not served to the web");
+    }
     static platform::EndStops endstops;
     VERTEX_ALWAYS_ASSERT(endstops.init(steps) == Status::Ok);
     static vertex::app::MainBoard board(
@@ -209,7 +214,7 @@ extern "C" void app_main()
     console.writeLine(line);
     bool serving = false;
     if (platform::networkStarted()) {
-        serving = platform::startWebServer(web, clock) == Status::Ok;
+        serving = platform::startWebServer(web, card_files, clock) == Status::Ok;
         if (!serving) {
             console.writeLine("web failed");
         }

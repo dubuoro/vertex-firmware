@@ -30,8 +30,8 @@ class Upload
   private:
     enum class State : uint8_t { Preamble, Delimiter, Headers, Body, Epilogue };
     enum class Part : uint8_t { Other, File, Root, Path };
-    static constexpr size_t BUFFER = 1024;  // the longest headers of a part
-    static constexpr size_t BOUNDARY = 70;  // RFC 2046
+    static constexpr size_t BUFFER = 1024; // the longest headers of a part
+    static constexpr size_t BOUNDARY = 70; // RFC 2046
 
     // Takes what it can of buffer_; false when more is needed or the upload is refused.
     bool step();

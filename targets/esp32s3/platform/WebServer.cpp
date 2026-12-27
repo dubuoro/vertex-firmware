@@ -34,7 +34,8 @@ constexpr int64_t SEND_LIMIT_US = 100'000;
 class Server final : public web::ISink
 {
   public:
-    Server(web::IMachine& machine, const hal::ITickSource& clock) : session_(machine), clock_(clock)
+    Server(web::IMachine& machine, CardTask& files, const hal::ITickSource& clock)
+        : card(files), session_(machine, files), clock_(clock)
     {
     }
 
@@ -108,6 +109,7 @@ class Server final : public web::ISink
     }
 
     httpd_handle_t handle = nullptr;
+    CardTask& card;
     std::atomic<bool> queued{false};
 
   private:
@@ -131,6 +133,54 @@ esp_err_t checkOrigin(httpd_req_t* request)
         return ESP_FAIL;
     }
     return web::originAllowed(origin, networkAddress()) ? ESP_OK : ESP_FAIL;
+}
+
+// The page comes from port 80, so the browser asks before it posts and reads the answer only
+// when told it may.
+esp_err_t allowOrigin(httpd_req_t* request, char (&origin)[ORIGIN])
+{
+    if (checkOrigin(request) != ESP_OK) {
+        (void)httpd_resp_set_status(request, "403 Forbidden");
+        (void)httpd_resp_send(request, nullptr, 0);
+        return ESP_FAIL;
+    }
+    if (httpd_req_get_hdr_value_str(request, "Origin", origin, sizeof origin) == ESP_OK) {
+        (void)httpd_resp_set_hdr(request, "Access-Control-Allow-Origin", origin);
+    }
+    return ESP_OK;
+}
+
+esp_err_t onPreflight(httpd_req_t* request)
+{
+    char origin[ORIGIN] = "";
+    if (allowOrigin(request, origin) != ESP_OK) {
+        return ESP_FAIL;
+    }
+    (void)httpd_resp_set_status(request, "204 No Content");
+    (void)httpd_resp_set_hdr(request, "Access-Control-Allow-Methods", "POST, OPTIONS");
+    (void)httpd_resp_set_hdr(request, "Access-Control-Allow-Headers", "*");
+    return httpd_resp_send(request, nullptr, 0);
+}
+
+// The body is read by the card task, and this one goes on reading the e-stop.
+esp_err_t onUpload(httpd_req_t* request)
+{
+    char origin[ORIGIN] = "";
+    if (allowOrigin(request, origin) != ESP_OK) {
+        return ESP_FAIL;
+    }
+    CardTask& card = *static_cast<CardTask*>(request->user_ctx);
+    httpd_req_t* kept = nullptr;
+    if (httpd_req_async_handler_begin(request, &kept) != ESP_OK) {
+        return ESP_FAIL;
+    }
+    if (!card.upload(kept)) {
+        (void)httpd_req_async_handler_complete(kept);
+        (void)httpd_resp_set_status(request, "503 Service Unavailable");
+        (void)httpd_resp_sendstr(request, "{\"error\":{\"code\":503,\"message\":\"!! busy\"}}");
+        return ESP_FAIL; // closes: the body was not read
+    }
+    return ESP_OK;
 }
 
 // In place of the send of the server, which takes a message sent in part for a whole one and
@@ -196,9 +246,9 @@ void keep(void*) {}
 
 } // namespace
 
-core::Status startWebServer(web::IMachine& machine, const hal::ITickSource& clock)
+core::Status startWebServer(web::IMachine& machine, CardTask& card, const hal::ITickSource& clock)
 {
-    static Server server(machine, clock);
+    static Server server(machine, card, clock);
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wmissing-field-initializers"
     httpd_config_t config = HTTPD_DEFAULT_CONFIG();
@@ -207,8 +257,9 @@ core::Status startWebServer(web::IMachine& machine, const hal::ITickSource& cloc
     config.core_id = 0;
     config.task_priority = static_cast<unsigned>(uxTaskPriorityGet(nullptr));
     config.stack_size = 8192;
-    config.max_open_sockets =
-        web::Session::CLIENTS + 1; // the one that takes a place is open before it does
+    // The clients, the one that takes a place, which is open before it does, and the requests of
+    // the files. A request handed to the card task is not one the server purges.
+    config.max_open_sockets = web::Session::CLIENTS + 4;
     config.lru_purge_enable = true;
     config.recv_wait_timeout = 1;
     config.send_wait_timeout = 1;
@@ -224,6 +275,15 @@ core::Status startWebServer(web::IMachine& machine, const hal::ITickSource& cloc
     websocket.ws_pre_handshake_cb = checkOrigin;
     websocket.ws_post_handshake_cb = onOpen;
 
+    httpd_uri_t preflight{};
+    preflight.uri = "/server/files/upload";
+    preflight.method = HTTP_OPTIONS;
+    preflight.handler = onPreflight;
+    httpd_uri_t upload = preflight;
+    upload.method = HTTP_POST;
+    upload.handler = onUpload;
+    upload.user_ctx = &card;
+
     esp_timer_create_args_t timer_args{};
     timer_args.callback = onTimer;
     timer_args.arg = &server;
@@ -232,6 +292,8 @@ core::Status startWebServer(web::IMachine& machine, const hal::ITickSource& cloc
 
     const bool started = httpd_start(&server.handle, &config) == ESP_OK &&
                          httpd_register_uri_handler(server.handle, &websocket) == ESP_OK &&
+                         httpd_register_uri_handler(server.handle, &preflight) == ESP_OK &&
+                         httpd_register_uri_handler(server.handle, &upload) == ESP_OK &&
                          esp_timer_create(&timer_args, &timer) == ESP_OK &&
                          esp_timer_start_periodic(timer, POLL_PERIOD_US) == ESP_OK;
     return started ? core::Status::Ok : core::Status::IoError;

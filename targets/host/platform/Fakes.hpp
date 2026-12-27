@@ -4,14 +4,14 @@
 // bug in the fake, so each states the rule of its contract that it enforces). Header only, fixed
 // storage, no heap. Each fake has a control side for the test (advance, inject, inspect) that the
 // interface does not have.
-#include <set>
-#include <map>
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <functional>
+#include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -22,6 +22,7 @@
 #include "vertex/hal/IBoardReset.hpp"
 #include "vertex/hal/IBootloader.hpp"
 #include "vertex/hal/ICanBus.hpp"
+#include "vertex/hal/ICardStore.hpp"
 #include "vertex/hal/IConsole.hpp"
 #include "vertex/hal/IDriverBus.hpp"
 #include "vertex/hal/IDriverEnable.hpp"
@@ -30,7 +31,6 @@
 #include "vertex/hal/IFlash.hpp"
 #include "vertex/hal/IHeater.hpp"
 #include "vertex/hal/IHeaterSensor.hpp"
-#include "vertex/hal/ICardStore.hpp"
 #include "vertex/hal/IJobFile.hpp"
 #include "vertex/hal/IStepOutput.hpp"
 #include "vertex/hal/IStepTimer.hpp"

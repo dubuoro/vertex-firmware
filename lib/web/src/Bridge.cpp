@@ -30,6 +30,7 @@ void Bridge::read(Snapshot& out)
 
 void Bridge::publish(const Snapshot& snapshot)
 {
+    job_.store(snapshot.job != core::JobState::None, std::memory_order_release);
     snapshots_[write_] = snapshot;
     write_ = flight_.exchange(static_cast<uint8_t>(write_ | FRESH), std::memory_order_acq_rel) & 3U;
 }

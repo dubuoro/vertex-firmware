@@ -50,7 +50,7 @@ core::Status SdCard::init()
     slot.gpio_cs = GPIO_NUM_42;
     slot.host_id = SPI2_HOST;
     mount.format_if_mount_failed = false;
-    mount.max_files = 2;
+    mount.max_files = 4; // the job, the upload and what FatFS opens for them
 
     sdmmc_card_t* card = nullptr;
     mounted_ = spi_bus_initialize(SPI2_HOST, &bus, SDSPI_DEFAULT_DMA) == ESP_OK &&

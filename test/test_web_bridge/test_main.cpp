@@ -215,6 +215,19 @@ void test_a_start_crosses_to_the_board_with_its_path()
     TEST_ASSERT_FALSE(bridge.readStart(path));
 }
 
+void test_a_job_is_told_to_any_task()
+{
+    static Bridge bridge(countStop);
+    TEST_ASSERT_FALSE(bridge.jobActive());
+    vertex::web::Snapshot snapshot;
+    snapshot.job = vertex::core::JobState::Paused;
+    bridge.publish(snapshot);
+    TEST_ASSERT_TRUE(bridge.jobActive());
+    snapshot.job = vertex::core::JobState::None;
+    bridge.publish(snapshot);
+    TEST_ASSERT_FALSE(bridge.jobActive());
+}
+
 int main()
 {
     UNITY_BEGIN();
@@ -233,5 +246,6 @@ int main()
     RUN_TEST(test_a_message_that_is_not_taken_in_time_fails);
     RUN_TEST(test_a_socket_error_fails_at_once);
     RUN_TEST(test_a_start_crosses_to_the_board_with_its_path);
+    RUN_TEST(test_a_job_is_told_to_any_task);
     return UNITY_END();
 }

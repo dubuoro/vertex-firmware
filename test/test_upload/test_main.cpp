@@ -108,11 +108,11 @@ void test_an_empty_file_with_no_path_replaces_the_one_there()
 
 void test_a_name_that_leaves_the_root_or_does_not_fit_leaves_no_file()
 {
-    const std::string bad[][2] = {{"a.gcode", ".."},      {"a.gcode", "x/../.."},
-                                  {"a\\b.gcode", ""},     {"a/b.gcode", ""},
-                                  {".upload.part", ""},   {"a\tb", ""},
-                                  {std::string(96, 'n'), ""},
-                                  {std::string(60, 'n'), std::string(40, 'd')}};
+    const std::string bad[][2] = {
+        {"a.gcode", ".."},          {"a.gcode", "x/../.."},
+        {"a\\b.gcode", ""},         {"a/b.gcode", ""},
+        {".upload.part", ""},       {"a\tb", ""},
+        {std::string(96, 'n'), ""}, {std::string(60, 'n'), std::string(40, 'd')}};
     for (const auto& row : bad) {
         Rig rig;
         rig.refused(rig.send(body(row[0], "x", row[1])), 400);
@@ -155,7 +155,8 @@ void test_a_refusal_from_outside_discards_the_file()
 void test_only_multipart_with_a_boundary_is_taken()
 {
     Rig rig;
-    for (const char* bad : {"text/plain", "multipart/form-data", "multipart/form-data; boundary="}) {
+    for (const char* bad :
+         {"text/plain", "multipart/form-data", "multipart/form-data; boundary="}) {
         TEST_ASSERT_FALSE_MESSAGE(rig.upload.begin(bad), bad);
     }
     const std::string longest = "multipart/form-data; boundary=" + std::string(71, 'b');

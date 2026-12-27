@@ -10,6 +10,8 @@ idf_component_register(SRCS "esp32s3/main.cpp"
                             "esp32s3/platform/MotionTask.cpp"
                             "esp32s3/platform/Network.cpp"
                             "esp32s3/platform/Platform.cpp"
+                            "esp32s3/platform/CardStore.cpp"
+                            "esp32s3/platform/CardTask.cpp"
                             "esp32s3/platform/SdCard.cpp"
                             "esp32s3/platform/StepOutput.cpp"
                             "esp32s3/platform/WebServer.cpp")

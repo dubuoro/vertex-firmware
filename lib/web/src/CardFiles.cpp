@@ -69,8 +69,8 @@ void list(hal::ICardStore& card, const FileCall& call, const char* path, char* r
     out.raw(",\"result\":{\"dirs\":[");
     bool read = writeEntries(out, card, path, true);
     out.raw("],\"files\":[");
-    read = read && writeEntries(out, card, path, false) &&
-           card.space(total, free) == core::Status::Ok;
+    read =
+        read && writeEntries(out, card, path, false) && card.space(total, free) == core::Status::Ok;
     out.raw("],\"disk_usage\":{\"total\":");
     out.wide(total);
     out.raw(",\"used\":");
@@ -97,7 +97,8 @@ void writeFileChange(Writer& out, const char* action, const char* path, uint32_t
     out.text(action);
 }
 
-void writeFileNotice(char* out, size_t capacity, const char* action, const char* path, uint32_t size)
+void writeFileNotice(char* out, size_t capacity, const char* action, const char* path,
+                     uint32_t size)
 {
     Writer notice(out, capacity);
     notice.raw("{\"jsonrpc\":\"2.0\",\"method\":\"notify_filelist_changed\",\"params\":[{");
