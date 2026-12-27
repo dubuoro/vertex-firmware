@@ -173,9 +173,9 @@ void Writer::text(const char* value)
     put('"');
 }
 
-void Writer::integer(unsigned value)
+void Writer::wide(uint64_t value)
 {
-    char digits[10];
+    char digits[20];
     int count = 0;
     do {
         digits[count++] = static_cast<char>('0' + value % 10U);

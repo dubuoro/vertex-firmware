@@ -84,6 +84,9 @@ class MainBoard
     [[nodiscard]] core::Status init();
     // One pass of the state task.
     void poll();
+    // A SDCARD_PRINT_FILE of the console of the web, by its path: a line holds no name this long.
+    // The path is one that gcode::validPath() takes.
+    void startFromWeb(const char* path);
     // The e-stop: latch, stop the step stream, cut the drivers, tell the toolhead. Does not wait
     // for the state task; callable from the e-stop interrupt on hardware.
     void estop(core::EstopReason reason);
@@ -144,6 +147,8 @@ class MainBoard
     void reportToolheadDrops(uint32_t dropped);
     void trySendEstop();
     void runLine(const char* line, hal::IConsole& from);
+    // The rest of runLine, of a command of the console of reply_.
+    void dispatch(const gcode::Command& command);
     // A line of a console while a job runs: it tunes the job and moves nothing.
     void runOperatorLine(const gcode::Command& command);
     void runPending();

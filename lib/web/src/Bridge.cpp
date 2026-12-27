@@ -30,6 +30,7 @@ void Bridge::read(Snapshot& out)
 
 void Bridge::publish(const Snapshot& snapshot)
 {
+    job_.store(snapshot.job != core::JobState::None, std::memory_order_release);
     snapshots_[write_] = snapshot;
     write_ = flight_.exchange(static_cast<uint8_t>(write_ | FRESH), std::memory_order_acq_rel) & 3U;
 }
@@ -39,6 +40,23 @@ bool Bridge::submit(const char* line)
     Line item;
     copyLine(item.text, sizeof item.text, line);
     return lines_.push(item);
+}
+
+bool Bridge::start(const char* path)
+{
+    Path item;
+    copyLine(item.text, sizeof item.text, path);
+    return starts_.push(item);
+}
+
+bool Bridge::readStart(char (&path)[gcode::PATH_CAPACITY])
+{
+    Path item;
+    if (!starts_.pop(item)) {
+        return false;
+    }
+    copyLine(path, sizeof path, item.text);
+    return true;
 }
 
 bool Bridge::readLine(char* out, size_t capacity)

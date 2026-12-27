@@ -16,19 +16,23 @@ measurements are in [ADR 0008](../adr/0008-main-board-resources.md) and the
   parts and up to 32 ms ahead of the buffer being written, and the fill reads them with integers
   only. Its state and the prepared parts take 47,768 B of internal RAM, from the linker map; the
   queue of the planner and the E parts, 49,664 B, are in PSRAM (§3.2).
-- **Core 0 runs the network and the rest**: WiFi, lwIP, the HTTP and WebSocket server, the upload,
+- **Core 0 runs the network and the rest**: WiFi, lwIP, the HTTP and WebSocket server,
   and the CAN node (TWAI). WiFi and lwIP allocate from the heap while they run; rule 5 of
   `CLAUDE.md` holds for the code of the project, not for theirs.
 - The state task runs at priority `configMAX_PRIORITIES - 1`, above the tasks of WiFi and lwIP, so
   that traffic does not delay it past the 100 ms after which the motion task cuts the outputs
   ([ADR 0021](../adr/0021-state-task-priority.md)).
 - The WebSocket server is `esp_http_server`: one task on core 0, at priority 1,
-  with a stack of 8,192 B and three sockets, woken every 20 ms to carry the session on. A client
+  with a stack of 8,192 B and six sockets, woken every 20 ms to carry the session on. A client
   that does not take a message within 100 ms is closed. It
   allocates from the heap while it runs, as WiFi and lwIP do.
+- What the web asks of the card, listing, folders and uploads, is done by one task on core 1, at
+  priority 4, below the reader of a job, with a stack of 6,144 B and a write buffer of 4 KB in
+  internal RAM ([storage](storage.md) §6). The file calls that wait, up to 64, are in PSRAM.
 - A second `esp_http_server` on port 80 serves the files of `www`, mapped and read through the
   cache: core 0, the same priority, four sockets. A client that is slow to take a file holds only
-  this server. lwIP has 16 sockets, enough for the two servers and their own three each.
+  this server. lwIP has 20 sockets: those of the two servers, three more that each takes for itself, and four to
+  spare.
 - The fill takes 9.8% of core 1 over moves of 800 mm at 40,000 steps/s on three axes, and at most
   97 us for a 512 us buffer. The tasks on core 1 take about 37% under the load of experiment 8, so
   the whole core is about 47%, an estimate: the run-time statistics do not separate interrupt time.
@@ -74,7 +78,8 @@ the load.
 ### 3.2 PSRAM
 
 The module has 8 MB of octal PSRAM. It holds what WiFi and lwIP allocate, which try it first, and
-the queue of the planner and the E parts, allocated at boot. The project's `malloc` stays internal.
+the queue of the planner and the E parts, and the buffers of the files of the web (32 KB of answer
+and 8 KB of upload), allocated at boot. The project's `malloc` stays internal.
 The SPI master of the SD card runs from flash, and the WiFi buffers, internal, are pinned at 10
 static RX, 6 static TX and an RX block ack window of 6
 ([ADR 0036](../adr/0036-psram-for-network-and-planner-queue.md)).

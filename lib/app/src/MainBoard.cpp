@@ -1211,6 +1211,21 @@ void MainBoard::runLine(const char* line, hal::IConsole& from)
         }
         return;
     }
+    dispatch(command);
+}
+
+void MainBoard::startFromWeb(const char* path)
+{
+    reply_ = &ports_.web_console;
+    gcode::Command command;
+    command.type = gcode::CommandType::PrintFile;
+    std::strncpy(command.path, path, sizeof command.path - 1U);
+    dispatch(command);
+}
+
+void MainBoard::dispatch(const gcode::Command& command)
+{
+    const bool from_job = reply_ == &job_;
     // A reset on its way would cut what started here.
     if ((updating() || reset_pending_) && command.type != gcode::CommandType::EmergencyStop) {
         reply("!! busy");

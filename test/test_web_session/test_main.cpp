@@ -36,6 +36,15 @@ class FakeMachine final : public vertex::web::IMachine
         std::snprintf(out, capacity, "%s", answers_[read_++ % 16]);
         return true;
     }
+    bool start(const char* path) override
+    {
+        if (!taking) {
+            return false;
+        }
+        std::snprintf(started, sizeof started, "%s", path);
+        ++starts;
+        return true;
+    }
     void stop() override { ++stops; }
     void restart() override { ++restarts; }
 
@@ -48,6 +57,8 @@ class FakeMachine final : public vertex::web::IMachine
     char lines[16][96] = {};
     size_t count = 0;
     bool taking = true;
+    char started[96] = {};
+    int starts = 0;
     int stops = 0;
     int restarts = 0;
 
@@ -55,6 +66,52 @@ class FakeMachine final : public vertex::web::IMachine
     char answers_[16][96] = {};
     size_t written_ = 0;
     size_t read_ = 0;
+};
+
+class FakeFiles final : public vertex::web::IFiles
+{
+  public:
+    bool request(const vertex::web::FileCall& call) override
+    {
+        if (busy) {
+            return false;
+        }
+        busy = true;
+        last = call;
+        ++requests;
+        return true;
+    }
+    bool done(vertex::web::FileDone& out) override
+    {
+        if (!ready) {
+            return false;
+        }
+        out = {client, reply, notice};
+        ready = false;
+        return true;
+    }
+    void release() override
+    {
+        if (reply[0] != '\0') {
+            busy = false;
+        }
+    }
+    // Answers the call under way with `text`.
+    void answer(const char* text, const char* said = "")
+    {
+        client = last.client;
+        reply = text;
+        notice = said;
+        ready = true;
+    }
+
+    vertex::web::FileCall last{};
+    int requests = 0;
+    bool busy = false;
+    bool ready = false;
+    uint8_t client = 0;
+    const char* reply = "";
+    const char* notice = "";
 };
 
 class Sink final : public vertex::web::ISink
@@ -79,7 +136,7 @@ class Sink final : public vertex::web::ISink
 
 struct Rig
 {
-    Rig() : session(machine)
+    Rig() : session(machine, files, queue)
     {
         machine.snapshot.state = TopState::Idle;
         for (int a = 0; a < 3; ++a) {
@@ -108,6 +165,8 @@ struct Rig
     }
 
     FakeMachine machine;
+    FakeFiles files;
+    vertex::web::FileCall queue[Session::FILE_QUEUE] = {};
     Sink sink;
     Session session;
     Tick now{};
@@ -274,7 +333,8 @@ void test_a_job_is_started_paused_resumed_and_cancelled()
 {
     Rig rig;
     rig.call("printer.print.start", "{\"filename\":\"dir/a b.gcode\"}");
-    TEST_ASSERT_EQUAL_STRING("SDCARD_PRINT_FILE FILENAME=\"dir/a b.gcode\"", rig.machine.lines[0]);
+    TEST_ASSERT_EQUAL_STRING("dir/a b.gcode", rig.machine.started);
+    TEST_ASSERT_EQUAL(0, rig.machine.count);
     rig.machine.say("ok");
     rig.poll();
     ASSERT_HOLDS(rig.sink.last(), "\"id\":7,\"result\":\"ok\"");
@@ -313,13 +373,25 @@ void test_a_file_name_cannot_add_a_line_nor_be_cut()
     TEST_ASSERT_EQUAL(0, rig.machine.stops);
 
     char params[128];
-    std::snprintf(params, sizeof params, "{\"filename\":\"%s\"}", std::string(67, 'n').c_str());
+    std::snprintf(params, sizeof params, "{\"filename\":\"%s\"}", std::string(96, 'n').c_str());
     rig.call("printer.print.start", params);
-    ASSERT_HOLDS(rig.sink.last(), "!! line too long");
-    TEST_ASSERT_EQUAL(0, rig.machine.count);
-    std::snprintf(params, sizeof params, "{\"filename\":\"%s\"}", std::string(66, 'n').c_str());
+    ASSERT_HOLDS(rig.sink.last(), "!! bad filename");
+    rig.call("printer.print.start", "{\"filename\":\"a/../b\"}");
+    ASSERT_HOLDS(rig.sink.last(), "!! bad filename");
+    TEST_ASSERT_EQUAL(0, rig.machine.starts);
+    std::snprintf(params, sizeof params, "{\"filename\":\"%s\"}", std::string(95, 'n').c_str());
     rig.call("printer.print.start", params);
-    TEST_ASSERT_EQUAL(1, rig.machine.count);
+    TEST_ASSERT_EQUAL(1, rig.machine.starts);
+    TEST_ASSERT_EQUAL_STRING(std::string(95, 'n').c_str(), rig.machine.started);
+}
+
+void test_a_start_waits_for_no_script()
+{
+    Rig rig;
+    rig.script("G28");
+    rig.call("printer.print.start", "{\"filename\":\"a.gcode\"}");
+    ASSERT_HOLDS(rig.sink.before(), "!! busy");
+    TEST_ASSERT_EQUAL(0, rig.machine.starts);
 }
 
 void test_a_cancel_passes_a_script_that_waits()
@@ -344,6 +416,87 @@ void test_a_cancel_with_no_job_does_not_pass_a_script_that_waits()
     rig.machine.say("ok");
     rig.poll();
     ASSERT_HOLDS(rig.sink.last(), "\"result\":\"ok\"");
+}
+
+constexpr const char* GCODES = "{\"path\":\"gcodes\"}";
+
+void test_a_folder_is_answered_when_the_card_has_it()
+{
+    Rig rig;
+    rig.call("server.files.get_directory", "{\"path\":\"gcodes/sub\"}");
+    TEST_ASSERT_EQUAL(0, rig.sink.count);
+    TEST_ASSERT_EQUAL_STRING("gcodes/sub", rig.files.last.path);
+    TEST_ASSERT_EQUAL_STRING("7", rig.files.last.id);
+    rig.poll();
+    TEST_ASSERT_EQUAL(0, rig.sink.count);
+    rig.files.answer("{\"id\":7}");
+    rig.poll();
+    TEST_ASSERT_EQUAL_STRING("{\"id\":7}", rig.sink.last());
+    rig.call("server.files.post_directory", "{\"path\":\"gcodes/new\"}");
+    TEST_ASSERT_TRUE(rig.files.last.kind == vertex::web::FileCall::Kind::MakeDir);
+}
+
+void test_the_root_of_the_cards_can_be_written()
+{
+    Rig rig;
+    rig.call("server.files.roots");
+    ASSERT_HOLDS(rig.sink.last(), "\"path\":\"/gcodes\",\"permissions\":\"rw\"");
+}
+
+// A card copied from a PC may hold many folders, and Mainsail asks for all of them at once.
+void test_file_calls_are_queued_up_to_a_limit()
+{
+    Rig rig;
+    static_assert(Session::FILE_QUEUE >= 64, "folders of a card");
+    for (int i = 0; i < 1 + Session::FILE_QUEUE; ++i) {
+        rig.call("server.files.get_directory", GCODES);
+    }
+    TEST_ASSERT_EQUAL(0, rig.sink.count); // one under way and the rest queued
+    rig.call("server.files.get_directory", GCODES);
+    ASSERT_HOLDS(rig.sink.last(), "!! busy");
+    for (int i = 0; i < 1 + Session::FILE_QUEUE; ++i) {
+        rig.files.answer("{\"id\":7}");
+        rig.poll();
+    }
+    TEST_ASSERT_EQUAL(1 + Session::FILE_QUEUE, rig.files.requests);
+}
+
+void test_a_file_call_is_not_taken_in_a_batch()
+{
+    Rig rig;
+    rig.send("[{\"method\":\"server.files.get_directory\",\"params\":{\"path\":\"gcodes\"},"
+             "\"id\":1}]");
+    ASSERT_HOLDS(rig.sink.last(), "\"error\"");
+    TEST_ASSERT_EQUAL(0, rig.files.requests);
+}
+
+void test_the_file_calls_of_a_client_that_left_are_dropped()
+{
+    Rig rig;
+    rig.call("server.files.get_directory", GCODES);
+    rig.call("server.files.get_directory", GCODES);
+    rig.session.reset(0);
+    rig.files.answer("{\"id\":7}");
+    rig.poll();
+    TEST_ASSERT_EQUAL(0, rig.sink.count);
+    TEST_ASSERT_EQUAL(1, rig.files.requests);
+}
+
+void test_a_change_of_the_files_is_told_to_every_client()
+{
+    Rig rig;
+    rig.files.answer("", "{\"method\":\"notify_filelist_changed\"}"); // of an upload
+    rig.poll();
+    TEST_ASSERT_EQUAL(2, rig.sink.count);
+    ASSERT_HOLDS(rig.sink.last(), "notify_filelist_changed");
+}
+
+void test_the_stop_is_taken_with_a_file_call_under_way()
+{
+    Rig rig;
+    rig.call("server.files.get_directory", GCODES);
+    rig.call("printer.emergency_stop");
+    TEST_ASSERT_EQUAL(1, rig.machine.stops);
 }
 
 void test_a_subscriber_gets_the_status_once_a_second()
@@ -810,10 +963,18 @@ int main()
     RUN_TEST(test_a_batch_is_answered_as_a_batch);
     RUN_TEST(test_the_status_follows_the_state_of_the_machine);
     RUN_TEST(test_a_subscriber_gets_the_status_once_a_second);
+    RUN_TEST(test_a_folder_is_answered_when_the_card_has_it);
+    RUN_TEST(test_the_root_of_the_cards_can_be_written);
+    RUN_TEST(test_file_calls_are_queued_up_to_a_limit);
+    RUN_TEST(test_a_file_call_is_not_taken_in_a_batch);
+    RUN_TEST(test_the_file_calls_of_a_client_that_left_are_dropped);
+    RUN_TEST(test_a_change_of_the_files_is_told_to_every_client);
+    RUN_TEST(test_the_stop_is_taken_with_a_file_call_under_way);
     RUN_TEST(test_the_status_tells_the_job);
     RUN_TEST(test_the_whole_status_with_the_longest_job_fits);
     RUN_TEST(test_a_job_is_started_paused_resumed_and_cancelled);
     RUN_TEST(test_a_file_name_cannot_add_a_line_nor_be_cut);
+    RUN_TEST(test_a_start_waits_for_no_script);
     RUN_TEST(test_a_cancel_passes_a_script_that_waits);
     RUN_TEST(test_a_cancel_with_no_job_does_not_pass_a_script_that_waits);
     RUN_TEST(test_a_script_is_run_one_line_at_a_time);

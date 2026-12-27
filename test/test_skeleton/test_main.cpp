@@ -2327,12 +2327,25 @@ class WebPort final : public web::IMachine
         rig_.web.type(line);
         return true;
     }
+    bool start(const char* path) override
+    {
+        rig_.main.startFromWeb(path);
+        return true;
+    }
     bool answer(char* out, size_t capacity) override { return rig_.web.takeOutput(out, capacity); }
     void stop() override { rig_.main.estop(core::EstopReason::Console); }
     void restart() override {}
 
   private:
     Rig& rig_;
+};
+
+class NoFiles final : public web::IFiles
+{
+  public:
+    bool request(const web::FileCall& /*call*/) override { return false; }
+    bool done(web::FileDone& /*out*/) override { return false; }
+    void release() override {}
 };
 
 class LastMessage final : public web::ISink
@@ -2350,7 +2363,9 @@ void test_the_jog_of_the_interface_moves_the_axis_and_leaves_the_modes()
     static Rig rig;
     rig.boot();
     static WebPort port(rig);
-    static web::Session session(port);
+    static NoFiles files;
+    static web::FileCall queue[web::Session::FILE_QUEUE];
+    static web::Session session(port, files, queue);
     static LastMessage sink;
     rig.console.type("M998 X0 Y0 Z0");
     rig.run(1);
@@ -4837,6 +4852,22 @@ void test_the_last_job_is_cleared_and_a_job_under_way_is_not()
     TEST_ASSERT_EQUAL_UINT32(0, cleared.print_s);
 }
 
+void test_the_web_starts_a_file_by_its_path()
+{
+    Rig rig;
+    rig.boot();
+    rig.job_file.content = "G4 P1000\n";
+    const std::string name(90, 'n');
+    rig.main.startFromWeb(name.c_str());
+    rig.run(1);
+    TEST_ASSERT_TRUE(rig.web.wrote("ok"));
+    TEST_ASSERT_EQUAL_STRING(name.c_str(), rig.job_file.path.c_str());
+    rig.main.startFromWeb("b.gcode");
+    TEST_ASSERT_EQUAL_STRING("!! busy", rig.web.lastOutput());
+    runToJobEnd(rig);
+    TEST_ASSERT_TRUE(rig.main.jobResult() == app::JobResult::Complete);
+}
+
 void test_a_job_starts_from_idle_alone()
 {
     Rig rig;
@@ -5374,6 +5405,7 @@ int main()
     RUN_TEST(test_the_print_time_of_a_job_excludes_its_pauses);
     RUN_TEST(test_a_failed_job_keeps_its_message);
     RUN_TEST(test_the_last_job_is_cleared_and_a_job_under_way_is_not);
+    RUN_TEST(test_the_web_starts_a_file_by_its_path);
     RUN_TEST(test_a_job_starts_from_idle_alone);
     RUN_TEST(test_an_unknown_command_is_said_and_the_job_goes_on);
     RUN_TEST(test_a_refused_line_ends_the_job_and_the_heat);

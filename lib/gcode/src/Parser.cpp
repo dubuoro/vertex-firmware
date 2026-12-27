@@ -340,7 +340,7 @@ core::Status parsePrintFile(const char* p, Command& out)
     size_t length = 0;
     // A `;` of the name is part of it: cut there, another file would be printed.
     while (*p != '\0' && (quoted ? *p != '"' : !isSpace(*p))) {
-        if (*p == '\\' || length + 1U >= PATH_CAPACITY) {
+        if (length + 1U >= PATH_CAPACITY) {
             return core::Status::ParseError;
         }
         out.path[length++] = *p++;
@@ -354,13 +354,7 @@ core::Status parsePrintFile(const char* p, Command& out)
     if (length == 0 || (*p != '\0' && *p != ';')) {
         return core::Status::ParseError;
     }
-    for (size_t i = 0; i + 1 < length; ++i) {
-        if (out.path[i] == '.' && out.path[i + 1] == '.' && (i == 0 || out.path[i - 1] == '/') &&
-            (i + 2 == length || out.path[i + 2] == '/')) {
-            return core::Status::ParseError;
-        }
-    }
-    return core::Status::Ok;
+    return validPath(out.path) ? core::Status::Ok : core::Status::ParseError;
 }
 
 // The words of a G or M code.
@@ -511,6 +505,22 @@ core::Status parse(const char* p, Command& out)
 }
 
 } // namespace
+
+bool validPath(const char* path)
+{
+    size_t i = 0;
+    for (; path[i] != '\0'; ++i) {
+        const auto c = static_cast<unsigned char>(path[i]);
+        if (i + 1U >= PATH_CAPACITY || c < 0x20U || c == '\\' || c == '"') {
+            return false;
+        }
+        if (c == '.' && path[i + 1] == '.' && (i == 0 || path[i - 1] == '/') &&
+            (path[i + 2] == '\0' || path[i + 2] == '/')) {
+            return false;
+        }
+    }
+    return i != 0;
+}
 
 core::Status parseLine(const char* line, Command& out)
 {

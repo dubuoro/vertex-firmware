@@ -10,6 +10,8 @@
 #include <cstdio>
 #include <cstring>
 #include <functional>
+#include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -20,6 +22,7 @@
 #include "vertex/hal/IBoardReset.hpp"
 #include "vertex/hal/IBootloader.hpp"
 #include "vertex/hal/ICanBus.hpp"
+#include "vertex/hal/ICardStore.hpp"
 #include "vertex/hal/IConsole.hpp"
 #include "vertex/hal/IDriverBus.hpp"
 #include "vertex/hal/IDriverEnable.hpp"
@@ -902,6 +905,102 @@ class FakeJobFile final : public hal::IJobFile
     uint32_t size() const override { return static_cast<uint32_t>(content.size()); }
 
   private:
+    size_t at_ = 0;
+};
+
+// A card as maps of its paths. `folders` holds no root.
+class FakeCardStore final : public hal::ICardStore
+{
+  public:
+    std::map<std::string, std::string> files;
+    std::set<std::string> folders;
+    std::string temporary;
+    bool writing = false;
+    bool fail_write = false;
+    uint64_t total = 1000;
+    uint64_t free = 500;
+
+    core::Status openDir(const char* path) override
+    {
+        listed_.clear();
+        at_ = 0;
+        const std::string dir = path;
+        if (!dir.empty() && folders.count(dir) == 0) {
+            return core::Status::IoError;
+        }
+        const std::string prefix = dir.empty() ? "" : dir + "/";
+        const auto add = [this, &prefix](const std::string& name, size_t size, bool folder) {
+            if (name.compare(0, prefix.size(), prefix) != 0 ||
+                name.find('/', prefix.size()) != std::string::npos) {
+                return;
+            }
+            hal::CardEntry entry{};
+            std::snprintf(entry.name, sizeof entry.name, "%s", name.c_str() + prefix.size());
+            entry.size = static_cast<uint32_t>(size);
+            entry.folder = folder;
+            listed_.push_back(entry);
+        };
+        for (const auto& folder : folders) {
+            add(folder, 0, true);
+        }
+        for (const auto& file : files) {
+            add(file.first, file.second.size(), false);
+        }
+        return core::Status::Ok;
+    }
+    bool nextEntry(hal::CardEntry& out) override
+    {
+        if (at_ == listed_.size()) {
+            return false;
+        }
+        out = listed_[at_++];
+        return true;
+    }
+    void closeDir() override {}
+    core::Status makeDir(const char* path) override
+    {
+        return folders.insert(path).second ? core::Status::Ok : core::Status::IoError;
+    }
+    core::Status create() override
+    {
+        temporary.clear();
+        writing = true;
+        return core::Status::Ok;
+    }
+    core::Status write(const uint8_t* data, size_t length) override
+    {
+        if (!writing || fail_write) {
+            return core::Status::IoError;
+        }
+        temporary.append(reinterpret_cast<const char*>(data), length);
+        return core::Status::Ok;
+    }
+    core::Status commit(const char* path) override
+    {
+        const std::string name = path;
+        const size_t slash = name.rfind('/');
+        if (!writing || folders.count(name) != 0 ||
+            (slash != std::string::npos && folders.count(name.substr(0, slash)) == 0)) {
+            return core::Status::IoError;
+        }
+        files[name] = temporary;
+        writing = false;
+        return core::Status::Ok;
+    }
+    void discard() override
+    {
+        temporary.clear();
+        writing = false;
+    }
+    core::Status space(uint64_t& all, uint64_t& left) override
+    {
+        all = total;
+        left = free;
+        return core::Status::Ok;
+    }
+
+  private:
+    std::vector<hal::CardEntry> listed_;
     size_t at_ = 0;
 };
 

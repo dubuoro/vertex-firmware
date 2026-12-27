@@ -24,12 +24,17 @@ class Bridge final : public IMachine, public hal::IConsole
     void read(Snapshot& out) override;
     [[nodiscard]] bool submit(const char* line) override;
     [[nodiscard]] bool answer(char* out, size_t capacity) override;
+    [[nodiscard]] bool start(const char* path) override;
     void stop() override { stop_(); }
     void restart() override { restart_.store(true, std::memory_order_release); }
 
     [[nodiscard]] bool readLine(char* out, size_t capacity) override;
     void writeLine(const char* text) override;
+    // The path of a start(), false when none waits.
+    [[nodiscard]] bool readStart(char (&path)[gcode::PATH_CAPACITY]);
     void publish(const Snapshot& snapshot);
+    // Whether the last publish() held a job; of any task.
+    bool jobActive() const { return job_.load(std::memory_order_acquire); }
     // True once for each restart() asked.
     bool restartWanted() { return restart_.exchange(false, std::memory_order_acq_rel); }
     // Answers dropped because the server did not take them: a script may then wait for ever.
@@ -41,11 +46,18 @@ class Bridge final : public IMachine, public hal::IConsole
         char text[Session::LINE];
     };
 
+    struct Path
+    {
+        char text[gcode::PATH_CAPACITY];
+    };
+
     static constexpr uint8_t FRESH = 4; // beside the index of the buffer in flight
 
     void (*stop_)();
     std::atomic<bool> restart_{false};
+    std::atomic<bool> job_{false};
     core::SpscRing<Line, 4> lines_;
+    core::SpscRing<Path, 2> starts_;
     core::SpscRing<Line, 16> answers_;
 
     // Three buffers: the writer owns one, the reader one, and the third is in flight, so neither

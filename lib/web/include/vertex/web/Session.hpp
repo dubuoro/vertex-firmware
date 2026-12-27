@@ -5,6 +5,7 @@
 
 #include "vertex/core/Tick.hpp"
 #include "vertex/gcode/Parser.hpp"
+#include "vertex/web/CardFiles.hpp"
 #include "vertex/web/IMachine.hpp"
 #include "vertex/web/Json.hpp"
 
@@ -22,7 +23,13 @@ class Session
     static constexpr size_t LINE = 96; // the longest line the board takes
     static constexpr uint8_t CLIENTS = 2;
 
-    explicit Session(IMachine& machine) : machine_(machine) {}
+    static constexpr uint8_t FILE_QUEUE = 64; // Mainsail asks for every folder at once
+
+    // `queue` holds the file calls that wait: 10 KB, which the board takes from its PSRAM.
+    Session(IMachine& machine, IFiles& files, FileCall (&queue)[FILE_QUEUE])
+        : machine_(machine), files_(files), queue_(queue)
+    {
+    }
 
     // `client` is below CLIENTS, here and in reset().
     void receive(uint8_t client, const char* message, size_t length, ISink& sink);
@@ -41,6 +48,10 @@ class Session
     void run(Writer& out, const char* id, const char (&text)[SCRIPT], bool batched);
     // printer.print.start, which takes the name of a file from the network.
     void print(Writer& out, const char* id, int params, bool batched);
+    // Queues a call on the files of the card, answered when the card task has done it.
+    void file(Writer& out, const char* id, FileCall::Kind kind, const char* path, bool batched);
+    void pumpFiles();
+    void serveFiles(ISink& sink);
     // Hands over the next line; false when the script has none left.
     bool submitNext(ISink& sink);
     void drain(ISink& sink);
@@ -57,6 +68,12 @@ class Session
     void send(const Writer& out, ISink& sink, uint8_t client);
 
     IMachine& machine_;
+    IFiles& files_;
+    FileCall (&queue_)[FILE_QUEUE];
+    uint8_t queued_ = 0;
+    bool calling_ = false; // a call is under way in the card task
+    uint8_t caller_ = 0;   // the client of that call
+    bool forget_ = false;  // which has gone
     Reader reader_;
     core::Tick now_{};
     core::Tick next_push_[CLIENTS] = {};

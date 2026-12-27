@@ -1,0 +1,216 @@
+// The multipart upload of a file, as a browser sends it, into the card (#293).
+#include <algorithm>
+#include <cstring>
+#include <string>
+#include <unity.h>
+
+#include "../../targets/host/platform/Fakes.hpp"
+#include "vertex/web/Upload.hpp"
+
+using namespace vertex;
+
+void setUp() {}
+void tearDown() {}
+
+namespace
+{
+
+#define ASSERT_HOLDS(text, part) TEST_ASSERT_NOT_NULL_MESSAGE(std::strstr(text, part), text)
+
+constexpr const char* TYPE = "multipart/form-data; boundary=----Bound123";
+
+std::string part(const std::string& name, const std::string& value, const std::string& file = "")
+{
+    std::string out = "------Bound123\r\nContent-Disposition: form-data; name=\"" + name + "\"";
+    if (!file.empty()) {
+        out += "; filename=\"" + file + "\"\r\nContent-Type: application/octet-stream";
+    }
+    return out + "\r\n\r\n" + value + "\r\n";
+}
+
+std::string body(const std::string& name, const std::string& data, const std::string& path = "")
+{
+    return part("file", data, name) + part("root", "gcodes") + part("path", path) +
+           "------Bound123--\r\n";
+}
+
+struct Rig
+{
+    // The body in pieces of `step` bytes, the first of `first`.
+    int send(const std::string& sent, size_t first = SIZE_MAX, size_t step = SIZE_MAX)
+    {
+        TEST_ASSERT_TRUE(upload.begin(TYPE));
+        size_t length = std::min(first, sent.size());
+        for (size_t at = 0; at < sent.size();) {
+            (void)upload.feed(reinterpret_cast<const uint8_t*>(sent.data()) + at, length);
+            at += length;
+            length = std::min(step, sent.size() - at);
+        }
+        return upload.finish(reply, sizeof reply, notice, sizeof notice);
+    }
+    void refused(int status, int expected)
+    {
+        TEST_ASSERT_EQUAL_MESSAGE(expected, status, reply);
+        ASSERT_HOLDS(reply, "\"error\":{");
+        TEST_ASSERT_EQUAL_STRING("", notice);
+        TEST_ASSERT_FALSE(card.writing);
+    }
+
+    host::FakeCardStore card;
+    web::Upload upload{card};
+    char reply[512] = {};
+    char notice[512] = {};
+};
+
+// What holds the start of the boundary and is not it.
+const std::string DATA = std::string("G1 X1\r\n--\r\n------Bound12\r\n\0bin", 30);
+
+void test_a_file_is_written_wherever_the_chunks_are_cut()
+{
+    const std::string sent = body("a b.gcode", DATA, "dir");
+    for (size_t cut = 1; cut < sent.size(); ++cut) {
+        Rig rig;
+        rig.card.folders.insert("dir");
+        TEST_ASSERT_EQUAL_MESSAGE(201, rig.send(sent, cut), rig.reply);
+        TEST_ASSERT_TRUE_MESSAGE(rig.card.files["dir/a b.gcode"] == DATA,
+                                 std::to_string(cut).c_str());
+    }
+    Rig rig;
+    rig.card.folders.insert("dir");
+    TEST_ASSERT_EQUAL(201, rig.send(sent, 1, 1));
+    TEST_ASSERT_TRUE(rig.card.files["dir/a b.gcode"] == DATA);
+    ASSERT_HOLDS(rig.reply, "{\"item\":{\"path\":\"dir/a b.gcode\",\"root\":\"gcodes\"");
+    ASSERT_HOLDS(rig.reply, "\"size\":30");
+    ASSERT_HOLDS(rig.reply, "\"print_started\":false,\"print_queued\":false}");
+    ASSERT_HOLDS(rig.reply, "\"action\":\"create_file\"");
+    ASSERT_HOLDS(rig.notice, "notify_filelist_changed");
+}
+
+void test_a_large_file_in_large_chunks()
+{
+    Rig rig;
+    std::string data;
+    for (int i = 0; i < 5000; ++i) {
+        data += "G1 X" + std::to_string(i) + "\n";
+    }
+    TEST_ASSERT_EQUAL(201, rig.send(body("big.gcode", data), 8192, 8192));
+    TEST_ASSERT_TRUE(rig.card.files["big.gcode"] == data);
+}
+
+void test_an_empty_file_with_no_path_replaces_the_one_there()
+{
+    Rig rig;
+    rig.card.files["e.gcode"] = "old";
+    const std::string sent = part("file", "", "e.gcode") + "------Bound123--\r\n";
+    TEST_ASSERT_EQUAL(201, rig.send(sent));
+    TEST_ASSERT_TRUE(rig.card.files["e.gcode"].empty());
+}
+
+void test_a_name_that_leaves_the_root_or_does_not_fit_leaves_no_file()
+{
+    const std::string bad[][2] = {
+        {"a.gcode", ".."},          {"a.gcode", "x/../.."},
+        {"a\\b.gcode", ""},         {"a/b.gcode", ""},
+        {".upload.part", ""},       {"a\tb", ""},
+        {std::string(96, 'n'), ""}, {std::string(60, 'n'), std::string(40, 'd')}};
+    for (const auto& row : bad) {
+        Rig rig;
+        rig.refused(rig.send(body(row[0], "x", row[1])), 400);
+        TEST_ASSERT_TRUE(rig.card.files.empty());
+    }
+}
+
+void test_a_cut_or_a_card_that_fails_keeps_the_file_there()
+{
+    const std::string sent = body("a.gcode", DATA);
+    {
+        Rig rig;
+        rig.card.files["a.gcode"] = "old";
+        rig.refused(rig.send(sent.substr(0, sent.size() / 2)), 400);
+        TEST_ASSERT_EQUAL_STRING("old", rig.card.files["a.gcode"].c_str());
+    }
+    {
+        Rig rig;
+        rig.card.fail_write = true;
+        rig.refused(rig.send(sent), 500);
+    }
+    {
+        Rig rig;
+        rig.refused(rig.send(body("a.gcode", "x", "nowhere")), 500);
+    }
+}
+
+void test_a_file_of_the_name_of_a_folder_leaves_the_folder()
+{
+    Rig rig;
+    rig.card.folders.insert("parts");
+    rig.refused(rig.send(body("parts", "x")), 500);
+    TEST_ASSERT_EQUAL(1, rig.card.folders.count("parts"));
+    TEST_ASSERT_TRUE(rig.card.files.empty());
+}
+
+void test_a_refusal_from_outside_discards_the_file()
+{
+    Rig rig;
+    const std::string sent = body("a.gcode", DATA);
+    TEST_ASSERT_TRUE(rig.upload.begin(TYPE));
+    TEST_ASSERT_TRUE(rig.upload.feed(reinterpret_cast<const uint8_t*>(sent.data()), 120));
+    rig.upload.refuse(403, "a job is running");
+    TEST_ASSERT_FALSE(rig.upload.feed(reinterpret_cast<const uint8_t*>(sent.data()), 1));
+    rig.refused(rig.upload.finish(rig.reply, sizeof rig.reply, rig.notice, sizeof rig.notice), 403);
+    TEST_ASSERT_TRUE(rig.card.temporary.empty());
+}
+
+constexpr uint64_t SECOND = 2'000'000; // ticks
+
+void test_an_upload_that_crawls_is_given_up()
+{
+    const std::string sent = body("a.gcode", DATA);
+    const auto* bytes = reinterpret_cast<const uint8_t*>(sent.data());
+    Rig rig;
+    TEST_ASSERT_TRUE(rig.upload.begin(TYPE));
+    TEST_ASSERT_TRUE(rig.upload.feed(bytes, 100));
+    // 2 KB a second, for a minute.
+    for (uint64_t s = 0; s <= 60; ++s) {
+        TEST_ASSERT_TRUE(rig.upload.keepsPace(core::Tick(s * SECOND), 2048));
+    }
+    // Then one byte a second.
+    bool kept = true;
+    for (uint64_t s = 61; s <= 90 && kept; ++s) {
+        kept = rig.upload.keepsPace(core::Tick(s * SECOND), 1);
+    }
+    TEST_ASSERT_FALSE(kept);
+    rig.refused(rig.upload.finish(rig.reply, sizeof rig.reply, rig.notice, sizeof rig.notice), 400);
+    ASSERT_HOLDS(rig.reply, "too slow");
+    // The next upload starts its own count.
+    TEST_ASSERT_TRUE(rig.upload.begin(TYPE));
+    TEST_ASSERT_TRUE(rig.upload.keepsPace(core::Tick(1000 * SECOND), 1));
+}
+
+void test_only_multipart_with_a_boundary_is_taken()
+{
+    Rig rig;
+    for (const char* bad :
+         {"text/plain", "multipart/form-data", "multipart/form-data; boundary="}) {
+        TEST_ASSERT_FALSE_MESSAGE(rig.upload.begin(bad), bad);
+    }
+    const std::string longest = "multipart/form-data; boundary=" + std::string(71, 'b');
+    TEST_ASSERT_FALSE(rig.upload.begin(longest.c_str()));
+}
+
+} // namespace
+
+int main(int, char**)
+{
+    UNITY_BEGIN();
+    RUN_TEST(test_a_file_is_written_wherever_the_chunks_are_cut);
+    RUN_TEST(test_a_large_file_in_large_chunks);
+    RUN_TEST(test_an_empty_file_with_no_path_replaces_the_one_there);
+    RUN_TEST(test_a_name_that_leaves_the_root_or_does_not_fit_leaves_no_file);
+    RUN_TEST(test_a_cut_or_a_card_that_fails_keeps_the_file_there);
+    RUN_TEST(test_a_file_of_the_name_of_a_folder_leaves_the_folder);
+    RUN_TEST(test_a_refusal_from_outside_discards_the_file);
+    RUN_TEST(test_an_upload_that_crawls_is_given_up);
+    RUN_TEST(test_only_multipart_with_a_boundary_is_taken);
+    return UNITY_END();
+}
