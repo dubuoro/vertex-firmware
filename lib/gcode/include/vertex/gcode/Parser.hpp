@@ -44,6 +44,7 @@ enum class CommandType : uint8_t {
     SaveConfig,      // SAVE_CONFIG: write the calibrated gains
     PrintFile,       // SDCARD_PRINT_FILE: start a job from the file at `path`
     CancelPrint,     // CANCEL_PRINT: end the job
+    ResetFile,       // SDCARD_RESET_FILE: forget the job that ended
     Ignored,         // slicer lines; `name` says which
 };
 

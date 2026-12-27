@@ -4816,6 +4816,22 @@ void test_a_failed_job_keeps_its_message()
     TEST_ASSERT_NOT_NULL(std::strstr(rig.main.jobInfo().message, "!! job error at line 1"));
 }
 
+void test_the_last_job_is_cleared_and_a_job_under_way_is_not()
+{
+    Rig rig;
+    rig.boot();
+    startJob(rig, "G4 P2000\n");
+    rig.console.type("SDCARD_RESET_FILE");
+    rig.run(1);
+    TEST_ASSERT_EQUAL_STRING("!! busy", rig.console.lastOutput());
+    TEST_ASSERT_EQUAL(core::JobState::Running, rig.main.facets().job);
+    runToJobEnd(rig);
+    TEST_ASSERT_TRUE(rig.main.jobResult() == app::JobResult::Complete);
+    typeAndWait(rig, "SDCARD_RESET_FILE");
+    TEST_ASSERT_TRUE(rig.main.jobResult() == app::JobResult::None);
+    TEST_ASSERT_EQUAL_STRING("", rig.main.jobInfo().file);
+}
+
 void test_a_job_starts_from_idle_alone()
 {
     Rig rig;
@@ -5352,6 +5368,7 @@ int main()
     RUN_TEST(test_a_job_tells_its_file_bytes_and_time);
     RUN_TEST(test_the_print_time_of_a_job_excludes_its_pauses);
     RUN_TEST(test_a_failed_job_keeps_its_message);
+    RUN_TEST(test_the_last_job_is_cleared_and_a_job_under_way_is_not);
     RUN_TEST(test_a_job_starts_from_idle_alone);
     RUN_TEST(test_an_unknown_command_is_said_and_the_job_goes_on);
     RUN_TEST(test_a_refused_line_ends_the_job_and_the_heat);

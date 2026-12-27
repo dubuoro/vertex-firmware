@@ -1473,6 +1473,14 @@ void MainBoard::perform(gcode::Command command)
             endJob(JobResult::Cancelled, "// job cancelled");
         }
         break;
+    case gcode::CommandType::ResetFile:
+        if (jobActive()) {
+            status = core::Status::Rejected;
+        } else {
+            job_result_ = JobResult::None;
+            job_path_[0] = '\0';
+        }
+        break;
     }
     reply(status == core::Status::Ok ? "ok" : errorText(status));
 }

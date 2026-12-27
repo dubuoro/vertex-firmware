@@ -148,6 +148,7 @@ These are answered `// ignored:` with the word, then `ok`, and their words are n
 | ------------------- | ----------- | -------------------------------------------------------------------------------- |
 | `SDCARD_PRINT_FILE` | `FILENAME=` | Start the file, from the root of the card. Quotes allow spaces. Only from `IDLE` |
 | `CANCEL_PRINT`      | not read    | End the job: the move under way is braked and what is queued is dropped          |
+| `SDCARD_RESET_FILE` | not read    | Forget the file and the result of the job that ended                             |
 
 A name with `..` or a backslash is `!! parse`. The file is read line by line as a third console, with
 its own distance modes and feed; comments are dropped before the limit of 95 characters. `M25` and
