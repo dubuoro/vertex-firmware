@@ -62,11 +62,11 @@ separate measurements. 18 interrupts are free, and 3 of the 5 AHB DMA channels.
 | Core 1, the fill                     | at most 30%                            | 9.5%                            |
 | Core 1, the whole core               | at most 60%                            | about 43% (estimate)            |
 | Lookahead floor                      | at least twice the worst interrupt gap | 60 of 64 (30.7 ms) against 2 ms |
-| Upload while the machine moves       | at most 200 KB/s                       | 200 KB/s                        |
+| Upload                               | at most 100 KB/s                       | 90 KB/s, 10 files of 2 MB       |
 
 The largest free block is 31 KB and is not covered by the RAM budget. The ring and its descriptors
-take about 65 KB of internal RAM. At 300 KB/s of upload core 0 keeps 30% idle by 2 points in a run of
-190 s, and at 500 KB/s it does not.
+take about 65 KB of internal RAM. An upload into the card at about 190 KB/s leaves core 0 2 to 5%
+idle, and with a client loading the page the task watchdog resets the board.
 
 ### 3.1 The build
 

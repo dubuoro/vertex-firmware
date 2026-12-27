@@ -166,6 +166,9 @@ void CardTask::serve(httpd_req_t* request)
         if (!upload_.keepsPace(now, static_cast<size_t>(got))) {
             break;
         }
+        // Core 0 receives what this asks for: unheld, it has no time to spare (#312).
+        const auto hold_ms = upload_.holdFor(now, static_cast<size_t>(got)).count() / 2000;
+        vTaskDelay(pdMS_TO_TICKS(static_cast<uint32_t>(hold_ms)));
     }
 
     // A job may have started during the last wait: its file is not to be replaced under it.
