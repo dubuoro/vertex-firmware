@@ -624,6 +624,14 @@ void Session::serveFiles(ISink& sink)
         for (uint8_t client = 0; done.notice[0] != '\0' && client < CLIENTS; ++client) {
             sink.send(client, done.notice, std::strlen(done.notice));
         }
+        // Not kept for later when the console is busy: a job must not start on its own.
+        if (done.print[0] != '\0') {
+            if (running_ || unowned_ != 0 || restore_ || !machine_.start(done.print)) {
+                notifyResponse(sink, "!! busy: the file was uploaded and not started");
+            } else {
+                ++unowned_;
+            }
+        }
         files_.release();
     }
     pumpFiles();

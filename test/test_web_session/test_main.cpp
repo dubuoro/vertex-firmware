@@ -86,7 +86,7 @@ class FakeFiles final : public vertex::web::IFiles
         if (!ready) {
             return false;
         }
-        out = {client, reply, notice};
+        out = {client, reply, notice, print};
         ready = false;
         return true;
     }
@@ -112,6 +112,7 @@ class FakeFiles final : public vertex::web::IFiles
     uint8_t client = 0;
     const char* reply = "";
     const char* notice = "";
+    const char* print = "";
 };
 
 class Sink final : public vertex::web::ISink
@@ -461,6 +462,29 @@ void test_the_changes_of_the_files_go_to_the_card()
     rig.call("server.files.move", "{\"source\":\"gcodes/a\"}");
     ASSERT_HOLDS(rig.sink.last(), "\"error\"");
     TEST_ASSERT_EQUAL(3, rig.files.requests);
+}
+
+void test_an_uploaded_file_is_started_when_the_console_is_free()
+{
+    Rig rig;
+    rig.files.print = "a.gcode";
+    rig.files.answer("", "{\"method\":\"notify_filelist_changed\"}");
+    rig.poll();
+    TEST_ASSERT_EQUAL(1, rig.machine.starts);
+    TEST_ASSERT_EQUAL_STRING("a.gcode", rig.machine.started);
+    // A refusal of the machine reaches the console.
+    rig.machine.say("!! homing needed");
+    rig.poll();
+    ASSERT_HOLDS(rig.sink.last(), "!! homing needed");
+    // With a script under way it is dropped, and does not start later.
+    rig.call("printer.gcode.script", "{\"script\":\"G28\"}");
+    rig.files.answer("", "{\"method\":\"notify_filelist_changed\"}");
+    rig.poll();
+    ASSERT_HOLDS(rig.sink.last(), "!! busy: the file was uploaded and not started");
+    rig.machine.say("ok");
+    rig.poll();
+    rig.poll();
+    TEST_ASSERT_EQUAL(1, rig.machine.starts);
 }
 
 void test_the_root_of_the_cards_can_be_written()
@@ -992,6 +1016,7 @@ int main()
     RUN_TEST(test_a_subscriber_gets_the_status_once_a_second);
     RUN_TEST(test_a_folder_is_answered_when_the_card_has_it);
     RUN_TEST(test_the_changes_of_the_files_go_to_the_card);
+    RUN_TEST(test_an_uploaded_file_is_started_when_the_console_is_free);
     RUN_TEST(test_the_root_of_the_cards_can_be_written);
     RUN_TEST(test_file_calls_are_queued_up_to_a_limit);
     RUN_TEST(test_a_file_call_is_not_taken_in_a_batch);

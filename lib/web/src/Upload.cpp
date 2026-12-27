@@ -54,6 +54,8 @@ bool Upload::begin(const char* content_type)
     name_[0] = '\0';
     path_[0] = '\0';
     root_[0] = '\0';
+    print_[0] = '\0';
+    to_print_[0] = '\0';
     size_ = 0;
     filed_ = false;
     status_ = 0;
@@ -174,6 +176,8 @@ void Upload::headers(size_t length)
         part_ = Part::Root;
     } else if (std::strcmp(field, "path") == 0) {
         part_ = Part::Path;
+    } else if (std::strcmp(field, "print") == 0) {
+        part_ = Part::Print;
     } else if (std::strcmp(field, "file") == 0 && !filed_) {
         if (!quoted(buffer_, length, "filename=\"", name_, sizeof name_, present)) {
             refuse(400, "bad filename");
@@ -201,11 +205,18 @@ void Upload::body(const char* data, size_t length)
     if (part_ == Part::Other) {
         return;
     }
-    char* field = part_ == Part::Root ? root_ : path_;
-    const size_t capacity = part_ == Part::Root ? sizeof root_ : sizeof path_;
+    char* field = path_;
+    size_t capacity = sizeof path_;
+    if (part_ == Part::Root) {
+        field = root_;
+        capacity = sizeof root_;
+    } else if (part_ == Part::Print) {
+        field = print_;
+        capacity = sizeof print_;
+    }
     const size_t used = std::strlen(field);
     if (used + length >= capacity || std::memchr(data, 0, length) != nullptr) {
-        refuse(400, "bad path");
+        refuse(400, "bad field");
         return;
     }
     std::memcpy(field + used, data, length);
@@ -247,7 +258,13 @@ int Upload::finish(char* reply, size_t reply_size, char* notice, size_t notice_s
     }
     out.raw("{");
     writeFileChange(out, "create_file", full, size_);
-    out.raw(",\"print_started\":false,\"print_queued\":false}");
+    // The machine may still refuse it, which the console tells.
+    const bool print = std::strcmp(print_, "true") == 0;
+    if (print) {
+        std::memcpy(to_print_, full, std::strlen(full) + 1);
+    }
+    out.raw(print ? ",\"print_started\":true" : ",\"print_started\":false");
+    out.raw(",\"print_queued\":false}");
     writeFileNotice(notice, notice_size, "create_file", full, size_);
     return 201;
 }

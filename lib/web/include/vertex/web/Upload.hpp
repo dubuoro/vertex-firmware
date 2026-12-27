@@ -26,10 +26,12 @@ class Upload
     // Places the file or discards it, writes the body of the HTTP answer and the notification of
     // the clients ("" for none), and returns the status.
     int finish(char* reply, size_t reply_size, char* notice, size_t notice_size);
+    // The file to be printed, once finish() placed it and the client asked for it; "" otherwise.
+    const char* toPrint() const { return to_print_; }
 
   private:
     enum class State : uint8_t { Preamble, Delimiter, Headers, Body, Epilogue };
-    enum class Part : uint8_t { Other, File, Root, Path };
+    enum class Part : uint8_t { Other, File, Root, Path, Print };
     static constexpr size_t BUFFER = 1024; // the longest headers of a part
     static constexpr size_t BOUNDARY = 70; // RFC 2046
 
@@ -49,6 +51,8 @@ class Upload
     char name_[gcode::PATH_CAPACITY] = {};
     char path_[gcode::PATH_CAPACITY] = {};
     char root_[16] = {};
+    char print_[8] = {};
+    char to_print_[gcode::PATH_CAPACITY] = {};
     uint32_t size_ = 0;
     bool filed_ = false; // the temporary file holds one
     int status_ = 0;     // of a refusal, 0 with none

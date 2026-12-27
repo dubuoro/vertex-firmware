@@ -98,6 +98,21 @@ void test_a_large_file_in_large_chunks()
     TEST_ASSERT_TRUE(rig.card.files["big.gcode"] == data);
 }
 
+void test_a_file_is_printed_when_asked_and_saved()
+{
+    const std::string file = part("file", DATA, "a.gcode");
+    const std::string end = "------Bound123--\r\n";
+    Rig rig;
+    TEST_ASSERT_EQUAL(201, rig.send(file + part("print", "true") + end));
+    TEST_ASSERT_EQUAL_STRING("a.gcode", rig.upload.toPrint());
+    ASSERT_HOLDS(rig.reply, "\"print_started\":true");
+    TEST_ASSERT_EQUAL(201, rig.send(file + part("print", "false") + end));
+    TEST_ASSERT_EQUAL_STRING("", rig.upload.toPrint());
+    rig.card.fail_write = true;
+    rig.refused(rig.send(file + part("print", "true") + end), 500);
+    TEST_ASSERT_EQUAL_STRING("", rig.upload.toPrint());
+}
+
 void test_an_empty_file_with_no_path_replaces_the_one_there()
 {
     Rig rig;
@@ -220,6 +235,7 @@ int main(int, char**)
     UNITY_BEGIN();
     RUN_TEST(test_a_file_is_written_wherever_the_chunks_are_cut);
     RUN_TEST(test_a_large_file_in_large_chunks);
+    RUN_TEST(test_a_file_is_printed_when_asked_and_saved);
     RUN_TEST(test_an_empty_file_with_no_path_replaces_the_one_there);
     RUN_TEST(test_a_name_that_leaves_the_root_or_does_not_fit_leaves_no_file);
     RUN_TEST(test_a_cut_or_a_card_that_fails_keeps_the_file_there);

@@ -24,12 +24,13 @@ struct FileCall
 };
 
 // What the card task has done: the answer of a call, to its client, or "" for an upload; and a
-// notification for every client, or "".
+// notification for every client, or ""; and the file of an upload to be printed, or "".
 struct FileDone
 {
     uint8_t client;
     const char* reply;
     const char* notice;
+    const char* print = "";
 };
 
 // The files of the card as the session sees them. No call blocks.
