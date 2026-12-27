@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "vertex/gcode/Parser.hpp"
 #include "vertex/hal/ICardStore.hpp"
 
 namespace vertex::web
@@ -50,6 +51,10 @@ class IFiles
 // folder being deleted.
 void runFileCall(hal::ICardStore& card, const FileCall& call, const std::atomic<bool>& job_active,
                  char* reply, size_t reply_size, char* notice, size_t notice_size);
+
+// The path on the card of the address of a download, "/server/files/gcodes/" and the path, encoded
+// as a URL. False when it names no file that is listed.
+bool downloadPath(const char* uri, char (&out)[gcode::PATH_CAPACITY]);
 
 // The item of a file or folder of the root "gcodes" and what was done to it, for an answer and a
 // notification. `source` is where a move took it from.

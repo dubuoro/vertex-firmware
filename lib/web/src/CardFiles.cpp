@@ -119,6 +119,13 @@ char lower(char c)
     return c >= 'A' && c <= 'Z' ? static_cast<char>(c + 32) : c;
 }
 
+// -1 when it is none.
+int hexDigit(char c)
+{
+    const char l = lower(c);
+    return c >= '0' && c <= '9' ? c - '0' : (l >= 'a' && l <= 'f' ? l - 'a' + 10 : -1);
+}
+
 // Whether `path` is inside `folder`, for a card that takes no notice of the case.
 // shortcut: a folder named by its short alias (NAME~1) or by another case of an accent is not
 // recognised; to be done by the cluster of the folder if a client ever sends one.
@@ -186,6 +193,34 @@ const char* deleteTree(hal::ICardStore& card, const char* path, const std::atomi
 }
 
 } // namespace
+
+bool downloadPath(const char* uri, char (&out)[gcode::PATH_CAPACITY])
+{
+    constexpr char ROOT[] = "/server/files/gcodes/";
+    constexpr size_t ROOT_LENGTH = sizeof ROOT - 1U;
+    if (std::strncmp(uri, ROOT, ROOT_LENGTH) != 0) {
+        return false;
+    }
+    size_t length = 0;
+    for (const char* p = uri + ROOT_LENGTH; *p != '\0' && *p != '?'; ++p) {
+        int c = static_cast<unsigned char>(*p);
+        if (c == '%') {
+            const int high = hexDigit(p[1]);
+            const int low = high < 0 ? -1 : hexDigit(p[2]);
+            if (low < 0) {
+                return false;
+            }
+            c = high * 16 + low;
+            p += 2;
+        }
+        if (c == 0 || length + 1U >= sizeof out) {
+            return false;
+        }
+        out[length++] = static_cast<char>(c);
+    }
+    out[length] = '\0';
+    return gcode::validPath(out) && listed(out);
+}
 
 void writeFileChange(Writer& out, const char* action, const char* path, uint32_t size,
                      const char* source)

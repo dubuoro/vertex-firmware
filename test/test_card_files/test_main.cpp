@@ -277,6 +277,30 @@ void test_the_case_of_a_name_is_changed()
     ASSERT_HOLDS(rig.notice, "\"action\":\"move_file\"");
 }
 
+void test_the_path_of_a_download_is_read_from_its_address()
+{
+    char path[gcode::PATH_CAPACITY];
+    const std::string root = "/server/files/gcodes/";
+    const std::string longest(95, 'n');
+    const std::string good[][2] = {{"a.gcode", "a.gcode"},
+                                   {"dir/a%20b+c.gcode?t=1", "dir/a b+c.gcode"},
+                                   {"pe%C3%a7a.gcode", "pe\xC3\xA7"
+                                                       "a.gcode"},
+                                   {"50%25.gcode", "50%.gcode"},
+                                   {longest, longest}};
+    for (const auto& row : good) {
+        TEST_ASSERT_TRUE_MESSAGE(web::downloadPath((root + row[0]).c_str(), path), row[0].c_str());
+        TEST_ASSERT_EQUAL_STRING(row[1].c_str(), path);
+    }
+    const std::string bad[] = {"",      "?t=1", "%2e%2e/a",   "../a",  "a%00b",
+                               "a%",    "a%2",  "a%zz",       "a%5Cb", ".upload.part",
+                               "a%0ab", "dir/", longest + "n"};
+    for (const auto& row : bad) {
+        TEST_ASSERT_FALSE_MESSAGE(web::downloadPath((root + row).c_str(), path), row.c_str());
+    }
+    TEST_ASSERT_FALSE(web::downloadPath("/server/files/config/a", path));
+}
+
 void test_nothing_is_deleted_or_moved_during_a_job()
 {
     Rig rig;
@@ -309,6 +333,7 @@ int main(int, char**)
     RUN_TEST(test_a_move_over_a_name_or_out_of_the_root_is_refused);
     RUN_TEST(test_a_folder_does_not_go_into_itself);
     RUN_TEST(test_the_case_of_a_name_is_changed);
+    RUN_TEST(test_the_path_of_a_download_is_read_from_its_address);
     RUN_TEST(test_nothing_is_deleted_or_moved_during_a_job);
     return UNITY_END();
 }
