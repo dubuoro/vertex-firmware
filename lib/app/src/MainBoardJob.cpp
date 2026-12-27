@@ -146,6 +146,9 @@ core::Status MainBoard::resumeJob()
 MainBoard::JobInfo MainBoard::jobInfo() const
 {
     constexpr uint64_t PER_SECOND = 2'000'000;
+    if (job_path_[0] == '\0') {
+        return {"", "", 0, 0, 0, 0}; // none yet, or cleared
+    }
     const core::Tick end = jobActive() ? ports_.clock.now() : job_end_;
     const uint64_t total = end.count() - job_start_.count();
     uint64_t paused = job_paused_ticks_;

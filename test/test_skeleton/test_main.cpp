@@ -4829,7 +4829,12 @@ void test_the_last_job_is_cleared_and_a_job_under_way_is_not()
     TEST_ASSERT_TRUE(rig.main.jobResult() == app::JobResult::Complete);
     typeAndWait(rig, "SDCARD_RESET_FILE");
     TEST_ASSERT_TRUE(rig.main.jobResult() == app::JobResult::None);
-    TEST_ASSERT_EQUAL_STRING("", rig.main.jobInfo().file);
+    const auto cleared = rig.main.jobInfo();
+    TEST_ASSERT_EQUAL_STRING("", cleared.file);
+    TEST_ASSERT_EQUAL_UINT32(0, cleared.position);
+    TEST_ASSERT_EQUAL_UINT32(0, cleared.size);
+    TEST_ASSERT_EQUAL_UINT32(0, cleared.total_s);
+    TEST_ASSERT_EQUAL_UINT32(0, cleared.print_s);
 }
 
 void test_a_job_starts_from_idle_alone()
