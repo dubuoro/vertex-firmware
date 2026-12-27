@@ -95,7 +95,7 @@ mounted).
 
 The module has 8 MB of octal PSRAM. It holds what WiFi and lwIP allocate, which try it first, and
 the queue of the planner and the E parts, and the buffers of the files of the web (32 KB of answer
-and 8 KB of upload), allocated at boot. The object of the WebSocket server, with its answer and its
+and 8 KB of upload) and the catalog of the card, 80 KB, allocated at boot. The object of the WebSocket server, with its answer and its
 message, and the stacks of the two `esp_http_server` tasks, 8,192 and 4,096 B, are there too: neither
 task writes the flash. The stack and the write buffer of the card task stay internal, since the SD
 driver gives both to DMA and would copy them through internal RAM taken from the heap at each command.

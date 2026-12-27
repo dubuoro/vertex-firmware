@@ -97,7 +97,8 @@ Mainsail lists the folders of the card, makes folders, uploads and downloads fil
 renames and moves files and folders. One task on core 1 does all of it, over `hal::ICardStore`, so
 that neither the state task nor the server that reads the e-stop waits for the card. The server hands it each upload and download, as an asynchronous request,
 and each call on the files; the session queues up to 64 calls, one under way at a time, and they go
-on during a transfer. One transfer is served and one waits; a further one is refused.
+on during a transfer. One transfer is served and five wait, as a browser asks for up to six pictures
+at once; a further one is refused.
 
 - A path has at most 95 characters from the root of the card, with no `..`, backslash, quote or
   control character. Names that start with a point are not listed and are not uploaded.
@@ -115,3 +116,19 @@ on during a transfer. One transfer is served and one waits; a further one is ref
 - During a job every change is refused; an upload, or the delete of a folder, under way when one
   starts ends there. Listing and download go on.
 - A folder is answered in one message of up to 32 KB; one that does not fit is an error.
+
+The list and `server.files.metadata` also say the estimated time and the pictures that the slicer wrote
+in the comments of a file:
+
+- A catalog in PSRAM holds them for up to 512 files, from the boot on. A list enters the files it finds
+  and opens none. An upload, a delete or a move drops what it changes, and a file of another size or
+  date is read again. With the catalog full, a further file is listed without them.
+- With nothing else to do and no job, the card task reads one unknown file every 100 ms and tells the
+  clients with `modify_file`. A metadata call reads an unknown file at once, during a job too.
+- The head of a file is read to its first command, 256 KB at most, and its last 64 KB are searched for
+  the time: `estimated printing time (normal mode)`, or the `;TIME:` of Cura in the head.
+- PNG and JPG pictures are taken, one of 30 to 64 pixels a side and one larger. A file with no small one
+  offers the large one as 48x48 too, since Mainsail takes its icon from those sizes alone.
+- A picture is `GET /server/files/gcodes/<folder>/.thumbs/<id>`, decoded from the G-code as it is sent.
+  Nothing is written to the card. It goes between the pieces of a longer transfer, at the same rate.
+- A list that does not fit with them is sent without them.
