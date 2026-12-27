@@ -12,6 +12,7 @@
 #include "CardStore.hpp"
 #include "vertex/web/Bridge.hpp"
 #include "vertex/web/CardFiles.hpp"
+#include "vertex/web/Pace.hpp"
 #include "vertex/web/Upload.hpp"
 
 namespace vertex::platform
@@ -57,6 +58,7 @@ class CardTask final : public web::IFiles
     const web::Bridge& machine_;
     CardStore store_;
     web::Upload upload_{store_};
+    web::Pace pace_;
     web::FileCall call_{};
     bool calling_ = false; // of the server task
     bool told_ = false;    // done() was answered and not yet released, of the server task

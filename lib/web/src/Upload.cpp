@@ -55,8 +55,6 @@ bool Upload::begin(const char* content_type)
     path_[0] = '\0';
     root_[0] = '\0';
     size_ = 0;
-    pacing_ = false;
-    due_ = {};
     filed_ = false;
     status_ = 0;
     const char* boundary = std::strstr(content_type, "boundary=");
@@ -77,40 +75,6 @@ bool Upload::begin(const char* content_type)
     std::memcpy(buffer_, "\r\n", 2);
     held_ = 2;
     return true;
-}
-
-bool Upload::keepsPace(core::Tick now, size_t received)
-{
-    constexpr uint64_t WINDOW = 20'000'000; // 10 s of 0.5 us ticks
-    constexpr size_t LEAST = 10240;
-    if (!pacing_) {
-        pacing_ = true;
-        window_ = now;
-        arrived_ = 0;
-    }
-    arrived_ += received;
-    if (now.count() - window_.count() < WINDOW) {
-        return true;
-    }
-    if (arrived_ < LEAST) {
-        refuse(400, "upload too slow");
-        return false;
-    }
-    window_ = now;
-    arrived_ = 0;
-    return true;
-}
-
-core::Ticks Upload::holdFor(core::Tick now, size_t received)
-{
-    constexpr uint64_t SECOND = 2'000'000; // 0.5 us ticks
-    const uint64_t cost = static_cast<uint64_t>(received) * SECOND / RATE;
-    // The time spent on a piece is part of its cost. After a stall one piece is owed nothing, no
-    // more: no burst to catch up.
-    const core::Tick floor(now.count() > cost ? now.count() - cost : 0U);
-    const core::Tick from = due_ < floor ? floor : due_;
-    due_ = core::Tick(from.count() + cost);
-    return now < due_ ? due_ - now : core::Ticks{};
 }
 
 void Upload::refuse(int status, const char* message)

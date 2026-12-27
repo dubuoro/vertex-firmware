@@ -143,6 +143,7 @@ void CardTask::serve(httpd_req_t* request)
     if (!multipart) {
         upload_.refuse(400, "not an upload");
     }
+    pace_.begin();
     size_t left = request->content_len;
     int quiet = 0;
     while (left != 0) {
@@ -163,11 +164,12 @@ void CardTask::serve(httpd_req_t* request)
         left -= static_cast<size_t>(got);
         (void)upload_.feed(receive_, static_cast<size_t>(got));
         const core::Tick now(static_cast<uint64_t>(esp_timer_get_time()) * 2U);
-        if (!upload_.keepsPace(now, static_cast<size_t>(got))) {
+        if (!pace_.keeps(now, static_cast<size_t>(got))) {
+            upload_.refuse(400, "upload too slow");
             break;
         }
         // Core 0 receives what this asks for: unheld, it has no time to spare (#312).
-        const auto hold_ms = upload_.holdFor(now, static_cast<size_t>(got)).count() / 2000;
+        const auto hold_ms = pace_.holdFor(now, static_cast<size_t>(got)).count() / 2000;
         vTaskDelay(pdMS_TO_TICKS(static_cast<uint32_t>(hold_ms)));
     }
 
