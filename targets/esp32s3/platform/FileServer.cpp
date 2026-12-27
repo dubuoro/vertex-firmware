@@ -2,6 +2,7 @@
 
 #include <cstdint>
 
+#include "esp_heap_caps.h"
 #include "esp_http_server.h"
 #include "esp_partition.h"
 #include "freertos/FreeRTOS.h"
@@ -57,6 +58,7 @@ core::Status startFileServer()
     config.ctrl_port = CONTROL_PORT;
     config.core_id = 0;
     config.task_priority = static_cast<unsigned>(uxTaskPriorityGet(nullptr));
+    config.task_caps = MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT; // this task writes no flash
     config.max_open_sockets = 4; // a browser opens a few at a time and they are kept
     config.lru_purge_enable = true;
     config.uri_match_fn = httpd_uri_match_wildcard;

@@ -3,6 +3,7 @@
 #include <atomic>
 #include <cerrno>
 #include <cstdint>
+#include <memory>
 #include <sys/socket.h>
 #include <unistd.h>
 
@@ -249,7 +250,7 @@ void onTimer(void* context)
     }
 }
 
-// Static storage: nothing frees it.
+// The server lives as long as the board: nothing frees it.
 void keep(void*) {}
 
 } // namespace
@@ -258,10 +259,13 @@ core::Status startWebServer(web::IMachine& machine, CardTask& card, const hal::I
 {
     static auto* const queue =
         static_cast<FileQueue*>(heap_caps_malloc(sizeof(FileQueue), MALLOC_CAP_SPIRAM));
-    if (queue == nullptr) {
+    // 9 KB, which the internal RAM does not have to spare (resources §3.2).
+    static void* const memory =
+        heap_caps_aligned_alloc(alignof(Server), sizeof(Server), MALLOC_CAP_SPIRAM);
+    if (queue == nullptr || memory == nullptr) {
         return core::Status::IoError;
     }
-    static Server server(machine, card, *queue, clock);
+    static Server& server = *new (memory) Server(machine, card, *queue, clock);
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wmissing-field-initializers"
     httpd_config_t config = HTTPD_DEFAULT_CONFIG();
@@ -270,6 +274,7 @@ core::Status startWebServer(web::IMachine& machine, CardTask& card, const hal::I
     config.core_id = 0;
     config.task_priority = static_cast<unsigned>(uxTaskPriorityGet(nullptr));
     config.stack_size = 8192;
+    config.task_caps = MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT; // this task writes no flash
     // The clients, the one that takes a place, which is open before it does, and the requests of
     // the files. A request handed to the card task is not one the server purges.
     config.max_open_sockets = web::Session::CLIENTS + 4;
