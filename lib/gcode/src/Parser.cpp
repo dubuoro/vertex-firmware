@@ -125,6 +125,7 @@ constexpr Code CODES[] = {
     {"UPDATE_TOOLHEAD", CommandType::ToolheadUpdate},
     {"SDCARD_PRINT_FILE", CommandType::PrintFile},
     {"CANCEL_PRINT", CommandType::CancelPrint},
+    {"SDCARD_RESET_FILE", CommandType::ResetFile},
     {"EXCLUDE_OBJECT_DEFINE", CommandType::Ignored},
     {"EXCLUDE_OBJECT_START", CommandType::Ignored},
     {"EXCLUDE_OBJECT_END", CommandType::Ignored},
@@ -474,7 +475,8 @@ core::Status parse(const char* p, Command& out)
             // MOVE=1 of a restore moves nothing.
             if (code.type == CommandType::Ignored || code.type == CommandType::SaveState ||
                 code.type == CommandType::RestoreState || code.type == CommandType::HeatersOff ||
-                code.type == CommandType::SaveConfig || code.type == CommandType::CancelPrint) {
+                code.type == CommandType::SaveConfig || code.type == CommandType::CancelPrint ||
+                code.type == CommandType::ResetFile) {
                 return core::Status::Ok;
             }
             if (code.type == CommandType::PrintFile) {

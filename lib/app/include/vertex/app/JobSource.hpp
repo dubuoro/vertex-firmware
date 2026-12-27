@@ -27,6 +27,7 @@ class JobSource final : public hal::IConsole
     // The line handed over needs no answer.
     void answered() { waiting_ = false; }
 
+    uint32_t position() const { return taken_; } // bytes of the file
     // The file ended and its last line was answered.
     bool finished() const { return ended_ && length_ == 0 && !waiting_; }
     Fault fault() const { return fault_; }
@@ -50,6 +51,7 @@ class JobSource final : public hal::IConsole
     size_t length_ = 0;
     char refusal_[64] = {};
     uint32_t number_ = 0;
+    uint32_t taken_ = 0;
     uint32_t ends_ = 0; // line ends seen
     bool comment_ = false;
     bool waiting_ = false;

@@ -4,11 +4,24 @@
 #include <cstdint>
 
 #include "vertex/core/State.hpp"
+#include "vertex/gcode/Parser.hpp"
 
 namespace vertex::web
 {
 
 constexpr uint8_t AXES = 3;
+
+// The job under way or the last one; the strings are empty when there is none.
+struct JobView
+{
+    core::JobResult result = core::JobResult::None;
+    uint32_t position = 0; // bytes of the file taken
+    uint32_t size = 0;
+    uint32_t total_s = 0;
+    uint32_t print_s = 0; // without the pauses
+    char file[gcode::PATH_CAPACITY] = {};
+    char message[96] = {};
+};
 
 // What the interface shows of the machine, read at one moment.
 struct Snapshot
@@ -29,6 +42,7 @@ struct Snapshot
     float bed_target_c = 0.0F;
     float bed_power = 0.0F;
     float bed_max_target_c = 0.0F;
+    JobView job_view;
 };
 
 // The machine as the web layer sees it, implemented by the composition root. No call blocks.

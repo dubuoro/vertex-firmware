@@ -1,6 +1,7 @@
 // The Moonraker subset against a machine that only records what it is asked (#182).
 #include <cstdio>
 #include <cstring>
+#include <string>
 #include <unity.h>
 
 #include "vertex/web/Session.hpp"
@@ -177,6 +178,7 @@ void test_the_status_follows_the_state_of_the_machine()
         vertex::core::JobState job;
         const char* webhooks;
         const char* print;
+        vertex::core::JobResult result = vertex::core::JobResult::None;
     } rows[] = {
         {TopState::Init, vertex::core::JobState::None, "startup", "standby"},
         {TopState::Idle, vertex::core::JobState::None, "ready", "standby"},
@@ -184,6 +186,12 @@ void test_the_status_follows_the_state_of_the_machine()
         {TopState::Active, vertex::core::JobState::Paused, "ready", "paused"},
         {TopState::Error, vertex::core::JobState::None, "error", "error"},
         {TopState::Estop, vertex::core::JobState::None, "shutdown", "error"},
+        {TopState::Idle, vertex::core::JobState::None, "ready", "complete",
+         vertex::core::JobResult::Complete},
+        {TopState::Idle, vertex::core::JobState::None, "ready", "cancelled",
+         vertex::core::JobResult::Cancelled},
+        {TopState::Idle, vertex::core::JobState::None, "ready", "error",
+         vertex::core::JobResult::Error},
     };
     Rig rig;
     rig.machine.snapshot.homed_mask = 3;
@@ -191,6 +199,7 @@ void test_the_status_follows_the_state_of_the_machine()
     for (const auto& row : rows) {
         rig.machine.snapshot.state = row.state;
         rig.machine.snapshot.job = row.job;
+        rig.machine.snapshot.job_view.result = row.result;
         rig.call("printer.objects.query",
                  "{\"objects\":{\"webhooks\":null,\"print_stats\":null,\"toolhead\":null}}");
         char part[64];
@@ -201,6 +210,140 @@ void test_the_status_follows_the_state_of_the_machine()
         ASSERT_HOLDS(rig.sink.last(), "\"homed_axes\":\"xy\"");
         ASSERT_HOLDS(rig.sink.last(), "\"position\":[12.500,0.000,0.000,0.000]");
     }
+}
+
+constexpr const char* JOB_OBJECTS =
+    "{\"objects\":{\"print_stats\":null,\"virtual_sdcard\":null,\"pause_resume\":null,"
+    "\"display_status\":null}}";
+
+void test_the_status_tells_the_job()
+{
+    Rig rig;
+    rig.call("printer.objects.query", JOB_OBJECTS);
+    ASSERT_HOLDS(rig.sink.last(), "\"file_path\":null,\"progress\":0.000");
+
+    auto& view = rig.machine.snapshot.job_view;
+    std::snprintf(view.file, sizeof view.file, "dir/a b.gcode");
+    view.position = 1500000;
+    view.size = 3000000;
+    view.total_s = 90;
+    view.print_s = 60;
+    rig.machine.snapshot.job = vertex::core::JobState::Running;
+    rig.call("printer.objects.query", JOB_OBJECTS);
+    const char* const running[] = {"\"filename\":\"dir/a b.gcode\"",
+                                   "\"total_duration\":90",
+                                   "\"print_duration\":60",
+                                   "\"file_path\":\"dir/a b.gcode\"",
+                                   "\"progress\":0.500",
+                                   "\"is_active\":true",
+                                   "\"file_position\":1500000",
+                                   "\"file_size\":3000000",
+                                   "\"is_paused\":false",
+                                   "\"display_status\":{\"progress\":0.500"};
+    for (const char* part : running) {
+        ASSERT_HOLDS(rig.sink.last(), part);
+    }
+
+    rig.machine.snapshot.job = vertex::core::JobState::Paused;
+    rig.call("printer.objects.query", JOB_OBJECTS);
+    ASSERT_HOLDS(rig.sink.last(), "\"is_paused\":true");
+    ASSERT_HOLDS(rig.sink.last(), "\"is_active\":false");
+}
+
+void test_the_whole_status_with_the_longest_job_fits()
+{
+    Rig rig;
+    auto& view = rig.machine.snapshot.job_view;
+    std::memset(view.file, 'a', sizeof view.file - 1);
+    std::memset(view.message, 'm', sizeof view.message - 1);
+    view.result = vertex::core::JobResult::Error;
+    view.position = view.size = view.total_s = view.print_s = UINT32_MAX;
+    rig.call("printer.objects.subscribe",
+             "{\"objects\":{\"webhooks\":null,\"print_stats\":null,\"toolhead\":null,"
+             "\"gcode_move\":null,\"heaters\":null,\"fan\":null,\"idle_timeout\":null,"
+             "\"pause_resume\":null,\"display_status\":null,\"virtual_sdcard\":null,"
+             "\"motion_report\":null,\"system_stats\":null,\"configfile\":null,"
+             "\"extruder\":null,\"heater_bed\":null}}");
+    ASSERT_HOLDS(rig.sink.last(), "\"id\":7,\"result\":");
+    rig.poll(1000);
+    ASSERT_HOLDS(rig.sink.last(), "\"method\":\"notify_status_update\"");
+    ASSERT_HOLDS(rig.sink.last(), "\"file_size\":4294967295");
+}
+
+void test_a_job_is_started_paused_resumed_and_cancelled()
+{
+    Rig rig;
+    rig.call("printer.print.start", "{\"filename\":\"dir/a b.gcode\"}");
+    TEST_ASSERT_EQUAL_STRING("SDCARD_PRINT_FILE FILENAME=\"dir/a b.gcode\"", rig.machine.lines[0]);
+    rig.machine.say("ok");
+    rig.poll();
+    ASSERT_HOLDS(rig.sink.last(), "\"id\":7,\"result\":\"ok\"");
+
+    const struct
+    {
+        const char* method;
+        const char* line;
+    } rows[] = {{"printer.print.pause", "M25"},
+                {"printer.print.resume", "M24"},
+                {"printer.print.cancel", "CANCEL_PRINT"}};
+    for (const auto& row : rows) {
+        rig.call(row.method);
+        TEST_ASSERT_EQUAL_STRING(row.line, rig.machine.lines[rig.machine.count - 1]);
+        rig.machine.say("ok");
+        rig.poll();
+        ASSERT_HOLDS(rig.sink.last(), "\"result\":\"ok\"");
+    }
+
+    rig.call("printer.print.start", "{\"filename\":\"a.gcode\"}");
+    rig.machine.say("!! rejected");
+    rig.poll();
+    ASSERT_HOLDS(rig.sink.last(), "\"id\":7,\"error\":{");
+}
+
+void test_a_file_name_cannot_add_a_line_nor_be_cut()
+{
+    const char* const bad[] = {"{}", "{\"filename\":\"\"}", "{\"filename\":\"a\\\"b\"}",
+                               "{\"filename\":\"a\\nM112\"}", "{\"filename\":\"a\\tb\"}"};
+    Rig rig;
+    for (const char* params : bad) {
+        rig.call("printer.print.start", params);
+        ASSERT_HOLDS(rig.sink.last(), "!! bad filename");
+    }
+    TEST_ASSERT_EQUAL(0, rig.machine.count);
+    TEST_ASSERT_EQUAL(0, rig.machine.stops);
+
+    char params[128];
+    std::snprintf(params, sizeof params, "{\"filename\":\"%s\"}", std::string(67, 'n').c_str());
+    rig.call("printer.print.start", params);
+    ASSERT_HOLDS(rig.sink.last(), "!! line too long");
+    TEST_ASSERT_EQUAL(0, rig.machine.count);
+    std::snprintf(params, sizeof params, "{\"filename\":\"%s\"}", std::string(66, 'n').c_str());
+    rig.call("printer.print.start", params);
+    TEST_ASSERT_EQUAL(1, rig.machine.count);
+}
+
+void test_a_cancel_passes_a_script_that_waits()
+{
+    Rig rig;
+    rig.machine.snapshot.job = vertex::core::JobState::Running;
+    rig.script("M106 S255");
+    rig.call("printer.print.cancel");
+    TEST_ASSERT_EQUAL_STRING("CANCEL_PRINT", rig.machine.lines[1]);
+    ASSERT_HOLDS(rig.sink.last(), "\"result\":\"ok\"");
+}
+
+// With no job the board would refuse it: not said to be done, and its answer not taken for that of
+// the script.
+void test_a_cancel_with_no_job_does_not_pass_a_script_that_waits()
+{
+    Rig rig;
+    rig.script("G28");
+    rig.call("printer.print.cancel");
+    TEST_ASSERT_EQUAL(1, rig.machine.count);
+    ASSERT_HOLDS(rig.sink.before(), "\"error\":{\"code\":400,\"message\":\"!! busy\"");
+    rig.machine.say("ok");
+    rig.poll();
+    ASSERT_HOLDS(rig.sink.last(), "\"result\":\"ok\"");
 }
 
 void test_a_subscriber_gets_the_status_once_a_second()
@@ -667,6 +810,12 @@ int main()
     RUN_TEST(test_a_batch_is_answered_as_a_batch);
     RUN_TEST(test_the_status_follows_the_state_of_the_machine);
     RUN_TEST(test_a_subscriber_gets_the_status_once_a_second);
+    RUN_TEST(test_the_status_tells_the_job);
+    RUN_TEST(test_the_whole_status_with_the_longest_job_fits);
+    RUN_TEST(test_a_job_is_started_paused_resumed_and_cancelled);
+    RUN_TEST(test_a_file_name_cannot_add_a_line_nor_be_cut);
+    RUN_TEST(test_a_cancel_passes_a_script_that_waits);
+    RUN_TEST(test_a_cancel_with_no_job_does_not_pass_a_script_that_waits);
     RUN_TEST(test_a_script_is_run_one_line_at_a_time);
     RUN_TEST(test_the_first_error_ends_the_script_and_restores_what_it_saved);
     RUN_TEST(test_a_second_script_is_refused_while_one_is_under_way);

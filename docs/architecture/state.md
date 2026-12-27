@@ -169,8 +169,12 @@ the latch and restarts at `INIT`. It is not a `clear`.
 | `ERROR`                        | `error`          | `error`             |
 | `ESTOP`                        | `shutdown`       | `error`             |
 
-`complete` and `cancelled` are not internal states; `web` derives them from the result of the last
-job and keeps it. `clear` is offered as `RESTART`, and the reset of the board as `FIRMWARE_RESTART`.
+`complete`, `cancelled` and the `error` of a job are not internal states; `web` derives them from
+the result of the last job, which the board keeps until the next start or `SDCARD_RESET_FILE`. With
+them it shows the file, the bytes taken of its size, the total time, the time without the pauses and
+the message of an error. `printer.print.start`, `pause`, `resume` and `cancel` are each one line of
+the console of the web: `SDCARD_PRINT_FILE`, `M25`, `M24` and `CANCEL_PRINT`. A name with a quote or
+a control character, or too long for a line (66 characters), is refused. `clear` is offered as `RESTART`, and the reset of the board as `FIRMWARE_RESTART`.
 
 ## 8. A job
 

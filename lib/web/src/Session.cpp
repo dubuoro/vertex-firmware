@@ -64,7 +64,29 @@ const char* printState(const Snapshot& machine)
     if (machine.job == core::JobState::Running) {
         return "printing";
     }
-    return machine.job == core::JobState::Paused ? "paused" : "standby";
+    if (machine.job == core::JobState::Paused) {
+        return "paused";
+    }
+    switch (machine.job_view.result) {
+    case core::JobResult::Complete:
+        return "complete";
+    case core::JobResult::Cancelled:
+        return "cancelled";
+    case core::JobResult::Error:
+        return "error";
+    case core::JobResult::None:
+        break;
+    }
+    return "standby";
+}
+
+// 0 to 1, by the bytes of the file.
+float progressOf(const JobView& job)
+{
+    if (job.size == 0 || job.position >= job.size) {
+        return job.size == 0 ? 0.0F : 1.0F;
+    }
+    return static_cast<float>(job.position) / static_cast<float>(job.size);
 }
 
 void writeState(Writer& out, const char* state)
@@ -223,6 +245,22 @@ void Session::call(Writer& out, int request, bool batched)
     if (std::strcmp(method, "printer.gcode.script") == 0) {
         script(out, id, params, batched);
         return;
+    }
+    if (std::strcmp(method, "printer.print.start") == 0) {
+        print(out, id, params, batched);
+        return;
+    }
+    // The other three are one line of the console each.
+    constexpr const char* PRINT[][2] = {{"printer.print.pause", "M25"},
+                                        {"printer.print.resume", "M24"},
+                                        {"printer.print.cancel", "CANCEL_PRINT"}};
+    for (const auto& row : PRINT) {
+        if (std::strcmp(method, row[0]) == 0) {
+            char text[SCRIPT] = {};
+            std::memcpy(text, row[1], std::strlen(row[1]));
+            run(out, id, text, batched);
+            return;
+        }
     }
     if (std::strcmp(method, "printer.emergency_stop") == 0) {
         machine_.stop();
@@ -396,9 +434,15 @@ void Session::writeStatus(Writer& out, uint32_t objects)
         } else if (is("print_stats")) {
             out.raw("\"state\":");
             out.text(printState(machine));
-            out.raw(",\"filename\":\"\",\"total_duration\":0,\"print_duration\":0,"
-                    "\"filament_used\":0,\"message\":\"\",\"info\":{\"total_layer\":null,"
-                    "\"current_layer\":null}");
+            out.raw(",\"filename\":");
+            out.text(machine.job_view.file);
+            out.raw(",\"total_duration\":");
+            out.integer(machine.job_view.total_s);
+            out.raw(",\"print_duration\":");
+            out.integer(machine.job_view.print_s);
+            out.raw(",\"filament_used\":0,\"message\":");
+            out.text(machine.job_view.message);
+            out.raw(",\"info\":{\"total_layer\":null,\"current_layer\":null}");
         } else if (is("toolhead")) {
             out.raw("\"position\":");
             writeAxes(out, machine.position);
@@ -450,12 +494,27 @@ void Session::writeStatus(Writer& out, uint32_t objects)
         } else if (is("idle_timeout")) {
             out.raw("\"state\":\"Idle\",\"printing_time\":0");
         } else if (is("pause_resume")) {
-            out.raw("\"is_paused\":false");
+            out.raw("\"is_paused\":");
+            out.raw(machine.job == core::JobState::Paused ? "true" : "false");
         } else if (is("display_status")) {
-            out.raw("\"progress\":0,\"message\":null");
+            out.raw("\"progress\":");
+            out.number(progressOf(machine.job_view));
+            out.raw(",\"message\":null");
         } else if (is("virtual_sdcard")) {
-            out.raw("\"file_path\":null,\"progress\":0,\"is_active\":false,\"file_position\":0,"
-                    "\"file_size\":0");
+            out.raw("\"file_path\":");
+            if (machine.job_view.file[0] == '\0') {
+                out.raw("null");
+            } else {
+                out.text(machine.job_view.file);
+            }
+            out.raw(",\"progress\":");
+            out.number(progressOf(machine.job_view));
+            out.raw(",\"is_active\":");
+            out.raw(machine.job == core::JobState::Running ? "true" : "false");
+            out.raw(",\"file_position\":");
+            out.integer(machine.job_view.position);
+            out.raw(",\"file_size\":");
+            out.integer(machine.job_view.size);
         } else if (is("motion_report")) {
             out.raw("\"live_position\":");
             writeAxes(out, machine.position);
@@ -494,6 +553,37 @@ void Session::script(Writer& out, const char* id, int params, bool batched)
         writeError(out, id, 400, "Script missing or too long");
         return;
     }
+    run(out, id, text, batched);
+}
+
+void Session::print(Writer& out, const char* id, int params, bool batched)
+{
+    char name[gcode::PATH_CAPACITY];
+    bool good =
+        reader_.string(reader_.member(params, "filename"), name, sizeof name) && name[0] != '\0';
+    // A quote would end the name and a control character the line.
+    for (const char* c = name; good && *c != '\0'; ++c) {
+        good = static_cast<unsigned char>(*c) >= 0x20U && *c != '"';
+    }
+    if (!good) {
+        writeError(out, id, 400, "!! bad filename");
+        return;
+    }
+    char text[SCRIPT] = {};
+    Writer line(text, LINE);
+    line.raw("SDCARD_PRINT_FILE FILENAME=\"");
+    line.raw(name);
+    line.raw("\"");
+    // shortcut: a name over 66 characters does not fit a line; to be lifted with the upload (#293).
+    if (!line.ok()) {
+        writeError(out, id, 400, "!! line too long");
+        return;
+    }
+    run(out, id, text, batched);
+}
+
+void Session::run(Writer& out, const char* id, const char (&text)[SCRIPT], bool batched)
+{
     char line[LINE];
     size_t at = 0;
     bool stop = false;
@@ -528,10 +618,16 @@ void Session::script(Writer& out, const char* id, int params, bool batched)
     // What passes a line that waits (state §3, gcode §4): the board answers them before it.
     size_t rest = at;
     char more[LINE];
+    // A cancel only with a job: without one it is refused, which is not to be answered "ok" here
+    // nor taken for the answer of the line that waits.
+    Snapshot machine;
+    machine_.read(machine);
     if ((running_ || unowned_ != 0) &&
         (command.type == gcode::CommandType::Pause || command.type == gcode::CommandType::Resume ||
          command.type == gcode::CommandType::ReportTemp ||
-         command.type == gcode::CommandType::HeatersOff) &&
+         command.type == gcode::CommandType::HeatersOff ||
+         (command.type == gcode::CommandType::CancelPrint &&
+          machine.job != core::JobState::None)) &&
         nextLine(text, rest, more) == 0 && machine_.submit(line)) {
         ++unowned_;
         writeOk(out, id);

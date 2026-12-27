@@ -38,6 +38,9 @@ class Session
     bool result(Writer& out, const char* method, int params);
     // Starts a script, or says why not. Its answer is written now or when its lines are answered.
     void script(Writer& out, const char* id, int params, bool batched);
+    void run(Writer& out, const char* id, const char (&text)[SCRIPT], bool batched);
+    // printer.print.start, which takes the name of a file from the network.
+    void print(Writer& out, const char* id, int params, bool batched);
     // Hands over the next line; false when the script has none left.
     bool submitNext(ISink& sink);
     void drain(ISink& sink);

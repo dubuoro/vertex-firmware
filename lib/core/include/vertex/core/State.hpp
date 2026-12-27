@@ -38,6 +38,14 @@ enum class JobState : uint8_t {
     Paused,
 };
 
+// How the last job ended; None before one ends and while one runs.
+enum class JobResult : uint8_t {
+    None,
+    Complete,
+    Cancelled,
+    Error,
+};
+
 enum class HeaterState : uint8_t {
     Off,
     Heating,

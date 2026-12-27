@@ -14,6 +14,7 @@ void JobSource::start(const char* path)
     length_ = 0;
     refusal_[0] = '\0';
     number_ = 0;
+    taken_ = 0;
     ends_ = 0;
     comment_ = false;
     waiting_ = false;
@@ -94,6 +95,7 @@ bool JobSource::readLine(char* out, size_t capacity)
         }
         command = take(chunk_[at_++]);
         ++taken;
+        ++taken_;
     }
     if (!command) {
         return false;

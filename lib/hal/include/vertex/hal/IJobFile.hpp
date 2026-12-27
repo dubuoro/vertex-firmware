@@ -22,6 +22,8 @@ class IJobFile
     virtual void open(const char* path) = 0;
     virtual Read read(char* out, size_t capacity, size_t& got) = 0;
     virtual void close() = 0;
+    // Bytes of the file opened last, kept after close(); 0 until known.
+    virtual uint32_t size() const = 0;
 
   protected:
     ~IJobFile() = default;

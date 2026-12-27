@@ -69,8 +69,7 @@ struct MainBoardSettings
     ToolheadImage toolhead_image = {};
 };
 
-// How the last job ended; None before one ends and while one runs.
-enum class JobResult : uint8_t { None, Complete, Cancelled, Error };
+using core::JobResult;
 
 // The composition root of the main board for the walking skeleton (#30): boot into INIT, read and
 // validate the configuration, the handshake with the toolhead, IDLE, moves of up to three axes from
@@ -93,6 +92,17 @@ class MainBoard
     const core::Facets& facets() const { return facets_; }
     core::LinkState link() const { return link_; }
     JobResult jobResult() const { return job_result_; }
+    // The job under way or the last one. The strings are empty when there is none.
+    struct JobInfo
+    {
+        const char* file;
+        const char* message; // of a job that ended in an error
+        uint32_t position;   // bytes of the file taken
+        uint32_t size;       // of the file, 0 until known
+        uint32_t total_s;
+        uint32_t print_s; // the total without the pauses
+    };
+    JobInfo jobInfo() const;
     // The state the toolhead last reported in its hello, which answers every one the main board
     // sends (link §2). Not known until the first answer, and not cleared by a silence.
     // The update under way, or done and waiting for the reset of this board: no link is kept, and
@@ -259,8 +269,13 @@ class MainBoard
     float e_mm_ = 0.0F; // the E the file reads where the last accepted line ends
     JobSource job_;
     JobResult job_result_ = JobResult::None;
-    JobResult ending_ = JobResult::None;           // not None while the move of an ended job stops
-    char job_message_[96] = {};                    // said when the job has ended
+    JobResult ending_ = JobResult::None; // not None while the move of an ended job stops
+    char job_message_[96] = {};          // said when the job has ended
+    char job_path_[gcode::PATH_CAPACITY] = {};
+    core::Tick job_start_{};
+    core::Tick job_end_{};
+    core::Tick job_paused_at_{};
+    uint64_t job_paused_ticks_ = 0;                // of the pauses that are over
     enum class Drop : uint8_t { No, Asked, Done }; // of what an ended job had queued
     Drop job_drop_ = Drop::No;
     gcode::Command pending_{}; // an operator line that waits for room, ahead of the file

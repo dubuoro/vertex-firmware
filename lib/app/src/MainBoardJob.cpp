@@ -98,6 +98,9 @@ core::Status MainBoard::startJob(const gcode::Command& command)
         return core::Status::Rejected;
     }
     job_.start(command.path);
+    std::memcpy(job_path_, command.path, sizeof job_path_);
+    job_start_ = ports_.clock.now();
+    job_paused_ticks_ = 0;
     interpreter_.reset(2);
     facets_.job = core::JobState::Running;
     job_result_ = JobResult::None;
@@ -118,6 +121,7 @@ core::Status MainBoard::pauseJob()
         }
     }
     facets_.job = core::JobState::Paused;
+    job_paused_at_ = ports_.clock.now();
     return core::Status::Ok;
 }
 
@@ -134,7 +138,29 @@ core::Status MainBoard::resumeJob()
         }
     }
     facets_.job = core::JobState::Running;
+    job_paused_ticks_ += ports_.clock.now().count() - job_paused_at_.count();
     return core::Status::Ok;
+}
+
+// Counts are subtracted in 64 bits: a duration of Ticks ends at 35.8 minutes.
+MainBoard::JobInfo MainBoard::jobInfo() const
+{
+    constexpr uint64_t PER_SECOND = 2'000'000;
+    if (job_path_[0] == '\0') {
+        return {"", "", 0, 0, 0, 0}; // none yet, or cleared
+    }
+    const core::Tick end = jobActive() ? ports_.clock.now() : job_end_;
+    const uint64_t total = end.count() - job_start_.count();
+    uint64_t paused = job_paused_ticks_;
+    if (facets_.job == core::JobState::Paused) {
+        paused += end.count() - job_paused_at_.count();
+    }
+    return {job_path_,
+            job_result_ == JobResult::Error ? job_message_ : "",
+            job_.position(),
+            ports_.job_file.size(),
+            static_cast<uint32_t>(total / PER_SECOND),
+            static_cast<uint32_t>((total - paused) / PER_SECOND)};
 }
 
 void MainBoard::dropWaitingTargets()
@@ -200,6 +226,10 @@ void MainBoard::stopJob()
 void MainBoard::finishJob(JobResult result)
 {
     job_.stop();
+    job_end_ = ports_.clock.now();
+    if (facets_.job == core::JobState::Paused) {
+        job_paused_ticks_ += job_end_.count() - job_paused_at_.count();
+    }
     facets_.job = core::JobState::None;
     job_result_ = result;
     ending_ = JobResult::None;

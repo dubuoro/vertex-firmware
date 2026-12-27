@@ -3,6 +3,7 @@
 #include <cstdio>
 #include <cstring>
 #include <fcntl.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include "esp_heap_caps.h"
@@ -78,6 +79,7 @@ void SdCard::ask(const char* path)
 void SdCard::open(const char* path)
 {
     ask(path);
+    opened_ = wanted_;
 }
 
 void SdCard::close()
@@ -130,6 +132,11 @@ void SdCard::run()
             if (request.path[0] != '\0') {
                 file = mounted_ ? ::open(request.path, O_RDONLY) : -1;
                 end = file >= 0 ? End::No : End::Failed;
+                struct stat info{};
+                if (file >= 0 && ::fstat(file, &info) == 0) {
+                    size_.store(static_cast<uint32_t>(info.st_size), std::memory_order_relaxed);
+                    sized_.store(request.generation, std::memory_order_release);
+                }
             }
             end_.store(end, std::memory_order_release);
             served_.store(request.generation, std::memory_order_release);

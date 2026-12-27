@@ -421,6 +421,13 @@ void test_a_code_needs_no_space_and_may_have_leading_zeros()
     TEST_ASSERT_EQUAL(CommandType::EmergencyStop, c.type);
 }
 
+void test_the_last_job_is_cleared_by_its_command()
+{
+    gcode::Command command;
+    TEST_ASSERT_TRUE(gcode::parseLine("SDCARD_RESET_FILE", command) == core::Status::Ok);
+    TEST_ASSERT_TRUE(command.type == gcode::CommandType::ResetFile);
+}
+
 void test_the_lines_of_a_job_are_read()
 {
     Command c;
@@ -504,6 +511,7 @@ int main()
     RUN_TEST(test_relative_mode_and_the_offset_give_machine_targets);
     RUN_TEST(test_a_code_needs_no_space_and_may_have_leading_zeros);
     RUN_TEST(test_the_lines_of_a_job_are_read);
+    RUN_TEST(test_the_last_job_is_cleared_by_its_command);
     RUN_TEST(test_a_path_that_is_not_under_the_card_is_refused);
     RUN_TEST(test_the_modes_of_a_source_are_reset_alone);
     return UNITY_END();

@@ -28,6 +28,13 @@ class SdCard final : public hal::IJobFile
     void open(const char* path) override;
     Read read(char* out, size_t capacity, size_t& got) override;
     void close() override;
+    // 0 until the reader has the size of the file asked for last, never that of the one before.
+    uint32_t size() const override
+    {
+        return sized_.load(std::memory_order_acquire) == opened_
+                   ? size_.load(std::memory_order_relaxed)
+                   : 0;
+    }
 
   private:
     // Reads 6 ms at the longest (#23), so this is well ahead of a print. Internal RAM, which has
@@ -49,9 +56,12 @@ class SdCard final : public hal::IJobFile
     void ask(const char* path);
 
     bool mounted_ = false;
-    uint32_t wanted_ = 0;              // state task alone
-    std::atomic<uint32_t> served_{0};  // the request the stream buffer holds the bytes of
-    std::atomic<End> end_{End::No};    // of that request
+    uint32_t wanted_ = 0;             // state task alone
+    std::atomic<uint32_t> served_{0}; // the request the stream buffer holds the bytes of
+    std::atomic<End> end_{End::No};   // of that request
+    uint32_t opened_ = 0;             // request of the last open, state task alone
+    std::atomic<uint32_t> sized_{0};  // the request size_ is of
+    std::atomic<uint32_t> size_{0};
     QueueHandle_t requests_ = nullptr; // one place: a newer request replaces one not taken
     StreamBufferHandle_t ahead_ = nullptr;
 
