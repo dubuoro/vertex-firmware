@@ -618,11 +618,16 @@ void Session::run(Writer& out, const char* id, const char (&text)[SCRIPT], bool 
     // What passes a line that waits (state §3, gcode §4): the board answers them before it.
     size_t rest = at;
     char more[LINE];
+    // A cancel only with a job: without one it is refused, which is not to be answered "ok" here
+    // nor taken for the answer of the line that waits.
+    Snapshot machine;
+    machine_.read(machine);
     if ((running_ || unowned_ != 0) &&
         (command.type == gcode::CommandType::Pause || command.type == gcode::CommandType::Resume ||
          command.type == gcode::CommandType::ReportTemp ||
          command.type == gcode::CommandType::HeatersOff ||
-         command.type == gcode::CommandType::CancelPrint) &&
+         (command.type == gcode::CommandType::CancelPrint &&
+          machine.job != core::JobState::None)) &&
         nextLine(text, rest, more) == 0 && machine_.submit(line)) {
         ++unowned_;
         writeOk(out, id);

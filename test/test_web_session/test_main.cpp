@@ -325,9 +325,24 @@ void test_a_file_name_cannot_add_a_line_nor_be_cut()
 void test_a_cancel_passes_a_script_that_waits()
 {
     Rig rig;
-    rig.script("G28");
+    rig.machine.snapshot.job = vertex::core::JobState::Running;
+    rig.script("M106 S255");
     rig.call("printer.print.cancel");
     TEST_ASSERT_EQUAL_STRING("CANCEL_PRINT", rig.machine.lines[1]);
+    ASSERT_HOLDS(rig.sink.last(), "\"result\":\"ok\"");
+}
+
+// With no job the board would refuse it: not said to be done, and its answer not taken for that of
+// the script.
+void test_a_cancel_with_no_job_does_not_pass_a_script_that_waits()
+{
+    Rig rig;
+    rig.script("G28");
+    rig.call("printer.print.cancel");
+    TEST_ASSERT_EQUAL(1, rig.machine.count);
+    ASSERT_HOLDS(rig.sink.before(), "\"error\":{\"code\":400,\"message\":\"!! busy\"");
+    rig.machine.say("ok");
+    rig.poll();
     ASSERT_HOLDS(rig.sink.last(), "\"result\":\"ok\"");
 }
 
@@ -800,6 +815,7 @@ int main()
     RUN_TEST(test_a_job_is_started_paused_resumed_and_cancelled);
     RUN_TEST(test_a_file_name_cannot_add_a_line_nor_be_cut);
     RUN_TEST(test_a_cancel_passes_a_script_that_waits);
+    RUN_TEST(test_a_cancel_with_no_job_does_not_pass_a_script_that_waits);
     RUN_TEST(test_a_script_is_run_one_line_at_a_time);
     RUN_TEST(test_the_first_error_ends_the_script_and_restores_what_it_saved);
     RUN_TEST(test_a_second_script_is_refused_while_one_is_under_way);

@@ -78,8 +78,8 @@ void SdCard::ask(const char* path)
 
 void SdCard::open(const char* path)
 {
-    size_.store(0, std::memory_order_release);
     ask(path);
+    opened_ = wanted_;
 }
 
 void SdCard::close()
@@ -134,7 +134,8 @@ void SdCard::run()
                 end = file >= 0 ? End::No : End::Failed;
                 struct stat info{};
                 if (file >= 0 && ::fstat(file, &info) == 0) {
-                    size_.store(static_cast<uint32_t>(info.st_size), std::memory_order_release);
+                    size_.store(static_cast<uint32_t>(info.st_size), std::memory_order_relaxed);
+                    sized_.store(request.generation, std::memory_order_release);
                 }
             }
             end_.store(end, std::memory_order_release);
