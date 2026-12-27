@@ -7,6 +7,8 @@
 #include "vertex/web/Clients.hpp"
 #include "vertex/web/Origin.hpp"
 
+using vertex::core::JobState;
+using vertex::core::Tick;
 using vertex::core::TopState;
 using vertex::web::Bridge;
 using vertex::web::Snapshot;
@@ -219,13 +221,32 @@ void test_a_job_is_told_to_any_task()
 {
     static Bridge bridge(countStop);
     TEST_ASSERT_FALSE(bridge.jobActive());
-    vertex::web::Snapshot snapshot;
-    snapshot.job = vertex::core::JobState::Paused;
-    bridge.publish(snapshot);
+    (void)bridge.due(Tick(0), JobState::Paused);
     TEST_ASSERT_TRUE(bridge.jobActive());
-    snapshot.job = vertex::core::JobState::None;
-    bridge.publish(snapshot);
+    (void)bridge.due(Tick(1), JobState::None);
     TEST_ASSERT_FALSE(bridge.jobActive());
+}
+
+void test_a_snapshot_is_due_every_10_ms()
+{
+    static Bridge bridge(countStop);
+    TEST_ASSERT_TRUE(bridge.due(Tick(5000), JobState::None));
+    TEST_ASSERT_FALSE(bridge.due(Tick(5000), JobState::None));
+    TEST_ASSERT_FALSE(bridge.due(Tick(24999), JobState::None));
+    TEST_ASSERT_TRUE(bridge.due(Tick(25000), JobState::None));
+    TEST_ASSERT_FALSE(bridge.due(Tick(25001), JobState::None));
+}
+
+// The server asks for the state after an "ok": it is not to read one from before the line.
+void test_an_answer_or_a_job_makes_a_snapshot_due_at_once()
+{
+    static Bridge bridge(countStop);
+    TEST_ASSERT_TRUE(bridge.due(Tick(5000), JobState::None));
+    bridge.writeLine("ok");
+    TEST_ASSERT_TRUE(bridge.due(Tick(5001), JobState::None));
+    TEST_ASSERT_FALSE(bridge.due(Tick(5002), JobState::None));
+    TEST_ASSERT_TRUE(bridge.due(Tick(5003), JobState::Running));
+    TEST_ASSERT_FALSE(bridge.due(Tick(5004), JobState::Running));
 }
 
 int main()
@@ -247,5 +268,7 @@ int main()
     RUN_TEST(test_a_socket_error_fails_at_once);
     RUN_TEST(test_a_start_crosses_to_the_board_with_its_path);
     RUN_TEST(test_a_job_is_told_to_any_task);
+    RUN_TEST(test_a_snapshot_is_due_every_10_ms);
+    RUN_TEST(test_an_answer_or_a_job_makes_a_snapshot_due_at_once);
     return UNITY_END();
 }

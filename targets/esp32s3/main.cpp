@@ -242,7 +242,9 @@ extern "C" void app_main()
         if (web.readStart(path)) {
             board.startFromWeb(path);
         }
-        web.publish(snapshotOf(board));
+        if (web.due(clock.now(), board.facets().job)) {
+            web.publish(snapshotOf(board));
+        }
         // With no server nobody takes the answers, and the loss is nothing to report.
         if (serving && web.lost() != lost) {
             lost = web.lost();

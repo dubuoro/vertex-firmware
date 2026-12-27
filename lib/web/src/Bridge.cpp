@@ -28,9 +28,19 @@ void Bridge::read(Snapshot& out)
     out = snapshots_[read_];
 }
 
+bool Bridge::due(core::Tick now, core::JobState job)
+{
+    job_.store(job != core::JobState::None, std::memory_order_release);
+    if (job == told_ && now < due_at_) {
+        return false;
+    }
+    told_ = job;
+    due_at_ = now + PERIOD;
+    return true;
+}
+
 void Bridge::publish(const Snapshot& snapshot)
 {
-    job_.store(snapshot.job != core::JobState::None, std::memory_order_release);
     snapshots_[write_] = snapshot;
     write_ = flight_.exchange(static_cast<uint8_t>(write_ | FRESH), std::memory_order_acq_rel) & 3U;
 }
@@ -74,6 +84,7 @@ void Bridge::writeLine(const char* text)
     Line item;
     copyLine(item.text, sizeof item.text, text);
     (void)answers_.push(item); // a full ring counts it: lost()
+    due_at_ = {};
 }
 
 bool Bridge::answer(char* out, size_t capacity)

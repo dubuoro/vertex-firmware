@@ -45,6 +45,9 @@ CONFIG_LWIP_MAX_SOCKETS=20
 
 # 16 MB flash (hardware.md 1) and the layout of storage 1.
 CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
+# Four data lines: at two, a miss of the instruction cache costs the tasks twice their cycles under
+# the load of the network (#315).
+CONFIG_ESPTOOLPY_FLASHMODE_QIO=y
 CONFIG_PARTITION_TABLE_CUSTOM=y
 CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
 

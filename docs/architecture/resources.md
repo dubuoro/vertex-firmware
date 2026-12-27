@@ -23,7 +23,8 @@ measurements are in [ADR 0008](../adr/0008-main-board-resources.md) and the
   that traffic does not delay it past the 100 ms after which the motion task cuts the outputs
   ([ADR 0021](../adr/0021-state-task-priority.md)).
 - The WebSocket server is `esp_http_server`: one task on core 0, at priority 1,
-  with a stack of 8,192 B and six sockets, woken every 20 ms to carry the session on. A client
+  with a stack of 8,192 B and six sockets, woken every 20 ms to carry the session on. The state task hands it a snapshot every 10 ms, and at
+  once after an answer or a change of the job. A client
   that does not take a message within 100 ms is closed. It
   allocates from the heap while it runs, as WiFi and lwIP do.
 - What the web asks of the card, listing, folders and uploads, is done by one task on core 1, at
@@ -62,18 +63,25 @@ separate measurements. 18 interrupts are free, and 3 of the 5 AHB DMA channels.
 | Core 1, the fill                     | at most 30%                            | 9.5%                            |
 | Core 1, the whole core               | at most 60%                            | about 43% (estimate)            |
 | Lookahead floor                      | at least twice the worst interrupt gap | 60 of 64 (30.7 ms) against 2 ms |
-| Upload                               | at most 100 KB/s                       | 90 KB/s, 10 files of 2 MB       |
+| Upload                               | at most 150 KB/s                       | 117 KB/s, 10 files of 2 MB      |
 
 The largest free block is 31 KB and is not covered by the RAM budget. The ring and its descriptors
-take about 65 KB of internal RAM. An upload into the card at about 190 KB/s leaves core 0 2 to 5%
-idle, and with a client loading the page the task watchdog resets the board.
+take about 65 KB of internal RAM. An upload held to 150 KB/s leaves core 0 68% idle, and 40% with
+a page loading; at 200 KB/s it is 63% and 33%, and at 300 KB/s 54% and 26% (one file of 2 MB each). The
+card task takes 48% of core 1 at 150 KB/s and 67% at 300 KB/s.
 
 ### 3.1 The build
 
-The image is built with the 32 KB instruction cache and lwIP in flash, `CONFIG_COMPILER_OPTIMIZATION_PERF`
+The image is built with the 16 KB instruction cache and lwIP in flash, `CONFIG_COMPILER_OPTIMIZATION_PERF`
 and the task watchdog on the idle tasks of both cores, with panic. Putting lwIP in IRAM gives about 10
-points of core 0 and costs about 15 KB; the cache costs about 16 KB and is what lets the board carry
-the load.
+points of core 0 and costs about 15 KB; a cache of 32 KB costs about 16 KB, which the RAM budget does
+not have.
+
+The flash is read in QIO at 80 MHz. Both cores share the instruction cache, and the code of the
+network pushes out that of the state and motion tasks, so the time of a miss is paid at every pass.
+With QIO and the snapshot of the web taken every 10 ms, core 0 is 85% idle at rest and 61% with a
+page loading; in DIO and with a snapshot every pass it is 73% and 33% (runs of 7 to 8 s, no card
+mounted).
 
 ### 3.2 PSRAM
 
