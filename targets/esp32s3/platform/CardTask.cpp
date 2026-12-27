@@ -1,5 +1,7 @@
 #include "CardTask.hpp"
 
+#include <cstdio>
+
 #include "esp_heap_caps.h"
 #include "esp_timer.h"
 
@@ -9,8 +11,13 @@ namespace
 {
 
 constexpr UBaseType_t PRIORITY = 4; // below the reader of a job
-// Receives in a row that time out before the upload is given up, at 1 s each.
+// Receives or sends in a row that time out before a transfer is given up, at 1 s each.
 constexpr int PATIENCE = 10;
+
+core::Tick tickNow()
+{
+    return core::Tick(static_cast<uint64_t>(esp_timer_get_time()) * 2U);
+}
 
 const char* statusLine(int status)
 {
@@ -32,7 +39,7 @@ core::Status CardTask::init()
 {
     reply_ = static_cast<char*>(heap_caps_malloc(REPLY, MALLOC_CAP_SPIRAM));
     receive_ = static_cast<uint8_t*>(heap_caps_malloc(RECEIVE, MALLOC_CAP_SPIRAM));
-    work_ = xQueueCreate(1 + UPLOADS, sizeof(Work)); // a call and the uploads
+    work_ = xQueueCreate(1 + TRANSFERS, sizeof(Work)); // a call and the transfers
     if (reply_ == nullptr || receive_ == nullptr || work_ == nullptr ||
         store_.init() != core::Status::Ok) {
         return core::Status::IoError;
@@ -50,22 +57,22 @@ bool CardTask::request(const web::FileCall& call)
     }
     call_ = call;
     const Work work{nullptr};
-    // Ahead of an upload that waits, where runWaiting() looks.
+    // Ahead of a transfer that waits, where runWaiting() looks.
     calling_ = xQueueSendToFront(work_, &work, 0) == pdTRUE;
     return calling_;
 }
 
-bool CardTask::upload(httpd_req_t* request)
+bool CardTask::transfer(httpd_req_t* request)
 {
     if (handle_ == nullptr) {
         return false;
     }
     const Work work{request};
-    if (uploads_.fetch_add(1, std::memory_order_acq_rel) < UPLOADS &&
+    if (transfers_.fetch_add(1, std::memory_order_acq_rel) < TRANSFERS &&
         xQueueSend(work_, &work, 0) == pdTRUE) {
         return true;
     }
-    uploads_.fetch_sub(1, std::memory_order_acq_rel);
+    transfers_.fetch_sub(1, std::memory_order_acq_rel);
     return false;
 }
 
@@ -75,7 +82,7 @@ bool CardTask::done(web::FileDone& out)
         return false;
     }
     told_ = true;
-    out = {client_, reply_, notice_};
+    out = {client_, reply_, notice_, reply_[0] == '\0' ? upload_.toPrint() : ""};
     return true;
 }
 
@@ -110,32 +117,53 @@ void CardTask::run()
         if (xQueueReceive(work_, &work, portMAX_DELAY) != pdTRUE) {
             continue;
         }
-        if (work.upload != nullptr) {
-            serve(work.upload);
-            continue;
+        if (work.transfer == nullptr) {
+            runCall();
+        } else if (work.transfer->method == HTTP_GET) {
+            send(work.transfer);
+        } else {
+            receive(work.transfer);
         }
-        runCall();
     }
 }
 
 void CardTask::runCall()
 {
-    web::runFileCall(store_, call_, machine_.jobActive(), reply_, REPLY, notice_, sizeof notice_);
+    web::runFileCall(store_, call_, machine_.jobFlag(), reply_, REPLY, notice_, sizeof notice_);
     publish(call_.client);
 }
 
-// Listing goes on during an upload, a long one included.
+// Listing goes on during a transfer, a long one included.
 void CardTask::runWaiting()
 {
     Work work{};
-    if (xQueuePeek(work_, &work, 0) == pdTRUE && work.upload == nullptr &&
+    if (xQueuePeek(work_, &work, 0) == pdTRUE && work.transfer == nullptr &&
         xQueueReceive(work_, &work, 0) == pdTRUE) {
         runCall();
     }
 }
 
+bool CardTask::keepsPace(size_t bytes)
+{
+    return pace_.keeps(tickNow(), bytes);
+}
+
+// Core 0 carries what this passes: unheld, it has no time to spare (#312).
+void CardTask::hold(size_t bytes)
+{
+    const uint64_t ticks = pace_.holdFor(tickNow(), bytes).count();
+    vTaskDelay(pdMS_TO_TICKS(static_cast<uint32_t>(ticks / 2000U)));
+}
+
+void CardTask::allowOrigin(httpd_req_t* request)
+{
+    if (httpd_req_get_hdr_value_str(request, "Origin", origin_, sizeof origin_) == ESP_OK) {
+        (void)httpd_resp_set_hdr(request, "Access-Control-Allow-Origin", origin_);
+    }
+}
+
 // The body is read to its end even when refused: a browser does not read an answer before that.
-void CardTask::serve(httpd_req_t* request)
+void CardTask::receive(httpd_req_t* request)
 {
     type_[0] = '\0';
     (void)httpd_req_get_hdr_value_str(request, "Content-Type", type_, sizeof type_);
@@ -143,6 +171,7 @@ void CardTask::serve(httpd_req_t* request)
     if (!multipart) {
         upload_.refuse(400, "not an upload");
     }
+    pace_.begin();
     size_t left = request->content_len;
     int quiet = 0;
     while (left != 0) {
@@ -162,13 +191,11 @@ void CardTask::serve(httpd_req_t* request)
         quiet = 0;
         left -= static_cast<size_t>(got);
         (void)upload_.feed(receive_, static_cast<size_t>(got));
-        const core::Tick now(static_cast<uint64_t>(esp_timer_get_time()) * 2U);
-        if (!upload_.keepsPace(now, static_cast<size_t>(got))) {
+        if (!keepsPace(static_cast<size_t>(got))) {
+            upload_.refuse(400, "upload too slow");
             break;
         }
-        // Core 0 receives what this asks for: unheld, it has no time to spare (#312).
-        const auto hold_ms = upload_.holdFor(now, static_cast<size_t>(got)).count() / 2000;
-        vTaskDelay(pdMS_TO_TICKS(static_cast<uint32_t>(hold_ms)));
+        hold(static_cast<size_t>(got));
     }
 
     // A job may have started during the last wait: its file is not to be replaced under it.
@@ -179,20 +206,81 @@ void CardTask::serve(httpd_req_t* request)
     const int status = upload_.finish(reply_, REPLY, notice_, sizeof notice_);
     (void)httpd_resp_set_status(request, statusLine(status));
     (void)httpd_resp_set_type(request, "application/json");
-    if (httpd_req_get_hdr_value_str(request, "Origin", origin_, sizeof origin_) == ESP_OK) {
-        (void)httpd_resp_set_hdr(request, "Access-Control-Allow-Origin", origin_);
-    }
+    allowOrigin(request);
     (void)httpd_resp_sendstr(request, reply_);
     // What is left of a body that was not read is not the next request.
     if (left != 0) {
         (void)httpd_sess_trigger_close(request->handle, httpd_req_to_sockfd(request));
     }
     (void)httpd_req_async_handler_complete(request);
-    uploads_.fetch_sub(1, std::memory_order_acq_rel);
+    transfers_.fetch_sub(1, std::memory_order_acq_rel);
     if (notice_[0] != '\0') {
         reply_[0] = '\0';
         publish(0);
     }
+}
+
+bool CardTask::sendAll(httpd_req_t* request, const char* data, size_t length)
+{
+    int quiet = 0;
+    while (length != 0) {
+        const int sent = httpd_send(request, data, length);
+        if (sent == HTTPD_SOCK_ERR_TIMEOUT && ++quiet < PATIENCE) {
+            continue;
+        }
+        if (sent <= 0 || !keepsPace(static_cast<size_t>(sent))) {
+            return false;
+        }
+        quiet = 0;
+        data += sent;
+        length -= static_cast<size_t>(sent);
+    }
+    return true;
+}
+
+// The header is written here: the server sends a file in pieces only without its size, and the
+// browser then shows no progress and takes a cut file for a whole one.
+void CardTask::sendFile(httpd_req_t* request, uint32_t size)
+{
+    const bool origin =
+        httpd_req_get_hdr_value_str(request, "Origin", origin_, sizeof origin_) == ESP_OK;
+    const int length = std::snprintf(
+        reply_, REPLY,
+        "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: %lu\r\n"
+        "Content-Disposition: attachment\r\nCache-Control: no-cache\r\n%s%s%s\r\n",
+        static_cast<unsigned long>(size), origin ? "Access-Control-Allow-Origin: " : "",
+        origin ? origin_ : "", origin ? "\r\n" : "");
+    pace_.begin();
+    bool sent = sendAll(request, reply_, static_cast<size_t>(length));
+    while (sent && size != 0) {
+        runWaiting();
+        size_t got = 0;
+        sent =
+            store_.readFile(receive_, size < RECEIVE ? size : RECEIVE, got) == core::Status::Ok &&
+            got != 0 && sendAll(request, reinterpret_cast<const char*>(receive_), got);
+        hold(got);
+        size -= static_cast<uint32_t>(got);
+    }
+    // Closed short of its size, the browser knows that the file is not whole.
+    if (!sent) {
+        (void)httpd_sess_trigger_close(request->handle, httpd_req_to_sockfd(request));
+    }
+}
+
+void CardTask::send(httpd_req_t* request)
+{
+    char path[gcode::PATH_CAPACITY];
+    uint32_t size = 0;
+    if (web::downloadPath(request->uri, path) && store_.openFile(path, size) == core::Status::Ok) {
+        sendFile(request, size);
+        store_.closeFile();
+    } else {
+        allowOrigin(request);
+        (void)httpd_resp_set_status(request, "404 Not Found");
+        (void)httpd_resp_sendstr(request, "file not found");
+    }
+    (void)httpd_req_async_handler_complete(request);
+    transfers_.fetch_sub(1, std::memory_order_acq_rel);
 }
 
 } // namespace vertex::platform

@@ -29,9 +29,9 @@ measurements are in [ADR 0008](../adr/0008-main-board-resources.md) and the
   timer of lwIP is 50 ms, so that a lost frame is sent again after about 0.3 s, doubled at each
   loss that follows (#310). It
   allocates from the heap while it runs, as WiFi and lwIP do.
-- What the web asks of the card, listing, folders and uploads, is done by one task on core 1, at
+- What the web asks of the card, file calls, uploads and downloads, is done by one task on core 1, at
   priority 4, below the reader of a job, with a stack of 6,144 B and a write buffer of 4 KB in
-  internal RAM ([storage](storage.md) §6). The file calls that wait, up to 64, are in PSRAM.
+  internal RAM ([storage](storage.md) §8). The file calls that wait, up to 64, are in PSRAM.
 - A second `esp_http_server` on port 80 serves the files of `www`, mapped and read through the
   cache: core 0, the same priority, four sockets. A client that is slow to take a file holds only
   this server. lwIP has 20 sockets: those of the two servers, three more that each takes for itself, and four to
@@ -72,6 +72,11 @@ take about 65 KB of internal RAM. An upload held to 150 KB/s leaves core 0 68% i
 `GET /` alone in a loop; at 200 KB/s it is 63% and 33%, and at 300 KB/s 54% and 26% (one file of 2 MB
 each). At 150 KB/s with the scripts of Mainsail loading too it is 19%, under the budget. The
 card task takes 48% of core 1 at 150 KB/s and 67% at 300 KB/s.
+
+A download at the same limit (1 MB, 144 KB/s) leaves core 0 71% idle, 59% with a job of dwells, and
+32% with the scripts of Mainsail loading, whose lowest second is 19%. A job of dwells that reads the
+card at about 32 KB/s takes the same 11 s with a download and without one. The stack of the card
+task has 1,532 B never used after transfers, moves and the delete of a folder during a download.
 
 ### 3.1 The build
 

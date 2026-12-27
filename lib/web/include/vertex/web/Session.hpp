@@ -25,7 +25,7 @@ class Session
 
     static constexpr uint8_t FILE_QUEUE = 64; // Mainsail asks for every folder at once
 
-    // `queue` holds the file calls that wait: 10 KB, which the board takes from its PSRAM.
+    // `queue` holds the file calls that wait: 17 KB, which the board takes from its PSRAM.
     Session(IMachine& machine, IFiles& files, FileCall (&queue)[FILE_QUEUE])
         : machine_(machine), files_(files), queue_(queue)
     {
@@ -49,7 +49,8 @@ class Session
     // printer.print.start, which takes the name of a file from the network.
     void print(Writer& out, const char* id, int params, bool batched);
     // Queues a call on the files of the card, answered when the card task has done it.
-    void file(Writer& out, const char* id, FileCall::Kind kind, const char* path, bool batched);
+    // False when `method` is none.
+    bool file(Writer& out, const char* id, const char* method, int params, bool batched);
     void pumpFiles();
     void serveFiles(ISink& sink);
     // Hands over the next line; false when the script has none left.

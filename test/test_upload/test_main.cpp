@@ -5,6 +5,7 @@
 #include <unity.h>
 
 #include "../../targets/host/platform/Fakes.hpp"
+#include "vertex/web/Pace.hpp"
 #include "vertex/web/Upload.hpp"
 
 using namespace vertex;
@@ -97,6 +98,21 @@ void test_a_large_file_in_large_chunks()
     TEST_ASSERT_TRUE(rig.card.files["big.gcode"] == data);
 }
 
+void test_a_file_is_printed_when_asked_and_saved()
+{
+    const std::string file = part("file", DATA, "a.gcode");
+    const std::string end = "------Bound123--\r\n";
+    Rig rig;
+    TEST_ASSERT_EQUAL(201, rig.send(file + part("print", "true") + end));
+    TEST_ASSERT_EQUAL_STRING("a.gcode", rig.upload.toPrint());
+    ASSERT_HOLDS(rig.reply, "\"print_started\":true");
+    TEST_ASSERT_EQUAL(201, rig.send(file + part("print", "false") + end));
+    TEST_ASSERT_EQUAL_STRING("", rig.upload.toPrint());
+    rig.card.fail_write = true;
+    rig.refused(rig.send(file + part("print", "true") + end), 500);
+    TEST_ASSERT_EQUAL_STRING("", rig.upload.toPrint());
+}
+
 void test_an_empty_file_with_no_path_replaces_the_one_there()
 {
     Rig rig;
@@ -163,37 +179,32 @@ void test_a_refusal_from_outside_discards_the_file()
 
 constexpr uint64_t SECOND = 2'000'000; // ticks
 
-void test_an_upload_that_crawls_is_given_up()
+void test_a_transfer_that_crawls_is_given_up()
 {
-    const std::string sent = body("a.gcode", DATA);
-    const auto* bytes = reinterpret_cast<const uint8_t*>(sent.data());
-    Rig rig;
-    TEST_ASSERT_TRUE(rig.upload.begin(TYPE));
-    TEST_ASSERT_TRUE(rig.upload.feed(bytes, 100));
+    web::Pace pace;
+    pace.begin();
     // 2 KB a second, for a minute.
     for (uint64_t s = 0; s <= 60; ++s) {
-        TEST_ASSERT_TRUE(rig.upload.keepsPace(core::Tick(s * SECOND), 2048));
+        TEST_ASSERT_TRUE(pace.keeps(core::Tick(s * SECOND), 2048));
     }
     // Then one byte a second.
     bool kept = true;
     for (uint64_t s = 61; s <= 90 && kept; ++s) {
-        kept = rig.upload.keepsPace(core::Tick(s * SECOND), 1);
+        kept = pace.keeps(core::Tick(s * SECOND), 1);
     }
     TEST_ASSERT_FALSE(kept);
-    rig.refused(rig.upload.finish(rig.reply, sizeof rig.reply, rig.notice, sizeof rig.notice), 400);
-    ASSERT_HOLDS(rig.reply, "too slow");
-    // The next upload starts its own count.
-    TEST_ASSERT_TRUE(rig.upload.begin(TYPE));
-    TEST_ASSERT_TRUE(rig.upload.keepsPace(core::Tick(1000 * SECOND), 1));
+    // The next one starts its own count.
+    pace.begin();
+    TEST_ASSERT_TRUE(pace.keeps(core::Tick(1000 * SECOND), 1));
 }
 
-void test_the_receiver_is_held_to_150_kb_a_second()
+void test_a_transfer_is_held_to_150_kb_a_second()
 {
-    Rig rig;
-    const auto hold = [&rig](uint64_t at) {
-        return rig.upload.holdFor(core::Tick(at), 15360).count(); // 15 KB are worth 0.1 s
+    web::Pace pace;
+    const auto hold = [&pace](uint64_t at) {
+        return pace.holdFor(core::Tick(at), 15360).count(); // 15 KB are worth 0.1 s
     };
-    TEST_ASSERT_TRUE(rig.upload.begin(TYPE));
+    pace.begin();
     TEST_ASSERT_EQUAL_UINT64(0, hold(SECOND));
     TEST_ASSERT_EQUAL_UINT64(SECOND / 10, hold(SECOND)); // it came at once
     // The 40 ms spent on the piece are part of its 0.1 s.
@@ -201,8 +212,8 @@ void test_the_receiver_is_held_to_150_kb_a_second()
     // A stall earns one piece and no burst.
     TEST_ASSERT_EQUAL_UINT64(0, hold(20 * SECOND));
     TEST_ASSERT_EQUAL_UINT64(SECOND / 10, hold(20 * SECOND));
-    // The next upload owes nothing of this one.
-    TEST_ASSERT_TRUE(rig.upload.begin(TYPE));
+    // The next one owes nothing of this one.
+    pace.begin();
     TEST_ASSERT_EQUAL_UINT64(0, hold(20 * SECOND));
 }
 
@@ -224,13 +235,14 @@ int main(int, char**)
     UNITY_BEGIN();
     RUN_TEST(test_a_file_is_written_wherever_the_chunks_are_cut);
     RUN_TEST(test_a_large_file_in_large_chunks);
+    RUN_TEST(test_a_file_is_printed_when_asked_and_saved);
     RUN_TEST(test_an_empty_file_with_no_path_replaces_the_one_there);
     RUN_TEST(test_a_name_that_leaves_the_root_or_does_not_fit_leaves_no_file);
     RUN_TEST(test_a_cut_or_a_card_that_fails_keeps_the_file_there);
     RUN_TEST(test_a_file_of_the_name_of_a_folder_leaves_the_folder);
     RUN_TEST(test_a_refusal_from_outside_discards_the_file);
-    RUN_TEST(test_an_upload_that_crawls_is_given_up);
-    RUN_TEST(test_the_receiver_is_held_to_150_kb_a_second);
+    RUN_TEST(test_a_transfer_that_crawls_is_given_up);
+    RUN_TEST(test_a_transfer_is_held_to_150_kb_a_second);
     RUN_TEST(test_only_multipart_with_a_boundary_is_taken);
     return UNITY_END();
 }

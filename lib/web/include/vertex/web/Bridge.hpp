@@ -40,6 +40,7 @@ class Bridge final : public IMachine, public hal::IConsole
     void publish(const Snapshot& snapshot);
     // Whether the last due() was told of a job; of any task.
     bool jobActive() const { return job_.load(std::memory_order_acquire); }
+    const std::atomic<bool>& jobFlag() const { return job_; }
     // True once for each restart() asked.
     bool restartWanted() { return restart_.exchange(false, std::memory_order_acq_rel); }
     // Answers dropped because the server did not take them: a script may then wait for ever.

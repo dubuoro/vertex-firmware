@@ -170,8 +170,8 @@ esp_err_t onPreflight(httpd_req_t* request)
     return httpd_resp_send(request, nullptr, 0);
 }
 
-// The body is read by the card task, and this one goes on reading the e-stop.
-esp_err_t onUpload(httpd_req_t* request)
+// An upload or a download is carried by the card task, and this one goes on reading the e-stop.
+esp_err_t onTransfer(httpd_req_t* request)
 {
     if (checkOrigin(request) != ESP_OK) {
         return refuseOrigin(request);
@@ -182,13 +182,13 @@ esp_err_t onUpload(httpd_req_t* request)
     if (httpd_req_async_handler_begin(request, &kept) != ESP_OK) {
         return ESP_FAIL;
     }
-    if (!card.upload(kept)) {
+    if (!card.transfer(kept)) {
         (void)httpd_req_async_handler_complete(kept);
         char origin[ORIGIN] = "";
         allowOrigin(request, origin);
         (void)httpd_resp_set_status(request, "503 Service Unavailable");
         (void)httpd_resp_sendstr(request, "{\"error\":{\"code\":503,\"message\":\"!! busy\"}}");
-        return ESP_FAIL; // closes: the body was not read
+        return ESP_FAIL; // closes: the body of an upload was not read
     }
     return ESP_OK;
 }
@@ -291,6 +291,7 @@ core::Status startWebServer(web::IMachine& machine, CardTask& card, const hal::I
     config.global_user_ctx = &server;
     config.global_user_ctx_free_fn = keep;
     config.close_fn = onClose;
+    config.uri_match_fn = httpd_uri_match_wildcard;
 
     httpd_uri_t websocket{};
     websocket.uri = "/websocket";
@@ -306,8 +307,11 @@ core::Status startWebServer(web::IMachine& machine, CardTask& card, const hal::I
     preflight.handler = onPreflight;
     httpd_uri_t upload = preflight;
     upload.method = HTTP_POST;
-    upload.handler = onUpload;
+    upload.handler = onTransfer;
     upload.user_ctx = &card;
+    httpd_uri_t download = upload;
+    download.uri = "/server/files/gcodes/*";
+    download.method = HTTP_GET;
 
     esp_timer_create_args_t timer_args{};
     timer_args.callback = onTimer;
@@ -319,6 +323,7 @@ core::Status startWebServer(web::IMachine& machine, CardTask& card, const hal::I
                          httpd_register_uri_handler(server.handle, &websocket) == ESP_OK &&
                          httpd_register_uri_handler(server.handle, &preflight) == ESP_OK &&
                          httpd_register_uri_handler(server.handle, &upload) == ESP_OK &&
+                         httpd_register_uri_handler(server.handle, &download) == ESP_OK &&
                          esp_timer_create(&timer_args, &timer) == ESP_OK &&
                          esp_timer_start_periodic(timer, POLL_PERIOD_US) == ESP_OK;
     return started ? core::Status::Ok : core::Status::IoError;

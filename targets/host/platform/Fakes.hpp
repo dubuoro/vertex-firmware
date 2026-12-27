@@ -917,6 +917,8 @@ class FakeCardStore final : public hal::ICardStore
     std::string temporary;
     bool writing = false;
     bool fail_write = false;
+    std::string stuck;                // a path that is not removed
+    std::function<void()> on_removed; // after each thing removed
     uint64_t total = 1000;
     uint64_t free = 500;
 
@@ -961,6 +963,65 @@ class FakeCardStore final : public hal::ICardStore
     {
         return folders.insert(path).second ? core::Status::Ok : core::Status::IoError;
     }
+    core::Status find(const char* path, hal::CardEntry& out) override
+    {
+        out = {};
+        const auto file = files.find(path);
+        out.folder = folders.count(path) != 0;
+        out.size = file != files.end() ? static_cast<uint32_t>(file->second.size()) : 0U;
+        return out.folder || file != files.end() ? core::Status::Ok : core::Status::IoError;
+    }
+    core::Status remove(const char* path) override
+    {
+        const std::string inside = std::string(path) + "/";
+        const auto held = [&inside](const std::string& name) {
+            return name.compare(0, inside.size(), inside) == 0;
+        };
+        for (const auto& folder : folders) {
+            if (held(folder)) {
+                return core::Status::IoError;
+            }
+        }
+        for (const auto& file : files) {
+            if (held(file.first)) {
+                return core::Status::IoError;
+            }
+        }
+        if (stuck == path || files.erase(path) + folders.erase(path) == 0) {
+            return core::Status::IoError;
+        }
+        if (on_removed) {
+            on_removed();
+        }
+        return core::Status::Ok;
+    }
+    // As FAT, it moves a folder into itself without a word.
+    core::Status rename(const char* from, const char* to) override
+    {
+        const std::string old = from;
+        hal::CardEntry entry{};
+        const std::string name = to;
+        const size_t slash = name.rfind('/');
+        if (find(from, entry) != core::Status::Ok || find(to, entry) == core::Status::Ok ||
+            (slash != std::string::npos && folders.count(name.substr(0, slash)) == 0)) {
+            return core::Status::IoError;
+        }
+        const auto moved = [&old, &name](const std::string& path) {
+            const bool taken = path == old || path.compare(0, old.size() + 1, old + "/") == 0;
+            return taken ? name + path.substr(old.size()) : path;
+        };
+        std::map<std::string, std::string> new_files;
+        for (const auto& file : files) {
+            new_files[moved(file.first)] = file.second;
+        }
+        std::set<std::string> new_folders;
+        for (const auto& folder : folders) {
+            new_folders.insert(moved(folder));
+        }
+        files = new_files;
+        folders = new_folders;
+        return core::Status::Ok;
+    }
     core::Status create() override
     {
         temporary.clear();
@@ -992,6 +1053,23 @@ class FakeCardStore final : public hal::ICardStore
         temporary.clear();
         writing = false;
     }
+    core::Status openFile(const char* path, uint32_t& size) override
+    {
+        const auto file = files.find(path);
+        if (file == files.end()) {
+            return core::Status::IoError;
+        }
+        reading_ = file->second;
+        size = static_cast<uint32_t>(reading_.size());
+        return core::Status::Ok;
+    }
+    core::Status readFile(uint8_t* out, size_t capacity, size_t& got) override
+    {
+        got = reading_.copy(reinterpret_cast<char*>(out), capacity);
+        reading_.erase(0, got);
+        return core::Status::Ok;
+    }
+    void closeFile() override { reading_.clear(); }
     core::Status space(uint64_t& all, uint64_t& left) override
     {
         all = total;
@@ -1002,6 +1080,7 @@ class FakeCardStore final : public hal::ICardStore
   private:
     std::vector<hal::CardEntry> listed_;
     size_t at_ = 0;
+    std::string reading_; // what is left of the file being read
 };
 
 } // namespace vertex::host
