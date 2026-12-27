@@ -73,7 +73,8 @@ thermal::Fault BedHeater::poll(core::Tick now)
         fault = protection_.sample(count, target_c_, now);
     }
     if (fault != thermal::Fault::None) {
-        if (++bad_samples_ < BAD_SAMPLES) {
+        // Held at the limit: a count that wraps would excuse a lasting fault again.
+        if (bad_samples_ < BAD_SAMPLES && ++bad_samples_ < BAD_SAMPLES) {
             heater_.off(); // no power on a sample not trusted
             return thermal::Fault::None;
         }

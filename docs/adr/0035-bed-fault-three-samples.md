@@ -25,5 +25,7 @@ leave the protection and look for the source in the hardware alone.
 
 - A real fault stops the board 20 ms later than before, with no power on the bed meanwhile.
 - Noise that lasts three readings still stops the board, as a broken sensor does.
+- A sensor that gives two bad readings and a good one, over and over, is not reported. The gate is
+  low on every bad reading, and the checks run on the good ones.
 - The source of the noise stays to be found: #303 stays open for it. The hotend, read by the
   toolhead, is unchanged.
