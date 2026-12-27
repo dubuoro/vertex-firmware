@@ -136,26 +136,29 @@ esp_err_t checkOrigin(httpd_req_t* request)
 }
 
 // The page comes from port 80, so the browser asks before it posts and reads the answer only
-// when told it may.
-esp_err_t allowOrigin(httpd_req_t* request, char (&origin)[ORIGIN])
+// when told it may. The server keeps the text of a header by its address: `origin` lives until the
+// answer is sent.
+void allowOrigin(httpd_req_t* request, char (&origin)[ORIGIN])
 {
-    if (checkOrigin(request) != ESP_OK) {
-        (void)httpd_resp_set_status(request, "403 Forbidden");
-        (void)httpd_resp_send(request, nullptr, 0);
-        return ESP_FAIL;
-    }
     if (httpd_req_get_hdr_value_str(request, "Origin", origin, sizeof origin) == ESP_OK) {
         (void)httpd_resp_set_hdr(request, "Access-Control-Allow-Origin", origin);
     }
-    return ESP_OK;
+}
+
+esp_err_t refuseOrigin(httpd_req_t* request)
+{
+    (void)httpd_resp_set_status(request, "403 Forbidden");
+    (void)httpd_resp_send(request, nullptr, 0);
+    return ESP_FAIL;
 }
 
 esp_err_t onPreflight(httpd_req_t* request)
 {
-    char origin[ORIGIN] = "";
-    if (allowOrigin(request, origin) != ESP_OK) {
-        return ESP_FAIL;
+    if (checkOrigin(request) != ESP_OK) {
+        return refuseOrigin(request);
     }
+    char origin[ORIGIN] = "";
+    allowOrigin(request, origin);
     (void)httpd_resp_set_status(request, "204 No Content");
     (void)httpd_resp_set_hdr(request, "Access-Control-Allow-Methods", "POST, OPTIONS");
     (void)httpd_resp_set_hdr(request, "Access-Control-Allow-Headers", "*");
@@ -165,10 +168,10 @@ esp_err_t onPreflight(httpd_req_t* request)
 // The body is read by the card task, and this one goes on reading the e-stop.
 esp_err_t onUpload(httpd_req_t* request)
 {
-    char origin[ORIGIN] = "";
-    if (allowOrigin(request, origin) != ESP_OK) {
-        return ESP_FAIL;
+    if (checkOrigin(request) != ESP_OK) {
+        return refuseOrigin(request);
     }
+    // No header is set before this: the copy would carry it, pointing into this stack.
     CardTask& card = *static_cast<CardTask*>(request->user_ctx);
     httpd_req_t* kept = nullptr;
     if (httpd_req_async_handler_begin(request, &kept) != ESP_OK) {
@@ -176,6 +179,8 @@ esp_err_t onUpload(httpd_req_t* request)
     }
     if (!card.upload(kept)) {
         (void)httpd_req_async_handler_complete(kept);
+        char origin[ORIGIN] = "";
+        allowOrigin(request, origin);
         (void)httpd_resp_set_status(request, "503 Service Unavailable");
         (void)httpd_resp_sendstr(request, "{\"error\":{\"code\":503,\"message\":\"!! busy\"}}");
         return ESP_FAIL; // closes: the body was not read

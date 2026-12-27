@@ -30,7 +30,8 @@ class ICardStore
     // Starts the temporary file, over one that was left.
     virtual core::Status create() = 0;
     virtual core::Status write(const uint8_t* data, size_t length) = 0;
-    // Closes it and gives it the name `path`, in place of a file of that name.
+    // Closes it and gives it the name `path`, in place of a file of that name. Fails over a
+    // folder.
     virtual core::Status commit(const char* path) = 0;
     // Removes it; does nothing when there is none.
     virtual void discard() = 0;

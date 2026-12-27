@@ -102,7 +102,8 @@ void test_a_folder_is_made_and_told()
     ASSERT_HOLDS(rig.reply, "\"action\":\"create_dir\"");
     ASSERT_HOLDS(rig.notice, "\"method\":\"notify_filelist_changed\",\"params\":[{");
     ASSERT_HOLDS(rig.notice, "\"action\":\"create_dir\"");
-    for (const char* bad : {"gcodes", "gcodes/new", "gcodes/a/../b"}) {
+    for (const char* bad :
+         {"gcodes", "gcodes/new", "gcodes/a/../b", "gcodes/.x", "gcodes/new/.x"}) {
         rig.call(web::FileCall::Kind::MakeDir, bad);
         ASSERT_HOLDS(rig.reply, "\"error\":{");
         TEST_ASSERT_EQUAL_STRING("", rig.notice);

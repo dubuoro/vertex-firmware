@@ -140,6 +140,15 @@ void test_a_cut_or_a_card_that_fails_keeps_the_file_there()
     }
 }
 
+void test_a_file_of_the_name_of_a_folder_leaves_the_folder()
+{
+    Rig rig;
+    rig.card.folders.insert("parts");
+    rig.refused(rig.send(body("parts", "x")), 500);
+    TEST_ASSERT_EQUAL(1, rig.card.folders.count("parts"));
+    TEST_ASSERT_TRUE(rig.card.files.empty());
+}
+
 void test_a_refusal_from_outside_discards_the_file()
 {
     Rig rig;
@@ -173,6 +182,7 @@ int main(int, char**)
     RUN_TEST(test_an_empty_file_with_no_path_replaces_the_one_there);
     RUN_TEST(test_a_name_that_leaves_the_root_or_does_not_fit_leaves_no_file);
     RUN_TEST(test_a_cut_or_a_card_that_fails_keeps_the_file_there);
+    RUN_TEST(test_a_file_of_the_name_of_a_folder_leaves_the_folder);
     RUN_TEST(test_a_refusal_from_outside_discards_the_file);
     RUN_TEST(test_only_multipart_with_a_boundary_is_taken);
     return UNITY_END();

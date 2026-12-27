@@ -979,7 +979,8 @@ class FakeCardStore final : public hal::ICardStore
     {
         const std::string name = path;
         const size_t slash = name.rfind('/');
-        if (!writing || (slash != std::string::npos && folders.count(name.substr(0, slash)) == 0)) {
+        if (!writing || folders.count(name) != 0 ||
+            (slash != std::string::npos && folders.count(name.substr(0, slash)) == 0)) {
             return core::Status::IoError;
         }
         files[name] = temporary;

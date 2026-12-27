@@ -43,6 +43,7 @@ core::Status CardTask::init()
 
 bool CardTask::request(const web::FileCall& call)
 {
+    // Without its memory there is no task: the calls stay queued and then answer busy.
     if (handle_ == nullptr || calling_) {
         return false;
     }
@@ -110,9 +111,23 @@ void CardTask::run()
             serve(work.upload);
             continue;
         }
-        web::runFileCall(store_, call_, machine_.jobActive(), reply_, REPLY, notice_,
-                         sizeof notice_);
-        publish(call_.client);
+        runCall();
+    }
+}
+
+void CardTask::runCall()
+{
+    web::runFileCall(store_, call_, machine_.jobActive(), reply_, REPLY, notice_, sizeof notice_);
+    publish(call_.client);
+}
+
+// Listing goes on during an upload, a long one included.
+void CardTask::runWaiting()
+{
+    Work work{};
+    if (xQueuePeek(work_, &work, 0) == pdTRUE && work.upload == nullptr &&
+        xQueueReceive(work_, &work, 0) == pdTRUE) {
+        runCall();
     }
 }
 
@@ -128,6 +143,7 @@ void CardTask::serve(httpd_req_t* request)
     size_t left = request->content_len;
     int quiet = 0;
     while (left != 0) {
+        runWaiting();
         if (machine_.jobActive()) {
             upload_.refuse(403, "a job is running");
         }
@@ -145,6 +161,10 @@ void CardTask::serve(httpd_req_t* request)
         (void)upload_.feed(receive_, static_cast<size_t>(got));
     }
 
+    // A job may have started during the last wait: its file is not to be replaced under it.
+    if (machine_.jobActive()) {
+        upload_.refuse(403, "a job is running");
+    }
     // reply_ and notice_ are free: a call runs in this task, and publish() waits for the last.
     const int status = upload_.finish(reply_, REPLY, notice_, sizeof notice_);
     (void)httpd_resp_set_status(request, statusLine(status));
@@ -153,6 +173,10 @@ void CardTask::serve(httpd_req_t* request)
         (void)httpd_resp_set_hdr(request, "Access-Control-Allow-Origin", origin_);
     }
     (void)httpd_resp_sendstr(request, reply_);
+    // What is left of a body that was not read is not the next request.
+    if (left != 0) {
+        (void)httpd_sess_trigger_close(request->handle, httpd_req_to_sockfd(request));
+    }
     (void)httpd_req_async_handler_complete(request);
     uploading_.store(false, std::memory_order_release);
     if (notice_[0] != '\0') {

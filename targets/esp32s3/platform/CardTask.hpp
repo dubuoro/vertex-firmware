@@ -48,6 +48,9 @@ class CardTask final : public web::IFiles
     static void task(void* self);
     void run();
     void serve(httpd_req_t* request);
+    void runCall();
+    // Runs a call that waits behind the upload under way.
+    void runWaiting();
     // Gives the server task what is in reply_ and notice_, and waits until it has sent it.
     void publish(uint8_t client);
 

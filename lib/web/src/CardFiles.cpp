@@ -123,7 +123,10 @@ void runFileCall(hal::ICardStore& card, const FileCall& call, bool job_active, c
         writeError(reply, reply_size, call.id, 403, "a job is running");
         return;
     }
-    if (path[0] == '\0' || card.makeDir(path) != core::Status::Ok) {
+    // A name that starts with a point is not listed.
+    const char* slash = std::strrchr(path, '/');
+    const char* name = slash == nullptr ? path : slash + 1;
+    if (path[0] == '\0' || name[0] == '.' || card.makeDir(path) != core::Status::Ok) {
         writeError(reply, reply_size, call.id, 400, "folder not made");
         return;
     }

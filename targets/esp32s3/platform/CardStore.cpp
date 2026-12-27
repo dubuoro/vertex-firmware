@@ -130,8 +130,10 @@ core::Status CardStore::commit(const char* path)
     const bool written = flush();
     const bool closed = ::close(file_) == 0;
     file_ = -1;
-    // FAT renames over no file. A folder of the name is not removed, and the rename then fails.
-    if (written && closed) {
+    // FAT renames over no file, and its unlink would take an empty folder too.
+    struct stat info{};
+    const bool folder = ::stat(full, &info) == 0 && S_ISDIR(info.st_mode);
+    if (written && closed && !folder) {
         (void)::unlink(full);
         if (::rename(TEMPORARY, full) == 0) {
             return core::Status::Ok;
