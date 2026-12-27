@@ -456,12 +456,27 @@ void test_the_changes_of_the_files_go_to_the_card()
     TEST_ASSERT_TRUE(rig.files.last.kind == Kind::DeleteDir);
     rig.files.answer("{\"id\":7}");
     rig.poll();
+    for (const char* method : {"server.files.metadata", "server.files.metascan"}) {
+        rig.call(method, "{\"filename\":\"dir/a.gcode\"}");
+        TEST_ASSERT_EQUAL_STRING("gcodes/dir/a.gcode", rig.files.last.path);
+        rig.files.answer("{\"id\":7}");
+        rig.poll();
+    }
+    TEST_ASSERT_TRUE(rig.files.last.kind == Kind::Metascan);
+    // The longest path of the card fits after the root, and one more character does not.
+    const std::string longest(95, 'n');
+    rig.call("server.files.metadata", ("{\"filename\":\"" + longest + "\"}").c_str());
+    TEST_ASSERT_EQUAL_STRING(("gcodes/" + longest).c_str(), rig.files.last.path);
+    rig.files.answer("{\"id\":7}");
+    rig.poll();
+    rig.call("server.files.metadata", ("{\"filename\":\"" + longest + "nn\"}").c_str());
+    ASSERT_HOLDS(rig.sink.last(), "\"error\"");
     // Without its consent a client loses no file of a folder; and a move names both ends.
     rig.call("server.files.delete_directory", "{\"path\":\"gcodes/d\"}");
     ASSERT_HOLDS(rig.sink.last(), "\"error\"");
     rig.call("server.files.move", "{\"source\":\"gcodes/a\"}");
     ASSERT_HOLDS(rig.sink.last(), "\"error\"");
-    TEST_ASSERT_EQUAL(3, rig.files.requests);
+    TEST_ASSERT_EQUAL(6, rig.files.requests);
 }
 
 void test_an_uploaded_file_is_started_when_the_console_is_free()

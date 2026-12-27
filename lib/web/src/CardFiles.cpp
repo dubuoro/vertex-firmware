@@ -3,6 +3,7 @@
 #include <cstring>
 
 #include "vertex/gcode/Parser.hpp"
+#include "vertex/web/Catalog.hpp"
 #include "vertex/web/Json.hpp"
 
 namespace vertex::web
@@ -33,8 +34,67 @@ const char* onCard(const char* path)
     return rest[0] == '\0' || gcode::validPath(rest) ? rest : nullptr;
 }
 
-// The folders, or the files, of `path` as the members of a list.
-bool writeEntries(Writer& out, hal::ICardStore& card, const char* path, bool folders)
+constexpr char PICTURES[] = "/.thumbs/";
+
+void writePicture(Writer& out, const CatalogEntry& entry, const Picture& picture, bool large,
+                  bool as_icon)
+{
+    out.raw("{\"width\":");
+    out.integer(as_icon ? 48U : picture.width);
+    out.raw(",\"height\":");
+    out.integer(as_icon ? 48U : picture.height);
+    out.raw(",\"size\":");
+    out.integer(picture.bytes);
+    out.raw(",\"relative_path\":\".thumbs/");
+    out.integer(entry.id);
+    out.raw(large ? "l" : "s");
+    out.raw(picture.jpg ? ".jpg\"}" : ".png\"}");
+}
+
+// What the slicer says, as members that follow others.
+void writeMetadata(Writer& out, const CatalogEntry& entry)
+{
+    const Metadata& data = entry.data;
+    if (data.estimate_s != 0) {
+        out.raw(",\"estimated_time\":");
+        out.integer(data.estimate_s);
+    }
+    const bool large = data.large.length != 0;
+    const bool small = data.small.length != 0;
+    if (!large && !small) {
+        return;
+    }
+    out.raw(",\"thumbnails\":[");
+    // Mainsail takes its icon from a picture of 30 to 64 pixels alone, which many files do not
+    // have: the large one is offered as one too, and the browser reduces it.
+    writePicture(out, entry, small ? data.small : data.large, !small, !small);
+    if (large) {
+        out.raw(",");
+        writePicture(out, entry, data.large, true, false);
+    }
+    out.raw("]");
+}
+
+// The path of `name` in `folder`; false when it does not fit.
+bool join(char (&out)[gcode::PATH_CAPACITY], const char* folder, const char* name)
+{
+    size_t length = std::strlen(folder);
+    const size_t size = std::strlen(name) + 1;
+    if (length + 1 + size > sizeof out + (length == 0 ? 1U : 0U)) {
+        return false;
+    }
+    std::memcpy(out, folder, length);
+    if (length != 0) {
+        out[length++] = '/';
+    }
+    std::memcpy(out + length, name, size);
+    return true;
+}
+
+// The folders, or the files, of `path` as the members of a list. With a catalog, the files say what
+// it knows, and those it does not are entered.
+bool writeEntries(Writer& out, hal::ICardStore& card, Catalog* catalog, const char* path,
+                  bool folders)
 {
     if (card.openDir(path) != core::Status::Ok) {
         return false;
@@ -55,13 +115,22 @@ bool writeEntries(Writer& out, hal::ICardStore& card, const char* path, bool fol
         out.integer(entry.modified);
         out.raw(",\"size\":");
         out.integer(entry.size);
-        out.raw(",\"permissions\":\"rw\"}");
+        out.raw(",\"permissions\":\"rw\"");
+        char full[gcode::PATH_CAPACITY];
+        if (catalog != nullptr && !folders && join(full, path, entry.name)) {
+            const CatalogEntry* known = catalog->enter(full, entry.size, entry.modified);
+            if (known != nullptr) {
+                writeMetadata(out, *known);
+            }
+        }
+        out.raw("}");
     }
     card.closeDir();
     return true;
 }
 
-void list(hal::ICardStore& card, const FileCall& call, const char* path, char* reply, size_t size)
+void list(hal::ICardStore& card, Catalog* catalog, const FileCall& call, const char* path,
+          char* reply, size_t size)
 {
     uint64_t total = 0;
     uint64_t free = 0;
@@ -69,10 +138,10 @@ void list(hal::ICardStore& card, const FileCall& call, const char* path, char* r
     out.raw("{\"jsonrpc\":\"2.0\",\"id\":");
     out.raw(call.id);
     out.raw(",\"result\":{\"dirs\":[");
-    bool read = writeEntries(out, card, path, true);
+    bool read = writeEntries(out, card, nullptr, path, true);
     out.raw("],\"files\":[");
-    read =
-        read && writeEntries(out, card, path, false) && card.space(total, free) == core::Status::Ok;
+    read = read && writeEntries(out, card, catalog, path, false) &&
+           card.space(total, free) == core::Status::Ok;
     out.raw("],\"disk_usage\":{\"total\":");
     out.wide(total);
     out.raw(",\"used\":");
@@ -82,6 +151,8 @@ void list(hal::ICardStore& card, const FileCall& call, const char* path, char* r
     out.raw("},\"root_info\":{\"name\":\"gcodes\",\"permissions\":\"rw\"}}}");
     if (!read) {
         writeError(reply, size, call.id, 400, "folder not read");
+    } else if (!out.ok() && catalog != nullptr) {
+        list(card, nullptr, call, path, reply, size); // the names alone may fit
     } else if (!out.ok()) {
         writeError(reply, size, call.id, 400, "folder too large");
     }
@@ -116,16 +187,42 @@ bool plain(const char* path)
     }
 }
 
-char lower(char c)
-{
-    return c >= 'A' && c <= 'Z' ? static_cast<char>(c + 32) : c;
-}
-
 // -1 when it is none.
 int hexDigit(char c)
 {
-    const char l = lower(c);
+    const char l = foldCase(c);
     return c >= '0' && c <= '9' ? c - '0' : (l >= 'a' && l <= 'f' ? l - 'a' + 10 : -1);
+}
+
+// Answers with what a file is and what its slicer says, reading it when that is not known.
+void describe(hal::ICardStore& card, Catalog& catalog, const FileCall& call, const char* path,
+              char* reply, size_t size)
+{
+    hal::CardEntry file{};
+    if (!listed(path) || card.find(path, file) != core::Status::Ok || file.folder) {
+        writeError(reply, size, call.id, 400, "not found");
+        return;
+    }
+    if (call.kind == FileCall::Kind::Metascan) {
+        catalog.drop(path);
+    }
+    CatalogEntry* entry = catalog.enter(path, file.size, file.modified);
+    if (entry != nullptr && !entry->known && !catalog.read(card, *entry)) {
+        entry = nullptr;
+    }
+    Writer out(reply, size);
+    out.raw("{\"jsonrpc\":\"2.0\",\"id\":");
+    out.raw(call.id);
+    out.raw(",\"result\":{\"filename\":");
+    out.text(path);
+    out.raw(",\"size\":");
+    out.integer(file.size);
+    out.raw(",\"modified\":");
+    out.integer(file.modified);
+    if (entry != nullptr) {
+        writeMetadata(out, *entry);
+    }
+    out.raw("}}");
 }
 
 // Whether `path` is inside `folder`, for a card that takes no notice of the case.
@@ -136,7 +233,7 @@ int hexDigit(char c)
 bool inside(const char* folder, const char* path)
 {
     const auto same = [](char a, char b) {
-        return lower(a) == lower(b) || ((a & 0x80) != 0 && (b & 0x80) != 0);
+        return foldCase(a) == foldCase(b) || ((a & 0x80) != 0 && (b & 0x80) != 0);
     };
     while (*folder != '\0' && same(*folder, *path)) {
         ++folder;
@@ -231,11 +328,13 @@ bool downloadPath(const char* uri, char (&out)[gcode::PATH_CAPACITY])
 }
 
 void writeFileChange(Writer& out, const char* action, const char* path, uint32_t size,
-                     const char* source)
+                     uint32_t modified, const char* source)
 {
     out.raw("\"item\":{\"path\":");
     out.text(path);
-    out.raw(",\"root\":\"gcodes\",\"modified\":0,\"size\":");
+    out.raw(",\"root\":\"gcodes\",\"modified\":");
+    out.integer(modified);
+    out.raw(",\"size\":");
     out.integer(size);
     out.raw(",\"permissions\":\"rw\"}");
     if (source != nullptr) {
@@ -248,16 +347,60 @@ void writeFileChange(Writer& out, const char* action, const char* path, uint32_t
 }
 
 void writeFileNotice(char* out, size_t capacity, const char* action, const char* path,
-                     uint32_t size, const char* source)
+                     uint32_t size, uint32_t modified, const char* source)
 {
     Writer notice(out, capacity);
     notice.raw("{\"jsonrpc\":\"2.0\",\"method\":\"notify_filelist_changed\",\"params\":[{");
-    writeFileChange(notice, action, path, size, source);
+    writeFileChange(notice, action, path, size, modified, source);
     notice.raw("}]}");
 }
 
-void runFileCall(hal::ICardStore& card, const FileCall& call, const std::atomic<bool>& job_active,
-                 char* reply, size_t reply_size, char* notice, size_t notice_size)
+bool readNextFile(hal::ICardStore& card, Catalog& catalog, char* notice, size_t notice_size)
+{
+    notice[0] = '\0';
+    CatalogEntry* entry = catalog.unknown();
+    if (entry == nullptr) {
+        return false;
+    }
+    if (!catalog.read(card, *entry)) {
+        return true;
+    }
+    const Metadata& data = entry->data;
+    if (data.estimate_s != 0 || data.small.length != 0 || data.large.length != 0) {
+        writeFileNotice(notice, notice_size, "modify_file", entry->path, entry->size,
+                        entry->modified);
+    }
+    return true;
+}
+
+bool isPicture(const char* uri)
+{
+    return std::strstr(uri, PICTURES) != nullptr;
+}
+
+bool findPicture(const char* uri, const Catalog& catalog, PicturePlace& out)
+{
+    const char* p = std::strstr(uri, PICTURES);
+    if (p == nullptr) {
+        return false;
+    }
+    p += sizeof PICTURES - 1U;
+    uint32_t id = 0;
+    for (int digits = 0; *p >= '0' && *p <= '9' && digits < 9; ++digits) {
+        id = id * 10 + static_cast<uint32_t>(*p++ - '0');
+    }
+    const CatalogEntry* entry = catalog.byId(id);
+    if (entry == nullptr || (*p != 's' && *p != 'l') || p[1] != '.') {
+        return false;
+    }
+    out.picture = *p == 's' ? entry->data.small : entry->data.large;
+    std::memcpy(out.path, entry->path, sizeof out.path);
+    return out.picture.length != 0;
+}
+
+void runFileCall(hal::ICardStore& card, Catalog& catalog, const FileCall& call,
+                 const std::atomic<bool>& job_active, char* reply, size_t reply_size, char* notice,
+                 size_t notice_size)
 {
     notice[0] = '\0';
     const auto refuse = [&](int code, const char* message) {
@@ -269,7 +412,11 @@ void runFileCall(hal::ICardStore& card, const FileCall& call, const std::atomic<
         return;
     }
     if (call.kind == FileCall::Kind::List) {
-        list(card, call, path, reply, reply_size);
+        list(card, &catalog, call, path, reply, reply_size);
+        return;
+    }
+    if (call.kind == FileCall::Kind::Metadata || call.kind == FileCall::Kind::Metascan) {
+        describe(card, catalog, call, path, reply, reply_size);
         return;
     }
     if (job_active.load(std::memory_order_acquire)) {
@@ -286,6 +433,8 @@ void runFileCall(hal::ICardStore& card, const FileCall& call, const std::atomic<
     const char* source = nullptr;
     switch (call.kind) {
     case FileCall::Kind::List:
+    case FileCall::Kind::Metadata:
+    case FileCall::Kind::Metascan:
         break;
     case FileCall::Kind::MakeDir:
         if (card.makeDir(path) != core::Status::Ok) {
@@ -298,6 +447,7 @@ void runFileCall(hal::ICardStore& card, const FileCall& call, const std::atomic<
             refuse(400, "file not deleted");
             return;
         }
+        catalog.drop(path);
         action = "delete_file";
         entry.size = 0;
         break;
@@ -305,12 +455,15 @@ void runFileCall(hal::ICardStore& card, const FileCall& call, const std::atomic<
         bool changed = false;
         const char* error =
             entry.folder ? deleteTree(card, path, job_active, changed) : "not a folder";
+        if (changed) {
+            catalog.drop(path);
+        }
         if (error != nullptr) {
             const bool job = job_active.load(std::memory_order_acquire);
             refuse(job ? 403 : 400, job ? "a job is running" : error);
             // Told as a folder that appears, the clients read it again.
             if (changed) {
-                writeFileNotice(notice, notice_size, "create_dir", path, 0);
+                writeFileNotice(notice, notice_size, "create_dir", path, 0, 0);
             }
             return;
         }
@@ -331,6 +484,7 @@ void runFileCall(hal::ICardStore& card, const FileCall& call, const std::atomic<
             refuse(400, "not moved: the name may be taken");
             return;
         }
+        catalog.move(path, dest);
         action = entry.folder ? "move_dir" : "move_file";
         source = path;
         path = dest;
@@ -341,9 +495,9 @@ void runFileCall(hal::ICardStore& card, const FileCall& call, const std::atomic<
     out.raw("{\"jsonrpc\":\"2.0\",\"id\":");
     out.raw(call.id);
     out.raw(",\"result\":{");
-    writeFileChange(out, action, path, entry.size, source);
+    writeFileChange(out, action, path, entry.size, entry.modified, source);
     out.raw("}}");
-    writeFileNotice(notice, notice_size, action, path, entry.size, source);
+    writeFileNotice(notice, notice_size, action, path, entry.size, entry.modified, source);
 }
 
 } // namespace vertex::web

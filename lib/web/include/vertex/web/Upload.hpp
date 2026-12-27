@@ -9,13 +9,16 @@
 namespace vertex::web
 {
 
+class Catalog;
+
 // The multipart body of an upload of Moonraker, fed in pieces of any size into the card. The file
 // comes before its `root` and `path`, so it is written to the temporary file of the card and named
 // at finish(). One task, which may block.
 class Upload
 {
   public:
-    explicit Upload(hal::ICardStore& store) : store_(store) {}
+    // `catalog` forgets the file that an upload replaces.
+    Upload(hal::ICardStore& store, Catalog& catalog) : store_(store), catalog_(catalog) {}
 
     // False when this is not multipart with a boundary of 1 to 70 characters.
     [[nodiscard]] bool begin(const char* content_type);
@@ -26,8 +29,9 @@ class Upload
     // Places the file or discards it, writes the body of the HTTP answer and the notification of
     // the clients ("" for none), and returns the status.
     int finish(char* reply, size_t reply_size, char* notice, size_t notice_size);
-    // The file to be printed, once finish() placed it and the client asked for it; "" otherwise.
-    const char* toPrint() const { return to_print_; }
+    // The file to be printed, once finish() placed it and the client asked for it; "" otherwise,
+    // and from the second call on: what is told later must not start it again.
+    void takePrint(char (&out)[gcode::PATH_CAPACITY]);
 
   private:
     enum class State : uint8_t { Preamble, Delimiter, Headers, Body, Epilogue };
@@ -42,6 +46,7 @@ class Upload
     void consume(size_t length);
 
     hal::ICardStore& store_;
+    Catalog& catalog_;
     char buffer_[BUFFER] = {};
     size_t held_ = 0;
     char delimiter_[BOUNDARY + 5] = {}; // "\r\n--" and the boundary

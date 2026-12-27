@@ -2,7 +2,7 @@
 
 Status: Accepted
 Date: 2026-12-26
-Related: #302, #311, [resources](../architecture/resources.md) §3, [ADR 0008](0008-main-board-resources.md)
+Related: #302, #311, #300, [resources](../architecture/resources.md) §3, [ADR 0008](0008-main-board-resources.md)
 
 ## Context
 
@@ -29,6 +29,11 @@ where the web server failed. The module has 8 MB of octal PSRAM, not used until 
   driver gives both to DMA, and would take internal RAM from the heap at each command. Measured on the
   bench over the same runs of page loads, uploads, a job of dwells and e-stops: 43,492 B at the lowest
   before and 65,128 B after.
+- Added on 2026-12-27 (#300): the copies that the web server makes of the requests it hands to the card
+  task, up to six with the pictures of a list, are in PSRAM. The server takes them with `malloc`, so
+  PSRAM is allowed to `malloc` for blocks over 128 B while a copy is made. A block that another task
+  takes in that time may go there too; small ones, locks among them, stay internal. With a page, a
+  download and five pictures at once the lowest free was 53,520 B before and 58,864 B after.
 
 Measured alternatives, idle and under 20 `GET /` a second with one WebSocket client:
 

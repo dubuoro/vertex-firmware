@@ -94,6 +94,7 @@ core::Status CardStore::find(const char* path, hal::CardEntry& out)
     }
     out.folder = S_ISDIR(info.st_mode);
     out.size = out.folder ? 0U : static_cast<uint32_t>(info.st_size);
+    out.modified = info.st_mtime > 0 ? static_cast<uint32_t>(info.st_mtime) : 0U;
     return core::Status::Ok;
 }
 
@@ -182,6 +183,33 @@ void CardStore::discard()
     }
     held_ = 0;
     (void)::unlink(TEMPORARY);
+}
+
+core::Status CardStore::readAt(const char* path, uint32_t offset, uint8_t* out, size_t capacity,
+                               size_t& got)
+{
+    got = 0;
+    char full[PATH];
+    if (block_ == nullptr || !onMount(full, sizeof full, path)) {
+        return core::Status::IoError;
+    }
+    // An upload that lost a part must fail: without its file, its next write and commit() do.
+    if (file_ >= 0 && !flush()) {
+        discard();
+    }
+    const int file = ::open(full, O_RDONLY);
+    if (file < 0) {
+        return core::Status::IoError;
+    }
+    const bool there = ::lseek(file, static_cast<off_t>(offset), SEEK_SET) >= 0;
+    const ssize_t read = there ? ::read(file, block_, capacity < BLOCK ? capacity : BLOCK) : -1;
+    (void)::close(file);
+    if (read < 0) {
+        return core::Status::IoError;
+    }
+    got = static_cast<size_t>(read);
+    std::memcpy(out, block_, got);
+    return core::Status::Ok;
 }
 
 core::Status CardStore::openFile(const char* path, uint32_t& size)

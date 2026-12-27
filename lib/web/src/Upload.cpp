@@ -3,6 +3,7 @@
 #include <cstring>
 
 #include "vertex/web/CardFiles.hpp"
+#include "vertex/web/Catalog.hpp"
 #include "vertex/web/Json.hpp"
 
 namespace vertex::web
@@ -86,6 +87,12 @@ void Upload::refuse(int status, const char* message)
         message_ = message;
         store_.discard();
     }
+}
+
+void Upload::takePrint(char (&out)[gcode::PATH_CAPACITY])
+{
+    std::memcpy(out, to_print_, sizeof out);
+    to_print_[0] = '\0';
 }
 
 void Upload::consume(size_t length)
@@ -243,8 +250,11 @@ int Upload::finish(char* reply, size_t reply_size, char* notice, size_t notice_s
         if ((root_[0] != '\0' && std::strcmp(root_, "gcodes") != 0) || name_[0] == '.' ||
             std::strchr(name_, '/') != nullptr || !gcode::validPath(full)) {
             refuse(400, "bad filename, or a path over 95 characters");
-        } else if (store_.commit(full) != core::Status::Ok) {
-            refuse(500, "file not saved");
+        } else {
+            if (store_.commit(full) != core::Status::Ok) {
+                refuse(500, "file not saved");
+            }
+            catalog_.drop(full); // the file there may be gone in both cases
         }
     }
     Writer out(reply, reply_size);
@@ -257,7 +267,7 @@ int Upload::finish(char* reply, size_t reply_size, char* notice, size_t notice_s
         return status_;
     }
     out.raw("{");
-    writeFileChange(out, "create_file", full, size_);
+    writeFileChange(out, "create_file", full, size_, 0);
     // The machine may still refuse it, which the console tells.
     const bool print = std::strcmp(print_, "true") == 0;
     if (print) {
@@ -265,7 +275,7 @@ int Upload::finish(char* reply, size_t reply_size, char* notice, size_t notice_s
     }
     out.raw(print ? ",\"print_started\":true" : ",\"print_started\":false");
     out.raw(",\"print_queued\":false}");
-    writeFileNotice(notice, notice_size, "create_file", full, size_);
+    writeFileNotice(notice, notice_size, "create_file", full, size_, 0);
     return 201;
 }
 

@@ -179,7 +179,14 @@ esp_err_t onTransfer(httpd_req_t* request)
     // No header is set before this: the copy would carry it, pointing into this stack.
     CardTask& card = *static_cast<CardTask*>(request->user_ctx);
     httpd_req_t* kept = nullptr;
-    if (httpd_req_async_handler_begin(request, &kept) != ESP_OK) {
+    // The copies, one for each picture a browser asks for at once, take the internal RAM under its
+    // budget; the server takes them with malloc. What another task takes meanwhile may go to PSRAM
+    // too, but for what is small, such as a lock (ADR 0036).
+    constexpr size_t SMALL = 128;
+    heap_caps_malloc_extmem_enable(SMALL);
+    const esp_err_t copied = httpd_req_async_handler_begin(request, &kept);
+    heap_caps_malloc_extmem_enable(SIZE_MAX); // internal alone, as before
+    if (copied != ESP_OK) {
         return ESP_FAIL;
     }
     if (!card.transfer(kept)) {
@@ -282,9 +289,9 @@ core::Status startWebServer(web::IMachine& machine, CardTask& card, const hal::I
     config.task_priority = static_cast<unsigned>(uxTaskPriorityGet(nullptr));
     config.stack_size = 8192;
     config.task_caps = MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT; // this task writes no flash
-    // The clients, the one that takes a place, which is open before it does, and the requests of
-    // the files. A request handed to the card task is not one the server purges.
-    config.max_open_sockets = web::Session::CLIENTS + 4;
+    // The clients, the one that takes a place, which is open before it does, and the transfers. The
+    // server purges no request handed to the card task, so with fewer it would purge a client.
+    config.max_open_sockets = web::Session::CLIENTS + 1 + CardTask::TRANSFERS;
     config.lru_purge_enable = true;
     config.recv_wait_timeout = 1;
     config.send_wait_timeout = 1;

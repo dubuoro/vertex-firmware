@@ -13,6 +13,12 @@ namespace
 constexpr UBaseType_t PRIORITY = 4; // below the reader of a job
 // Receives or sends in a row that time out before a transfer is given up, at 1 s each.
 constexpr int PATIENCE = 10;
+// What a picture costs of the rate at the least, 10 a second: a request costs core 0 more than its
+// few bytes do. Unheld, pictures and a page loading left it nothing, and the watchdog reset the
+// board.
+constexpr size_t PICTURE = 15360;
+// Between two files read for the catalog, for the clients to ask for what the last one says.
+constexpr uint32_t READ_EVERY_MS = 100;
 
 core::Tick tickNow()
 {
@@ -39,8 +45,12 @@ core::Status CardTask::init()
 {
     reply_ = static_cast<char*>(heap_caps_malloc(REPLY, MALLOC_CAP_SPIRAM));
     receive_ = static_cast<uint8_t*>(heap_caps_malloc(RECEIVE, MALLOC_CAP_SPIRAM));
+    auto* const entries = static_cast<web::CatalogEntry*>(
+        heap_caps_malloc(web::Catalog::CAPACITY * sizeof(web::CatalogEntry), MALLOC_CAP_SPIRAM));
+    // What was received is written before anything else is done, so that its memory is free then.
+    catalog_.begin(entries, receive_, RECEIVE);
     work_ = xQueueCreate(1 + TRANSFERS, sizeof(Work)); // a call and the transfers
-    if (reply_ == nullptr || receive_ == nullptr || work_ == nullptr ||
+    if (reply_ == nullptr || receive_ == nullptr || entries == nullptr || work_ == nullptr ||
         store_.init() != core::Status::Ok) {
         return core::Status::IoError;
     }
@@ -69,7 +79,9 @@ bool CardTask::transfer(httpd_req_t* request)
     }
     const Work work{request};
     if (transfers_.fetch_add(1, std::memory_order_acq_rel) < TRANSFERS &&
-        xQueueSend(work_, &work, 0) == pdTRUE) {
+        (request->method == HTTP_GET && web::isPicture(request->uri)
+             ? xQueueSendToFront(work_, &work, 0)
+             : xQueueSend(work_, &work, 0)) == pdTRUE) {
         return true;
     }
     transfers_.fetch_sub(1, std::memory_order_acq_rel);
@@ -82,7 +94,7 @@ bool CardTask::done(web::FileDone& out)
         return false;
     }
     told_ = true;
-    out = {client_, reply_, notice_, reply_[0] == '\0' ? upload_.toPrint() : ""};
+    out = {client_, reply_, notice_, print_};
     return true;
 }
 
@@ -114,7 +126,10 @@ void CardTask::run()
 {
     Work work{};
     for (;;) {
-        if (xQueueReceive(work_, &work, portMAX_DELAY) != pdTRUE) {
+        const TickType_t wait =
+            catalog_.unknown() == nullptr ? portMAX_DELAY : pdMS_TO_TICKS(READ_EVERY_MS);
+        if (xQueueReceive(work_, &work, wait) != pdTRUE) {
+            readNext();
             continue;
         }
         if (work.transfer == nullptr) {
@@ -129,17 +144,40 @@ void CardTask::run()
 
 void CardTask::runCall()
 {
-    web::runFileCall(store_, call_, machine_.jobFlag(), reply_, REPLY, notice_, sizeof notice_);
+    web::runFileCall(store_, catalog_, call_, machine_.jobFlag(), reply_, REPLY, notice_,
+                     sizeof notice_);
     publish(call_.client);
 }
 
-// Listing goes on during a transfer, a long one included.
+void CardTask::readNext()
+{
+    if (!machine_.jobActive() && web::readNextFile(store_, catalog_, notice_, sizeof notice_) &&
+        notice_[0] != '\0') {
+        reply_[0] = '\0';
+        publish(0);
+    }
+}
+
+// Listing and the pictures go on during a transfer, a long one included.
 void CardTask::runWaiting()
 {
     Work work{};
-    if (xQueuePeek(work_, &work, 0) == pdTRUE && work.transfer == nullptr &&
-        xQueueReceive(work_, &work, 0) == pdTRUE) {
+    const auto first = [&work] {
+        return work.transfer == nullptr ||
+               (work.transfer->method == HTTP_GET && web::isPicture(work.transfer->uri));
+    };
+    if (xQueuePeek(work_, &work, 0) != pdTRUE || !first()) {
+        return;
+    }
+    // Something more urgent may have come before it since, and is taken instead.
+    if (xQueueReceive(work_, &work, 0) != pdTRUE) {
+        return;
+    }
+    if (work.transfer == nullptr) {
         runCall();
+    } else {
+        sendPicture(work.transfer);
+        pace_.begin(); // a slow client of a picture does not cut the transfer around it
     }
 }
 
@@ -212,11 +250,12 @@ void CardTask::receive(httpd_req_t* request)
     if (left != 0) {
         (void)httpd_sess_trigger_close(request->handle, httpd_req_to_sockfd(request));
     }
-    (void)httpd_req_async_handler_complete(request);
-    transfers_.fetch_sub(1, std::memory_order_acq_rel);
+    complete(request);
     if (notice_[0] != '\0') {
         reply_[0] = '\0';
+        upload_.takePrint(print_);
         publish(0);
+        print_[0] = '\0';
     }
 }
 
@@ -240,18 +279,23 @@ bool CardTask::sendAll(httpd_req_t* request, const char* data, size_t length)
 
 // The header is written here: the server sends a file in pieces only without its size, and the
 // browser then shows no progress and takes a cut file for a whole one.
-void CardTask::sendFile(httpd_req_t* request, uint32_t size)
+bool CardTask::sendHeader(httpd_req_t* request, const char* type, uint32_t size)
 {
     const bool origin =
         httpd_req_get_hdr_value_str(request, "Origin", origin_, sizeof origin_) == ESP_OK;
     const int length = std::snprintf(
         reply_, REPLY,
-        "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: %lu\r\n"
-        "Content-Disposition: attachment\r\nCache-Control: no-cache\r\n%s%s%s\r\n",
-        static_cast<unsigned long>(size), origin ? "Access-Control-Allow-Origin: " : "",
+        "HTTP/1.1 200 OK\r\nContent-Type: %s\r\nContent-Length: %lu\r\n"
+        "Cache-Control: no-cache\r\n%s%s%s\r\n",
+        type, static_cast<unsigned long>(size), origin ? "Access-Control-Allow-Origin: " : "",
         origin ? origin_ : "", origin ? "\r\n" : "");
-    pace_.begin();
-    bool sent = sendAll(request, reply_, static_cast<size_t>(length));
+    return sendAll(request, reply_, static_cast<size_t>(length));
+}
+
+void CardTask::sendFile(httpd_req_t* request, uint32_t size)
+{
+    bool sent =
+        sendHeader(request, "application/octet-stream\r\nContent-Disposition: attachment", size);
     while (sent && size != 0) {
         runWaiting();
         size_t got = 0;
@@ -267,20 +311,72 @@ void CardTask::sendFile(httpd_req_t* request, uint32_t size)
     }
 }
 
+void CardTask::sendPicture(httpd_req_t* request)
+{
+    web::PicturePlace place;
+    if (!web::findPicture(request->uri, catalog_, place)) {
+        sendMissing(request);
+        complete(request);
+        hold(PICTURE);
+        return;
+    }
+    web::PictureReader reader;
+    uint32_t at = place.picture.offset;
+    uint32_t left = place.picture.length;
+    uint32_t bytes = place.picture.bytes;
+    bool sent = sendHeader(request, place.picture.jpg ? "image/jpeg" : "image/png", bytes);
+    while (sent && left != 0) {
+        size_t got = 0;
+        size_t made = 0;
+        sent = store_.readAt(place.path, at, receive_, left < RECEIVE ? left : RECEIVE, got) ==
+                   core::Status::Ok &&
+               got != 0 && reader.decode(receive_, got, receive_, made) && made <= bytes &&
+               sendAll(request, reinterpret_cast<const char*>(receive_), made);
+        if (sent) {
+            hold(got); // what the card gave, more than what was sent
+            at += static_cast<uint32_t>(got);
+            left -= static_cast<uint32_t>(got);
+            bytes -= static_cast<uint32_t>(made);
+        }
+    }
+    if (!sent || bytes != 0) {
+        (void)httpd_sess_trigger_close(request->handle, httpd_req_to_sockfd(request));
+    }
+    complete(request);
+    if (place.picture.length < PICTURE) {
+        hold(PICTURE - place.picture.length);
+    }
+}
+
+void CardTask::sendMissing(httpd_req_t* request)
+{
+    allowOrigin(request);
+    (void)httpd_resp_set_status(request, "404 Not Found");
+    (void)httpd_resp_sendstr(request, "file not found");
+}
+
+void CardTask::complete(httpd_req_t* request)
+{
+    (void)httpd_req_async_handler_complete(request);
+    transfers_.fetch_sub(1, std::memory_order_acq_rel);
+}
+
 void CardTask::send(httpd_req_t* request)
 {
+    pace_.begin();
+    if (web::isPicture(request->uri)) {
+        sendPicture(request);
+        return;
+    }
     char path[gcode::PATH_CAPACITY];
     uint32_t size = 0;
     if (web::downloadPath(request->uri, path) && store_.openFile(path, size) == core::Status::Ok) {
         sendFile(request, size);
         store_.closeFile();
     } else {
-        allowOrigin(request);
-        (void)httpd_resp_set_status(request, "404 Not Found");
-        (void)httpd_resp_sendstr(request, "file not found");
+        sendMissing(request);
     }
-    (void)httpd_req_async_handler_complete(request);
-    transfers_.fetch_sub(1, std::memory_order_acq_rel);
+    complete(request);
 }
 
 } // namespace vertex::platform

@@ -28,6 +28,8 @@ class CardStore final : public hal::ICardStore
     core::Status write(const uint8_t* data, size_t length) override;
     core::Status commit(const char* path) override;
     void discard() override;
+    core::Status readAt(const char* path, uint32_t offset, uint8_t* out, size_t capacity,
+                        size_t& got) override;
     core::Status openFile(const char* path, uint32_t& size) override;
     core::Status readFile(uint8_t* out, size_t capacity, size_t& got) override;
     void closeFile() override;
@@ -35,7 +37,7 @@ class CardStore final : public hal::ICardStore
 
   private:
     // Two clusters of a card of 4 KB, in DMA memory: small writes are slow on a card. A read uses
-    // it too, so none is made while the temporary file is open.
+    // it too: during an upload readAt() writes first what it holds, and readFile() is not called.
     static constexpr size_t BLOCK = 4096;
     static constexpr size_t PATH = 360; // the folder listed and a name of a card
 
