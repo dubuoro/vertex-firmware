@@ -71,7 +71,8 @@ reason, again at each pass until the controller takes it ([link messages](link.m
 The faults of the bed are these:
 
 - a reading under 0 °C, which an open sensor gives, a short or a failed read, and `max_temp_c` or
-  more, watched whether or not it heats;
+  more, watched whether or not it heats. Three such readings in a row, 30 ms, are the fault, and
+  the gate is low from the first ([ADR 0035](../adr/0035-bed-fault-three-samples.md));
 - more than 5 °C under the target and no gain of 2 °C in 60 s;
 - once the target was reached, 120 °C·s of shortfall below that 5 °C.
 

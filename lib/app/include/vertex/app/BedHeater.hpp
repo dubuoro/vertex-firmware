@@ -37,7 +37,8 @@ class BedHeater
     }
     float target() const { return target_c_; }
     float highestTarget() const { return highest_c_; }
-    // Each pass of the state task; acts each 10 ms. A fault leaves the pin low.
+    // Each pass of the state task; acts each 10 ms. A bad sample leaves the pin low; a fault is
+    // returned at the third in a row.
     thermal::Fault poll(core::Tick now);
     void off();
     struct Reading
@@ -73,6 +74,7 @@ class BedHeater
     uint8_t block_count_ = 0; // of the blocks filled; 0 is no temperature
     float mean_c_ = 0.0F;
     core::Tick next_sample_{};
+    uint8_t bad_samples_ = 0; // in a row
 };
 
 } // namespace vertex::app

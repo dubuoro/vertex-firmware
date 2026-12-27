@@ -40,3 +40,4 @@ decision supersedes it and says so in its `Status`.
 | [0032](0032-configuration-written-by-the-firmware.md) | The firmware writes the configuration on SAVE_CONFIG                                        | Accepted |
 | [0033](0033-gains-of-the-bed.md)                      | The bed takes no derivative and three times the integral of the relay formula               | Accepted |
 | [0034](0034-toolhead-flash-gate-deferred.md)          | The flash gate of the toolhead waits for the first writer                                   | Accepted |
+| [0035](0035-bed-fault-three-samples.md)               | A fault of the bed is three bad readings in a row                                           | Accepted |

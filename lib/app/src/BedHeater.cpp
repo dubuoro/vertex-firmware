@@ -11,6 +11,8 @@ constexpr core::Ticks SAMPLE_PERIOD(20'000); // 10 ms
 constexpr uint8_t WINDOW_SLOTS = 100;        // 1 s: the output switches at 1 Hz
 constexpr uint8_t PID_READINGS = 10;
 constexpr float PID_PERIOD_S = 0.1F;
+// Single samples of the input jump to the open limit with the sensor in place (#303, ADR 0035).
+constexpr uint8_t BAD_SAMPLES = 3;
 } // namespace
 
 void BedHeater::configure(const core::HeaterConfig& config, float max_temp_c)
@@ -71,6 +73,10 @@ thermal::Fault BedHeater::poll(core::Tick now)
         fault = protection_.sample(count, target_c_, now);
     }
     if (fault != thermal::Fault::None) {
+        if (++bad_samples_ < BAD_SAMPLES) {
+            heater_.off(); // no power on a sample not trusted
+            return thermal::Fault::None;
+        }
         off();
         pid_sum_ = 0.0F;
         pid_count_ = 0;
@@ -78,6 +84,7 @@ thermal::Fault BedHeater::poll(core::Tick now)
         block_count_ = 0;
         return latch_.tripped() ? thermal::Fault::None : fault;
     }
+    bad_samples_ = 0;
     pid_sum_ += thermal::celsius(count, thermistor_);
     if (++pid_count_ == PID_READINGS) {
         blocks_[next_block_] = pid_sum_ / static_cast<float>(PID_READINGS);
