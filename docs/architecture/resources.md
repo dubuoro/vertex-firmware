@@ -73,6 +73,11 @@ take about 65 KB of internal RAM. An upload held to 150 KB/s leaves core 0 68% i
 each). At 150 KB/s with the scripts of Mainsail loading too it is 19%, under the budget. The
 card task takes 48% of core 1 at 150 KB/s and 67% at 300 KB/s.
 
+A download at the same limit (1 MB, 144 KB/s) leaves core 0 71% idle, 59% with a job of dwells, and
+32% with the scripts of Mainsail loading, whose lowest second is 19%. A job of dwells that reads the
+card at about 32 KB/s takes the same 11 s with a download and without one. The stack of the card
+task has 1,532 B never used after transfers, moves and the delete of a folder during a download.
+
 ### 3.1 The build
 
 The image is built with the 16 KB instruction cache and lwIP in flash, `CONFIG_COMPILER_OPTIMIZATION_PERF`
