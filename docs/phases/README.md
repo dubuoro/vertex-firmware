@@ -3,14 +3,17 @@
 Phases are ordered by the risk they retire, not by how visible the output is. A report is
 append-only history: what was built, measured, and broke, and which architecture text changed.
 
-| Phase | Name                | Goal                                                 | Report                                |
-| ----- | ------------------- | ---------------------------------------------------- | ------------------------------------- |
-| 0     | Spikes              | Retire the largest risks with measured experiments   | [00-spikes](00-spikes.md)             |
-| 1     | Foundations and CI  | The base every later phase builds on, and its checks | [01-foundations](01-foundations.md)   |
-| 2     | Motion XYZ          | Coordinated, pausable, homed motion on the machine   | [02-motion-xyz](02-motion-xyz.md)     |
-| 3     | G-code and commands | Sliced files run from the serial console             | [03-gcode](03-gcode.md)               |
-| 4     | Web interface       | HTTP and WebSocket with motion running               | [04-web](04-web.md)                   |
-| 5     | CAN and toolhead    | The link between the boards, its faults and update   | [05-can-toolhead](05-can-toolhead.md) |
+| Phase | Name                | Goal                                                 | Report                                    |
+| ----- | ------------------- | ---------------------------------------------------- | ----------------------------------------- |
+| 0     | Spikes              | Retire the largest risks with measured experiments   | [00-spikes](00-spikes.md)                 |
+| 1     | Foundations and CI  | The base every later phase builds on, and its checks | [01-foundations](01-foundations.md)       |
+| 2     | Motion XYZ          | Coordinated, pausable, homed motion on the machine   | [02-motion-xyz](02-motion-xyz.md)         |
+| 3     | G-code and commands | Sliced files run from the serial console             | [03-gcode](03-gcode.md)                   |
+| 4     | Web interface       | HTTP and WebSocket with motion running               | [04-web](04-web.md)                       |
+| 5     | CAN and toolhead    | The link between the boards, its faults and update   | [05-can-toolhead](05-can-toolhead.md)     |
+| 6     | Extrusion           | Extruder steps over CAN and pressure advance         | [06-extrusion](06-extrusion.md)           |
+| 7     | Thermal and safety  | Both heaters, each behind its protection             | [07-thermal-safety](07-thermal-safety.md) |
+| 8     | Storage and jobs    | SD card, files from the web and jobs                 | [08-storage-jobs](08-storage-jobs.md)     |
 
 ## Plan
 
@@ -29,7 +32,7 @@ for it.
 | 5     | CAN and toolhead        | `proto`, TWAI to EBB42 link, toolhead image, its watchdog and e-stop                          | Done     |
 | 6     | Extrusion               | Extruder steps over CAN, synchronised with XYZ, pressure advance                              | Done     |
 | 7     | Thermal and safety      | Thermal protection and control on both boards, heaters enabled                                | Done     |
-| 8     | Storage and jobs        | SD card, upload from the web, job execution                                                   | Open     |
+| 8     | Storage and jobs        | SD card, upload from the web, job execution                                                   | Done     |
 | 9     | Bed mesh                | Mesh probed by hand, stored and compensated in Z                                              | Proposed |
 | 10    | Integration and release | First print end to end, soak tests, safety issues closed                                      | Proposed |
 | 11    | Input shaping           | Per-axis shaper in the step generator, calibration                                            | Deferred |

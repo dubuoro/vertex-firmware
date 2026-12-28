@@ -2,8 +2,9 @@
 
 How the main board's two cores, internal RAM, DMA channels and interrupts are shared between the
 step stream and everything else. This document is the design as it is now; the reasoning and the
-measurements are in [ADR 0008](../adr/0008-main-board-resources.md) and the
-[phase 0 report](../phases/00-spikes.md) (experiment 8 of #22). Every figure is of one run.
+measurements are in [ADR 0037](../adr/0037-main-board-resources-soaked.md), the
+[phase 8 report](../phases/08-storage-jobs.md) and the [phase 0 report](../phases/00-spikes.md)
+(experiment 8 of #22). Every figure is of one run.
 
 ## 1. Cores
 
@@ -58,14 +59,17 @@ separate measurements. 18 interrupts are free, and 3 of the 5 AHB DMA channels.
 
 ## 3. Budgets
 
-| Resource                             | Budget                                 | Measured, soak of 1,800 s       |
-| ------------------------------------ | -------------------------------------- | ------------------------------- |
-| Internal RAM free, lowest since boot | at least 56 KB                         | 63,175 B (82 to 94 KB at rest)  |
-| Core 0 idle                          | at least 30%                           | 42.4 to 43.6%                   |
-| Core 1, the fill                     | at most 30%                            | 9.5%                            |
-| Core 1, the whole core               | at most 60%                            | about 43% (estimate)            |
-| Lookahead floor                      | at least twice the worst interrupt gap | 60 of 64 (30.7 ms) against 2 ms |
-| Upload                               | at most 150 KB/s                       | 117 KB/s, 10 files of 2 MB      |
+| Resource                             | Budget                               | Measured, job of 1,896 s from the card |
+| ------------------------------------ | ------------------------------------ | -------------------------------------- |
+| Internal RAM free, lowest since boot | at least 56 KB                       | 67,472 B                               |
+| Core 0 idle                          | at least 30%                         | at least 77.8% in every second         |
+| Core 1, the fill                     | at most 30%                          | at most 10%                            |
+| Core 1, the whole core               | at most 60%                          | at most 17.3%                          |
+| Worst gap between fill interrupts    | at most half of the lookahead, 15 ms | 521 us                                 |
+| Upload                               | at most 150 KB/s                     | 117 KB/s, 10 files of 2 MB, no job     |
+
+The job ran X and Y at the speeds of a sliced file, with Mainsail connected. The two figures of core 1
+are bounds, from the longest fill, 51 us, in every 512 us buffer.
 
 The largest free block is 31 KB and is not covered by the RAM budget. The ring and its descriptors
 take about 65 KB of internal RAM. An upload held to 150 KB/s leaves core 0 68% idle, and 40% with
@@ -114,7 +118,6 @@ static RX, 6 static TX and an RX block ack window of 6
 The internal RAM free, lowest since boot, is 58,996 B over page loads, uploads and downloads of 1 MB,
 five or six pictures at once and a job of dwells from the web, with the card mounted, on a build with
 diagnostics that take RAM of their own.
-No soak has run with these settings.
 
 ## 4. Rules
 
