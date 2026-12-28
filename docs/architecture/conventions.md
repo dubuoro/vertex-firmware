@@ -84,12 +84,12 @@ the constrained target). A value comes back through an output parameter:
   flash.
 - Data on the motion path (what an interrupt or the buffer fill reads or writes) is in internal
   RAM, never PSRAM and never flash: a `constexpr` or `const` table, a string and a `switch` jump
-  table are `.rodata`, copied from the flash to PSRAM at boot, and PSRAM is as unreachable as flash while the cache is off. A
+  table are `.rodata` in flash, and PSRAM is as unreachable as flash while the cache is off. A
   table the path reads is `DRAM_ATTR` (`VERTEX_RAM_DATA` once the portable macro exists).
   `tools/check_iram.py`, run in CI on the ESP32-S3 image, walks the call tree from the
   functions in `tools/iram_symbols.txt` and reports a read of cached data and a call into flash;
   it does not follow indirect calls or a read through a pointer it was given.
-- An interrupt does not call through a virtual table, which is `.rodata` too. What it calls
+- An interrupt does not call through a virtual table, which is `.rodata` in flash. What it calls
   through a seam is a function pointer and a context held in DRAM, as `hal::StepFiller`, or a
   concrete `final` type.
 

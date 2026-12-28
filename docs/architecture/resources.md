@@ -72,8 +72,10 @@ The job ran X and Y at the speeds of a sliced file, with Mainsail connected. The
 are bounds, from the longest fill, 51 us, in every 512 us buffer.
 
 The largest free block is 31 KB and is not covered by the RAM budget. The ring and its descriptors
-take about 65 KB of internal RAM. An upload held to 150 KB/s leaves core 0 77% idle, and 53% with the
-whole page of Mainsail loading, whose lowest second is 32% (two files of 2 MB each). The
+take about 65 KB of internal RAM. An upload held to 150 KB/s leaves core 0 at
+least 78% idle. With the whole page of Mainsail loading it is 42%, its lowest second 34%, with the card not
+answering, and 73% and 48% with the card and a network that lost frames
+([ADR 0038](../adr/0038-code-read-from-psram.md)). The
 card task takes 48% of core 1 at 150 KB/s and 67% at 300 KB/s.
 
 The figures of core 0 in this paragraph and the next are of the code read from the flash (§3.1), and
@@ -90,23 +92,23 @@ after a boot.
 
 ### 3.1 The build
 
-The image is built with the 16 KB instruction cache and lwIP in flash, `CONFIG_COMPILER_OPTIMIZATION_PERF`
+The image is built with the 16 KB instruction cache and lwIP out of IRAM, `CONFIG_COMPILER_OPTIMIZATION_PERF`
 and the task watchdog on the idle tasks of both cores, with panic. Putting lwIP in IRAM gives about 10
 points of core 0 and costs about 15 KB; a cache of 32 KB costs about 16 KB, which the RAM budget does
 not have.
 
-The code and the constants are copied from the flash to the PSRAM at boot and read from there
+The code is copied from the flash to the PSRAM at boot and run from there
 ([ADR 0038](../adr/0038-code-read-from-psram.md)). Both cores share the instruction cache, and the code
 of the network pushes out that of the state and motion tasks, so the time of a miss is paid at every
-pass; it is shorter from the PSRAM. Core 0 is 88% idle at rest and 64% with a page loading; with the code
-in the flash it is 84% and 31% (runs of 6 to 9 s, no card mounted). The copy delays the start of
-the firmware by 76 ms.
+pass; it is shorter from the PSRAM. Core 0 is 90% idle at rest, and 85% with the code in the flash. The copy
+delays the start of the firmware by 61 ms. The constants stay in the flash: with them in PSRAM too, a flash
+write would not turn the cache off, and the files of the page are read through it.
 
-The flash is read in QIO at 80 MHz: by the copy at boot, and for the files of the page.
+The flash is read in QIO at 80 MHz: by the copy at boot, for the constants and for the files of the page.
 
 ### 3.2 PSRAM
 
-The module has 8 MB of octal PSRAM. It holds the code and the constants, about 1 MB (§3.1), what WiFi and lwIP allocate, which try it first, and
+The module has 8 MB of octal PSRAM. It holds the code (§3.1), what WiFi and lwIP allocate, which try it first, and
 the queue of the planner and the E parts, and the buffers of the files of the web (32 KB of answer
 and 8 KB of upload) and the catalog of the card, 80 KB, allocated at boot. The object of the WebSocket server, with its answer and its
 message, and the stacks of the two `esp_http_server` tasks, 8,192 and 4,096 B, are there too: neither
@@ -114,7 +116,7 @@ task writes the flash. The stack and the write buffer of the card task stay inte
 driver gives both to DMA and would copy them through internal RAM taken from the heap at each command.
 The project's `malloc` stays internal, but for the copies of the requests that the web server hands to
 the card task.
-The SPI master of the SD card runs from flash, and the WiFi buffers, internal, are pinned at 10
+The SPI master of the SD card is not in IRAM, and the WiFi buffers, internal, are pinned at 10
 static RX, 6 static TX and an RX block ack window of 6
 ([ADR 0036](../adr/0036-psram-for-network-and-planner-queue.md)).
 

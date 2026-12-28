@@ -71,11 +71,10 @@ CONFIG_SPIRAM=y
 CONFIG_SPIRAM_MODE_OCT=y
 CONFIG_SPIRAM_SPEED_80M=y
 CONFIG_SPIRAM_USE_CAPS_ALLOC=y
-# The code and the constants are copied to the PSRAM at boot and read from there: a miss of the
-# instruction cache costs less than from the flash, and with a page loading during an upload core 0
-# is 53% idle where it was 33% (#317, ADR 0038).
+# The code is copied to the PSRAM at boot and run from there: a miss of the instruction cache costs
+# less than from the flash (#317, ADR 0038). The constants are not: with both, a flash write no
+# longer turns the cache off, and the page is read from the flash through it.
 CONFIG_SPIRAM_FETCH_INSTRUCTIONS=y
-CONFIG_SPIRAM_RODATA=y
 # No test of the 8 MB at boot: the driver pins float until the firmware takes them (safety §4).
 CONFIG_SPIRAM_MEMTEST=n
 CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y
