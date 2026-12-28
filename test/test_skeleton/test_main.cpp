@@ -1863,7 +1863,7 @@ void test_the_hotend_fan_runs_latched_and_without_a_reading()
     FanRig rig;
     rig.run(2);
     rig.sensor.fail = true;
-    rig.run(20);
+    rig.run(40); // three readings
     TEST_ASSERT_TRUE(rig.latch.tripped());
     TEST_ASSERT_EQUAL_UINT8(255, rig.hotend.duty());
     rig.sensor.fail = false;
@@ -4122,6 +4122,35 @@ void test_an_open_hotend_sensor_stops_both_boards()
     expectThermalStop(rig, EstopReason::ThermalSensor, "!! toolhead: hotend sensor");
 }
 
+// One reading or two that are none: noise as the motors are energised (#340). Three are a fault.
+void test_noise_on_the_hotend_sensor_is_not_a_fault()
+{
+    static Rig rig;
+    rig.boot();
+    setTarget(rig, 200);
+    rig.run(passesFor(rig, 0.15f));
+    TEST_ASSERT_TRUE(rig.tool_heater.on());
+    const uint16_t good = rig.tool_sensor.count;
+    const auto reading = [](uint16_t count) {
+        rig.tool_sensor.count = count;
+        rig.run(passesFor(rig, 0.01f) - 1U); // one sample
+    };
+    for (int burst = 0; burst < 10; ++burst) {
+        for (int i = 0; i < 2; ++i) {
+            reading(4095);
+            TEST_ASSERT_FALSE(rig.tool_heater.on());
+            TEST_ASSERT_FALSE(rig.tool_latch.tripped());
+        }
+        reading(good); // starts the count again
+        TEST_ASSERT_TRUE(rig.tool_heater.on());
+    }
+    for (int i = 0; i < 3; ++i) {
+        TEST_ASSERT_FALSE(rig.tool_latch.tripped());
+        reading(4095);
+    }
+    expectThermalStop(rig, EstopReason::ThermalSensor, "!! toolhead: hotend sensor");
+}
+
 void test_a_failed_read_of_the_hotend_is_a_sensor_fault()
 {
     static Rig rig;
@@ -5368,6 +5397,7 @@ int main()
     RUN_TEST(test_the_cooldown_and_the_report_pass_any_line_that_waits);
     RUN_TEST(test_a_lost_driver_during_m109_clears_the_target);
     RUN_TEST(test_an_open_hotend_sensor_stops_both_boards);
+    RUN_TEST(test_noise_on_the_hotend_sensor_is_not_a_fault);
     RUN_TEST(test_a_failed_read_of_the_hotend_is_a_sensor_fault);
     RUN_TEST(test_an_over_temperature_stops_both_boards);
     RUN_TEST(test_a_hotend_that_does_not_warm_stops_both_boards);

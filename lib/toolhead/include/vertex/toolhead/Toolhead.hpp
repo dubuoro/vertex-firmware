@@ -92,6 +92,7 @@ class Toolhead
     ToolheadSettings settings_;
     ExtruderPlayer player_;
     thermal::HeaterProtection protection_{thermal::Limits{}};
+    uint8_t bad_samples_ = 0; // in a row
     float heater_target_c_ = 0.0f;
     bool heat_armed_ = false; // a target of 0 has arrived since this start
     thermal::PidGains gains_{};

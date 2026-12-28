@@ -59,7 +59,9 @@ on the built board ([hardware](hardware.md)).
 The toolhead acts on its own, without asking ([CLAUDE.md](../../CLAUDE.md) rule 3): the `ESTOP` frame
 sets its latch and stops its outputs, and with the heater on and no `SYNC` for 300 ms it cuts the
 heater alone and goes to `ESTOP` ([state](state.md) §5). Every stop of the toolhead turns the hotend
-gate off. The faults of the hotend are these, on the raw count where no conversion is needed:
+gate off. The faults of the hotend are these, on the raw count where no conversion is needed. Three
+readings with a fault in a row, 30 ms, stop the board, and the gate is low from the first
+([ADR 0039](../adr/0039-hotend-fault-three-samples.md)):
 
 - an open sensor, a short or a failed read, and 255 °C or more, watched whether or not it heats;
 - more than 5 °C under the target and no gain of 2 °C in 20 s;
