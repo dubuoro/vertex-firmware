@@ -21,8 +21,10 @@ namespace
 constexpr core::Ticks REPORT_PERIOD(2'000'000);    // 1 s
 constexpr core::Ticks DRIVER_READ_PERIOD(200'000); // 100 ms, as on the main board
 constexpr core::Ticks HEATER_PERIOD(20'000);       // 10 ms
-constexpr core::Ticks TEMP_PERIOD(1'000'000);      // 500 ms
-constexpr uint8_t PID_READINGS = 10;               // the PID runs every 100 ms, on their mean
+// Single samples read an open sensor as the motors are energised (#340, ADR 0039).
+constexpr uint8_t BAD_SAMPLES = 3;
+constexpr core::Ticks TEMP_PERIOD(1'000'000); // 500 ms
+constexpr uint8_t PID_READINGS = 10;          // the PID runs every 100 ms, on their mean
 constexpr float PID_PERIOD_S = 0.1f;
 constexpr uint32_t TICKS_PER_MS = 2'000;
 // The hotend fan: what the heat break needs, whatever the print does.
@@ -181,6 +183,12 @@ void Toolhead::watchHeater(core::Tick now)
     thermal::Fault fault = thermal::Fault::Sensor; // a sensor that is not read is a fault
     if (read) {
         fault = protection_.sample(count, heater_target_c_, now);
+    }
+    if (fault == thermal::Fault::None) {
+        bad_samples_ = 0;
+    } else if (++bad_samples_ < BAD_SAMPLES) {
+        ports_.heater.off(); // no power on a sample not trusted
+        return;
     }
     switch (fault) {
     case thermal::Fault::Sensor:
