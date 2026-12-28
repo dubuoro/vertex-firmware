@@ -90,7 +90,7 @@ void Motion::resetStream()
 }
 
 core::Status Motion::submit(const float target_mm[core::AXIS_COUNT], float e_delta_mm,
-                            float feed_mm_s)
+                            float feed_mm_s, bool raw)
 {
     if (requests_.size() >= REQUESTS) {
         return core::Status::Rejected;
@@ -101,6 +101,18 @@ core::Status Motion::submit(const float target_mm[core::AXIS_COUNT], float e_del
     }
     r.e_delta_mm = e_delta_mm;
     r.feed_mm_s = feed_mm_s;
+    r.raw = raw;
+    return requests_.push(r) ? core::Status::Ok : core::Status::Rejected;
+}
+
+core::Status Motion::setMesh(const BedMesh* mesh)
+{
+    if (!idle()) {
+        return core::Status::Rejected;
+    }
+    Request r{};
+    r.set_mesh = true;
+    r.mesh = mesh;
     return requests_.push(r) ? core::Status::Ok : core::Status::Rejected;
 }
 
@@ -138,7 +150,7 @@ core::Status Motion::setFan(uint8_t duty)
     return requests_.push(r) ? core::Status::Ok : core::Status::Rejected;
 }
 
-core::Status Motion::setPosition(const float mm[core::AXIS_COUNT], uint8_t mask)
+core::Status Motion::setPosition(const float mm[core::AXIS_COUNT], uint8_t mask, bool raw)
 {
     if (requests_.size() >= REQUESTS) {
         return core::Status::Rejected;
@@ -148,6 +160,7 @@ core::Status Motion::setPosition(const float mm[core::AXIS_COUNT], uint8_t mask)
         r.target_mm[a] = mm[a];
     }
     r.set_mask = mask;
+    r.raw = raw;
     return requests_.push(r) ? core::Status::Ok : core::Status::Rejected;
 }
 
@@ -246,9 +259,11 @@ void Motion::takeRequests()
                 fan_waits_ = false; // or the part that waits would overwrite it
                 publishFan(r->fan_duty);
             }
+        } else if (r->set_mesh) {
+            planner_.setMesh(r->mesh);
         } else if (r->set_mask != 0) {
-            planner_.setPosition(r->target_mm, r->set_mask);
-        } else if (planner_.addMove(r->target_mm, r->e_delta_mm, r->feed_mm_s) !=
+            planner_.setPosition(r->target_mm, r->set_mask, r->raw);
+        } else if (planner_.addMove(r->target_mm, r->e_delta_mm, r->feed_mm_s, r->raw) !=
                    core::Status::Ok) {
             // The planner is full. A move stays at the head until there is room, unless a restart
             // is behind it: then the blocks are dropped anyway.

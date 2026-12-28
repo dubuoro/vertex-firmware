@@ -61,9 +61,13 @@ class Motion
     void init(const core::MachineConfig& config, IExtrusionSink* sink = nullptr);
 
     // State context. A move to an absolute position, mm (NaN holds an axis), feeding `e_delta_mm`
-    // of filament. Rejected when the queue is full.
+    // of filament. A `raw` move takes no correction of the mesh. Rejected when the queue is full.
     [[nodiscard]] core::Status submit(const float target_mm[core::AXIS_COUNT], float e_delta_mm,
-                                      float feed_mm_s);
+                                      float feed_mm_s, bool raw = false);
+    // State context. The mesh that corrects the moves submitted after, or none. Rejected unless
+    // idle(), so that no drop can lose it. It must be valid(), and stay as it is until idle() is
+    // true again after another has been set.
+    [[nodiscard]] core::Status setMesh(const BedMesh* mesh);
     // State context. The job limits, for the moves submitted after; zero leaves one as it is.
     [[nodiscard]] core::Status setLimits(float velocity_mm_s, float accel_mm_s2);
     // State context. The pressure advance, s, for the moves submitted after; 0 is none.
@@ -74,8 +78,10 @@ class Motion
     // last one asked with nothing left to play.
     uint8_t fan() const { return fan_.load(std::memory_order_relaxed); }
     // State context, with the output stopped only. The axes of `mask` are at these positions, mm,
-    // for the moves submitted after. No step is put out.
-    [[nodiscard]] core::Status setPosition(const float mm[core::AXIS_COUNT], uint8_t mask);
+    // for the moves submitted after. No step is put out. A `raw` Z is that of the motor, not the
+    // one asked for.
+    [[nodiscard]] core::Status setPosition(const float mm[core::AXIS_COUNT], uint8_t mask,
+                                           bool raw = false);
     // State context, with the output stopped only. Queued after the moves already submitted:
     // drops what was not put out and starts the stream again at tick 0. The position is kept.
     void restart();
@@ -126,6 +132,9 @@ class Motion
         float advance_s;
         bool fan; // the duty of the part cooler, and no move
         uint8_t fan_duty;
+        bool raw;
+        bool set_mesh; // the mesh, and no move
+        const BedMesh* mesh;
     };
     // The part itself from the motion context; the cursors are the interrupt's once published.
     struct Prepared

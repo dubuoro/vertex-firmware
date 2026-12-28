@@ -1084,6 +1084,121 @@ void test_a_retraction_after_a_failed_homing_moves_no_axis()
     TEST_ASSERT_EQUAL_INT32(-800, rig.extruded.steps);
 }
 
+namespace
+{
+
+// A mesh of four points over the bed of validConfig(), low on one side and high on the other.
+motion::BedMesh slope(float left_mm, float right_mm)
+{
+    motion::BedMesh m;
+    m.max_mm[0] = 200.0F;
+    m.max_mm[1] = 200.0F;
+    m.points[0] = 2;
+    m.points[1] = 2;
+    for (auto& row : m.offset_mm) {
+        row[0] = left_mm;
+        row[1] = right_mm;
+    }
+    return m;
+}
+
+} // namespace
+
+// The limit is of the Z asked for: the motor goes under zero where the bed is low (#332).
+void test_a_mesh_takes_the_motor_under_zero_and_the_travel_still_holds()
+{
+    Rig rig;
+    const motion::BedMesh mesh = slope(-0.5F, -0.5F);
+    rig.boot();
+    TEST_ASSERT_EQUAL(Status::Ok, rig.motion.setMesh(&mesh));
+    typeAndWait(rig, "G1 X20 Y20 Z0 F6000");
+    finishMoves(rig);
+    TEST_ASSERT_EQUAL_INT64(-40, rig.endstops.at(2));
+    TEST_ASSERT_EQUAL_FLOAT(0.0F, rig.main.position(2));
+    for (const char* line : {"G1 Z-0.1", "G1 Z220.1", "G1 X-0.1"}) {
+        rig.console.type(line);
+        rig.run(2);
+        TEST_ASSERT_EQUAL_STRING_MESSAGE("!! travel", rig.console.lastOutput(), line);
+    }
+    TEST_ASSERT_EQUAL_INT64(-40, rig.endstops.at(2));
+}
+
+// With the head low over a corrected bed, a homing of X must not move Z, nor lose where it is.
+void test_a_homing_of_x_keeps_z_with_a_mesh()
+{
+    Rig rig;
+    const motion::BedMesh mesh = slope(0.0F, 0.5F);
+    rig.boot();
+    TEST_ASSERT_EQUAL(Status::Ok, rig.motion.setMesh(&mesh));
+    typeAndWait(rig, "G1 X200 Z0 F6000");
+    finishMoves(rig);
+    TEST_ASSERT_EQUAL_INT64(40, rig.endstops.at(2));
+    typeAndWait(rig, "G28 X");
+    rig.run(2);
+    finishMoves(rig);
+    TEST_ASSERT_EQUAL_UINT8(7, rig.main.facets().homed_mask);
+    TEST_ASSERT_EQUAL_INT64(40, rig.endstops.at(2));
+    typeAndWait(rig, "G1 X100 F6000");
+    finishMoves(rig);
+    TEST_ASSERT_EQUAL_INT64(20, rig.endstops.at(2));
+}
+
+// Declared where M114 says it is, the head stays there at the next line.
+void test_a_declared_z_is_the_one_asked_for_with_a_mesh()
+{
+    Rig rig;
+    const motion::BedMesh mesh = slope(-0.5F, -0.5F);
+    rig.boot();
+    TEST_ASSERT_EQUAL(Status::Ok, rig.motion.setMesh(&mesh));
+    typeAndWait(rig, "G1 X20 Z0 F6000");
+    finishMoves(rig);
+    TEST_ASSERT_EQUAL_INT64(-40, rig.endstops.at(2));
+    typeAndWait(rig, "M998 Z0");
+    typeAndWait(rig, "G1 X30 Z0 F6000");
+    finishMoves(rig);
+    TEST_ASSERT_EQUAL_INT64(-40, rig.endstops.at(2));
+}
+
+void test_a_pause_with_a_mesh_ends_on_the_surface_and_takes_no_other_mesh()
+{
+    Rig rig;
+    const motion::BedMesh mesh = slope(-0.5F, 0.5F);
+    rig.boot();
+    TEST_ASSERT_EQUAL(Status::Ok, rig.motion.setMesh(&mesh));
+    typeAndWait(rig, "G1 X200 Z0 F6000");
+    rig.run(50);
+    TEST_ASSERT_EQUAL(Status::Rejected, rig.motion.setMesh(nullptr));
+    rig.console.type("M25");
+    rig.run(50);
+    TEST_ASSERT_TRUE(rig.motion.pauseState() == motion::PauseState::Held);
+    TEST_ASSERT_EQUAL(Status::Rejected, rig.motion.setMesh(nullptr));
+    rig.console.type("M24");
+    rig.run(2);
+    finishMoves(rig);
+    TEST_ASSERT_EQUAL_INT64(40, rig.endstops.at(2));
+}
+
+void test_a_cancelled_job_keeps_the_z_asked_for_with_a_mesh()
+{
+    Rig rig;
+    const motion::BedMesh mesh = slope(-0.5F, 0.5F);
+    rig.boot();
+    TEST_ASSERT_EQUAL(Status::Ok, rig.motion.setMesh(&mesh));
+    rig.job_file.content = "G1 X200 Z1 F6000\n";
+    rig.console.type("SDCARD_PRINT_FILE FILENAME=a.gcode");
+    rig.run(100);
+    TEST_ASSERT_EQUAL(core::Activity::Moving, rig.main.facets().activity);
+    rig.console.type("CANCEL_PRINT");
+    rig.run(2);
+    finishMoves(rig);
+    const float x = rig.main.position(0);
+    TEST_ASSERT_TRUE(x > 1.0F && x < 199.0F);
+    TEST_ASSERT_FLOAT_WITHIN(1.0F / 80.0F, x / 200.0F, rig.main.position(2));
+    typeAndWait(rig, "G1 X100 Z1 F6000");
+    finishMoves(rig);
+    TEST_ASSERT_EQUAL_INT64(80, rig.endstops.at(2));
+}
+
 void test_e_past_the_longest_line_is_refused_on_a_move_of_the_axes_too()
 {
     Rig rig;
@@ -5336,6 +5451,11 @@ int main()
     RUN_TEST(test_an_extrusion_file_puts_out_the_filament_it_asks_for);
     RUN_TEST(test_a_retraction_before_homing_moves_only_e);
     RUN_TEST(test_a_retraction_after_a_failed_homing_moves_no_axis);
+    RUN_TEST(test_a_mesh_takes_the_motor_under_zero_and_the_travel_still_holds);
+    RUN_TEST(test_a_homing_of_x_keeps_z_with_a_mesh);
+    RUN_TEST(test_a_declared_z_is_the_one_asked_for_with_a_mesh);
+    RUN_TEST(test_a_pause_with_a_mesh_ends_on_the_surface_and_takes_no_other_mesh);
+    RUN_TEST(test_a_cancelled_job_keeps_the_z_asked_for_with_a_mesh);
     RUN_TEST(test_e_past_the_longest_line_is_refused_on_a_move_of_the_axes_too);
     RUN_TEST(test_an_estop_drops_the_e_not_yet_taken);
     RUN_TEST(test_a_held_line_extrudes_once);
