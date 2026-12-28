@@ -52,11 +52,13 @@ DROM_HIGH = 0x3E000000  # 0x3dffffff itself is a mask constant, not a pointer
 # for `twai_node_receive_from_isr`, on the three argument checks of IDF 6.0.1 (a null node or
 # frame, a buffer in PSRAM, a node not enabled), each of which only logs and returns an error. The
 # receive callback of the CAN driver (#120) passes a valid node and a buffer on the stack, so none
-# of them is taken. The exemption is by function: re-read the disassembly after an IDF upgrade.
+# of them is taken. `mmu_psram_check_ptr_addr_in_xip_psram_rodata_region`, linked with the constants in
+# PSRAM (ADR 0038), compares a pointer with the two ends of that region and reads neither. The exemption is by function: re-read the disassembly after an IDF upgrade.
 ALLOWED_FLASH_DATA = {
     "vPortExitCritical",
     "xPortEnterCriticalTimeout",
     "twai_node_receive_from_isr",
+    "mmu_psram_check_ptr_addr_in_xip_psram_rodata_region",
 }
 
 SYMBOLS_FILE = Path(__file__).resolve().parent / "iram_symbols.txt"
