@@ -33,7 +33,7 @@ for it.
 | 6     | Extrusion               | Extruder steps over CAN, synchronised with XYZ, pressure advance                              | Done     |
 | 7     | Thermal and safety      | Thermal protection and control on both boards, heaters enabled                                | Done     |
 | 8     | Storage and jobs        | SD card, upload from the web, job execution                                                   | Done     |
-| 9     | Bed mesh                | Mesh probed by hand, stored and compensated in Z                                              | Proposed |
+| 9     | Bed mesh                | Mesh probed by hand, stored and compensated in Z                                              | Open     |
 | 10    | Integration and release | First print end to end, soak tests, safety issues closed                                      | Proposed |
 | 11    | Input shaping           | Per-axis shaper in the step generator, calibration                                            | Deferred |
 
@@ -244,6 +244,26 @@ with no upload. Resuming a job after a power cut (#298) is not part of the phase
 | Mainsail shows the thumbnail and the estimated time the slicer wrote                              | host and bench | #300  |
 | A removed card or a failed read ends the job, stops the motion and clears the heaters             | host and bench | #297  |
 | The budgets of `resources.md` hold over 30 minutes of a job from the card with the network up     | bench          | #170  |
+
+### Phase 9 exit criteria
+
+Phase 9 is DONE when each row below holds and is written in `09-bed-mesh.md`. A limit is written in
+its issue before it is measured. The smallest step of Z (#330) is measured first. The mesh is 4x4
+points by default and up to 7x7, interpolated bicubically, with fade. The inductive probe (#150),
+more than one stored mesh, compensation by temperature and print quality (phase 10) are not part of
+the phase.
+
+| Criterion                                                                                     | Where          | Issue |
+| --------------------------------------------------------------------------------------------- | -------------- | ----- |
+| Small Z moves add up with no loss that can be seen, and set the smallest adjustment offered   | bench          | #330  |
+| On a known mesh, Z follows the bicubic surface within 1 step, and X, Y and E are unchanged    | host           | #290  |
+| The correction shrinks with height and is zero from the fade height up                        | host           | #331  |
+| A corrected Z under zero is not refused as out of travel, and the travel limit still holds    | host           | #332  |
+| `BED_MESH_CALIBRATE`, `TESTZ`, `ACCEPT` and `ABORT` work from Mainsail and the serial console | host and bench | #333  |
+| The mesh is still there after a restart, and Mainsail shows it                                | host and bench | #334  |
+| The Z offset is adjusted from Mainsail, during a job too, and is kept when saved              | host and bench | #335  |
+| The Z steps at the probed points match the stored offsets                                     | bench          | #290  |
+| The budgets of `resources.md` hold with the correction on                                     | bench          | #336  |
 
 ## Report skeleton
 

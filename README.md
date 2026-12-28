@@ -15,7 +15,7 @@ simulation.
 
 ## Status
 
-Phase 8 (Storage and jobs) is done; no phase is open. Progress and exit criteria are in
+Phase 9 (Bed mesh) is open. Progress and exit criteria are in
 [docs/phases](docs/phases/README.md).
 
 | Works on the bench machine                                                                    |
@@ -31,7 +31,7 @@ Phase 8 (Storage and jobs) is done; no phase is open. Progress and exit criteria
 
 | Not there yet                                | Phase        |
 | -------------------------------------------- | ------------ |
-| Bed mesh, probed by hand                     | 9, proposed  |
+| Bed mesh, probed by hand                     | 9, open      |
 | A first print with filament, long soak tests | 10, proposed |
 | Input shaping                                | 11, deferred |
 | Resume of a job after a power cut            | none         |
