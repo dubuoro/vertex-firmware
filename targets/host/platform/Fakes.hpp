@@ -918,6 +918,7 @@ class FakeCardStore final : public hal::ICardStore
     bool writing = false;
     bool fail_write = false;
     bool fail_read = false;
+    int fail_after = -1;              // entries of a folder that are read before the card fails
     int reads = 0;                    // of readAt()
     std::string stuck;                // a path that is not removed
     std::function<void()> on_removed; // after each thing removed
@@ -954,13 +955,17 @@ class FakeCardStore final : public hal::ICardStore
     }
     bool nextEntry(hal::CardEntry& out) override
     {
-        if (at_ == listed_.size()) {
+        if (at_ == listed_.size() || static_cast<int>(at_) == fail_after) {
             return false;
         }
         out = listed_[at_++];
         return true;
     }
-    void closeDir() override {}
+    core::Status closeDir() override
+    {
+        const bool failed = static_cast<int>(at_) == fail_after;
+        return failed ? core::Status::IoError : core::Status::Ok;
+    }
     core::Status makeDir(const char* path) override
     {
         return folders.insert(path).second ? core::Status::Ok : core::Status::IoError;

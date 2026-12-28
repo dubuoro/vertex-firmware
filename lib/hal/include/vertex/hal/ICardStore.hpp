@@ -23,9 +23,11 @@ class ICardStore
 {
   public:
     virtual core::Status openDir(const char* path) = 0;
-    // False when there is no further entry. A name that does not fit is passed over.
+    // False when there is no further entry, or none can be read: closeDir() tells which. A name
+    // that does not fit is passed over.
     virtual bool nextEntry(CardEntry& out) = 0;
-    virtual void closeDir() = 0;
+    // IoError when a read of the folder failed: the entries given are not all of them.
+    virtual core::Status closeDir() = 0;
     virtual core::Status makeDir(const char* path) = 0;
     // What is at `path`, without its name; fails when nothing is.
     virtual core::Status find(const char* path, CardEntry& out) = 0;

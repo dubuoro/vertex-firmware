@@ -125,8 +125,7 @@ bool writeEntries(Writer& out, hal::ICardStore& card, Catalog* catalog, const ch
         }
         out.raw("}");
     }
-    card.closeDir();
-    return true;
+    return card.closeDir() == core::Status::Ok;
 }
 
 void list(hal::ICardStore& card, Catalog* catalog, const FileCall& call, const char* path,
@@ -266,7 +265,7 @@ const char* deleteTree(hal::ICardStore& card, const char* path, const std::atomi
         while (!deeper && card.nextEntry(entry)) {
             const size_t size = std::strlen(entry.name);
             if (job_active.load(std::memory_order_acquire) || length + size + 2 > sizeof at) {
-                card.closeDir();
+                (void)card.closeDir();
                 return "folder not deleted";
             }
             at[length] = '/';
@@ -275,14 +274,16 @@ const char* deleteTree(hal::ICardStore& card, const char* path, const std::atomi
             deeper = entry.folder;
             if (!deeper) {
                 if (card.remove(at) != core::Status::Ok) {
-                    card.closeDir();
+                    (void)card.closeDir();
                     return "folder not deleted";
                 }
                 changed = true;
                 toParent();
             }
         }
-        card.closeDir();
+        if (card.closeDir() != core::Status::Ok) {
+            return "folder not deleted";
+        }
         if (deeper) {
             continue;
         }

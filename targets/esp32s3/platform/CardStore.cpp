@@ -1,5 +1,6 @@
 #include "CardStore.hpp"
 
+#include <cerrno>
 #include <cstdio>
 #include <cstring>
 #include <fcntl.h>
@@ -35,7 +36,7 @@ core::Status CardStore::init()
 
 core::Status CardStore::openDir(const char* path)
 {
-    closeDir();
+    (void)closeDir();
     if (!onMount(listed_, sizeof listed_, path)) {
         return core::Status::IoError;
     }
@@ -46,8 +47,11 @@ core::Status CardStore::openDir(const char* path)
 bool CardStore::nextEntry(hal::CardEntry& out)
 {
     while (dir_ != nullptr) {
+        // A failed read and the end of the folder are both null: only the first sets errno.
+        errno = 0;
         const dirent* entry = ::readdir(dir_);
         if (entry == nullptr) {
+            failed_ = errno != 0;
             break;
         }
         const size_t length = std::strlen(entry->d_name);
@@ -69,12 +73,15 @@ bool CardStore::nextEntry(hal::CardEntry& out)
     return false;
 }
 
-void CardStore::closeDir()
+core::Status CardStore::closeDir()
 {
     if (dir_ != nullptr) {
         (void)::closedir(dir_);
         dir_ = nullptr;
     }
+    const bool failed = failed_;
+    failed_ = false;
+    return failed ? core::Status::IoError : core::Status::Ok;
 }
 
 core::Status CardStore::makeDir(const char* path)
