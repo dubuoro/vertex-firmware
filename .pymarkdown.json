@@ -1,5 +1,6 @@
 {
   "plugins": {
-    "md013": { "enabled": false }
+    "md013": { "enabled": false },
+    "md033": { "allowed_elements": "!--,![CDATA[,!DOCTYPE,h1,img" }
   }
 }

@@ -1,26 +1,43 @@
-# Vertex
+<h1 align="left"><img src="docs/assets/logo.png" alt="Vertex, 3D printer firmware" width="320"></h1>
+
+[Status](#status) · [Design](#design-in-short) · [Building](#building-and-testing) ·
+[Documentation](#documentation) · [License](#license)
 
 Firmware for a two-board 3D printer: an ESP32-S3 main board and a BTT EBB42 toolhead
 (STM32G0B1) joined by CAN. It is written from scratch in C++17: the motion planner and step
-generator, the G-code console, the web interface and the CAN link between the boards. One
-repository builds both firmware images and a host build used for tests and simulation.
+generator, the G-code console, the web interface, the jobs from the SD card and the CAN link between
+the boards. One repository builds both firmware images and a host build used for tests and
+simulation.
 
-> **This firmware cannot print yet, and it is not ready for use.** No print with filament was made.
+> **This firmware is not ready for use.** No print with filament was made.
 > Its heating and thermal protection have run on one bench machine only, with pins and part numbers
 > of that machine. Read the code and the documents before putting it on any hardware.
 
 ## Status
 
-Phase 7 (Thermal and safety) is done; no phase is open. Progress and exit criteria are in [docs/phases](docs/phases/README.md).
+Phase 8 (Storage and jobs) is done; no phase is open. Progress and exit criteria are in
+[docs/phases](docs/phases/README.md).
 
-| Works on the bench machine                                                  | Not there yet               |
-| --------------------------------------------------------------------------- | --------------------------- |
-| Planned, pausable motion of X, Y and Z, with homing and e-stop              | Printing with filament      |
-| G-code from the serial console or from Mainsail, served over Wi-Fi          | SD card, print jobs, upload |
-| CAN link to the toolhead, with its watchdog and its update over the cable   | Input shaping               |
-| The extruder in step with XYZ, with pressure advance (no filament yet)      | A first print               |
-| Extruder steps on the toolhead, within 22 us of the X steps of the main one |                             |
-| Hotend and bed held at temperature, with thermal protection and fans        |                             |
+| Works on the bench machine                                                                    |
+| --------------------------------------------------------------------------------------------- |
+| Planned, pausable motion of X, Y and Z, with homing and e-stop                                |
+| G-code from the serial console or from Mainsail, served over Wi-Fi                            |
+| Jobs from the SD card, with pause, resume and cancel, and the browser closed or not           |
+| Files of the card in Mainsail: upload, folders, rename, delete, thumbnails and estimated time |
+| CAN link to the toolhead, with its watchdog and its update over the cable                     |
+| The extruder in step with XYZ, with pressure advance (no filament yet)                        |
+| Extruder steps on the toolhead, within 22 us of the X steps of the main one                   |
+| Hotend and bed held at temperature, with thermal protection and fans                          |
+
+| Not there yet                                | Phase        |
+| -------------------------------------------- | ------------ |
+| Bed mesh, probed by hand                     | 9, proposed  |
+| A first print with filament, long soak tests | 10, proposed |
+| Input shaping                                | 11, deferred |
+| Resume of a job after a power cut            | none         |
+
+Known problems are in the [issues](https://github.com/dubuoro/vertex-firmware/issues); those left by
+the last phase are listed in its [report](docs/phases/08-storage-jobs.md).
 
 ## Design in short
 
@@ -81,6 +98,9 @@ pip install -r requirements-dev.txt
 
 Run `check_all.py` and the tests before committing. On Windows, use the interpreter that has
 `requirements-dev.txt` installed and run `pio` from PowerShell.
+
+The `esp32s3-bench` and `stm32g0-bench` environments add fault commands for bench tests and are not
+for normal use.
 
 Flashing, heating or moving the bench printer needs explicit approval.
 
