@@ -141,5 +141,5 @@ diagnostics that take RAM of their own.
 - 80,000 steps/s and above with the print path on core 1, a soak with the parser as a task of its own
   and the statistics off, a direct measurement of the whole of core 1, and the real planner and
   generator in place of the stand-in ([motion](../adr/0007-motion-architecture.md), #20).
-- The SD card that does not mount on some boots (#305), the TMC drivers that stayed silent after a watchdog
-  reset until VM was cycled, and the TMC read errors of about 0.08%: none has a cause.
+- The TMC drivers that stayed silent after a watchdog reset until VM was cycled, and the TMC read
+  errors of about 0.08%: neither has a cause.
