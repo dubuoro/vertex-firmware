@@ -107,7 +107,7 @@ core::Status Motion::submit(const float target_mm[core::AXIS_COUNT], float e_del
 
 core::Status Motion::setMesh(const BedMesh* mesh)
 {
-    if (full()) {
+    if (!idle()) {
         return core::Status::Rejected;
     }
     Request r{};
@@ -150,7 +150,7 @@ core::Status Motion::setFan(uint8_t duty)
     return requests_.push(r) ? core::Status::Ok : core::Status::Rejected;
 }
 
-core::Status Motion::setPosition(const float mm[core::AXIS_COUNT], uint8_t mask)
+core::Status Motion::setPosition(const float mm[core::AXIS_COUNT], uint8_t mask, bool raw)
 {
     if (requests_.size() >= REQUESTS) {
         return core::Status::Rejected;
@@ -160,6 +160,7 @@ core::Status Motion::setPosition(const float mm[core::AXIS_COUNT], uint8_t mask)
         r.target_mm[a] = mm[a];
     }
     r.set_mask = mask;
+    r.raw = raw;
     return requests_.push(r) ? core::Status::Ok : core::Status::Rejected;
 }
 
@@ -261,7 +262,7 @@ void Motion::takeRequests()
         } else if (r->set_mesh) {
             planner_.setMesh(r->mesh);
         } else if (r->set_mask != 0) {
-            planner_.setPosition(r->target_mm, r->set_mask);
+            planner_.setPosition(r->target_mm, r->set_mask, r->raw);
         } else if (planner_.addMove(r->target_mm, r->e_delta_mm, r->feed_mm_s, r->raw) !=
                    core::Status::Ok) {
             // The planner is full. A move stays at the head until there is room, unless a restart

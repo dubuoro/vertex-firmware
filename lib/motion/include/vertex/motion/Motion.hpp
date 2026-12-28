@@ -64,8 +64,9 @@ class Motion
     // of filament. A `raw` move takes no correction of the mesh. Rejected when the queue is full.
     [[nodiscard]] core::Status submit(const float target_mm[core::AXIS_COUNT], float e_delta_mm,
                                       float feed_mm_s, bool raw = false);
-    // State context. The mesh that corrects the moves submitted after, or none. It must be valid(),
-    // and stay as it is until another has been taken.
+    // State context. The mesh that corrects the moves submitted after, or none. Rejected unless
+    // idle(), so that no drop can lose it. It must be valid(), and stay as it is until idle() is
+    // true again after another has been set.
     [[nodiscard]] core::Status setMesh(const BedMesh* mesh);
     // State context. The job limits, for the moves submitted after; zero leaves one as it is.
     [[nodiscard]] core::Status setLimits(float velocity_mm_s, float accel_mm_s2);
@@ -77,8 +78,10 @@ class Motion
     // last one asked with nothing left to play.
     uint8_t fan() const { return fan_.load(std::memory_order_relaxed); }
     // State context, with the output stopped only. The axes of `mask` are at these positions, mm,
-    // for the moves submitted after. No step is put out.
-    [[nodiscard]] core::Status setPosition(const float mm[core::AXIS_COUNT], uint8_t mask);
+    // for the moves submitted after. No step is put out. A `raw` Z is that of the motor, not the
+    // one asked for.
+    [[nodiscard]] core::Status setPosition(const float mm[core::AXIS_COUNT], uint8_t mask,
+                                           bool raw = false);
     // State context, with the output stopped only. Queued after the moves already submitted:
     // drops what was not put out and starts the stream again at tick 0. The position is kept.
     void restart();

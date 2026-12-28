@@ -265,7 +265,7 @@ void test_a_bed_that_alternates_at_every_point_is_followed_less_closely()
     char text[48];
     std::snprintf(text, sizeof text, "worst %.3f steps", static_cast<double>(w.worst_steps));
     TEST_MESSAGE(text);
-    TEST_ASSERT_TRUE_MESSAGE(w.worst_steps < 8.0F, text); // 0.02 mm
+    TEST_ASSERT_TRUE_MESSAGE(w.worst_steps < 4.0F, text); // 0.01 mm
 }
 
 void test_a_line_that_names_no_axis_leaves_z_alone()
@@ -330,6 +330,38 @@ void test_a_dropped_move_leaves_the_z_asked_for()
     TEST_ASSERT_EQUAL_INT32(std::lround(mesh.toMotor(60.0F, 60.0F, 0.2F) * Z_STEPS), w.at[2]);
 }
 
+void test_a_dropped_raw_move_leaves_the_z_of_the_motor()
+{
+    const BedMesh mesh = warped(4);
+    planner.init(config());
+    planner.setMesh(&mesh);
+    const float up[core::AXIS_COUNT] = {HOLD, HOLD, 2.0F};
+    TEST_ASSERT_EQUAL(Status::Ok, planner.addMove(up, 0.0F, 5.0F, true));
+    motion::PlannedBlock pb;
+    TEST_ASSERT_TRUE(planner.pop(pb));
+    planner.drop();
+    TEST_ASSERT_EQUAL_FLOAT(2.0F, planner.positionMm(2));
+}
+
+// The steps are those of the move added at the first try.
+void test_a_move_refused_for_room_is_the_same_when_it_is_taken()
+{
+    const BedMesh mesh = warped(4);
+    planner.init(config());
+    planner.setMesh(&mesh);
+    Walk w;
+    TEST_ASSERT_EQUAL(Status::Ok, add(planner, 30.0F, 30.0F, 0.2F));
+    play(planner, w);
+    for (uint32_t i = 0; i < Planner::CAPACITY - 5; ++i) {
+        TEST_ASSERT_EQUAL(Status::Ok, add(planner, i % 2 == 0 ? 31.0F : 30.0F, 30.0F, 0.2F));
+    }
+    TEST_ASSERT_EQUAL(Status::Rejected, add(planner, 180.0F, 170.0F, 1.0F));
+    play(planner, w);
+    TEST_ASSERT_EQUAL(Status::Ok, add(planner, 180.0F, 170.0F, 1.0F));
+    play(planner, w);
+    TEST_ASSERT_EQUAL_INT32(std::lround(mesh.toMotor(180.0F, 170.0F, 1.0F) * Z_STEPS), w.at[2]);
+}
+
 void test_z_does_not_drift_over_many_moves()
 {
     const BedMesh mesh = warped(7);
@@ -366,6 +398,8 @@ int main(int, char**)
     RUN_TEST(test_a_line_that_names_no_axis_leaves_z_alone);
     RUN_TEST(test_a_raw_move_is_not_corrected_and_holds_the_motor);
     RUN_TEST(test_a_dropped_move_leaves_the_z_asked_for);
+    RUN_TEST(test_a_dropped_raw_move_leaves_the_z_of_the_motor);
+    RUN_TEST(test_a_move_refused_for_room_is_the_same_when_it_is_taken);
     RUN_TEST(test_z_does_not_drift_over_many_moves);
     return UNITY_END();
 }

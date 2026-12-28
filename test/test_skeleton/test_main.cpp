@@ -1143,6 +1143,41 @@ void test_a_homing_of_x_keeps_z_with_a_mesh()
     TEST_ASSERT_EQUAL_INT64(20, rig.endstops.at(2));
 }
 
+// Declared where M114 says it is, the head stays there at the next line.
+void test_a_declared_z_is_the_one_asked_for_with_a_mesh()
+{
+    Rig rig;
+    const motion::BedMesh mesh = slope(-0.5F, -0.5F);
+    rig.boot();
+    TEST_ASSERT_EQUAL(Status::Ok, rig.motion.setMesh(&mesh));
+    typeAndWait(rig, "G1 X20 Z0 F6000");
+    finishMoves(rig);
+    TEST_ASSERT_EQUAL_INT64(-40, rig.endstops.at(2));
+    typeAndWait(rig, "M998 Z0");
+    typeAndWait(rig, "G1 X30 Z0 F6000");
+    finishMoves(rig);
+    TEST_ASSERT_EQUAL_INT64(-40, rig.endstops.at(2));
+}
+
+void test_a_pause_with_a_mesh_ends_on_the_surface_and_takes_no_other_mesh()
+{
+    Rig rig;
+    const motion::BedMesh mesh = slope(-0.5F, 0.5F);
+    rig.boot();
+    TEST_ASSERT_EQUAL(Status::Ok, rig.motion.setMesh(&mesh));
+    typeAndWait(rig, "G1 X200 Z0 F6000");
+    rig.run(50);
+    TEST_ASSERT_EQUAL(Status::Rejected, rig.motion.setMesh(nullptr));
+    rig.console.type("M25");
+    rig.run(50);
+    TEST_ASSERT_TRUE(rig.motion.pauseState() == motion::PauseState::Held);
+    TEST_ASSERT_EQUAL(Status::Rejected, rig.motion.setMesh(nullptr));
+    rig.console.type("M24");
+    rig.run(2);
+    finishMoves(rig);
+    TEST_ASSERT_EQUAL_INT64(40, rig.endstops.at(2));
+}
+
 void test_a_cancelled_job_keeps_the_z_asked_for_with_a_mesh()
 {
     Rig rig;
@@ -5418,6 +5453,8 @@ int main()
     RUN_TEST(test_a_retraction_after_a_failed_homing_moves_no_axis);
     RUN_TEST(test_a_mesh_takes_the_motor_under_zero_and_the_travel_still_holds);
     RUN_TEST(test_a_homing_of_x_keeps_z_with_a_mesh);
+    RUN_TEST(test_a_declared_z_is_the_one_asked_for_with_a_mesh);
+    RUN_TEST(test_a_pause_with_a_mesh_ends_on_the_surface_and_takes_no_other_mesh);
     RUN_TEST(test_a_cancelled_job_keeps_the_z_asked_for_with_a_mesh);
     RUN_TEST(test_e_past_the_longest_line_is_refused_on_a_move_of_the_axes_too);
     RUN_TEST(test_an_estop_drops_the_e_not_yet_taken);

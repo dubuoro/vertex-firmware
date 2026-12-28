@@ -867,7 +867,9 @@ core::Status MainBoard::declarePosition(const gcode::Command& command)
     if (configured != core::Status::Ok) {
         return configured;
     }
-    const core::Status set = ports_.motion.setPosition(command.value_mm, command.axis_mask);
+    // As with a move, no mesh while an axis is not homed.
+    const bool raw = (facets_.homed_mask | command.axis_mask) != (1U << core::AXIS_COUNT) - 1U;
+    const core::Status set = ports_.motion.setPosition(command.value_mm, command.axis_mask, raw);
     if (set != core::Status::Ok) {
         return set;
     }
@@ -1081,7 +1083,7 @@ void MainBoard::advanceHoming()
             // it.
             position_mm_[axis] = config_.axes[axis].min_mm;
             const core::Status set =
-                ports_.motion.setPosition(position_mm_, static_cast<uint8_t>(1U << axis));
+                ports_.motion.setPosition(position_mm_, static_cast<uint8_t>(1U << axis), true);
             if (set != core::Status::Ok) {
                 dropHeld();
                 endMove();
@@ -1106,7 +1108,7 @@ void MainBoard::advanceHoming()
         float target[core::AXIS_COUNT] = {NAN, NAN, NAN};
         at[axis] = leg.start_mm;
         target[axis] = leg.target_mm;
-        core::Status status = ports_.motion.setPosition(at, static_cast<uint8_t>(1U << axis));
+        core::Status status = ports_.motion.setPosition(at, static_cast<uint8_t>(1U << axis), true);
         if (status == core::Status::Ok) {
             status = ports_.motion.submit(target, 0.0F, leg.feed_mm_s, true);
         }

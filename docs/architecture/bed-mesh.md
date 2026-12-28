@@ -20,6 +20,9 @@ edge.
   line that names an axis takes Z to its place.
 - A homing is not corrected, and neither is a move with an axis not homed. A homing leaves the axes it does not
   search where they are.
+- `M998` declares the Z asked for, once the three axes are homed with it. Before that, and at the
+  switch of a homing, it is the Z of the motor.
+- A mesh is set or removed only with no move under way or held.
 - A job that is cancelled leaves as its position the Z that the steps put out stand for.
 
 ## 3. Not decided

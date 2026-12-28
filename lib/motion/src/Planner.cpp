@@ -44,6 +44,7 @@ void Planner::init(const core::MachineConfig& config)
     fan_ = 0;
     z_mm_ = 0.0F;
     mesh_ = nullptr;
+    corrected_ = false;
     for (uint8_t a = 0; a < core::AXIS_COUNT; ++a) {
         const core::AxisConfig& axis = config.axes[a];
         position_[a] = 0;
@@ -61,14 +62,27 @@ void Planner::init(const core::MachineConfig& config)
     e_rem_ = 0.0F;
 }
 
-void Planner::setPosition(const float mm[core::AXIS_COUNT], uint8_t mask)
+int32_t Planner::motorZ(int32_t x, int32_t y, float z_mm) const
+{
+    const float mm = mesh_->toMotor(static_cast<float>(x) / steps_per_mm_[0],
+                                    static_cast<float>(y) / steps_per_mm_[1], z_mm);
+    return static_cast<int32_t>(std::lround(mm * steps_per_mm_[Z]));
+}
+
+void Planner::setPosition(const float mm[core::AXIS_COUNT], uint8_t mask, bool raw)
 {
     for (uint8_t a = 0; a < core::AXIS_COUNT; ++a) {
         if ((mask & (1U << a)) != 0) {
             position_[a] = static_cast<int32_t>(std::lround(mm[a] * steps_per_mm_[a]));
         }
     }
-    z_mm_ = (mask & (1U << Z)) != 0 ? mm[Z] : z_mm_;
+    if ((mask & (1U << Z)) != 0) {
+        z_mm_ = mm[Z];
+        corrected_ = mesh_ != nullptr && !raw;
+        if (corrected_) {
+            position_[Z] = motorZ(position_[0], position_[1], z_mm_);
+        }
+    }
 }
 
 void Planner::setLimits(float velocity_mm_s, float accel_mm_s2)
@@ -95,12 +109,6 @@ core::Status Planner::addMove(const float target_mm[core::AXIS_COUNT], float e_d
     }
     const float z_mm = std::isnan(target_mm[Z]) ? z_mm_ : target_mm[Z];
     const bool corrected = mesh_ != nullptr && named && !raw;
-    // The Z of the motor for a Z asked for over a place in steps of X and Y.
-    const auto motorZ = [this](int32_t x, int32_t y, float asked_mm) {
-        const float mm = mesh_->toMotor(static_cast<float>(x) / steps_per_mm_[0],
-                                        static_cast<float>(y) / steps_per_mm_[1], asked_mm);
-        return static_cast<int32_t>(std::lround(mm * steps_per_mm_[Z]));
-    };
     if (corrected) {
         target[Z] = motorZ(target[0], target[1], z_mm);
     }
@@ -117,6 +125,7 @@ core::Status Planner::addMove(const float target_mm[core::AXIS_COUNT], float e_d
     if (!axes_move && delta[E_LANE] == 0) {
         e_rem_ = e_rem;
         z_mm_ = z_mm;
+        corrected_ = named ? corrected : corrected_;
         return core::Status::Ok;
     }
     const float length = axes_move ? std::sqrt(length2)
@@ -156,6 +165,7 @@ core::Status Planner::addMove(const float target_mm[core::AXIS_COUNT], float e_d
         position_[a] = target[a];
     }
     z_mm_ = z_mm;
+    corrected_ = named ? corrected : corrected_;
     return core::Status::Ok;
 }
 
@@ -397,7 +407,8 @@ void Planner::drop()
             position_[a] -= b.steps[a] < 0 ? -rest : rest;
         }
     }
-    z_mm_ = mesh_ != nullptr ? mesh_->fromMotor(motorMm(0), motorMm(1), motorMm(Z)) : motorMm(Z);
+    z_mm_ = mesh_ != nullptr && corrected_ ? mesh_->fromMotor(motorMm(0), motorMm(1), motorMm(Z))
+                                           : motorMm(Z);
     discard();
     have_last_ = false;
     e_rem_ = 0.0F;

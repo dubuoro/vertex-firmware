@@ -63,7 +63,8 @@ class Planner
     // While braking, the next piece of the brake, or false once it has stopped.
     bool pop(PlannedBlock& out);
     // Takes the axes of `mask` as being at these positions, mm. With no block held only.
-    void setPosition(const float mm[core::AXIS_COUNT], uint8_t mask);
+    // Z is that of the motor when `raw`, as at a switch, or else the one asked for.
+    void setPosition(const float mm[core::AXIS_COUNT], uint8_t mask, bool raw = false);
     // Drops every block held, popped or not. The position stays at the end of the last move added.
     void discard();
     // With a brake stopped and all of it put out: drops what was not, and the position is where
@@ -91,6 +92,8 @@ class Planner
   private:
     static constexpr uint8_t Z = 2;
 
+    // The steps of Z for a Z asked for over a place in steps of X and Y, with a mesh set.
+    int32_t motorZ(int32_t x, int32_t y, float z_mm) const;
     float motorMm(uint8_t axis) const
     {
         return static_cast<float>(position_[axis]) / steps_per_mm_[axis];
@@ -113,6 +116,7 @@ class Planner
     int32_t position_[core::AXIS_COUNT] = {}; // of the motors
     float z_mm_ = 0.0F;                       // the Z asked for
     const BedMesh* mesh_ = nullptr;
+    bool corrected_ = false; // the steps of Z carry the correction
     float steps_per_mm_[core::AXIS_COUNT] = {};
     float max_speed_[core::AXIS_COUNT] = {}; // the lower of the axis limit and the step rate
     float max_accel_[core::AXIS_COUNT] = {};
