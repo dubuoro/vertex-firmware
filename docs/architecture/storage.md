@@ -104,6 +104,7 @@ at once; a further one is refused.
   control character. Names that start with a point are not listed and are not uploaded.
 - An upload is written to `.upload.part` and renamed when whole, over a file of that name. A cut, a
   refusal or a write error removes it. A reset leaves it, and the next upload writes over it.
+- A client that asks with `Expect: 100-continue` is told to go on as soon as its headers are read.
 - A transfer of under 10 KB in 10 s is cut, as it holds the turn of the others.
 - An upload is taken, and a download sent, at 150 KB/s at most: the card task waits between pieces,
   since core 0 has no time left for an upload at full speed ([resources](resources.md) §3).

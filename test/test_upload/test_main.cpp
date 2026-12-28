@@ -6,6 +6,7 @@
 
 #include "../../targets/host/platform/Fakes.hpp"
 #include "vertex/web/Catalog.hpp"
+#include "vertex/web/Expect.hpp"
 #include "vertex/web/Pace.hpp"
 #include "vertex/web/Upload.hpp"
 
@@ -255,6 +256,79 @@ void test_only_multipart_with_a_boundary_is_taken()
     TEST_ASSERT_FALSE(rig.upload.begin(longest.c_str()));
 }
 
+// How often a request, read `step` bytes at a time, is told to go on.
+int told(web::Expect& expect, const std::string& request, size_t step = 128, int id = 1)
+{
+    int count = 0;
+    for (size_t at = 0; at < request.size(); at += step) {
+        count += expect.feed(id, request.data() + at, std::min(step, request.size() - at)) ? 1 : 0;
+    }
+    return count;
+}
+
+const std::string POST = "POST /server/files/upload HTTP/1.1\r\nHost: a\r\n";
+const std::string EXPECTS = POST + "Expect: 100-continue\r\nContent-Length: 9\r\n\r\n";
+
+void test_a_client_that_waits_is_told_once_wherever_the_reads_are_cut()
+{
+    for (size_t step = 1; step <= EXPECTS.size(); ++step) {
+        web::Expect expect;
+        expect.begin(1);
+        TEST_ASSERT_EQUAL(1, told(expect, EXPECTS, step));
+        // The next request of the connection is its own.
+        TEST_ASSERT_EQUAL(0, told(expect, POST + "\r\n", step));
+        TEST_ASSERT_EQUAL(1, told(expect, EXPECTS, step));
+    }
+}
+
+void test_a_client_is_told_only_at_the_end_of_the_headers()
+{
+    web::Expect expect;
+    expect.begin(1);
+    TEST_ASSERT_FALSE(expect.feed(1, EXPECTS.data(), EXPECTS.size() - 1));
+    TEST_ASSERT_TRUE(expect.feed(1, "\n", 1));
+}
+
+void test_the_header_is_taken_in_any_case_and_spacing()
+{
+    for (const char* header : {"expect:100-continue", "EXPECT: \t100-Continue \t"}) {
+        web::Expect expect;
+        expect.begin(1);
+        TEST_ASSERT_EQUAL_MESSAGE(1, told(expect, POST + header + "\r\n\r\n"), header);
+    }
+}
+
+void test_other_headers_are_not_taken_for_it()
+{
+    for (const char* header :
+         {"X-Expect: 100-continue", "Expect: 100-continued", "Expect: 100-contin",
+          "Expect : 100-continue", "Expect: 100 -continue", "A: Expect: 100-continue", "Expect:"}) {
+        web::Expect expect;
+        expect.begin(1);
+        TEST_ASSERT_EQUAL_MESSAGE(0, told(expect, POST + header + "\r\n\r\n"), header);
+    }
+}
+
+void test_a_client_that_already_sends_the_body_is_not_told()
+{
+    web::Expect expect;
+    expect.begin(1);
+    TEST_ASSERT_EQUAL(0, told(expect, EXPECTS + "body", SIZE_MAX));
+}
+
+// A request cut after the header leaves nothing to the next, nor to a descriptor used again.
+void test_a_request_cut_short_leaves_nothing_to_another_connection()
+{
+    const std::string cut = POST + "Expect: 100-continue\r\n";
+    web::Expect expect;
+    expect.begin(1);
+    TEST_ASSERT_EQUAL(0, told(expect, cut));
+    TEST_ASSERT_EQUAL(0, told(expect, POST + "\r\n", 128, 2));
+    TEST_ASSERT_EQUAL(0, told(expect, cut, 128, 2));
+    expect.begin(2);
+    TEST_ASSERT_EQUAL(0, told(expect, POST + "\r\n", 128, 2));
+}
+
 } // namespace
 
 int main(int, char**)
@@ -272,5 +346,11 @@ int main(int, char**)
     RUN_TEST(test_the_file_replaced_is_forgotten);
     RUN_TEST(test_a_transfer_is_held_to_150_kb_a_second);
     RUN_TEST(test_only_multipart_with_a_boundary_is_taken);
+    RUN_TEST(test_a_client_that_waits_is_told_once_wherever_the_reads_are_cut);
+    RUN_TEST(test_a_client_is_told_only_at_the_end_of_the_headers);
+    RUN_TEST(test_the_header_is_taken_in_any_case_and_spacing);
+    RUN_TEST(test_other_headers_are_not_taken_for_it);
+    RUN_TEST(test_a_client_that_already_sends_the_body_is_not_told);
+    RUN_TEST(test_a_request_cut_short_leaves_nothing_to_another_connection);
     return UNITY_END();
 }

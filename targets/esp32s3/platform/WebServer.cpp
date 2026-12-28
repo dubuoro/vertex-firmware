@@ -16,6 +16,7 @@
 
 #include "Network.hpp"
 #include "vertex/web/Clients.hpp"
+#include "vertex/web/Expect.hpp"
 #include "vertex/web/Origin.hpp"
 #include "vertex/web/Session.hpp"
 
@@ -114,6 +115,8 @@ class Server final : public web::ISink
     }
 
     httpd_handle_t handle = nullptr;
+    TaskHandle_t task = nullptr; // of the server, written once, before the first request
+    web::Expect expect;
     CardTask& card;
     std::atomic<bool> queued{false};
 
@@ -221,10 +224,51 @@ int sendNow(httpd_handle_t, int fd, const char* data, size_t length, int)
     return sent ? static_cast<int>(length) : HTTPD_SOCK_ERR_FAIL;
 }
 
+// The receive of the server, which does not export it.
+int receiveNow(httpd_handle_t, int fd, char* data, size_t length, int flags)
+{
+    const ssize_t got = ::recv(fd, data, length, flags);
+    if (got < 0) {
+        return errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR ? HTTPD_SOCK_ERR_TIMEOUT
+                                                                         : HTTPD_SOCK_ERR_FAIL;
+    }
+    return static_cast<int>(got);
+}
+
+// The server calls no handler before the first byte of a body, so a client that waits for a 100 to
+// send it is told here. Untold, curl waits 1 s, as long as the server does before its 408, and no
+// e-stop is read meanwhile (#309).
+int receiveRequest(httpd_handle_t handle, int fd, char* data, size_t length, int flags)
+{
+    static constexpr char CONTINUE[] = "HTTP/1.1 100 Continue\r\n\r\n";
+    const int got = receiveNow(handle, fd, data, length, flags);
+    Server& server = serverOf(handle);
+    // The card task reads the bodies through here too, on the other core.
+    if (got > 0 && xTaskGetCurrentTaskHandle() == server.task &&
+        server.expect.feed(fd, data, static_cast<size_t>(got)) &&
+        sendNow(handle, fd, CONTINUE, sizeof CONTINUE - 1, 0) < 0) {
+        return HTTPD_SOCK_ERR_FAIL;
+    }
+    return got;
+}
+
+// A connection, before its first request.
+esp_err_t onConnect(httpd_handle_t handle, int fd)
+{
+    Server& server = serverOf(handle);
+    if (server.task == nullptr) {
+        server.task = xTaskGetCurrentTaskHandle();
+    }
+    server.expect.begin(fd);
+    return httpd_sess_set_recv_override(handle, fd, receiveRequest);
+}
+
 esp_err_t onOpen(httpd_req_t* request)
 {
     const int fd = httpd_req_to_sockfd(request);
-    if (httpd_sess_set_send_override(request->handle, fd, sendNow) != ESP_OK) {
+    // No header comes after this one.
+    if (httpd_sess_set_send_override(request->handle, fd, sendNow) != ESP_OK ||
+        httpd_sess_set_recv_override(request->handle, fd, receiveNow) != ESP_OK) {
         return ESP_FAIL;
     }
     // The server sends a frame in two parts, and the second is held for the acknowledgement of the
@@ -297,6 +341,7 @@ core::Status startWebServer(web::IMachine& machine, CardTask& card, const hal::I
     config.send_wait_timeout = 1;
     config.global_user_ctx = &server;
     config.global_user_ctx_free_fn = keep;
+    config.open_fn = onConnect;
     config.close_fn = onClose;
     config.uri_match_fn = httpd_uri_match_wildcard;
 
