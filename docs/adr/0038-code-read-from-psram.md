@@ -46,6 +46,9 @@ Not taken:
 ## Consequences
 
 - Core 0 meets its budget with the page loading during an upload.
+- The step stream is not made worse. The same job from the card, 277 s on X and Y with no heat, gave every
+  step expected with the code in either place; the longest fill was 50 us in both, and the longest pass
+  824 us against 988 us, one run each. 40,000 steps/s on three axes was not measured.
 - Thirteen stops from the browser under that load, with the network losing frames: twelve were answered in
   7 to 138 ms and one in 1,045 ms, against a limit of 200 ms. In that one the board said `ESTOP` as late, so
   the request reached it late. A frame lost on the way from the PC fits; its retransmissions were recorded
