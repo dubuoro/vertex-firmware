@@ -35,7 +35,10 @@ class Motion
     static constexpr uint32_t PARTS = 64;     // prepared parts waiting for the interrupt
     static constexpr uint32_t CUT_FILLS = 4;  // buffers between the one being written and a cut
     static constexpr uint32_t BRAKE_ROOM = 8; // parts kept free for the brake
-    static constexpr uint32_t E_BATCH = 32;   // steps of E in one push
+    // Parts with E that wait for the sink. It may take nothing during a brake, which is at most all
+    // that the planner holds.
+    static constexpr uint32_t E_PARTS = PARTS - BRAKE_ROOM + Planner::CAPACITY;
+    static constexpr uint32_t E_BATCH = 32; // steps of E in one push
 
     // The E steps of a part still to be handed to the sink: those under `limit`, from k_next on.
     struct EPart
@@ -50,7 +53,7 @@ class Motion
     struct Store
     {
         Block queue[Planner::CAPACITY];
-        EPart e_parts[PARTS];
+        EPart e_parts[E_PARTS];
     };
     explicit Motion(Store& store) : planner_(store.queue), e_parts_(store.e_parts) {}
 
@@ -165,7 +168,7 @@ class Motion
     void followFan();
     void cut();
     void finishBrake();
-    EPart& ePart(uint32_t i) { return e_parts_[(e_head_ + i) % PARTS]; }
+    EPart& ePart(uint32_t i) { return e_parts_[(e_head_ + i) % E_PARTS]; }
     void emitE();
     bool smoothPartWaits(); // a part of a job with an advance, not followed yet
     void emitSmooth(uint64_t horizon);
@@ -225,7 +228,7 @@ class Motion
     uint8_t fan_before_ = 0; // the one before it, for a pause that cuts that part off
     uint64_t fan_tick_ = 0;
     bool fan_waits_ = false;
-    EPart (&e_parts_)[PARTS];
+    EPart (&e_parts_)[E_PARTS];
     uint32_t e_head_ = 0;
     uint32_t e_count_ = 0;
     bool e_run_ = false; // the sink has steps of a run that is not ended

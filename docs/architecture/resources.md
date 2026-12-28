@@ -16,7 +16,8 @@ measurements are in [ADR 0037](../adr/0037-main-board-resources-soaked.md), the
   `configMAX_PRIORITIES - 2`, a stack of 4,096 B, woken every 1 ms tick. It prepares up to 64
   parts and up to 32 ms ahead of the buffer being written, and the fill reads them with integers
   only. Its state and the prepared parts take 47,768 B of internal RAM, from the linker map; the
-  queue of the planner and the E parts, 49,664 B, are in PSRAM (§3.2).
+  queue of the planner and the E parts, 146,880 B, are in PSRAM (§3.2). The list of the E parts holds
+  312: the 56 of a stream whose sink takes nothing, and a brake over all that the planner holds.
 - **Core 0 runs the network and the rest**: WiFi, lwIP, the HTTP and WebSocket server,
   and the CAN node (TWAI). WiFi and lwIP allocate from the heap while they run; rule 5 of
   `CLAUDE.md` holds for the code of the project, not for theirs.
