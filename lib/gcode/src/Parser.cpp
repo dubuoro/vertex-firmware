@@ -126,6 +126,10 @@ constexpr Code CODES[] = {
     {"SDCARD_PRINT_FILE", CommandType::PrintFile},
     {"CANCEL_PRINT", CommandType::CancelPrint},
     {"SDCARD_RESET_FILE", CommandType::ResetFile},
+    {"BED_MESH_CALIBRATE", CommandType::MeshCalibrate},
+    {"TESTZ", CommandType::MeshTest},
+    {"ACCEPT", CommandType::MeshAccept},
+    {"ABORT", CommandType::MeshAbort},
     {"EXCLUDE_OBJECT_DEFINE", CommandType::Ignored},
     {"EXCLUDE_OBJECT_START", CommandType::Ignored},
     {"EXCLUDE_OBJECT_END", CommandType::Ignored},
@@ -357,6 +361,84 @@ core::Status parsePrintFile(const char* p, Command& out)
     return validPath(out.path) ? core::Status::Ok : core::Status::ParseError;
 }
 
+// PROBE_COUNT=5 or PROBE_COUNT=5,4. The PROFILE that the web interface sends is not used: there is
+// one mesh.
+core::Status parseMeshCalibrate(const char* p, Command& out)
+{
+    while (*p != '\0' && *p != ';') {
+        if (isSpace(*p)) {
+            ++p;
+            continue;
+        }
+        char key[NAME_CAPACITY] = {};
+        uint8_t length = 0;
+        while (!endsWord(*p) && *p != '=' && length + 1U < NAME_CAPACITY) {
+            key[length++] = upper(*p++);
+        }
+        if (*p++ != '=') {
+            return core::Status::ParseError;
+        }
+        if (same(key, "PROFILE")) {
+            const bool quoted = *p == '"';
+            p += quoted ? 1 : 0;
+            while (*p != '\0' && (quoted ? *p != '"' : !endsWord(*p))) {
+                ++p;
+            }
+            if (quoted && *p++ != '"') {
+                return core::Status::ParseError;
+            }
+            continue;
+        }
+        if (!same(key, "PROBE_COUNT")) {
+            return core::Status::Unsupported;
+        }
+        const auto count = [&p](uint8_t& points) {
+            points = isDigit(*p) ? static_cast<uint8_t>(*p++ - '0') : uint8_t{0};
+            return points >= MESH_MIN_POINTS && points <= MESH_MAX_POINTS;
+        };
+        if (!count(out.points[0])) {
+            return core::Status::ParseError;
+        }
+        out.points[1] = out.points[0];
+        if (*p == ',') {
+            ++p;
+            if (!count(out.points[1])) {
+                return core::Status::ParseError;
+            }
+        }
+        if (!endsWord(*p)) {
+            return core::Status::ParseError;
+        }
+    }
+    return core::Status::Ok;
+}
+
+// TESTZ Z=-0.05, or Z= with one of the signs `-`, `--`, `+` and `++`.
+core::Status parseMeshTest(const char* p, Command& out)
+{
+    while (isSpace(*p)) {
+        ++p;
+    }
+    if (upper(*p) != 'Z' || p[1] != '=') {
+        return core::Status::ParseError;
+    }
+    p += 2;
+    const char sign = *p;
+    const bool twice = sign != '\0' && p[1] == sign;
+    if ((sign == '-' || sign == '+') && endsWord(p[twice ? 2 : 1])) {
+        const Bisect one = sign == '-' ? Bisect::Down : Bisect::Up;
+        const Bisect all = sign == '-' ? Bisect::DownAll : Bisect::UpAll;
+        out.bisect = twice ? all : one;
+        p += twice ? 2 : 1;
+    } else if (!parseNumber(p, out.value_mm[2])) {
+        return core::Status::ParseError;
+    }
+    while (isSpace(*p)) {
+        ++p;
+    }
+    return *p == '\0' || *p == ';' ? core::Status::Ok : core::Status::ParseError;
+}
+
 // The words of a G or M code.
 core::Status parseWords(const char* p, Command& out)
 {
@@ -470,8 +552,15 @@ core::Status parse(const char* p, Command& out)
             if (code.type == CommandType::Ignored || code.type == CommandType::SaveState ||
                 code.type == CommandType::RestoreState || code.type == CommandType::HeatersOff ||
                 code.type == CommandType::SaveConfig || code.type == CommandType::CancelPrint ||
-                code.type == CommandType::ResetFile) {
+                code.type == CommandType::ResetFile || code.type == CommandType::MeshAccept ||
+                code.type == CommandType::MeshAbort) {
                 return core::Status::Ok;
+            }
+            if (code.type == CommandType::MeshCalibrate) {
+                return parseMeshCalibrate(p, out);
+            }
+            if (code.type == CommandType::MeshTest) {
+                return parseMeshTest(p, out);
             }
             if (code.type == CommandType::PrintFile) {
                 return parsePrintFile(p, out);

@@ -124,7 +124,7 @@ void test_unsupported_words_are_named_as_such()
     Command c;
     TEST_ASSERT_EQUAL(Status::Unsupported, gcode::parseLine("G29", c));
     TEST_ASSERT_EQUAL(Status::Unsupported, gcode::parseLine("M600", c));
-    TEST_ASSERT_EQUAL(Status::Unsupported, gcode::parseLine("BED_MESH_CALIBRATE", c));
+    TEST_ASSERT_EQUAL(Status::Unsupported, gcode::parseLine("BED_MESH_CLEAR", c));
 }
 
 void test_malformed_lines_are_parse_errors()
@@ -252,6 +252,48 @@ void test_the_two_lines_of_a_pressure_advance()
         TEST_ASSERT_EQUAL_MESSAGE(Status::Ok, parseLine(line, c), line);
         TEST_ASSERT_EQUAL_MESSAGE(CommandType::Ignored, c.type, line);
     }
+}
+
+void test_the_lines_of_a_mesh_probed_by_hand()
+{
+    Command c;
+    TEST_ASSERT_EQUAL(Status::Ok, parseLine("BED_MESH_CALIBRATE PROFILE=\"my bed\"", c));
+    TEST_ASSERT_EQUAL(CommandType::MeshCalibrate, c.type);
+    TEST_ASSERT_EQUAL_UINT8(4, c.points[0]);
+    TEST_ASSERT_EQUAL_UINT8(4, c.points[1]);
+    TEST_ASSERT_EQUAL(Status::Ok, parseLine("BED_MESH_CALIBRATE PROBE_COUNT=7", c));
+    TEST_ASSERT_EQUAL_UINT8(7, c.points[0]);
+    TEST_ASSERT_EQUAL_UINT8(7, c.points[1]);
+    TEST_ASSERT_EQUAL(Status::Ok, parseLine("bed_mesh_calibrate probe_count=2,5 PROFILE=a", c));
+    TEST_ASSERT_EQUAL_UINT8(2, c.points[0]);
+    TEST_ASSERT_EQUAL_UINT8(5, c.points[1]);
+    for (const char* line :
+         {"BED_MESH_CALIBRATE PROBE_COUNT=1", "BED_MESH_CALIBRATE PROBE_COUNT=8",
+          "BED_MESH_CALIBRATE PROBE_COUNT=44", "BED_MESH_CALIBRATE PROBE_COUNT=4,",
+          "BED_MESH_CALIBRATE PROBE_COUNT=", "BED_MESH_CALIBRATE PROFILE=\"a", "TESTZ", "TESTZ Z",
+          "TESTZ Z=", "TESTZ Z=x", "TESTZ Z=+-", "TESTZ Z=---", "TESTZ Z=-0.1 X"}) {
+        TEST_ASSERT_EQUAL_MESSAGE(Status::ParseError, parseLine(line, c), line);
+    }
+    TEST_ASSERT_EQUAL(Status::Unsupported, parseLine("BED_MESH_CALIBRATE METHOD=auto", c));
+    using gcode::Bisect;
+    const std::pair<const char*, Bisect> signs[] = {{"TESTZ Z=-", Bisect::Down},
+                                                    {"TESTZ Z=--", Bisect::DownAll},
+                                                    {"TESTZ Z=+ ; up", Bisect::Up},
+                                                    {"testz z=++", Bisect::UpAll}};
+    for (const auto& sign : signs) {
+        TEST_ASSERT_EQUAL_MESSAGE(Status::Ok, parseLine(sign.first, c), sign.first);
+        TEST_ASSERT_EQUAL_MESSAGE(CommandType::MeshTest, c.type, sign.first);
+        TEST_ASSERT_TRUE_MESSAGE(sign.second == c.bisect, sign.first);
+    }
+    TEST_ASSERT_EQUAL(Status::Ok, parseLine("TESTZ Z=-0.05", c));
+    TEST_ASSERT_TRUE(c.bisect == Bisect::None);
+    TEST_ASSERT_EQUAL_FLOAT(-0.05F, c.value_mm[2]);
+    TEST_ASSERT_EQUAL(Status::Ok, parseLine("TESTZ Z=+0.1", c));
+    TEST_ASSERT_EQUAL_FLOAT(0.1F, c.value_mm[2]);
+    TEST_ASSERT_EQUAL(Status::Ok, parseLine("ACCEPT", c));
+    TEST_ASSERT_EQUAL(CommandType::MeshAccept, c.type);
+    TEST_ASSERT_EQUAL(Status::Ok, parseLine("ABORT", c));
+    TEST_ASSERT_EQUAL(CommandType::MeshAbort, c.type);
 }
 
 void test_the_two_lines_of_the_part_cooler()
@@ -514,6 +556,7 @@ int main()
     RUN_TEST(test_g4_waits_p_milliseconds_or_s_seconds);
     RUN_TEST(test_job_limits_and_the_speed_factor);
     RUN_TEST(test_the_two_lines_of_a_pressure_advance);
+    RUN_TEST(test_the_lines_of_a_mesh_probed_by_hand);
     RUN_TEST(test_the_two_lines_of_the_part_cooler);
     RUN_TEST(test_fan_and_slicer_lines_are_ignored_by_name);
     RUN_TEST(test_the_temperature_lines_are_read);

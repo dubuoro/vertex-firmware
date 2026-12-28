@@ -67,8 +67,18 @@ while they are searched. A board with no switches wired refuses `G28`. `M998 X Y
 within the travel, declares where the named axes are and marks them homed, without a step: it
 stands in for homing where the switches are not wired.
 
+`BED_MESH_CALIBRATE`, from `IDLE` with the three axes homed, makes the board `ACTIVE` with activity
+`PROBING` until the last point is accepted or `ABORT` is given and the nozzle has been lifted
+([bed mesh](bed-mesh.md) §3). Between its moves the board is at rest in that same state, with the
+drivers on and the flash interlock held. `TESTZ`, `ACCEPT` and `ABORT` wait for the move before them, and
+are refused outside a probing. Besides them it takes `M112`, `M104`, `M140`, `TURN_OFF_HEATERS`,
+`M105`, `M114`, `M115` and the lines that change only the modes of a console; any other is `!! busy`. A
+lost driver ends it, at rest too. A toolhead lost during one of its moves is a stop, as in any
+move; at rest `TESTZ` and `ACCEPT` are refused until it is back, and `ABORT` ends the probing with the nozzle
+where it is.
+
 A driver that lost its supply takes the marks of all axes with it and disables the drivers. The
-three drivers are asked for `GSTAT` before a move from `IDLE`, when a `G1` move ends, on `M24` with
+three drivers are asked for `GSTAT` before a move from `IDLE` and each one of a probing, when a `G1` move ends, on `M24` with
 the move held and on `M998`, and one every 100 ms in turn whenever they are set up and the latch is
 not set, at rest or moving. One that restarted or shut itself down is lost at once, one that does not
 answer after three reads in a row. It is reported with `!! driver`: a move from rest is refused, and
@@ -89,7 +99,7 @@ the machine.
 
 The console answers a line with `ok` when it is taken. One line at a time waits ([ADR
 0020](../adr/0020-console-flow-control.md)): a move for room in the queue, `M400`, `G4`, `M84`,
-`G28` and `M109` for the moves to end, and `M109` then for the temperature. Meanwhile `M112`, `M25`,
+`G28`, `BED_MESH_CALIBRATE` and `M109` for the moves to end, and `M109` then for the temperature. Meanwhile `M112`, `M25`,
 `M24`, `M105` and `TURN_OFF_HEATERS` act at once and any other line is answered `!! busy`, except
 the lines that change only the modes of the other console. An e-stop, a lost driver or a failed
 homing drops the line that waits. A driver lost while `M109` waits for the temperature also clears

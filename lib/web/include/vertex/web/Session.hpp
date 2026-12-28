@@ -93,6 +93,7 @@ class Session
     bool restore_ = false; // the saved modes are to be restored
     bool busy_ = false;    // a script of this message was refused as busy: the console is told
     bool down_ = false;    // as last told: the board shut down or in error
+    ProbeView probe_{};    // as last seen: a change is pushed at once
     uint8_t unowned_ = 0;  // answers still to come that no script waits for
 
     char reply_[REPLY] = {};

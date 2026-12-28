@@ -4,6 +4,7 @@
 #include <cstring>
 
 #include "vertex/app/config_validation.hpp"
+#include "vertex/app/fixed_text.hpp"
 #include "vertex/app/job_text.hpp"
 #include "vertex/app/state_table.hpp"
 #include "vertex/proto/Messages.hpp"
@@ -17,75 +18,6 @@ namespace
 {
 
 constexpr size_t LINE_CAPACITY = 96;
-// One driver is asked this often, at rest or moving, in turn: each one every three periods (#133).
-constexpr core::Ticks DRIVER_READ_PERIOD(200'000); // 100 ms
-
-const char* errorText(core::Status status)
-{
-    switch (status) {
-    case core::Status::ParseError:
-        return "!! parse";
-    case core::Status::Unsupported:
-        return "!! unsupported";
-    case core::Status::Rejected:
-        return "!! rejected";
-    case core::Status::TravelLimitsRange:
-        return "!! travel";
-    case core::Status::NotHomed:
-        return "!! not homed";
-    case core::Status::HomingFailed:
-        return "!! homing";
-    case core::Status::ToolheadLinkDown:
-        return "!! toolhead link down";
-    case core::Status::HotendTargetRange:
-        return "!! hotend target over 245";
-    case core::Status::BedTargetRange:
-        return "!! bed target too high";
-    case core::Status::ToolheadEstop:
-        return "!! toolhead in estop";
-    case core::Status::ToolheadError:
-        return "!! toolhead in error";
-    case core::Status::ToolheadNotSynced:
-        return "!! toolhead not synced";
-    case core::Status::IoError:
-    case core::Status::DriverReply:
-    case core::Status::DriverMismatch:
-    case core::Status::DriverReset:
-        return "!! driver";
-    case core::Status::SpeedRange:
-        return "!! speed";
-    default:
-        return "!! error";
-    }
-}
-
-// `value` with `decimals` places and at least one digit before the point; returns the end.
-char* writeFixed(char* at, float value, uint8_t decimals)
-{
-    float scale = 1.0F;
-    for (uint8_t i = 0; i < decimals; ++i) {
-        scale *= 10.0F;
-    }
-    // Clamped: a G92 may name any number, and the cast below must hold it.
-    float magnitude = value < 0.0F ? -value : value;
-    magnitude = magnitude < 1.0e6F ? magnitude : 1.0e6F;
-    const uint32_t scaled = static_cast<uint32_t>(magnitude * scale + 0.5F);
-    if (value < 0.0F && scaled != 0) {
-        *at++ = '-';
-    }
-    char digits[10];
-    uint8_t count = 0;
-    for (uint32_t rest = scaled; count < decimals + 1U || rest != 0; rest /= 10) {
-        digits[count++] = static_cast<char>('0' + rest % 10);
-    }
-    while (count > 0) {
-        if (count == decimals) {
-            *at++ = '.';
-        }
-        *at++ = digits[--count];
-    }
-    return at;
-}
 
 const char* updateText(UpdateError error)
 {
@@ -376,8 +308,8 @@ void MainBoard::stopForStream(proto::StreamStop reason)
     // As a lost driver of this board (safety §2): no e-stop, and at rest too (#241).
     if (reason == proto::StreamStop::DriverLost) {
         driverLost();
-        if (underway()) {
-            endMove();
+        if (state_ == core::TopState::Active) {
+            endMove(); // a probing at rest too
         }
         notify("!! toolhead driver lost");
         return;
@@ -677,7 +609,7 @@ bool MainBoard::homing() const
 
 bool MainBoard::underway() const
 {
-    return moving() || homing();
+    return moving() || homing() || (probing() && probe_moving_);
 }
 
 core::Status MainBoard::startMove(const gcode::Command& command)
@@ -993,14 +925,20 @@ core::Status MainBoard::resumeMove()
     return ports_.motion.resume();
 }
 
+void MainBoard::stopStream()
+{
+    stopOutput();
+    ports_.endstops.disarm();
+    ports_.motion.restart();
+    stream_started_ = false;
+    probe_moving_ = false;
+}
+
 // The output stopped, the queue and what is held dropped, back to IDLE.
 void MainBoard::endMove()
 {
     homing_.cancel();
-    ports_.endstops.disarm();
-    stopOutput();
-    ports_.motion.restart();
-    stream_started_ = false;
+    stopStream();
     facets_.activity = core::Activity::None;
     apply(core::Event::Done);
 }
@@ -1023,8 +961,8 @@ void MainBoard::pollDrivers()
     // The latch again: a stop that came during the read ends the move as ESTOP, not as IDLE.
     if (driver != core::Status::Ok && !ports_.latch.tripped()) {
         driverLost();
-        if (underway()) {
-            endMove();
+        if (state_ == core::TopState::Active) {
+            endMove(); // a probing at rest too
         }
         notify(errorText(driver));
     }
@@ -1064,10 +1002,7 @@ void MainBoard::pollHoming()
         }
         return;
     }
-    stopOutput();
-    ports_.endstops.disarm();
-    ports_.motion.restart();
-    stream_started_ = false;
+    stopStream();
     advanceHoming();
 }
 
@@ -1140,6 +1075,10 @@ void MainBoard::finishMoveIfDone()
     } else if (ports_.motion.idle()) {
         // Done when the last pulse has left the ring, not when it was last written. A ring that
         // drained is done even if the output stopped since: nothing was lost.
+        if (probing()) {
+            finishProbeMove();
+            return;
+        }
         endMove();
         const core::Status drivers = checkDrivers();
         if (drivers != core::Status::Ok) {
@@ -1152,10 +1091,11 @@ void MainBoard::finishMoveIfDone()
 }
 
 // Released only once the move is over and the stream reads as stopped, so an abort from an
-// interrupt releases nothing.
+// interrupt releases nothing. A probing keeps it between its moves.
 void MainBoard::releaseMotionIfStopped()
 {
-    if (motion_claimed_ && !underway() && !ports_.steps.running() && !(bed_.target() > 0.0F)) {
+    if (motion_claimed_ && !underway() && !probing() && !ports_.steps.running() &&
+        !(bed_.target() > 0.0F)) {
         ports_.interlock.releaseMotion();
         motion_claimed_ = false;
     }
@@ -1236,6 +1176,7 @@ void MainBoard::dispatch(const gcode::Command& command)
     // A file does not reset, rewrite or recalibrate the board that reads it.
     if (from_job && (command.type == gcode::CommandType::SaveConfig ||
                      command.type == gcode::CommandType::PidCalibrate ||
+                     command.type == gcode::CommandType::MeshCalibrate ||
                      command.type == gcode::CommandType::ToolheadUpdate ||
                      command.type == gcode::CommandType::ToolheadReset ||
                      command.type == gcode::CommandType::SetPosition)) {
@@ -1244,6 +1185,10 @@ void MainBoard::dispatch(const gcode::Command& command)
     }
     if (jobActive() && !from_job) {
         runOperatorLine(command);
+        return;
+    }
+    if (probing() && !takenWhileProbing(command.type)) {
+        reply("!! busy");
         return;
     }
     // While a line waits, only what stops or restarts the motion passes it, and the modes of the
@@ -1299,7 +1244,13 @@ bool MainBoard::mustWait(const gcode::Command& command) const
     case gcode::CommandType::Home:
     case gcode::CommandType::HotendWait:
     case gcode::CommandType::BedWait:
+    case gcode::CommandType::MeshCalibrate:
         return underway();
+    case gcode::CommandType::MeshTest:
+    case gcode::CommandType::MeshAccept:
+    case gcode::CommandType::MeshAbort:
+        // Idle too: a mesh is refused until the motion context has taken the end of the last move.
+        return probing() && (probe_moving_ || !ports_.motion.idle());
     default:
         // Nothing else joins a homing, which sets the positions itself.
         return homing();
@@ -1354,6 +1305,18 @@ void MainBoard::perform(gcode::Command command)
         if (status == core::Status::Ok) {
             interpreter_.clearOffset(command.axis_mask);
         }
+        break;
+    case gcode::CommandType::MeshCalibrate:
+        status = startProbing(command);
+        break;
+    case gcode::CommandType::MeshTest:
+        status = testMesh(command);
+        break;
+    case gcode::CommandType::MeshAccept:
+        status = acceptPoint();
+        break;
+    case gcode::CommandType::MeshAbort:
+        status = abortProbing();
         break;
     case gcode::CommandType::Dwell:
         if (ports_.latch.tripped()) {

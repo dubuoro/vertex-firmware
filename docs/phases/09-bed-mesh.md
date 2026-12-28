@@ -11,6 +11,10 @@ A mesh probed by hand, stored and compensated in Z. The exit criteria are in [th
 - The correction of Z in the planner, bicubic, with fade, and the travel limit on the Z asked for
   (#290, #331, #332, [ADR 0040](../adr/0040-bed-mesh-in-the-planner.md)).
 
+- The mesh probed by hand, on the host: `BED_MESH_CALIBRATE`, `TESTZ`, `ACCEPT`, `ABORT` and the object
+  `manual_probe` that the dialog of Mainsail reads (#333). The board stays in `PROBING` from the
+  first move to the last. It was not run on the machine.
+
 ## Measurements
 
 Host, 400 steps/mm on Z, 16 places along each block, on diagonals and sides of the bed.

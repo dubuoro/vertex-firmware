@@ -23,6 +23,17 @@ struct JobView
     char message[96] = {};
 };
 
+// A mesh being probed by hand: the present height and the nearest ones tried around it.
+struct ProbeView
+{
+    bool active = false;
+    float z = 0.0F;
+    bool has_lower = false;
+    float lower = 0.0F;
+    bool has_upper = false;
+    float upper = 0.0F;
+};
+
 // What the interface shows of the machine, read at one moment.
 struct Snapshot
 {
@@ -43,6 +54,7 @@ struct Snapshot
     float bed_power = 0.0F;
     float bed_max_target_c = 0.0F;
     JobView job_view;
+    ProbeView probe;
 };
 
 // The machine as the web layer sees it, implemented by the composition root. No call blocks.
