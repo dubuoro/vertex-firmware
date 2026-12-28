@@ -56,6 +56,13 @@ struct Rig
     char notice[512] = {};
 };
 
+void fillFolder(host::FakeCardStore& card)
+{
+    card.folders = {"dir", "dir/deep", "dir/deep/er", "other"};
+    card.files = {{"dir/.hidden", "x"},  {"dir/a", "x"}, {"dir/deep/b", "x"},
+                  {"dir/deep/er/c", ""}, {"dir/z", "x"}, {"directory.gcode", "x"}};
+}
+
 void test_a_folder_is_listed_without_its_hidden_names()
 {
     Rig rig;
@@ -99,6 +106,20 @@ void test_a_folder_of_100_is_listed_whole_and_one_too_large_is_an_error()
     }
     rig.list("gcodes");
     ASSERT_HOLDS(rig.reply, "\"error\":{\"code\":400,\"message\":\"folder too large\"}");
+}
+
+// A card that was pulled must not look like an empty one.
+void test_a_folder_that_fails_to_be_read_is_an_error()
+{
+    Rig rig;
+    fillFolder(rig.card);
+    for (const int read : {0, 2}) {
+        rig.card.fail_after = read;
+        rig.list("gcodes/dir");
+        ASSERT_HOLDS(rig.reply, "\"error\":{\"code\":400,\"message\":\"folder not read\"}");
+        rig.call(web::FileCall::Kind::DeleteDir, "gcodes/dir");
+        ASSERT_HOLDS(rig.reply, "\"message\":\"folder not deleted\"");
+    }
 }
 
 void test_a_path_outside_the_root_is_refused()
@@ -153,13 +174,6 @@ void test_a_file_is_deleted_and_told()
         rig.refused("400");
     }
     TEST_ASSERT_EQUAL(1, rig.card.folders.size());
-}
-
-void fillFolder(host::FakeCardStore& card)
-{
-    card.folders = {"dir", "dir/deep", "dir/deep/er", "other"};
-    card.files = {{"dir/.hidden", "x"},  {"dir/a", "x"}, {"dir/deep/b", "x"},
-                  {"dir/deep/er/c", ""}, {"dir/z", "x"}, {"directory.gcode", "x"}};
 }
 
 void test_a_folder_is_deleted_with_what_it_holds()
@@ -347,6 +361,7 @@ int main(int, char**)
     RUN_TEST(test_a_folder_is_listed_without_its_hidden_names);
     RUN_TEST(test_the_space_of_a_large_card_does_not_wrap);
     RUN_TEST(test_a_folder_of_100_is_listed_whole_and_one_too_large_is_an_error);
+    RUN_TEST(test_a_folder_that_fails_to_be_read_is_an_error);
     RUN_TEST(test_a_path_outside_the_root_is_refused);
     RUN_TEST(test_a_folder_is_made_and_told);
     RUN_TEST(test_no_folder_is_made_during_a_job);

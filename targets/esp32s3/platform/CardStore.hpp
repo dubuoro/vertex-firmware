@@ -19,7 +19,7 @@ class CardStore final : public hal::ICardStore
 
     core::Status openDir(const char* path) override;
     bool nextEntry(hal::CardEntry& out) override;
-    void closeDir() override;
+    core::Status closeDir() override;
     core::Status makeDir(const char* path) override;
     core::Status find(const char* path, hal::CardEntry& out) override;
     core::Status remove(const char* path) override;
@@ -45,6 +45,7 @@ class CardStore final : public hal::ICardStore
 
     DIR* dir_ = nullptr;
     char listed_[PATH] = {}; // the folder of dir_
+    bool failed_ = false;    // a read of dir_
     int file_ = -1;          // the temporary file
     int read_ = -1;          // the file of openFile()
     uint8_t* block_ = nullptr;
