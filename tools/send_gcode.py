@@ -8,7 +8,7 @@ It moves the machine. Ctrl-C sends M25, which brakes the move and holds it.
 import sys
 import time
 
-# The board drops a longer line without an answer (IConsole, 96 bytes with the terminator).
+# The board refuses a longer command (IConsole, 96 bytes with the terminator).
 MAX_LINE = 95
 
 

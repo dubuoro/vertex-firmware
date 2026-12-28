@@ -293,8 +293,12 @@ bool Console::readLine(char* out, size_t capacity)
 {
     char c = 0;
     while (usb_serial_jtag_read_bytes(&c, 1, 0) == 1) {
-        if (line_.push(c, out, capacity)) {
+        const core::Line line = line_.push(c, out, capacity);
+        if (line == core::Line::Ready) {
             return true;
+        }
+        if (line == core::Line::TooLong) {
+            writeLine("!! line too long"); // a sender waits for an answer to every command
         }
     }
     return false;
