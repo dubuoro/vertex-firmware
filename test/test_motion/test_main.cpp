@@ -1086,6 +1086,58 @@ void test_a_pause_with_a_full_sink_still_brakes()
     TEST_ASSERT_TRUE(s.edges[0][n - 1] - s.edges[0][n - 2] > 1000); // 250 at full speed
 }
 
+// A path of parts of 0.1 mm with E, up to 100 mm/s. The sink stops taking 95 turns before the
+// pause, with near all the parts kept for a stream that moves, and takes again once the brake has
+// ended.
+void runLongBrake(float accel, uint32_t brake_parts)
+{
+    constexpr uint32_t TOTAL = 600;
+    Recorder r;
+    engine.init(config(), &r);
+    TEST_ASSERT_EQUAL(Status::Ok, engine.setLimits(0.0F, accel));
+    Stream s;
+    uint32_t sent = 0;
+    const auto step = [&] {
+        while (sent < TOTAL && feed(static_cast<float>(sent + 1U) * 0.1F, 0.0125F) == Status::Ok) {
+            ++sent;
+        }
+        turn(s);
+    };
+    while (s.edges[0].size() < 2000U) {
+        step();
+    }
+    r.full = true;
+    for (uint32_t i = 0; i < 95; ++i) {
+        step();
+    }
+    TEST_ASSERT_FALSE(engine.starved());
+    const size_t moving = s.edges[0].size();
+    engine.pause();
+    for (uint32_t i = 0; i < 2'000 && engine.pauseState() == PauseState::Braking; ++i) {
+        step();
+    }
+    TEST_ASSERT_FALSE(engine.starved());
+    TEST_ASSERT_TRUE(engine.pauseState() == PauseState::Held);
+    const size_t n = s.edges[0].size();
+    TEST_ASSERT_TRUE(n - moving >= brake_parts * 8U);
+    TEST_ASSERT_TRUE(s.edges[0][n - 1] - s.edges[0][n - 2] > 1000); // 250 at full speed
+    r.full = false;
+    TEST_ASSERT_EQUAL(Status::Ok, engine.resume());
+    for (uint32_t i = 0; i < 100'000 && (sent < TOTAL || !engine.idle()); ++i) {
+        step();
+    }
+    TEST_ASSERT_TRUE(engine.idle());
+    TEST_ASSERT_FALSE(engine.starved());
+    TEST_ASSERT_EQUAL_UINT32(TOTAL * 8U, s.edges[0].size());
+    TEST_ASSERT_EQUAL_UINT32(TOTAL, r.ticks.size());
+}
+
+void test_a_brake_of_many_parts_with_a_full_sink_runs_to_its_end()
+{
+    runLongBrake(2000.0F, 20);
+    runLongBrake(200.0F, 200); // most of what the planner holds
+}
+
 void test_no_allocation_in_service_or_fill()
 {
     engine.init(config());
@@ -1237,6 +1289,7 @@ int main()
     RUN_TEST(test_no_sink_still_moves);
     RUN_TEST(test_short_segments_with_e_survive_a_pass_3_6_milliseconds_late);
     RUN_TEST(test_a_pause_with_a_full_sink_still_brakes);
+    RUN_TEST(test_a_brake_of_many_parts_with_a_full_sink_runs_to_its_end);
     RUN_TEST(test_no_allocation_in_service_or_fill);
     RUN_TEST(test_pause_holds_and_resume_keeps_the_count);
     RUN_TEST(test_pause_brakes_within_the_ring_and_the_acceleration);
