@@ -1,6 +1,6 @@
 # 0008. Main-board resources: the whole print path on core 1, and budgets measured by a soak
 
-Status: Proposed
+Status: Superseded by 0037
 Date: 2026-11-21
 Related: #22, #12, [ADR 0002](0002-step-generation.md), [ADR 0007](0007-motion-architecture.md),
 [phase 0 report](../phases/00-spikes.md)
