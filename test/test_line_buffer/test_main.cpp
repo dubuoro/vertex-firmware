@@ -94,7 +94,17 @@ void a_comment_beyond_the_limit_is_cut()
     TEST_ASSERT_TRUE(last(buffer, "G1 X100  ;long\n", out, sizeof out) == Line::Ready);
     TEST_ASSERT_EQUAL_STRING("G1 X100", out);
     // A blank past the limit does not hide the word that follows it.
-    TEST_ASSERT_TRUE(last(buffer, "G1 X100 Y1;\n", out, sizeof out) == Line::TooLong);
+    TEST_ASSERT_TRUE(last(buffer, "G1 X100 Y1 ;\n", out, sizeof out) == Line::TooLong);
+}
+
+// `SDCARD_PRINT_FILE FILENAME=a;b.gcode` cut at its `;` would print another file.
+void a_semicolon_inside_a_word_does_not_start_a_comment()
+{
+    LineBuffer<16> buffer;
+    char out[8] = {};
+    TEST_ASSERT_TRUE(last(buffer, "F=aaaaa;v2\n", out, sizeof out) == Line::TooLong);
+    TEST_ASSERT_TRUE(last(buffer, "F=a;aaaaaa\n", out, sizeof out) == Line::TooLong);
+    TEST_ASSERT_TRUE(last(buffer, ";comment only\n", out, sizeof out) == Line::Ready);
 }
 
 } // namespace
@@ -112,5 +122,6 @@ int main()
     RUN_TEST(a_line_with_a_nul_is_discarded_and_not_cut_short);
     RUN_TEST(a_line_too_long_is_said_once_and_the_next_one_is_read);
     RUN_TEST(a_comment_beyond_the_limit_is_cut);
+    RUN_TEST(a_semicolon_inside_a_word_does_not_start_a_comment);
     return UNITY_END();
 }

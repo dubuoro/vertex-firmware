@@ -13,9 +13,10 @@ enum class Line : uint8_t {
 };
 
 // Assembles the lines of hal::IConsole from received characters. A line ends at CR or LF and an
-// empty one is skipped. What does not fit is cut when it is comment; a line that does not fit
-// otherwise is TooLong and discarded whole, as a cut line is another command. One holding a NUL
-// is discarded unsaid.
+// empty one is skipped. What does not fit is cut when it is comment,
+// which here is a `;` at the start or after a blank: a file name may hold one (gcode §3); a line
+// that does not fit otherwise is TooLong and discarded whole, as a cut line is another command. One
+// holding a NUL is discarded unsaid.
 template <size_t N>
 class LineBuffer
 {
@@ -24,7 +25,8 @@ class LineBuffer
     [[nodiscard]] Line push(char c, char* out, size_t capacity)
     {
         if (c != '\n' && c != '\r') {
-            comment_ = comment_ || c == ';';
+            comment_ = comment_ || (c == ';' && after_blank_);
+            after_blank_ = c == ' ' || c == '\t';
             if (c == '\0') {
                 nul_ = true;
             } else if (length_ < N && length_ + 1 < capacity) {
@@ -48,6 +50,7 @@ class LineBuffer
         comment_ = false;
         too_long_ = false;
         nul_ = false;
+        after_blank_ = true;
         return line;
     }
 
@@ -57,6 +60,7 @@ class LineBuffer
     bool comment_ = false;
     bool too_long_ = false;
     bool nul_ = false;
+    bool after_blank_ = true; // the start of a line counts
 };
 
 } // namespace vertex::core
