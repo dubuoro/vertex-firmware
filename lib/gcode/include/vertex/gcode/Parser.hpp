@@ -45,10 +45,19 @@ enum class CommandType : uint8_t {
     PrintFile,       // SDCARD_PRINT_FILE: start a job from the file at `path`
     CancelPrint,     // CANCEL_PRINT: end the job
     ResetFile,       // SDCARD_RESET_FILE: forget the job that ended
+    MeshCalibrate,   // BED_MESH_CALIBRATE: probe a mesh of `points` by hand
+    MeshTest,        // TESTZ: try another height, by value_mm[2] or as `bisect` says
+    MeshAccept,      // ACCEPT: keep the height and go to the next point
+    MeshAbort,       // ABORT: end the probing without a mesh
     Ignored,         // slicer lines; `name` says which
 };
 
+// The heights TESTZ names by a sign: half way to the nearest one tried on that side, or all of it.
+enum class Bisect : uint8_t { None, Down, DownAll, Up, UpAll };
+
 constexpr uint8_t AXES = 3;
+constexpr uint8_t MESH_MIN_POINTS = 2;
+constexpr uint8_t MESH_MAX_POINTS = 7;
 constexpr uint8_t NAME_CAPACITY = 32;
 constexpr uint8_t PATH_CAPACITY = 96; // a line of the board is shorter
 
@@ -68,9 +77,11 @@ struct Command
     float accel_mm_s2 = 0.0F;
     float percent = 0.0F;
     float advance_s = 0.0F;
-    uint8_t fan_duty = 0;          // 0 to 255
-    float celsius = 0.0F;          // a temperature target, 0 for off
-    bool bed = false;              // the heater of a PID_CALIBRATE
+    uint8_t fan_duty = 0; // 0 to 255
+    float celsius = 0.0F; // a temperature target, 0 for off
+    bool bed = false;     // the heater of a PID_CALIBRATE
+    Bisect bisect = Bisect::None;
+    uint8_t points[2] = {4, 4};    // of a mesh, X and Y
     char name[NAME_CAPACITY] = {}; // the first word, upper case
     char path[PATH_CAPACITY] = {}; // of SDCARD_PRINT_FILE, from the root of the card
 };

@@ -1199,6 +1199,294 @@ void test_a_cancelled_job_keeps_the_z_asked_for_with_a_mesh()
     TEST_ASSERT_EQUAL_INT64(80, rig.endstops.at(2));
 }
 
+namespace
+{
+
+// Runs until the move of the probing has ended and its lines are out.
+void settle(Rig& rig)
+{
+    rig.run(2);
+    for (uint32_t i = 0; i < 20'000 && !rig.motion.idle(); ++i) {
+        rig.run(1);
+    }
+    rig.run(2);
+}
+
+void probeLine(Rig& rig, const char* line)
+{
+    rig.console.type(line);
+    settle(rig);
+}
+
+void startProbing(Rig& rig, const char* line = "BED_MESH_CALIBRATE PROBE_COUNT=2")
+{
+    rig.boot();
+    probeLine(rig, line);
+    TEST_ASSERT_EQUAL(TopState::Active, rig.main.state());
+    TEST_ASSERT_EQUAL(core::Activity::Probing, rig.main.facets().activity);
+}
+
+// From Z 5 to near the bed: 1 mm, and then steps of 0.2.
+void lowerTo(Rig& rig, int fifths)
+{
+    for (int i = 0; i < 4; ++i) {
+        probeLine(rig, "TESTZ Z=-1");
+    }
+    for (int i = 5; i > fifths; --i) {
+        probeLine(rig, "TESTZ Z=-0.2");
+    }
+}
+
+} // namespace
+
+// Four points in a snake, each at a height of its own, and the new mesh is in use (#333).
+void test_a_mesh_probed_by_hand_is_in_use_after_its_last_point()
+{
+    Rig rig;
+    startProbing(rig);
+    TEST_ASSERT_TRUE(rig.console.wrote("// bed mesh: point 1 of 4"));
+    TEST_ASSERT_EQUAL_STRING("// Z position: ?????? --> 5.000 <-- ??????",
+                             rig.console.lastOutput());
+    const int32_t x[] = {20, 200, 200, 20};
+    const int32_t y[] = {20, 20, 200, 200};
+    const int fifths[] = {-1, 1, 2, 0};
+    for (int i = 0; i < 4; ++i) {
+        TEST_ASSERT_EQUAL_INT64(x[i] * 80, rig.endstops.at(0));
+        TEST_ASSERT_EQUAL_INT64(y[i] * 80, rig.endstops.at(1));
+        TEST_ASSERT_EQUAL_INT64(400, rig.endstops.at(2));
+        lowerTo(rig, fifths[i]);
+        TEST_ASSERT_EQUAL_INT64(fifths[i] * 16, rig.endstops.at(2));
+        TEST_ASSERT_EQUAL(core::Activity::Probing, rig.main.facets().activity);
+        probeLine(rig, "ACCEPT");
+    }
+    TEST_ASSERT_EQUAL_STRING("// bed mesh: done", rig.console.lastOutput());
+    TEST_ASSERT_EQUAL(TopState::Idle, rig.main.state());
+    TEST_ASSERT_FALSE(rig.main.probeInfo().active);
+    TEST_ASSERT_EQUAL_FLOAT(5.0F, rig.main.position(2));
+    TEST_ASSERT_EQUAL(Status::Ok, rig.interlock.claimFlash());
+    rig.interlock.releaseFlash();
+    for (int i = 0; i < 4; ++i) {
+        char line[48];
+        std::snprintf(line, sizeof line, "G1 X%ld Y%ld Z0 F6000", static_cast<long>(x[i]),
+                      static_cast<long>(y[i]));
+        typeAndWait(rig, line);
+        finishMoves(rig);
+        TEST_ASSERT_EQUAL_INT64(fifths[i] * 16, rig.endstops.at(2));
+    }
+}
+
+void test_testz_is_held_to_the_range_and_to_small_steps_near_the_bed()
+{
+    Rig rig;
+    startProbing(rig);
+    probeLine(rig, "TESTZ Z=0.1");
+    TEST_ASSERT_EQUAL_STRING("!! travel", rig.console.lastOutput());
+    probeLine(rig, "ACCEPT");
+    TEST_ASSERT_EQUAL_STRING("!! travel", rig.console.lastOutput());
+    probeLine(rig, "TESTZ Z=-4.5");
+    TEST_ASSERT_EQUAL_STRING("!! descent over 0.2 mm", rig.console.lastOutput());
+    TEST_ASSERT_EQUAL_INT64(400, rig.endstops.at(2));
+    lowerTo(rig, 5);
+    probeLine(rig, "TESTZ Z=-1");
+    TEST_ASSERT_EQUAL_STRING("!! descent over 0.2 mm", rig.console.lastOutput());
+    TEST_ASSERT_EQUAL_INT64(80, rig.endstops.at(2));
+    for (int i = 0; i < 10; ++i) {
+        probeLine(rig, "TESTZ Z=-0.2");
+    }
+    TEST_ASSERT_EQUAL_INT64(-80, rig.endstops.at(2));
+    probeLine(rig, "TESTZ Z=-0.05");
+    TEST_ASSERT_EQUAL_STRING("!! travel", rig.console.lastOutput());
+    probeLine(rig, "TESTZ Z=-");
+    TEST_ASSERT_EQUAL_STRING("!! travel", rig.console.lastOutput());
+    TEST_ASSERT_EQUAL_INT64(-80, rig.endstops.at(2));
+    probeLine(rig, "ACCEPT");
+    TEST_ASSERT_EQUAL_FLOAT(5.0F, rig.main.probeInfo().z);
+}
+
+void test_the_signs_of_testz_halve_the_way_to_the_nearest_height()
+{
+    Rig rig;
+    startProbing(rig);
+    lowerTo(rig, 1);
+    probeLine(rig, "TESTZ Z=-");
+    TEST_ASSERT_EQUAL_INT64(0, rig.endstops.at(2));
+    probeLine(rig, "TESTZ Z=+");
+    TEST_ASSERT_EQUAL_INT64(8, rig.endstops.at(2));
+    TEST_ASSERT_EQUAL_STRING("// Z position: 0.000 --> 0.100 <-- 0.200", rig.console.lastOutput());
+    probeLine(rig, "TESTZ Z=-");
+    TEST_ASSERT_EQUAL_INT64(4, rig.endstops.at(2));
+    probeLine(rig, "TESTZ Z=++");
+    TEST_ASSERT_EQUAL_INT64(8, rig.endstops.at(2));
+    probeLine(rig, "TESTZ Z=--");
+    TEST_ASSERT_EQUAL_INT64(4, rig.endstops.at(2));
+    const auto probe = rig.main.probeInfo();
+    TEST_ASSERT_TRUE(probe.active && probe.has_lower && probe.has_upper);
+    TEST_ASSERT_FLOAT_WITHIN(1e-4F, 0.0F, probe.lower);
+    TEST_ASSERT_FLOAT_WITHIN(1e-4F, 0.05F, probe.z);
+    TEST_ASSERT_FLOAT_WITHIN(1e-4F, 0.1F, probe.upper);
+    // More heights than are kept: the near ones are not the ones forgotten.
+    for (int i = 0; i < 40; ++i) {
+        probeLine(rig, "TESTZ Z=-0.01");
+    }
+    probeLine(rig, "TESTZ Z=+");
+    TEST_ASSERT_FLOAT_WITHIN(1e-3F, -0.345F, rig.main.probeInfo().z);
+}
+
+// Every height is reached from above, with the play of the screw on one side.
+void test_a_way_up_passes_the_height_and_comes_back()
+{
+    Rig rig;
+    startProbing(rig);
+    lowerTo(rig, 1);
+    rig.console.type("TESTZ Z=0.1");
+    int64_t highest = 0;
+    rig.run(2);
+    for (uint32_t i = 0; i < 2'000 && !rig.motion.idle(); ++i) {
+        rig.run(1);
+        highest = rig.endstops.at(2) > highest ? rig.endstops.at(2) : highest;
+    }
+    rig.run(2);
+    TEST_ASSERT_INT64_WITHIN(2, 64, highest);
+    TEST_ASSERT_EQUAL_INT64(24, rig.endstops.at(2));
+}
+
+void test_abort_lifts_and_keeps_the_mesh_in_use()
+{
+    Rig rig;
+    const motion::BedMesh before = slope(-0.5F, -0.5F);
+    rig.boot();
+    TEST_ASSERT_EQUAL(Status::Ok, rig.motion.setMesh(&before));
+    rig.run(1);
+    probeLine(rig, "BED_MESH_CALIBRATE PROBE_COUNT=2");
+    lowerTo(rig, 1);
+    TEST_ASSERT_EQUAL_INT64(16, rig.endstops.at(2)); // the bed itself, not corrected
+    probeLine(rig, "ACCEPT");
+    lowerTo(rig, 0);
+    probeLine(rig, "ABORT");
+    TEST_ASSERT_EQUAL_STRING("// bed mesh: aborted", rig.console.lastOutput());
+    TEST_ASSERT_EQUAL(TopState::Idle, rig.main.state());
+    TEST_ASSERT_EQUAL_INT64(400, rig.endstops.at(2));
+    typeAndWait(rig, "G1 X100 Z0 F6000");
+    finishMoves(rig);
+    TEST_ASSERT_EQUAL_INT64(-40, rig.endstops.at(2));
+}
+
+void test_a_probing_starts_only_homed_and_at_rest_and_its_lines_only_in_it()
+{
+    Rig rig;
+    rig.boot(false);
+    probeLine(rig, "BED_MESH_CALIBRATE");
+    TEST_ASSERT_EQUAL_STRING("!! not homed", rig.console.lastOutput());
+    for (const char* line : {"TESTZ Z=-0.1", "ACCEPT", "ABORT"}) {
+        probeLine(rig, line);
+        TEST_ASSERT_EQUAL_STRING_MESSAGE("!! rejected", rig.console.lastOutput(), line);
+    }
+    TEST_ASSERT_EQUAL(TopState::Idle, rig.main.state());
+    rig.job_file.content = "BED_MESH_CALIBRATE\n";
+    typeAndWait(rig, "M998 X0 Y0 Z0");
+    rig.console.type("SDCARD_PRINT_FILE FILENAME=a.gcode");
+    rig.run(10);
+    TEST_ASSERT_TRUE(rig.main.jobResult() == core::JobResult::Error);
+    TEST_ASSERT_EQUAL(TopState::Idle, rig.main.state());
+}
+
+void test_a_probing_takes_no_other_motion_and_keeps_the_flash_locked_at_rest()
+{
+    Rig rig;
+    startProbing(rig);
+    for (const char* line :
+         {"G1 X1 F600", "G28", "M84", "M998 Z0", "M25", "M24", "G92 Z0", "M400", "SAVE_CONFIG",
+          "UPDATE_TOOLHEAD", "BED_MESH_CALIBRATE", "SDCARD_PRINT_FILE FILENAME=a.gcode"}) {
+        rig.web.type(line);
+        rig.run(2);
+        TEST_ASSERT_EQUAL_STRING_MESSAGE("!! busy", rig.web.lastOutput(), line);
+    }
+    for (const char* line : {"M104 S0", "M114", "G90"}) {
+        typeAndWait(rig, line);
+    }
+    TEST_ASSERT_TRUE(rig.interlock.claimFlash() != Status::Ok);
+    TEST_ASSERT_EQUAL(core::Activity::Probing, rig.main.facets().activity);
+    TEST_ASSERT_TRUE(rig.main_drivers.enabled());
+}
+
+void test_a_driver_lost_at_rest_ends_the_probing()
+{
+    Rig rig;
+    startProbing(rig);
+    lowerTo(rig, 1);
+    rig.tmc.powerCycle(1);
+    rig.run(100);
+    TEST_ASSERT_EQUAL(TopState::Idle, rig.main.state());
+    TEST_ASSERT_FALSE(rig.main.probeInfo().active);
+    TEST_ASSERT_EQUAL_UINT8(0, rig.main.facets().homed_mask);
+    TEST_ASSERT_TRUE(rig.console.wrote("!! driver"));
+}
+
+void test_a_toolhead_lost_at_rest_leaves_abort_as_the_way_out()
+{
+    Rig rig;
+    startProbing(rig);
+    lowerTo(rig, 1);
+    rig.tool_mute = true;
+    rig.run(100);
+    TEST_ASSERT_EQUAL(core::Activity::Probing, rig.main.facets().activity);
+    for (const char* line : {"TESTZ Z=-0.1", "ACCEPT"}) {
+        probeLine(rig, line);
+        TEST_ASSERT_EQUAL_STRING_MESSAGE("!! toolhead link down", rig.console.lastOutput(), line);
+    }
+    probeLine(rig, "ABORT");
+    TEST_ASSERT_EQUAL_STRING("ok", rig.console.lastOutput());
+    TEST_ASSERT_TRUE(rig.console.wrote("// bed mesh: aborted"));
+    TEST_ASSERT_EQUAL(TopState::Idle, rig.main.state());
+    TEST_ASSERT_EQUAL_INT64(16, rig.endstops.at(2));
+    TEST_ASSERT_EQUAL(Status::Ok, rig.interlock.claimFlash());
+}
+
+void test_a_toolhead_lost_in_a_move_of_the_probing_is_a_stop()
+{
+    Rig rig;
+    rig.boot();
+    rig.console.type("BED_MESH_CALIBRATE PROBE_COUNT=2");
+    rig.run(3);
+    rig.tool_mute = true;
+    for (uint32_t i = 0; i < 100 && !rig.main_latch.tripped(); ++i) {
+        rig.run(1);
+    }
+    TEST_ASSERT_TRUE(rig.main_latch.tripped());
+    rig.run(2);
+    TEST_ASSERT_EQUAL(TopState::Estop, rig.main.state());
+}
+
+void test_an_estop_ends_the_probing()
+{
+    Rig rig;
+    startProbing(rig);
+    rig.console.type("TESTZ Z=-1");
+    rig.run(3);
+    rig.console.type("M112");
+    rig.run(3);
+    TEST_ASSERT_EQUAL(TopState::Estop, rig.main.state());
+    TEST_ASSERT_EQUAL(core::Activity::None, rig.main.facets().activity);
+    TEST_ASSERT_FALSE(rig.main.probeInfo().active);
+    TEST_ASSERT_FALSE(rig.main_drivers.enabled());
+}
+
+// The last ACCEPT waits for the move before it, and must not come before the motion takes a mesh.
+void test_an_accept_typed_during_the_move_is_kept_for_its_end()
+{
+    Rig rig;
+    startProbing(rig);
+    for (int i = 0; i < 4; ++i) {
+        lowerTo(rig, 1);
+        rig.console.type("TESTZ Z=-0.2");
+        rig.run(1);
+        rig.console.type("ACCEPT"); // the last one passes to the motion a mesh
+        settle(rig);
+        settle(rig);
+    }
+    TEST_ASSERT_EQUAL_STRING("// bed mesh: done", rig.console.lastOutput());
+}
+
 void test_e_past_the_longest_line_is_refused_on_a_move_of_the_axes_too()
 {
     Rig rig;
@@ -5456,6 +5744,18 @@ int main()
     RUN_TEST(test_a_declared_z_is_the_one_asked_for_with_a_mesh);
     RUN_TEST(test_a_pause_with_a_mesh_ends_on_the_surface_and_takes_no_other_mesh);
     RUN_TEST(test_a_cancelled_job_keeps_the_z_asked_for_with_a_mesh);
+    RUN_TEST(test_a_mesh_probed_by_hand_is_in_use_after_its_last_point);
+    RUN_TEST(test_testz_is_held_to_the_range_and_to_small_steps_near_the_bed);
+    RUN_TEST(test_the_signs_of_testz_halve_the_way_to_the_nearest_height);
+    RUN_TEST(test_a_way_up_passes_the_height_and_comes_back);
+    RUN_TEST(test_abort_lifts_and_keeps_the_mesh_in_use);
+    RUN_TEST(test_a_probing_starts_only_homed_and_at_rest_and_its_lines_only_in_it);
+    RUN_TEST(test_a_probing_takes_no_other_motion_and_keeps_the_flash_locked_at_rest);
+    RUN_TEST(test_a_driver_lost_at_rest_ends_the_probing);
+    RUN_TEST(test_a_toolhead_lost_at_rest_leaves_abort_as_the_way_out);
+    RUN_TEST(test_a_toolhead_lost_in_a_move_of_the_probing_is_a_stop);
+    RUN_TEST(test_an_estop_ends_the_probing);
+    RUN_TEST(test_an_accept_typed_during_the_move_is_kept_for_its_end);
     RUN_TEST(test_e_past_the_longest_line_is_refused_on_a_move_of_the_axes_too);
     RUN_TEST(test_an_estop_drops_the_e_not_yet_taken);
     RUN_TEST(test_a_held_line_extrudes_once);

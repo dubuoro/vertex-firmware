@@ -85,6 +85,8 @@ vertex::web::Snapshot snapshotOf(const vertex::app::MainBoard& board)
     out.bed_power = bed.power;
     out.bed_target_c = board.bedTarget();
     out.bed_max_target_c = board.bedHighestTarget();
+    const auto probe = board.probeInfo();
+    out.probe = {probe.active, probe.z, probe.has_lower, probe.lower, probe.has_upper, probe.upper};
     const auto job = board.jobInfo();
     out.job_view.result = board.jobResult();
     out.job_view.position = job.position;

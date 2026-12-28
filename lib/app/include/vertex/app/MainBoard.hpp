@@ -6,6 +6,7 @@
 #include "vertex/app/ExtrusionStream.hpp"
 #include "vertex/app/Homing.hpp"
 #include "vertex/app/JobSource.hpp"
+#include "vertex/app/MeshProbe.hpp"
 #include "vertex/app/ToolheadUpdate.hpp"
 #include "vertex/core/EstopLatch.hpp"
 #include "vertex/core/FlashInterlock.hpp"
@@ -140,6 +141,17 @@ class MainBoard
     float position(uint8_t axis) const { return position_mm_[axis]; }
     // Machine position minus the position a file reads (G92).
     float offset(uint8_t axis) const { return interpreter_.offset(axis); }
+    // The mesh being probed by hand: the present height and the nearest ones tried around it.
+    struct ProbeInfo
+    {
+        bool active = false;
+        float z = 0.0F;
+        bool has_lower = false;
+        float lower = 0.0F;
+        bool has_upper = false;
+        float upper = 0.0F;
+    };
+    ProbeInfo probeInfo() const;
 
   private:
     void apply(core::Event event);
@@ -190,10 +202,13 @@ class MainBoard
     [[nodiscard]] core::Status resumeMove();
     bool moving() const;
     bool homing() const;
-    // A move or a homing: the stream is, or is about to be, running.
+    // From BED_MESH_CALIBRATE to the last lift, at rest between its moves too.
+    bool probing() const;
+    // A move, one of a probing included, or a homing: the stream is, or is about to be, running.
     bool underway() const;
     [[nodiscard]] core::Status configureDrivers();
     [[nodiscard]] core::Status checkDrivers();
+    void stopStream(); // of the move that ended; the state stays
     void endMove();
     void pollDrivers();
     void driverLost();
@@ -203,6 +218,15 @@ class MainBoard
     bool approachFired() const;
     void pollHoming();
     void advanceHoming();
+    static bool takenWhileProbing(gcode::CommandType type);
+    [[nodiscard]] core::Status startProbing(const gcode::Command& command);
+    [[nodiscard]] core::Status probeReady();
+    [[nodiscard]] core::Status probeLeg(float x_mm, float y_mm, float z_mm, float feed_mm_s);
+    [[nodiscard]] core::Status probeTravel();
+    [[nodiscard]] core::Status testMesh(const gcode::Command& command);
+    [[nodiscard]] core::Status acceptPoint();
+    [[nodiscard]] core::Status abortProbing();
+    void finishProbeMove();
     [[nodiscard]] core::Status startCalibration(const gcode::Command& command);
     void pollCalibration();
     // Writes the calibrated gains to the copy not in use, and resets the board (#263).
@@ -230,8 +254,11 @@ class MainBoard
     // prepared ahead lasts 0.27 to 0.41 s at 30 mm/s, which is too long to wait (#26). Its pass is
     // 1 ms; the value is not yet measured against the longest pass under load (#26).
     static constexpr core::Ticks MOTION_BEAT_LIMIT{40'000}; // 20 ms of 0.5 us ticks
-    static constexpr core::Ticks HOTEND_STALE{4'000'000};   // 2 s, four reports
-    static constexpr float HOTEND_REACHED_C = 2.0F;         // the band that ends an M109
+    // One driver is asked this often, at rest or moving, in turn: each one every three periods
+    // (#133).
+    static constexpr core::Ticks DRIVER_READ_PERIOD{200'000}; // 100 ms
+    static constexpr core::Ticks HOTEND_STALE{4'000'000};     // 2 s, four reports
+    static constexpr float HOTEND_REACHED_C = 2.0F;           // the band that ends an M109
     // shortcut: a target under this is not waited for, as a warm room never cools to it.
     static constexpr uint8_t HOTEND_WAIT_MIN_C = 50;
     static constexpr float BED_WAIT_MIN_C = 35.0F;               // the same, for the bed
@@ -244,6 +271,13 @@ class MainBoard
     BedHeater bed_;
     core::HeartbeatWatch motion_watch_{MOTION_BEAT_LIMIT};
     Homing homing_;
+    MeshProbe probe_;
+    motion::BedMesh meshes_[2]; // the one in use, if any, and the one being probed
+    uint8_t mesh_in_use_ = 0;
+    enum class ProbeEnd : uint8_t { No, Done, Aborted }; // what the move under way ends
+    ProbeEnd probe_end_ = ProbeEnd::No;
+    bool probe_moving_ = false;
+    bool probe_arrives_ = false; // the move under way goes to another point
     ToolheadUpdate update_;
     hal::IConsole* update_by_ = nullptr; // who typed the command
     UpdateStep update_shown_ = UpdateStep::Idle;

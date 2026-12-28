@@ -12,6 +12,7 @@ constexpr const char* OBJECTS[] = {
     "webhooks",      "print_stats",  "toolhead",     "gcode_move",     "heaters",
     "fan",           "idle_timeout", "pause_resume", "display_status", "virtual_sdcard",
     "motion_report", "system_stats", "configfile",   "extruder",       "heater_bed",
+    "manual_probe",
 };
 constexpr uint32_t OBJECT_COUNT = sizeof OBJECTS / sizeof OBJECTS[0];
 
@@ -37,6 +38,13 @@ constexpr uint32_t fixedObjects()
         }
     }
     return mask;
+}
+
+bool sameProbe(const ProbeView& a, const ProbeView& b)
+{
+    const auto equal = [](float x, float y) { return !(x < y) && !(x > y); };
+    return a.active == b.active && a.has_lower == b.has_lower && a.has_upper == b.has_upper &&
+           equal(a.z, b.z) && equal(a.lower, b.lower) && equal(a.upper, b.upper);
 }
 
 const char* webhooksState(core::TopState state)
@@ -523,6 +531,22 @@ void Session::writeStatus(Writer& out, uint32_t objects)
             writeAxes(out, machine.position);
             out.raw(",\"live_velocity\":0,\"live_extruder_velocity\":0,\"steppers\":"
                     "[\"stepper_x\",\"stepper_y\",\"stepper_z\"],\"trapq\":[\"toolhead\"]");
+        } else if (is("manual_probe")) {
+            const ProbeView& probe = machine.probe;
+            const auto height = [&out](bool known, float mm) {
+                if (known) {
+                    out.number(mm);
+                } else {
+                    out.raw("null");
+                }
+            };
+            out.raw(probe.active ? "\"is_active\":true" : "\"is_active\":false");
+            out.raw(",\"z_position\":");
+            height(probe.active, probe.z);
+            out.raw(",\"z_position_lower\":");
+            height(probe.has_lower, probe.lower);
+            out.raw(",\"z_position_upper\":");
+            height(probe.has_upper, probe.upper);
         } else if (is("system_stats")) {
             out.raw("\"sysload\":0,\"cputime\":0,\"memavail\":0");
         } else {
@@ -883,6 +907,12 @@ void Session::notifyState(ISink& sink)
 {
     Snapshot machine;
     machine_.read(machine);
+    if (!sameProbe(machine.probe, probe_)) {
+        probe_ = machine.probe;
+        for (core::Tick& next : next_push_) {
+            next = now_; // the buttons are pressed by what it shows
+        }
+    }
     const bool down =
         machine.state == core::TopState::Error || machine.state == core::TopState::Estop;
     if (down == down_) {

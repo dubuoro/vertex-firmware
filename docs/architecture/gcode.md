@@ -29,6 +29,7 @@ come before the `ok`.
 | `!! busy`                   | A line waits, or an update runs                                                                                |
 | `!! travel`                 | A target outside the travel, or a move longer than the planner holds                                           |
 | `!! not homed`              | A move of an axis that is not homed                                                                            |
+| `!! descent over 0.2 mm`    | A `TESTZ` that goes down too far at once near the bed                                                          |
 | `!! speed`                  | A feed that is not positive                                                                                    |
 | `!! driver`                 | A motor driver does not answer or lost its supply ([state](state.md) §3)                                       |
 | `!! toolhead link down`     | No answer from the toolhead                                                                                    |
@@ -158,12 +159,28 @@ its own distance modes and feed; comments are dropped before the limit of 95 cha
 - A command of the file that is not in this document is said as
   `// unknown command at line N: NAME`, and the file goes on.
 - Any other `!!` answer to a line of the file, or a `!!` notice, ends the job. So do `SAVE_CONFIG`,
-  `PID_CALIBRATE`, `UPDATE_TOOLHEAD`, `M998` and `M999` in a file.
+  `PID_CALIBRATE`, `BED_MESH_CALIBRATE`, `UPDATE_TOOLHEAD`, `M998` and `M999` in a file.
 - A console takes, while a job runs: `M112`, `M25`, `M24`, `CANCEL_PRINT`, `M104`, `M140`, `M106`,
   `M107`, `M220`, `M204`, `SET_VELOCITY_LIMIT`, `M900`, `SET_PRESSURE_ADVANCE`, `M105`, `M114`,
   `M115`, `TURN_OFF_HEATERS` and the ignored lines. Any other line is `!! busy`. One that needs room
   in the queue waits ahead of the next line of the file.
 - An `M104` or `M140` of a console replaces the target that an `M109` or `M190` of the file waits for.
+
+### 3.8 Bed mesh
+
+| Command              | Words                      | Behaviour                                                                                              |
+| -------------------- | -------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `BED_MESH_CALIBRATE` | `PROBE_COUNT=`, `PROFILE=` | Start probing a mesh by hand, of 4x4 points, or of 2 to 7 a side as `5` or `5,4`. `PROFILE` is ignored |
+| `TESTZ`              | `Z=`                       | Move Z by this many mm, or by a sign                                                                   |
+| `ACCEPT`             | not read                   | Keep the height of this point and go to the next                                                       |
+| `ABORT`              | not read                   | Lift the nozzle and end without a mesh                                                                 |
+
+`TESTZ Z=-` goes half way down to the nearest height tried at this point, and `Z=--` all of it; `+`
+and `++` do the same upwards. None goes more than 0.2 mm, which is also the step with nothing tried on that
+side. Each is answered `ok` when its move starts, and `// Z position: 0.000 --> 0.100 <-- 0.200`
+follows at the end of it, with the nearest heights tried on each side. The start of a point is said as
+`// bed mesh: point 1 of 16`, and the end as `// bed mesh: done` or `// bed mesh: aborted`. The heights are
+in [bed mesh](bed-mesh.md) §3.
 
 ## 4. Scripts of the web interface
 

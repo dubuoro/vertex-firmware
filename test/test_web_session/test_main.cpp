@@ -323,7 +323,7 @@ void test_the_whole_status_with_the_longest_job_fits()
              "\"gcode_move\":null,\"heaters\":null,\"fan\":null,\"idle_timeout\":null,"
              "\"pause_resume\":null,\"display_status\":null,\"virtual_sdcard\":null,"
              "\"motion_report\":null,\"system_stats\":null,\"configfile\":null,"
-             "\"extruder\":null,\"heater_bed\":null}}");
+             "\"extruder\":null,\"heater_bed\":null,\"manual_probe\":null}}");
     ASSERT_HOLDS(rig.sink.last(), "\"id\":7,\"result\":");
     rig.poll(1000);
     ASSERT_HOLDS(rig.sink.last(), "\"method\":\"notify_status_update\"");
@@ -586,6 +586,23 @@ void test_a_subscriber_gets_the_status_once_a_second()
     TEST_ASSERT_NULL(std::strstr(rig.sink.last(), "\"webhooks\""));
     rig.session.reset(0);
     rig.poll(5000);
+    TEST_ASSERT_EQUAL(sent + 1, rig.sink.count);
+}
+
+void test_a_change_of_the_probing_is_pushed_at_once()
+{
+    Rig rig;
+    rig.call("printer.objects.subscribe", "{\"objects\":{\"manual_probe\":null}}");
+    ASSERT_HOLDS(rig.sink.last(), "\"is_active\":false,\"z_position\":null,"
+                                  "\"z_position_lower\":null,\"z_position_upper\":null");
+    rig.poll();
+    const size_t sent = rig.sink.count;
+    rig.machine.snapshot.probe = {true, -0.05F, false, 0.0F, true, 0.15F};
+    rig.poll(1);
+    TEST_ASSERT_EQUAL(sent + 1, rig.sink.count);
+    ASSERT_HOLDS(rig.sink.last(), "\"is_active\":true,\"z_position\":-0.050,"
+                                  "\"z_position_lower\":null,\"z_position_upper\":0.150");
+    rig.poll(1);
     TEST_ASSERT_EQUAL(sent + 1, rig.sink.count);
 }
 
@@ -1049,6 +1066,7 @@ int main()
     RUN_TEST(test_a_start_waits_for_no_script);
     RUN_TEST(test_a_cancel_passes_a_script_that_waits);
     RUN_TEST(test_a_cancel_with_no_job_does_not_pass_a_script_that_waits);
+    RUN_TEST(test_a_change_of_the_probing_is_pushed_at_once);
     RUN_TEST(test_a_script_is_run_one_line_at_a_time);
     RUN_TEST(test_the_first_error_ends_the_script_and_restores_what_it_saved);
     RUN_TEST(test_a_second_script_is_refused_while_one_is_under_way);
