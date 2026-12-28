@@ -43,3 +43,4 @@ decision supersedes it and says so in its `Status`.
 | [0035](0035-bed-fault-three-samples.md)               | A fault of the bed is three bad readings in a row                                           | Accepted           |
 | [0036](0036-psram-for-network-and-planner-queue.md)   | The network and the planner queue take PSRAM                                                | Accepted           |
 | [0037](0037-main-board-resources-soaked.md)           | Main-board resources: the print path on core 1, budgets measured on the product             | Accepted           |
+| [0038](0038-code-read-from-psram.md)                  | The code is read from PSRAM, the constants from the flash                                   | Accepted           |

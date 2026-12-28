@@ -119,10 +119,11 @@ the motion claim and the flash claim exclude each other ([ADR 0014](../adr/0014-
 
 ## 4. Limits that are known
 
-- **`STEP` reads high for up to 333 ms after a reset**, until the firmware configures the pins: `STEP`
+- **`STEP` reads high for about 0.4 s after a reset**, until the firmware configures the pins: `STEP`
   of Y read high for 286 to 333 ms in ten resets over USB with the machine at rest, with one pulse and
   `DRIVER_ENABLE` high, drivers off, all along. The IDF memory test of the PSRAM is off: with it the
-  same time was 699 to 751 ms. In ten resets in the middle of a move, on an earlier firmware,
+  same time was 699 to 751 ms. The copy of the code to the PSRAM, added since, starts the firmware 61 ms
+  later by its log ([ADR 0038](../adr/0038-code-read-from-psram.md)); the pins were not captured again. In ten resets in the middle of a move, on an earlier firmware,
   `DRIVER_ENABLE`, which has no pull resistor, read high from 2 to 4 us before `STEP` rose. That both pins float in that time, and that the analyser reads a floating input as high,
   is inferred; the voltage was not measured. An axis loses its mark at a reset, so a step taken then
   does not move a position that is in use.
