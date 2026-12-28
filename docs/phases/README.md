@@ -14,6 +14,7 @@ append-only history: what was built, measured, and broke, and which architecture
 | 6     | Extrusion           | Extruder steps over CAN and pressure advance         | [06-extrusion](06-extrusion.md)           |
 | 7     | Thermal and safety  | Both heaters, each behind its protection             | [07-thermal-safety](07-thermal-safety.md) |
 | 8     | Storage and jobs    | SD card, files from the web and jobs                 | [08-storage-jobs](08-storage-jobs.md)     |
+| 9     | Bed mesh            | Mesh probed by hand, stored and compensated in Z     | [09-bed-mesh](09-bed-mesh.md)             |
 
 ## Plan
 

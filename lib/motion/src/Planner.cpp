@@ -42,6 +42,8 @@ void Planner::init(const core::MachineConfig& config)
     job_accel_ = 0.0F;
     advance_s_ = 0.0F;
     fan_ = 0;
+    z_mm_ = 0.0F;
+    mesh_ = nullptr;
     for (uint8_t a = 0; a < core::AXIS_COUNT; ++a) {
         const core::AxisConfig& axis = config.axes[a];
         position_[a] = 0;
@@ -66,6 +68,7 @@ void Planner::setPosition(const float mm[core::AXIS_COUNT], uint8_t mask)
             position_[a] = static_cast<int32_t>(std::lround(mm[a] * steps_per_mm_[a]));
         }
     }
+    z_mm_ = (mask & (1U << Z)) != 0 ? mm[Z] : z_mm_;
 }
 
 void Planner::setLimits(float velocity_mm_s, float accel_mm_s2)
@@ -77,16 +80,31 @@ void Planner::setLimits(float velocity_mm_s, float accel_mm_s2)
 }
 
 core::Status Planner::addMove(const float target_mm[core::AXIS_COUNT], float e_delta_mm,
-                              float feed_mm_s)
+                              float feed_mm_s, bool raw)
 {
     int32_t target[core::AXIS_COUNT];
     int32_t delta[LANES];
     float length2 = 0.0F;
     bool axes_move = false;
+    bool named = false;
     for (uint8_t a = 0; a < core::AXIS_COUNT; ++a) {
         target[a] = std::isnan(target_mm[a]) // an axis to hold
                         ? position_[a]
                         : static_cast<int32_t>(std::lround(target_mm[a] * steps_per_mm_[a]));
+        named = named || !std::isnan(target_mm[a]);
+    }
+    const float z_mm = std::isnan(target_mm[Z]) ? z_mm_ : target_mm[Z];
+    const bool corrected = mesh_ != nullptr && named && !raw;
+    // The Z of the motor for a Z asked for over a place in steps of X and Y.
+    const auto motorZ = [this](int32_t x, int32_t y, float asked_mm) {
+        const float mm = mesh_->toMotor(static_cast<float>(x) / steps_per_mm_[0],
+                                        static_cast<float>(y) / steps_per_mm_[1], asked_mm);
+        return static_cast<int32_t>(std::lround(mm * steps_per_mm_[Z]));
+    };
+    if (corrected) {
+        target[Z] = motorZ(target[0], target[1], z_mm);
+    }
+    for (uint8_t a = 0; a < core::AXIS_COUNT; ++a) {
         delta[a] = target[a] - position_[a];
         const float mm = static_cast<float>(delta[a]) / steps_per_mm_[a];
         length2 += mm * mm;
@@ -98,6 +116,7 @@ core::Status Planner::addMove(const float target_mm[core::AXIS_COUNT], float e_d
     const float e_rem = e_delta_mm == 0.0F ? e_rem_ : e_exact - static_cast<float>(delta[E_LANE]);
     if (!axes_move && delta[E_LANE] == 0) {
         e_rem_ = e_rem;
+        z_mm_ = z_mm;
         return core::Status::Ok;
     }
     const float length = axes_move ? std::sqrt(length2)
@@ -117,7 +136,14 @@ core::Status Planner::addMove(const float target_mm[core::AXIS_COUNT], float e_d
         int32_t part[LANES];
         bool moves = false;
         for (uint8_t a = 0; a < LANES; ++a) {
-            const int32_t upto = static_cast<int32_t>(static_cast<int64_t>(delta[a]) * c / chunks);
+            int32_t upto = static_cast<int32_t>(static_cast<int64_t>(delta[a]) * c / chunks);
+            if (corrected && a == Z) {
+                const float share = static_cast<float>(c) / static_cast<float>(chunks);
+                upto = c == chunks ? delta[Z]
+                                   : motorZ(position_[0] + done[0], position_[1] + done[1],
+                                            z_mm_ + (z_mm - z_mm_) * share) -
+                                         position_[Z];
+            }
             part[a] = upto - done[a];
             done[a] = upto;
             moves = moves || part[a] != 0;
@@ -129,6 +155,7 @@ core::Status Planner::addMove(const float target_mm[core::AXIS_COUNT], float e_d
     for (uint8_t a = 0; a < core::AXIS_COUNT; ++a) {
         position_[a] = target[a];
     }
+    z_mm_ = z_mm;
     return core::Status::Ok;
 }
 
@@ -370,6 +397,7 @@ void Planner::drop()
             position_[a] -= b.steps[a] < 0 ? -rest : rest;
         }
     }
+    z_mm_ = mesh_ != nullptr ? mesh_->fromMotor(motorMm(0), motorMm(1), motorMm(Z)) : motorMm(Z);
     discard();
     have_last_ = false;
     e_rem_ = 0.0F;

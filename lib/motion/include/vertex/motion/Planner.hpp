@@ -4,6 +4,7 @@
 
 #include "vertex/core/MachineConfig.hpp"
 #include "vertex/core/Status.hpp"
+#include "vertex/motion/BedMesh.hpp"
 #include "vertex/motion/PartTiming.hpp"
 
 namespace vertex::motion
@@ -48,8 +49,15 @@ class Planner
     // The duty of the part cooler for the moves added after.
     void setFan(uint8_t duty) { fan_ = duty; }
     uint8_t fan() const { return fan_; }
+    // The mesh that corrects the Z of the moves added after, or none. It is read at every move, so
+    // it stays as it is while it is set. Setting it moves nothing: the next move that names an axis
+    // takes Z to where the mesh says.
+    void setMesh(const BedMesh* mesh) { mesh_ = mesh; }
+    // Z is the one asked for; the steps carry the correction of the mesh, at the ends of the
+    // blocks. A `raw` move, or one that names no axis, is not corrected, and a held Z is then that
+    // of the motor.
     [[nodiscard]] core::Status addMove(const float target_mm[core::AXIS_COUNT], float e_delta_mm,
-                                       float feed_mm_s);
+                                       float feed_mm_s, bool raw = false);
 
     // The next block with its speeds fixed. The one after it keeps the entry speed it was given.
     // While braking, the next piece of the brake, or false once it has stopped.
@@ -61,10 +69,8 @@ class Planner
     // With a brake stopped and all of it put out: drops what was not, and the position is where
     // the axes stopped.
     void drop();
-    float positionMm(uint8_t axis) const
-    {
-        return static_cast<float>(position_[axis]) / steps_per_mm_[axis];
-    }
+    // Z as it was asked for, without the correction.
+    float positionMm(uint8_t axis) const { return axis == Z ? z_mm_ : motorMm(axis); }
     // Frees the n oldest popped blocks.
     void release(uint32_t n);
     uint32_t poppedCount() const { return popped_; }
@@ -83,6 +89,12 @@ class Planner
     bool empty() const { return count_ == 0; }
 
   private:
+    static constexpr uint8_t Z = 2;
+
+    float motorMm(uint8_t axis) const
+    {
+        return static_cast<float>(position_[axis]) / steps_per_mm_[axis];
+    }
     // Block i of those not popped.
     Block& slot(uint32_t i) { return queue_[(head_ + popped_ + i) % CAPACITY]; }
     bool popBrake(PlannedBlock& out);
@@ -97,8 +109,10 @@ class Planner
     uint32_t count_ = 0;  // not popped
     bool braking_ = false;
     float brake_v_ = 0.0F;
-    uint32_t pending_ = 0; // blocks added since the last pass
-    int32_t position_[core::AXIS_COUNT] = {};
+    uint32_t pending_ = 0;                    // blocks added since the last pass
+    int32_t position_[core::AXIS_COUNT] = {}; // of the motors
+    float z_mm_ = 0.0F;                       // the Z asked for
+    const BedMesh* mesh_ = nullptr;
     float steps_per_mm_[core::AXIS_COUNT] = {};
     float max_speed_[core::AXIS_COUNT] = {}; // the lower of the axis limit and the step rate
     float max_accel_[core::AXIS_COUNT] = {};

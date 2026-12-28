@@ -707,7 +707,10 @@ core::Status MainBoard::startMove(const gcode::Command& command)
     if (!(speed > 0.0F)) {
         return core::Status::SpeedRange;
     }
+    // An axis that is not named is held where the planner has it: after a homing that failed, that
+    // is not where position_mm_ says.
     float target[core::AXIS_COUNT];
+    float submit[core::AXIS_COUNT] = {NAN, NAN, NAN};
     for (uint8_t axis = 0; axis < core::AXIS_COUNT; ++axis) {
         target[axis] = position_mm_[axis];
         if ((command.axis_mask & (1U << axis)) == 0) {
@@ -718,9 +721,11 @@ core::Status MainBoard::startMove(const gcode::Command& command)
         }
         const core::AxisConfig& cfg = config_.axes[axis];
         target[axis] = command.value_mm[axis];
+        // Of the Z asked for: the correction of the mesh may take the motor under the minimum.
         if (!(target[axis] >= cfg.min_mm && target[axis] <= cfg.max_mm)) {
             return core::Status::TravelLimitsRange;
         }
+        submit[axis] = target[axis];
     }
     // The planner refuses a line of more blocks than it holds, even empty, and "refused" there
     // means "try again": the line would sit at the head of the request ring for ever (#127).
@@ -736,9 +741,6 @@ core::Status MainBoard::startMove(const gcode::Command& command)
         !(std::fabs(command.e_delta_mm) <= motion::Planner::MAX_LINE_MM)) {
         return core::Status::TravelLimitsRange;
     }
-    // A line without axis words holds the axes: after a homing that failed, the planner is not
-    // where position_mm_ says.
-    const float hold[core::AXIS_COUNT] = {NAN, NAN, NAN};
     if (!queued) {
         const core::Status drivers = checkDrivers();
         if (drivers != core::Status::Ok) {
@@ -752,8 +754,9 @@ core::Status MainBoard::startMove(const gcode::Command& command)
             return core::Status::Rejected;
         }
     }
-    const core::Status submitted =
-        ports_.motion.submit(command.axis_mask != 0 ? target : hold, command.e_delta_mm, speed);
+    // The mesh is of places on the bed: with an axis not homed there is none.
+    const bool raw = facets_.homed_mask != (1U << core::AXIS_COUNT) - 1U;
+    const core::Status submitted = ports_.motion.submit(submit, command.e_delta_mm, speed, raw);
     if (submitted != core::Status::Ok) {
         releaseMotionIfStopped();
         return submitted;
@@ -1098,17 +1101,14 @@ void MainBoard::advanceHoming()
             notify(errorText(core::Status::HomingFailed));
             return;
         }
-        float at[core::AXIS_COUNT];
-        float target[core::AXIS_COUNT];
-        for (uint8_t a = 0; a < core::AXIS_COUNT; ++a) {
-            at[a] = position_mm_[a];
-            target[a] = position_mm_[a];
-        }
+        // The other axes keep what the planner has: with a mesh, Z is not where the motor is.
+        float at[core::AXIS_COUNT] = {};
+        float target[core::AXIS_COUNT] = {NAN, NAN, NAN};
         at[axis] = leg.start_mm;
         target[axis] = leg.target_mm;
-        core::Status status = ports_.motion.setPosition(at, (1U << core::AXIS_COUNT) - 1U);
+        core::Status status = ports_.motion.setPosition(at, static_cast<uint8_t>(1U << axis));
         if (status == core::Status::Ok) {
-            status = ports_.motion.submit(target, 0.0F, leg.feed_mm_s);
+            status = ports_.motion.submit(target, 0.0F, leg.feed_mm_s, true);
         }
         if (status != core::Status::Ok) {
             dropHeld();
