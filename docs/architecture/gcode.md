@@ -13,8 +13,8 @@ one waits is in [state](state.md) §3.
   `G01X10` is `G1 X10`.
 - A number is a sign, up to 9 digits and an optional fraction, with no exponent. Line numbers and
   checksums are not read.
-- The serial console discards a line of more than 95 characters, comment included, and does not
-  answer it.
+- The serial console takes 95 characters of a line. What is past them is cut when it is comment;
+  otherwise the line is not run and is answered `!! line too long`.
 
 ## 2. Answers
 
