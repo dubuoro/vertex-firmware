@@ -51,6 +51,8 @@ inline const char* errorText(core::Status status)
         return "!! not homed";
     case core::Status::ProbeStepRange:
         return "!! descent over 0.2 mm";
+    case core::Status::NoMesh:
+        return "!! no bed mesh";
     case core::Status::HomingFailed:
         return "!! homing";
     case core::Status::ToolheadLinkDown:

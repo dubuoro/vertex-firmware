@@ -87,6 +87,19 @@ vertex::web::Snapshot snapshotOf(const vertex::app::MainBoard& board)
     out.bed_max_target_c = board.bedHighestTarget();
     const auto probe = board.probeInfo();
     out.probe = {probe.active, probe.z, probe.has_lower, probe.lower, probe.has_upper, probe.upper};
+    const auto mesh = board.meshInfo();
+    out.mesh.known = mesh.mesh != nullptr;
+    if (out.mesh.known) {
+        out.mesh.mesh = *mesh.mesh;
+    }
+    out.mesh.active = mesh.active;
+    out.mesh.unsaved = mesh.unsaved;
+    out.mesh.gains_unsaved = mesh.gains_unsaved;
+    out.mesh.revision = mesh.revision;
+    for (uint8_t a = 0; a < 2; ++a) {
+        out.mesh.area_min[a] = out.axis_minimum[a] + vertex::app::MeshProbe::INSET_MM;
+        out.mesh.area_max[a] = out.axis_maximum[a] - vertex::app::MeshProbe::INSET_MM;
+    }
     const auto job = board.jobInfo();
     out.job_view.result = board.jobResult();
     out.job_view.position = job.position;
@@ -135,14 +148,21 @@ extern "C" void app_main()
     VERTEX_ALWAYS_ASSERT(can.init() == Status::Ok);
     VERTEX_ALWAYS_ASSERT(steps.init() == Status::Ok);
     // Not asserted: without its partition the read fails and the board says so in ERROR.
-    (void)store.init();
+    (void)store.init("config");
+    // Nor this one: a board whose partition table has no `mesh` works without a stored one, and
+    // says so.
+    static platform::BlobStore mesh_store;
+    (void)mesh_store.init("mesh");
 
     platform::setFlashInterlock(interlock);
 
     // For SAVE_CONFIG. Not asserted: without the partition the save fails and says so.
     static platform::Flash config_flash;
-    (void)config_flash.init();
+    (void)config_flash.init("config");
     static vertex::storage::FlashGate config_gate(config_flash, interlock);
+    static platform::Flash mesh_flash;
+    (void)mesh_flash.init("mesh");
+    static vertex::storage::FlashGate mesh_gate(mesh_flash, interlock);
 
     // Before the board starts, so that an assertion in its init is told too (#114).
     static std::atomic<uint32_t> passes{0};
@@ -180,9 +200,10 @@ extern "C" void app_main()
     static platform::EndStops endstops;
     VERTEX_ALWAYS_ASSERT(endstops.init(steps) == Status::Ok);
     static vertex::app::MainBoard board(
-        {clock,    can,         drivers,       driver_bus, watchdog,   reset,     steps,
-         store,    config_gate, board_console, web,        latch,      interlock, motion,
-         endstops, bed_sensor,  bed_gate,      sd,         &extrusion, &extrusion},
+        {clock,    can,   drivers,     driver_bus, watchdog,  reset,
+         steps,    store, config_gate, mesh_store, mesh_gate, board_console,
+         web,      latch, interlock,   motion,     endstops,  bed_sensor,
+         bed_gate, sd,    &extrusion,  &extrusion},
         {vertex::core::BUILD_ID,
          WATCHDOG_TIMEOUT,
          DRIVER_SENSE_MILLIOHM,

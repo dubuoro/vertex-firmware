@@ -103,6 +103,7 @@ core::Status MainBoard::init()
         return status;
     }
     ports_.motion.init(config_, ports_.extrusion);
+    loadMesh();
     bed_.configure(config_.bed, config_.bed_max_temp_c);
     config_ok_ = true;
     return core::Status::Ok;
@@ -1177,6 +1178,7 @@ void MainBoard::dispatch(const gcode::Command& command)
     if (from_job && (command.type == gcode::CommandType::SaveConfig ||
                      command.type == gcode::CommandType::PidCalibrate ||
                      command.type == gcode::CommandType::MeshCalibrate ||
+                     command.type == gcode::CommandType::MeshRemove ||
                      command.type == gcode::CommandType::ToolheadUpdate ||
                      command.type == gcode::CommandType::ToolheadReset ||
                      command.type == gcode::CommandType::SetPosition)) {
@@ -1246,6 +1248,12 @@ bool MainBoard::mustWait(const gcode::Command& command) const
     case gcode::CommandType::BedWait:
     case gcode::CommandType::MeshCalibrate:
         return underway();
+    case gcode::CommandType::MeshClear:
+    case gcode::CommandType::MeshLoad:
+    case gcode::CommandType::MeshRemove:
+        // Elsewhere refused at once: a motion that was not started is never idle.
+        return (state_ == core::TopState::Idle || state_ == core::TopState::Active) &&
+               (underway() || !ports_.motion.idle());
     case gcode::CommandType::MeshTest:
     case gcode::CommandType::MeshAccept:
     case gcode::CommandType::MeshAbort:
@@ -1308,6 +1316,15 @@ void MainBoard::perform(gcode::Command command)
         break;
     case gcode::CommandType::MeshCalibrate:
         status = startProbing(command);
+        break;
+    case gcode::CommandType::MeshClear:
+        status = useMesh(false);
+        break;
+    case gcode::CommandType::MeshLoad:
+        status = useMesh(true);
+        break;
+    case gcode::CommandType::MeshRemove:
+        status = removeMesh();
         break;
     case gcode::CommandType::MeshTest:
         status = testMesh(command);
@@ -1374,7 +1391,7 @@ void MainBoard::perform(gcode::Command command)
         }
         break;
     case gcode::CommandType::SaveConfig:
-        status = saveConfig();
+        status = save();
         if (status == core::Status::IoError) {
             reply("!! save failed");
             return;
@@ -1621,6 +1638,7 @@ void MainBoard::finishCalibration(const thermal::PidGains& found)
     }
     tuned_[calibrating_heater_] = found;
     has_tuned_[calibrating_heater_] = true;
+    ++mesh_revision_; // there is something to save
     char text[80] = "// PID_CALIBRATE:";
     char* at = text + sizeof "// PID_CALIBRATE:" - 1;
     const auto add = [&at](const char* name, float value) {
@@ -1637,7 +1655,6 @@ void MainBoard::finishCalibration(const thermal::PidGains& found)
     reply("ok");
 }
 
-// The copy in use is never written: a save that fails, or a power cut in it, leaves it whole.
 core::Status MainBoard::saveConfig()
 {
     if ((!has_tuned_[BED] && !has_tuned_[HOTEND]) || ports_.latch.tripped() ||
@@ -1663,21 +1680,10 @@ core::Status MainBoard::saveConfig()
     const storage::BlobBytes blob = storage::writeBlob(next, sequence_ + 1U);
     const uint8_t target = static_cast<uint8_t>(1 - copy_);
     storage::BlobBytes back{};
-    core::Status status = ports_.flash.erase(target);
-    if (status == core::Status::Ok) {
-        status = ports_.flash.write(target * static_cast<uint32_t>(hal::FLASH_SECTOR_BYTES),
-                                    blob.data(), blob.size());
-    }
-    if (status == core::Status::Ok) {
-        status = ports_.store.read(target, back.data(), back.size());
-    }
-    if (status == core::Status::Rejected) {
-        return status; // another holds the flash
-    }
-    if (status != core::Status::Ok || back != blob) {
-        // What could not be verified must not be the newer copy at the next boot.
-        (void)ports_.flash.erase(target);
-        return core::Status::IoError;
+    const core::Status status =
+        writeCopy(ports_.flash, ports_.store, target, blob.data(), back.data(), blob.size());
+    if (status != core::Status::Ok) {
+        return status;
     }
     reset_at_ = ports_.clock.now() + RESET_DELAY;
     reset_pending_ = true;

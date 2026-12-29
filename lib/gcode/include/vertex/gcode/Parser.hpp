@@ -41,7 +41,7 @@ enum class CommandType : uint8_t {
     BedWait,         // M190: the same, and the line waits for the temperature
     HeatersOff,      // TURN_OFF_HEATERS
     PidCalibrate,    // PID_CALIBRATE: the heater in bed, the target in celsius
-    SaveConfig,      // SAVE_CONFIG: write the calibrated gains
+    SaveConfig,      // SAVE_CONFIG: write the calibrated gains and the bed mesh
     PrintFile,       // SDCARD_PRINT_FILE: start a job from the file at `path`
     CancelPrint,     // CANCEL_PRINT: end the job
     ResetFile,       // SDCARD_RESET_FILE: forget the job that ended
@@ -49,6 +49,9 @@ enum class CommandType : uint8_t {
     MeshTest,        // TESTZ: try another height, by value_mm[2] or as `bisect` says
     MeshAccept,      // ACCEPT: keep the height and go to the next point
     MeshAbort,       // ABORT: end the probing without a mesh
+    MeshClear,       // BED_MESH_CLEAR: stop using the mesh
+    MeshLoad,        // BED_MESH_PROFILE LOAD=default: use it again
+    MeshRemove,      // BED_MESH_PROFILE REMOVE=default: forget it at the next save
     Ignored,         // slicer lines; `name` says which
 };
 

@@ -15,6 +15,11 @@ A mesh probed by hand, stored and compensated in Z. The exit criteria are in [th
   `manual_probe` that the dialog of Mainsail reads (#333). The board stays in `PROBING` from the
   first move to the last. It was not run on the machine.
 
+- The mesh kept across restarts, on the host: `SAVE_CONFIG` with the heaters on, a partition `mesh`,
+  `BED_MESH_CLEAR`, `BED_MESH_PROFILE` and the objects that the page of Mainsail reads (#334,
+  [ADR 0041](../adr/0041-bed-mesh-saved-with-the-heaters-on.md)). It was not run on the machine nor with
+  Mainsail. The next flash of the main board has to include the partition table.
+
 ## Measurements
 
 Host, 400 steps/mm on Z, 16 places along each block, on diagonals and sides of the bed.
@@ -26,6 +31,9 @@ Host, 400 steps/mm on Z, 16 places along each block, on diagonals and sides of t
 | 0.2 mm up and down at every point, 7x7, Z 0   | 3.62 steps                        |
 
 ## Open
+
+- The time of a save on the board, and the silence that the toolhead sees in it, are not measured
+  (#334).
 
 - The smallest Z adjustment (#330) was not measured before the correction was built: it was put off,
   and the correction does not depend on it.

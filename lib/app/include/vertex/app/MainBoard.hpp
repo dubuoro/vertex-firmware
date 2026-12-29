@@ -44,7 +44,9 @@ struct MainBoardPorts
     hal::IBoardReset& reset;
     hal::IStepOutput& steps;
     hal::IBlobStore& store;
-    storage::FlashGate& flash; // writes the copies `store` reads
+    storage::FlashGate& flash;      // writes the copies `store` reads
+    hal::IBlobStore& mesh_store;    // of the bed mesh, in a partition of its own
+    storage::FlashGate& mesh_flash; // writes the copies `mesh_store` reads
     hal::IConsole& console;
     hal::IConsole& web_console; // the second source of command lines
     core::EstopLatch& latch;
@@ -152,6 +154,16 @@ class MainBoard
         float upper = 0.0F;
     };
     ProbeInfo probeInfo() const;
+    // The bed mesh, and what SAVE_CONFIG has to write.
+    struct MeshInfo
+    {
+        const motion::BedMesh* mesh; // nullptr with none
+        bool active;                 // in use
+        bool unsaved;                // not as in the flash, a removed one too
+        bool gains_unsaved;
+        uint8_t revision; // another one after each change of the others
+    };
+    MeshInfo meshInfo() const;
 
   private:
     void apply(core::Event event);
@@ -229,6 +241,15 @@ class MainBoard
     void finishProbeMove();
     [[nodiscard]] core::Status startCalibration(const gcode::Command& command);
     void pollCalibration();
+    void loadMesh();
+    [[nodiscard]] core::Status useMesh(bool on);
+    [[nodiscard]] core::Status removeMesh();
+    [[nodiscard]] core::Status save();
+    [[nodiscard]] core::Status saveMesh();
+    // Writes a blob to `copy` and reads it into `back` to prove it.
+    [[nodiscard]] core::Status writeCopy(storage::FlashGate& flash, hal::IBlobStore& store,
+                                         uint8_t copy, const uint8_t* blob, uint8_t* back,
+                                         size_t size);
     // Writes the calibrated gains to the copy not in use, and resets the board (#263).
     [[nodiscard]] core::Status saveConfig();
     void finishCalibration(const thermal::PidGains& found);
@@ -272,8 +293,15 @@ class MainBoard
     core::HeartbeatWatch motion_watch_{MOTION_BEAT_LIMIT};
     Homing homing_;
     MeshProbe probe_;
-    motion::BedMesh meshes_[2]; // the one in use, if any, and the one being probed
-    uint8_t mesh_in_use_ = 0;
+    motion::BedMesh meshes_[2]; // the mesh of the board, if any, and the one being probed
+    uint8_t mesh_slot_ = 0;     // of the first
+    bool has_mesh_ = false;
+    bool mesh_active_ = false;  // in use
+    bool mesh_stored_ = false;  // the flash holds one, this or an older one
+    bool mesh_unsaved_ = false; // the flash is not as this
+    uint8_t mesh_revision_ = 0;
+    uint32_t mesh_sequence_ = 0; // of the copy in use
+    uint8_t mesh_copy_ = 1;
     enum class ProbeEnd : uint8_t { No, Done, Aborted }; // what the move under way ends
     ProbeEnd probe_end_ = ProbeEnd::No;
     bool probe_moving_ = false;

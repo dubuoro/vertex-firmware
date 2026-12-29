@@ -12,7 +12,7 @@ constexpr const char* OBJECTS[] = {
     "webhooks",      "print_stats",  "toolhead",     "gcode_move",     "heaters",
     "fan",           "idle_timeout", "pause_resume", "display_status", "virtual_sdcard",
     "motion_report", "system_stats", "configfile",   "extruder",       "heater_bed",
-    "manual_probe",
+    "manual_probe",  "bed_mesh",
 };
 constexpr uint32_t OBJECT_COUNT = sizeof OBJECTS / sizeof OBJECTS[0];
 
@@ -27,17 +27,87 @@ constexpr bool same(const char* a, const char* b)
 
 constexpr core::Ticks PUSH_PERIOD(2'000'000); // 1 s
 
-// The objects that never change: the answer of the subscription holds them and no push does, as a
-// list sent again is a new one to the interface, which draws its chart anew (#278).
-constexpr uint32_t fixedObjects()
+constexpr uint32_t maskOf(const char* name)
 {
     uint32_t mask = 0;
     for (uint32_t i = 0; i < OBJECT_COUNT; ++i) {
-        if (same(OBJECTS[i], "heaters") || same(OBJECTS[i], "configfile")) {
-            mask |= 1U << i;
-        }
+        mask |= same(OBJECTS[i], name) ? 1U << i : 0U;
     }
     return mask;
+}
+
+// Pushed when they change and not each second: the mesh, and what is left to save.
+constexpr uint32_t MESH_OBJECTS = maskOf("bed_mesh") | maskOf("configfile");
+
+// The objects not pushed each second. The answer of the subscription holds them; `heaters` never
+// changes, and a list sent again is a new one to the interface, which draws its chart anew (#278).
+constexpr uint32_t fixedObjects()
+{
+    return maskOf("heaters") | MESH_OBJECTS;
+}
+
+// One row for each `y`, each of `nx` heights.
+template <typename At>
+void writeMatrix(Writer& out, uint8_t nx, uint8_t ny, At at)
+{
+    out.raw("[");
+    for (uint8_t y = 0; y < ny; ++y) {
+        out.raw(y == 0 ? "[" : ",[");
+        for (uint8_t x = 0; x < nx; ++x) {
+            if (x != 0) {
+                out.raw(",");
+            }
+            out.number(at(x, y));
+        }
+        out.raw("]");
+    }
+    out.raw("]");
+}
+
+void writePair(Writer& out, float x, float y)
+{
+    out.raw("[");
+    out.number(x);
+    out.raw(",");
+    out.number(y);
+    out.raw("]");
+}
+
+void writeMesh(Writer& out, const MeshView& view)
+{
+    const motion::BedMesh& mesh = view.mesh;
+    const auto probed = [&mesh](uint8_t x, uint8_t y) { return mesh.offset_mm[y][x]; };
+    const uint8_t nx = mesh.points[0];
+    const uint8_t ny = mesh.points[1];
+    if (view.known && view.active) {
+        out.raw("\"profile_name\":\"default\",\"mesh_min\":");
+        writePair(out, mesh.min_mm[0], mesh.min_mm[1]);
+        out.raw(",\"mesh_max\":");
+        writePair(out, mesh.max_mm[0], mesh.max_mm[1]);
+        out.raw(",\"probed_matrix\":");
+        writeMatrix(out, nx, ny, probed);
+        out.raw(",\"mesh_matrix\":");
+        // The surface between the points too, as the planner follows it: 13 a side at the most.
+        const uint8_t between = nx > 4 || ny > 4 ? 2 : 3;
+        const uint8_t fine_x = static_cast<uint8_t>((nx - 1U) * between + 1U);
+        const uint8_t fine_y = static_cast<uint8_t>((ny - 1U) * between + 1U);
+        writeMatrix(out, fine_x, fine_y, [&](uint8_t x, uint8_t y) {
+            const float tx = static_cast<float>(x) / static_cast<float>(fine_x - 1);
+            const float ty = static_cast<float>(y) / static_cast<float>(fine_y - 1);
+            return mesh.offset(mesh.min_mm[0] + (mesh.max_mm[0] - mesh.min_mm[0]) * tx,
+                               mesh.min_mm[1] + (mesh.max_mm[1] - mesh.min_mm[1]) * ty);
+        });
+    } else {
+        out.raw("\"profile_name\":\"\",\"mesh_min\":[0,0],\"mesh_max\":[0,0],"
+                "\"probed_matrix\":[[]],\"mesh_matrix\":[[]]");
+    }
+    out.raw(",\"profiles\":{");
+    if (view.known) {
+        out.raw("\"default\":{\"points\":");
+        writeMatrix(out, nx, ny, probed);
+        out.raw(",\"mesh_params\":{}}");
+    }
+    out.raw("}");
 }
 
 bool sameProbe(const ProbeView& a, const ProbeView& b)
@@ -384,11 +454,12 @@ bool Session::result(Writer& out, const char* method, int params)
         if (is("printer.objects.subscribe")) {
             subscribed_[from_] = objects;
             next_push_[from_] = now_;
+            mesh_due_[from_] = false; // the answer has it
         }
         out.raw("{\"eventtime\":");
         writeTime(out);
         out.raw(",\"status\":");
-        writeStatus(out, objects);
+        writeStatus(out, objects, true);
         out.raw("}");
     } else {
         return false;
@@ -422,7 +493,7 @@ void Session::writeTime(Writer& out) const
 
 // The fields the client reads. What the firmware does not have yet is idle, and no heater is
 // listed.
-void Session::writeStatus(Writer& out, uint32_t objects)
+void Session::writeStatus(Writer& out, uint32_t objects, bool whole)
 {
     Snapshot machine;
     machine_.read(machine);
@@ -547,20 +618,37 @@ void Session::writeStatus(Writer& out, uint32_t objects)
             height(probe.has_lower, probe.lower);
             out.raw(",\"z_position_upper\":");
             height(probe.has_upper, probe.upper);
+        } else if (is("bed_mesh")) {
+            writeMesh(out, machine.mesh);
         } else if (is("system_stats")) {
             out.raw("\"sysload\":0,\"cputime\":0,\"memavail\":0");
         } else {
-            out.raw("\"config\":{},\"settings\":{\"printer\":{\"kinematics\":\"cartesian\","
-                    "\"max_velocity\":");
-            out.number(machine.max_velocity);
-            out.raw(",\"max_accel\":");
-            out.number(machine.max_accel);
-            // The range of the control of the interface; 245 is proto::MAX_HEAT_C.
-            out.raw("},\"extruder\":{\"min_temp\":0,\"max_temp\":245},"
-                    "\"heater_bed\":{\"min_temp\":0,\"max_temp\":");
-            out.number(machine.bed_max_target_c);
-            out.raw("}},\"warnings\":[],\"save_config_pending\":false,"
-                    "\"save_config_pending_items\":{}");
+            if (whole) {
+                out.raw("\"config\":{},\"settings\":{\"printer\":{\"kinematics\":\"cartesian\","
+                        "\"max_velocity\":");
+                out.number(machine.max_velocity);
+                out.raw(",\"max_accel\":");
+                out.number(machine.max_accel);
+                // The range of the control of the interface; 245 is proto::MAX_HEAT_C.
+                out.raw("},\"extruder\":{\"min_temp\":0,\"max_temp\":245},"
+                        "\"heater_bed\":{\"min_temp\":0,\"max_temp\":");
+                out.number(machine.bed_max_target_c);
+                // The interface shows its page of the mesh only with these settings.
+                out.raw("},\"bed_mesh\":{\"probe_count\":[4,4],\"mesh_min\":");
+                writePair(out, machine.mesh.area_min[0], machine.mesh.area_min[1]);
+                out.raw(",\"mesh_max\":");
+                writePair(out, machine.mesh.area_max[0], machine.mesh.area_max[1]);
+                out.raw("}},\"warnings\":[],");
+            }
+            const bool mesh = machine.mesh.unsaved;
+            const bool gains = machine.mesh.gains_unsaved;
+            out.raw(mesh || gains ? "\"save_config_pending\":true"
+                                  : "\"save_config_pending\":false");
+            out.raw(",\"save_config_pending_items\":{");
+            out.raw(mesh ? "\"bed_mesh default\":{}" : "");
+            out.raw(mesh && gains ? "," : "");
+            out.raw(gains ? "\"heaters\":{}" : "");
+            out.raw("}");
         }
         out.raw("}");
     }
@@ -893,7 +981,9 @@ void Session::poll(core::Tick now, ISink& sink)
         next_push_[client] = now + PUSH_PERIOD;
         Writer out(reply_, sizeof reply_);
         out.raw("{\"jsonrpc\":\"2.0\",\"method\":\"notify_status_update\",\"params\":[");
-        writeStatus(out, subscribed_[client] & ~fixedObjects());
+        const uint32_t changed = mesh_due_[client] ? MESH_OBJECTS : 0U;
+        mesh_due_[client] = false;
+        writeStatus(out, subscribed_[client] & (~fixedObjects() | changed), false);
         out.raw(",");
         writeTime(out);
         out.raw("]}");
@@ -911,6 +1001,13 @@ void Session::notifyState(ISink& sink)
         probe_ = machine.probe;
         for (core::Tick& next : next_push_) {
             next = now_; // the buttons are pressed by what it shows
+        }
+    }
+    if (machine.mesh.revision != mesh_revision_) {
+        mesh_revision_ = machine.mesh.revision;
+        for (uint8_t client = 0; client < CLIENTS; ++client) {
+            mesh_due_[client] = true;
+            next_push_[client] = now_;
         }
     }
     const bool down =

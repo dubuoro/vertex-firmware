@@ -83,7 +83,7 @@ core::Status MainBoard::startProbing(const gcode::Command& command)
         return ready;
     }
     // The mesh in use stays as it is until the new one is whole.
-    if (!probe_.begin(meshes_[1U - mesh_in_use_], config_, command.points)) {
+    if (!probe_.begin(meshes_[1U - mesh_slot_], config_, command.points)) {
         return core::Status::TravelLimitsRange;
     }
     if (claimMotion() != core::Status::Ok) {
@@ -186,13 +186,17 @@ core::Status MainBoard::acceptPoint()
         return probeTravel();
     }
     // The state task alone submits, and it waited for the motion to be idle: this is taken.
-    const uint8_t made = static_cast<uint8_t>(1U - mesh_in_use_);
+    const uint8_t made = static_cast<uint8_t>(1U - mesh_slot_);
     const core::Status set = ports_.motion.setMesh(&meshes_[made]);
     if (set != core::Status::Ok) {
         endMove();
         return set;
     }
-    mesh_in_use_ = made;
+    mesh_slot_ = made;
+    has_mesh_ = true;
+    mesh_active_ = true;
+    mesh_unsaved_ = true;
+    ++mesh_revision_;
     probe_end_ = ProbeEnd::Done;
     return probeLeg(NAN, NAN, MeshProbe::TRAVEL_Z_MM, Z_MM_S);
 }

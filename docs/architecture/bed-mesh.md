@@ -42,9 +42,22 @@ meanwhile in [state](state.md) §3.
 - `ABORT`, a lost driver and an e-stop before the last `ACCEPT` end the probing, and the mesh before it
   stays in use.
 
-The probed mesh is in RAM: a reset of the board loses it.
+## 4. The mesh of the board
 
-## 4. Not decided
+There is one mesh, named `default` whatever `PROFILE` says. It is in use from the end of the probing, and lost at a
+reset unless `SAVE_CONFIG` stores it ([storage](storage.md) §9). A stored mesh is in use from the
+boot, and the console says `// bed mesh: loaded`.
 
-- Where the mesh is stored and how it is shown and removed (#334), and the Z offset, with the thickness of
-  the paper (#335).
+- `BED_MESH_CLEAR` stops using it until a reset or `BED_MESH_PROFILE LOAD=default`.
+- `BED_MESH_PROFILE REMOVE=default` forgets it at once, and in the flash at the next `SAVE_CONFIG`.
+- `SAVE_CONFIG` stores it with the heaters on and with no reset, in `IDLE` and with nothing moving.
+  Gains calibrated and not saved are stored in the same command if both heaters are off; if not they wait,
+  and the board says so.
+
+The web interface gets the object `bed_mesh`, with the probed points and the surface between them, two
+or three steps from a point to the next, and `configfile` with what is left to save. Both are sent when
+they change and not each second.
+
+## 5. Not decided
+
+- The Z offset, with the thickness of the paper (#335).

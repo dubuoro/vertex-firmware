@@ -46,3 +46,4 @@ decision supersedes it and says so in its `Status`.
 | [0038](0038-code-read-from-psram.md)                  | The code is read from PSRAM, the constants from the flash                                   | Accepted           |
 | [0039](0039-hotend-fault-three-samples.md)            | A fault of the hotend is three bad readings in a row                                        | Accepted           |
 | [0040](0040-bed-mesh-in-the-planner.md)               | The planner corrects Z for the bed mesh                                                     | Accepted           |
+| [0041](0041-bed-mesh-saved-with-the-heaters-on.md)    | The bed mesh is saved with the heaters on                                                   | Accepted           |

@@ -19,8 +19,9 @@ not a loss of power.
 | `ota_0`    | 3 MB  | An application image                                       |
 | `ota_1`    | 3 MB  | The other application image                                |
 | `www`      | 4 MB  | The files of the web interface, gzipped one by one         |
+| `mesh`     | 8 KB  | The two copies of the bed mesh, a sector each              |
 
-The offsets are in `partitions.csv`; 5.75 MB are unassigned. There is no factory application: the rollback is the second OTA slot. A test
+The offsets are in `partitions.csv`; 5.74 MB are unassigned. There is no factory application: the rollback is the second OTA slot. A test
 image of 1.26 MB takes 40% of a slot. The `config` partition is a proposal (§6). The files of `www` are
 read through the cache and written only while the machine is stopped ([ADR 0011](../adr/0011-web-interface-files.md)).
 
@@ -57,8 +58,9 @@ that opens (1 record in 64) and a write: about 37 ms.
 ## 5. The rule for writes
 
 Both cores are suspended during an internal flash write or erase, so nothing is written while the
-machine moves ([CLAUDE.md](../../CLAUDE.md) rule 2). The configuration and the print state are saved
-with the machine stopped, at a pause or a change of layer. Every write of the firmware passes through
+machine moves ([CLAUDE.md](../../CLAUDE.md) rule 2). The configuration, the bed mesh and the print
+state are saved with the machine stopped, the last at a pause or a change of layer. The gate of the bed
+is low during a write ([safety](safety.md) §2). Every write of the firmware passes through
 `storage::FlashGate`. On the main board the ESP-IDF write and erase functions take the same lock, so
 a write that ESP-IDF makes on its own is refused during motion; the wrap reaches neither the ROM
 functions nor a call made inside the object file that defines the function
@@ -135,3 +137,13 @@ in the comments of a file:
   Nothing is written to the card. It goes between the pieces of a longer transfer, at the same rate, and
   counts as 15 KB at the least: 10 pictures a second.
 - A list that does not fit with them is sent without them: a folder of about 100 files with pictures.
+
+## 9. The bed mesh
+
+A blob of 230 bytes in the form of that of the configuration ([configuration](configuration.md) §2):
+the points a side, where the grid starts and ends, and 49 offsets, those not used as zero. It has two
+copies, a save goes to the one that is not in use, and is read back. A blob of no points says that the mesh was
+removed. `SAVE_CONFIG` writes it, with the heaters on and with no reset
+([ADR 0041](../adr/0041-bed-mesh-saved-with-the-heaters-on.md)). The time of this save was not
+measured. A board whose partition table has no `mesh` says `// bed mesh: no storage` at boot and works
+without a stored mesh.

@@ -99,7 +99,7 @@ the machine.
 
 The console answers a line with `ok` when it is taken. One line at a time waits ([ADR
 0020](../adr/0020-console-flow-control.md)): a move for room in the queue, `M400`, `G4`, `M84`,
-`G28`, `BED_MESH_CALIBRATE` and `M109` for the moves to end, and `M109` then for the temperature. Meanwhile `M112`, `M25`,
+`G28`, `BED_MESH_CALIBRATE`, `BED_MESH_CLEAR`, `BED_MESH_PROFILE` and `M109` for the moves to end, and `M109` then for the temperature. Meanwhile `M112`, `M25`,
 `M24`, `M105` and `TURN_OFF_HEATERS` act at once and any other line is answered `!! busy`, except
 the lines that change only the modes of the other console. An e-stop, a lost driver or a failed
 homing drops the line that waits. A driver lost while `M109` waits for the temperature also clears

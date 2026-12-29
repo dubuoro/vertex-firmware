@@ -13,6 +13,7 @@
 #include <map>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "vertex/core/EstopLatch.hpp"
@@ -640,6 +641,7 @@ class FakeBlobStore final : public hal::IBlobStore, public hal::IFlash
     core::Status erase(uint32_t sector) override
     {
         VERTEX_ASSERT(sector < hal::BLOB_COPY_COUNT);
+        look_();
         if (fail_writes_) {
             return core::Status::IoError;
         }
@@ -651,6 +653,7 @@ class FakeBlobStore final : public hal::IBlobStore, public hal::IFlash
         const size_t copy = offset / hal::FLASH_SECTOR_BYTES;
         const size_t at = offset % hal::FLASH_SECTOR_BYTES;
         VERTEX_ASSERT(copy < hal::BLOB_COPY_COUNT && at + size <= COPY_BYTES);
+        look_();
         if (fail_writes_) {
             return core::Status::IoError;
         }
@@ -658,11 +661,14 @@ class FakeBlobStore final : public hal::IBlobStore, public hal::IFlash
         return core::Status::Ok;
     }
     void failWrites(bool fail) { fail_writes_ = fail; }
+    // Called as an erase or a write begins, to look at what is on meanwhile.
+    void onWrite(std::function<void()> look) { look_ = std::move(look); }
 
   private:
     std::array<std::array<uint8_t, COPY_BYTES>, hal::BLOB_COPY_COUNT> copies_{};
     bool fail_reads_ = false;
     bool fail_writes_ = false;
+    std::function<void()> look_ = [] {};
 };
 
 // Three TMC2209 on one wire, addresses 0 to 2, starting in the microstep that the pins gave on the

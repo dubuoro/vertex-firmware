@@ -348,10 +348,10 @@ void BoardReset::reset()
     esp_restart();
 }
 
-core::Status BlobStore::init()
+core::Status BlobStore::init(const char* label)
 {
     partition_ =
-        esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_ANY, "config");
+        esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_ANY, label);
     if (partition_ == nullptr || partition_->size < hal::BLOB_COPY_COUNT * SECTOR_SIZE) {
         partition_ = nullptr;
         return core::Status::IoError;
@@ -370,10 +370,10 @@ core::Status BlobStore::read(uint8_t copy, uint8_t* out, size_t size)
                : core::Status::IoError;
 }
 
-core::Status Flash::init()
+core::Status Flash::init(const char* label)
 {
     partition_ =
-        esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_ANY, "config");
+        esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_ANY, label);
     return partition_ == nullptr ? core::Status::IoError : core::Status::Ok;
 }
 

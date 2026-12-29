@@ -50,6 +50,7 @@ enum class Status : uint8_t {
     HotendTargetRange, // a hotend target over the highest accepted (ADR 0031)
     BedTargetRange,    // a bed target over the highest accepted
     ProbeStepRange,    // a step down near the bed longer than a probing by hand takes
+    NoMesh,            // a line about the bed mesh with none probed or stored
     Pending,           // work done in steps that has more to do
 };
 

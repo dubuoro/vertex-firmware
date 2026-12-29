@@ -124,7 +124,7 @@ void test_unsupported_words_are_named_as_such()
     Command c;
     TEST_ASSERT_EQUAL(Status::Unsupported, gcode::parseLine("G29", c));
     TEST_ASSERT_EQUAL(Status::Unsupported, gcode::parseLine("M600", c));
-    TEST_ASSERT_EQUAL(Status::Unsupported, gcode::parseLine("BED_MESH_CLEAR", c));
+    TEST_ASSERT_EQUAL(Status::Unsupported, gcode::parseLine("BED_MESH_OUTPUT", c));
 }
 
 void test_malformed_lines_are_parse_errors()
@@ -251,6 +251,31 @@ void test_the_two_lines_of_a_pressure_advance()
     for (const char* line : {"M900", "SET_PRESSURE_ADVANCE SMOOTH_TIME=0.04"}) {
         TEST_ASSERT_EQUAL_MESSAGE(Status::Ok, parseLine(line, c), line);
         TEST_ASSERT_EQUAL_MESSAGE(CommandType::Ignored, c.type, line);
+    }
+}
+
+void test_the_lines_that_use_drop_and_remove_the_mesh()
+{
+    Command c;
+    const std::pair<const char*, CommandType> lines[] = {
+        {"BED_MESH_CLEAR", CommandType::MeshClear},
+        {"bed_mesh_clear ; done", CommandType::MeshClear},
+        {"BED_MESH_PROFILE LOAD=\"default\"", CommandType::MeshLoad},
+        {"BED_MESH_PROFILE load=default ; it", CommandType::MeshLoad},
+        {"BED_MESH_PROFILE REMOVE=\"default\"", CommandType::MeshRemove},
+    };
+    for (const auto& line : lines) {
+        TEST_ASSERT_EQUAL_MESSAGE(Status::Ok, parseLine(line.first, c), line.first);
+        TEST_ASSERT_TRUE_MESSAGE(c.type == line.second, line.first);
+    }
+    for (const char* line : {"BED_MESH_PROFILE SAVE=\"default\"", "BED_MESH_PROFILE LOAD=\"other\"",
+                             "BED_MESH_PROFILE REMOVE=defaults", "BED_MESH_PROFILE LOAD="}) {
+        TEST_ASSERT_EQUAL_MESSAGE(Status::Unsupported, parseLine(line, c), line);
+    }
+    for (const char* line :
+         {"BED_MESH_PROFILE", "BED_MESH_PROFILE LOAD", "BED_MESH_PROFILE LOAD=\"default",
+          "BED_MESH_PROFILE LOAD=default X"}) {
+        TEST_ASSERT_EQUAL_MESSAGE(Status::ParseError, parseLine(line, c), line);
     }
 }
 
@@ -557,6 +582,7 @@ int main()
     RUN_TEST(test_job_limits_and_the_speed_factor);
     RUN_TEST(test_the_two_lines_of_a_pressure_advance);
     RUN_TEST(test_the_lines_of_a_mesh_probed_by_hand);
+    RUN_TEST(test_the_lines_that_use_drop_and_remove_the_mesh);
     RUN_TEST(test_the_two_lines_of_the_part_cooler);
     RUN_TEST(test_fan_and_slicer_lines_are_ignored_by_name);
     RUN_TEST(test_the_temperature_lines_are_read);
