@@ -8,6 +8,7 @@
 #include "vertex/web/CardFiles.hpp"
 #include "vertex/web/IMachine.hpp"
 #include "vertex/web/Json.hpp"
+#include "vertex/web/Settings.hpp"
 
 namespace vertex::web
 {
@@ -26,8 +27,8 @@ class Session
     static constexpr uint8_t FILE_QUEUE = 64; // Mainsail asks for every folder at once
 
     // `queue` holds the file calls that wait: 17 KB, which the board takes from its PSRAM.
-    Session(IMachine& machine, IFiles& files, FileCall (&queue)[FILE_QUEUE])
-        : machine_(machine), files_(files), queue_(queue)
+    Session(IMachine& machine, IFiles& files, FileCall (&queue)[FILE_QUEUE], Settings& settings)
+        : machine_(machine), files_(files), queue_(queue), settings_(settings)
     {
     }
 
@@ -51,6 +52,10 @@ class Session
     // Queues a call on the files of the card, answered when the card task has done it.
     // False when `method` is none.
     bool file(Writer& out, const char* id, const char* method, int params, bool batched);
+    // server.database.*; false for another method or namespace, which result() answers.
+    bool database(Writer& out, const char* id, const char* method, int params, bool batched);
+    // Hands the settings to the card task once they rest and no job runs.
+    void saveSettings(core::JobState job);
     void pumpFiles();
     void serveFiles(ISink& sink);
     // Hands over the next line; false when the script has none left.
@@ -76,11 +81,17 @@ class Session
     bool calling_ = false; // a call is under way in the card task
     uint8_t caller_ = 0;   // the client of that call
     bool forget_ = false;  // which has gone
+    Settings& settings_;
+    core::Tick save_at_{};
+    bool dirty_ = false;       // a change is not yet saved
+    bool saving_ = false;      // the call under way is a save
+    bool save_failed_ = false; // as the last one did: told once
     Reader reader_;
     core::Tick now_{};
     core::Tick next_push_[CLIENTS] = {};
     uint32_t subscribed_[CLIENTS] = {}; // one bit for each object
     uint8_t from_ = 0;                  // of the message being answered
+    ISink* sink_ = nullptr;             // of the message being answered
     uint8_t owner_ = 0;                 // of the script under way
 
     // The script under way: the lines not yet handed over, and the call that waits for them.

@@ -26,6 +26,7 @@ constexpr bool same(const char* a, const char* b)
 }
 
 constexpr core::Ticks PUSH_PERIOD(2'000'000); // 1 s
+constexpr core::Ticks SAVE_AFTER(4'000'000);  // 2 s after the last change
 
 constexpr uint32_t maskOf(const char* name)
 {
@@ -275,6 +276,7 @@ void Session::send(const Writer& out, ISink& sink, uint8_t client)
 void Session::receive(uint8_t client, const char* message, size_t length, ISink& sink)
 {
     from_ = client;
+    sink_ = &sink;
     // What already waits to be read is of nothing this message starts.
     drain(sink);
     Writer out(reply_, sizeof reply_);
@@ -360,6 +362,9 @@ void Session::call(Writer& out, int request, bool batched)
         }
         return;
     }
+    if (database(out, id, method, params, batched)) {
+        return;
+    }
     Writer attempt = out; // an unknown method leaves nothing of its result behind
     out.raw("{\"jsonrpc\":\"2.0\",\"id\":");
     out.raw(id);
@@ -370,6 +375,83 @@ void Session::call(Writer& out, int request, bool batched)
     }
     out = attempt;
     writeError(out, id, -32601, "Method not found");
+}
+
+bool Session::database(Writer& out, const char* id, const char* method, int params, bool batched)
+{
+    const bool get = std::strcmp(method, "server.database.get_item") == 0;
+    const bool post = std::strcmp(method, "server.database.post_item") == 0;
+    const bool erase = std::strcmp(method, "server.database.delete_item") == 0;
+    if ((!get && !post && !erase) ||
+        !reader_.equals(reader_.member(params, "namespace"), "mainsail")) {
+        return false;
+    }
+    const int named = reader_.member(params, "key");
+    char key[Settings::KEY] = "";
+    if (reader_.isString(named) && !reader_.string(named, key, sizeof key)) {
+        writeError(out, id, 400, "bad key");
+        return true;
+    }
+    size_t length = 0;
+    const char* value = nullptr;
+    if (post) {
+        value = reader_.raw(reader_.member(params, "value"), length);
+        if (!settings_.set(key, value, length)) {
+            writeError(out, id, 400, "not saved: bad key or too large");
+            return true;
+        }
+    } else if (get) {
+        value = settings_.find(key, length);
+    }
+    if ((get && value == nullptr) || (erase && !settings_.remove(key))) {
+        writeError(out, id, 404, "Key not found");
+        return true;
+    }
+    if (!get) {
+        dirty_ = true;
+        save_at_ = now_ + SAVE_AFTER;
+    }
+    // The whole of them does not fit reply_; a batch is answered as one message.
+    Writer whole(settings_.answer(), settings_.answerCapacity());
+    Writer& answer = get && !batched ? whole : out;
+    answer.raw("{\"jsonrpc\":\"2.0\",\"id\":");
+    answer.raw(id);
+    answer.raw(",\"result\":{\"namespace\":\"mainsail\",\"key\":");
+    size_t written = 0;
+    const char* echoed = reader_.raw(named, written);
+    if (written == 0) {
+        answer.raw("null");
+    } else {
+        answer.raw(echoed, written);
+    }
+    answer.raw(",\"value\":");
+    if (erase) {
+        answer.raw("null");
+    } else {
+        answer.raw(value, length);
+    }
+    answer.raw("}}");
+    if (&answer == &whole) {
+        sink_->send(from_, whole.data(), whole.size());
+    }
+    return true;
+}
+
+void Session::saveSettings(core::JobState job)
+{
+    if (!dirty_ || calling_ || now_ < save_at_ || job != core::JobState::None) {
+        return;
+    }
+    FileCall call;
+    call.kind = FileCall::Kind::Save;
+    call.data = settings_.data();
+    call.length = static_cast<uint32_t>(settings_.size());
+    if (files_.request(call)) {
+        calling_ = true;
+        saving_ = true;
+        caller_ = CLIENTS; // no client, so that none that leaves drops it
+        dirty_ = false;
+    }
 }
 
 bool Session::result(Writer& out, const char* method, int params)
@@ -749,7 +831,17 @@ void Session::serveFiles(ISink& sink)
 {
     FileDone done{};
     if (files_.done(done)) {
-        if (done.reply[0] != '\0') {
+        if (done.reply[0] != '\0' && saving_) {
+            const bool failed = std::strcmp(done.reply, "ok") != 0;
+            if (failed && !save_failed_) {
+                for (uint8_t client = 0; client < CLIENTS; ++client) {
+                    notifyResponse(sink, client, "!! settings not saved on the card");
+                }
+            }
+            save_failed_ = failed;
+            saving_ = false;
+            calling_ = false;
+        } else if (done.reply[0] != '\0') {
             if (!forget_) {
                 sink.send(done.client, done.reply, std::strlen(done.reply));
             }
@@ -1019,6 +1111,7 @@ void Session::notifyState(ISink& sink)
             next = now_; // the buttons are pressed by what it shows
         }
     }
+    saveSettings(machine.job);
     if (machine.mesh.revision != mesh_revision_) {
         mesh_revision_ = machine.mesh.revision;
         for (uint8_t client = 0; client < CLIENTS; ++client) {

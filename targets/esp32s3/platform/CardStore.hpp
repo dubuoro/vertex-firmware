@@ -27,6 +27,8 @@ class CardStore final : public hal::ICardStore
     core::Status create() override;
     core::Status write(const uint8_t* data, size_t length) override;
     core::Status commit(const char* path) override;
+    core::Status save(const char* path, const char* temporary, const uint8_t* data,
+                      size_t length) override;
     void discard() override;
     core::Status readAt(const char* path, uint32_t offset, uint8_t* out, size_t capacity,
                         size_t& got) override;

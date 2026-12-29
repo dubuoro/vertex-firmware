@@ -32,6 +32,13 @@ class CardTask final : public web::IFiles
     // Takes its memory and starts the task; at boot.
     [[nodiscard]] core::Status init();
 
+    // The settings as read at boot, for the server to load; empty when there were none.
+    const char* settings(size_t& length) const
+    {
+        length = stored_;
+        return settings_;
+    }
+
     // The calls of web::IFiles and transfer() are of the server task.
     bool request(const web::FileCall& call) override;
     bool done(web::FileDone& out) override;
@@ -90,6 +97,8 @@ class CardTask final : public web::IFiles
     std::atomic<bool> ready_{false}; // reply_ and notice_ are the server task's
     uint8_t client_ = 0;
     char* reply_ = nullptr;
+    char* settings_ = nullptr; // of a save under way; at boot, what was stored
+    size_t stored_ = 0;
     uint8_t* receive_ = nullptr;
     char notice_[512] = {};
     char print_[gcode::PATH_CAPACITY] = {}; // told with the notice of an upload, and of no other

@@ -42,6 +42,10 @@ class ICardStore
     // Closes it and gives it the name `path`, in place of a file of that name. Fails over a
     // folder.
     virtual core::Status commit(const char* path) = 0;
+    // A whole file in place of one, through a temporary of its own: an upload may be under way.
+    // A cut can leave the new one whole under `temporary` alone.
+    virtual core::Status save(const char* path, const char* temporary, const uint8_t* data,
+                              size_t length) = 0;
     // Removes it; does nothing when there is none.
     virtual void discard() = 0;
     // A part of any file, whatever else is open. `got` is 0 at its end.

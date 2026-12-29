@@ -3065,7 +3065,10 @@ void test_the_jog_of_the_interface_moves_the_axis_and_leaves_the_modes()
     static WebPort port(rig);
     static NoFiles files;
     static web::FileCall queue[web::Session::FILE_QUEUE];
-    static web::Session session(port, files, queue);
+    static char document[64];
+    static char answer[64 + web::Settings::ENVELOPE];
+    static web::Settings settings(document, sizeof document, answer, sizeof answer);
+    static web::Session session(port, files, queue, settings);
     static LastMessage sink;
     rig.console.type("M998 X0 Y0 Z0");
     rig.run(1);
