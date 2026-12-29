@@ -119,8 +119,8 @@ void test_the_pieces_are_cut_anywhere()
     for (size_t cut = 1; cut < tail.size(); ++cut) {
         web::Metadata data;
         web::MetadataReader reader(data);
-        TEST_ASSERT_TRUE(reader.tail(bytes(tail), cut));
-        TEST_ASSERT_FALSE(reader.tail(bytes(tail) + cut, tail.size() - cut));
+        reader.tail(bytes(tail), cut);
+        reader.tail(bytes(tail) + cut, tail.size() - cut);
         TEST_ASSERT_EQUAL_UINT32(3723, data.estimate_s);
     }
 }
@@ -225,6 +225,78 @@ void test_a_list_says_what_was_read_and_opens_no_file()
     TEST_ASSERT_TRUE(rig.next());
 }
 
+void test_a_file_of_orca_says_its_settings()
+{
+    Rig rig;
+    rig.card.files["a.gcode"] = orca();
+    rig.call(Kind::Metadata, "gcodes/a.gcode");
+    for (const char* part :
+         {"\"object_height\":0.200", "\"layer_count\":1.000", "\"layer_height\":0.200",
+          "\"first_layer_height\":0.200", "\"nozzle_diameter\":0.400",
+          "\"first_layer_extr_temp\":245.000", "\"first_layer_bed_temp\":70.000",
+          "\"filament_total\":306.860", "\"filament_weight_total\":0.940",
+          "\"filament_name\":\"Voolt3D PETG HF @Vertex MK1 0.4 nozzle\"",
+          "\"filament_type\":\"PETG\"", "\"filament_colors\":[\"#000000\"]",
+          "\"slicer\":\"OrcaSlicer\"", "\"slicer_version\":\"2.4.2\""}) {
+        ASSERT_HOLDS(rig.reply, part);
+    }
+    ASSERT_LACKS(rig.reply, "chamber_temp"); // 0 in the file: it has none
+}
+
+void test_a_setting_that_cannot_be_told_is_left_out()
+{
+    Rig rig;
+    const auto ask = [&rig](const char* text) {
+        rig.card.files["a.gcode"] = text;
+        rig.call(Kind::Metascan, "gcodes/a.gcode");
+    };
+    ask("G28\n; layer_height = nil\n; first_layer_height = 75%\n; nozzle_diameter = -1\n"
+        "; filament_type = \n; min_layer_height = 0.1\n");
+    ASSERT_LACKS(rig.reply, "_height");
+    ASSERT_LACKS(rig.reply, "nozzle_diameter");
+    ASSERT_LACKS(rig.reply, "filament");
+    ASSERT_LACKS(rig.reply, "slicer");
+    // Of several extruders the first, and the first that a file says of anything.
+    ask("G28\n; nozzle_diameter = 0.6,0.4\n; nozzle_diameter = 0.8\n"
+        "; filament_type = PLA;PETG\n; filament_settings_id = \"A; b\";\"C\"\n");
+    ASSERT_HOLDS(rig.reply, "\"nozzle_diameter\":0.600");
+    ASSERT_HOLDS(rig.reply, "\"filament_type\":\"PLA\"");
+    ASSERT_HOLDS(rig.reply, "\"filament_name\":\"A; b\"");
+}
+
+// A browser closes the connection at a text that is not UTF-8.
+void test_a_text_is_utf8_wherever_it_is_cut()
+{
+    Rig rig;
+    const auto name = [&rig](const std::string& text) {
+        rig.card.files["a.gcode"] = "G28\n; filament_settings_id = " + text + "\n";
+        rig.call(Kind::Metascan, "gcodes/a.gcode");
+        const char* start = std::strstr(rig.reply, "\"filament_name\":\"");
+        TEST_ASSERT_NOT_NULL(start);
+        start += 17;
+        return std::string(start, std::strcspn(start, "\""));
+    };
+    TEST_ASSERT_EQUAL_STRING("N\xC3\xA1ilon \xE2\x82\xAC",
+                             name("N\xC3\xA1ilon \xE2\x82\xAC").c_str());
+    TEST_ASSERT_EQUAL_STRING("N?ilon ?", name("N\xE1ilon \xC3").c_str());
+    TEST_ASSERT_EQUAL_STRING("??", name("\xC0\x80").c_str());
+    for (size_t before = 40; before < 52; ++before) {
+        const std::string cut = name(std::string(before, 'n') + "\xE2\x82\xAC\xE2\x82\xAC");
+        for (size_t i = cut.find('\xE2'); i != std::string::npos; i = cut.find('\xE2', i + 3)) {
+            TEST_ASSERT_EQUAL_STRING("\xE2\x82\xAC", cut.substr(i, 3).c_str());
+        }
+    }
+}
+
+void test_a_file_with_settings_alone_is_told_to_the_clients()
+{
+    Rig rig;
+    rig.card.files["a.gcode"] = "G28\n; layer_height = 0.2\n";
+    rig.call(Kind::List, "gcodes");
+    TEST_ASSERT_TRUE(rig.next());
+    ASSERT_HOLDS(rig.notice, "\"action\":\"modify_file\"");
+}
+
 void test_a_list_that_does_not_fit_comes_with_the_names_alone()
 {
     Rig rig;
@@ -239,6 +311,25 @@ void test_a_list_that_does_not_fit_comes_with_the_names_alone()
     ASSERT_HOLDS(rig.reply, "n100.gcode\"");
     ASSERT_HOLDS(rig.reply, "n249.gcode\"");
     ASSERT_LACKS(rig.reply, "estimated_time");
+}
+
+void test_a_list_that_does_not_fit_leaves_the_settings_out_first()
+{
+    Rig rig;
+    const auto list = [&rig](int files) {
+        for (int i = 0; i < files; ++i) {
+            rig.card.files[std::string(20, 'n') + std::to_string(100 + i) + ".gcode"] = orca();
+        }
+        rig.call(Kind::List, "gcodes");
+        while (rig.next()) {
+        }
+        rig.call(Kind::List, "gcodes");
+    };
+    list(40);
+    ASSERT_HOLDS(rig.reply, "\"layer_height\"");
+    list(80);
+    ASSERT_LACKS(rig.reply, "\"layer_height\"");
+    ASSERT_HOLDS(rig.reply, "\"estimated_time\":294,\"thumbnails\":[");
 }
 
 void test_the_metadata_of_a_file_is_read_when_asked()
@@ -385,7 +476,12 @@ int main(int, char**)
     RUN_TEST(test_the_pictures_that_a_browser_shows_are_taken);
     RUN_TEST(test_a_picture_is_decoded_wherever_it_is_cut);
     RUN_TEST(test_a_list_says_what_was_read_and_opens_no_file);
+    RUN_TEST(test_a_file_of_orca_says_its_settings);
+    RUN_TEST(test_a_setting_that_cannot_be_told_is_left_out);
+    RUN_TEST(test_a_text_is_utf8_wherever_it_is_cut);
+    RUN_TEST(test_a_file_with_settings_alone_is_told_to_the_clients);
     RUN_TEST(test_a_list_that_does_not_fit_comes_with_the_names_alone);
+    RUN_TEST(test_a_list_that_does_not_fit_leaves_the_settings_out_first);
     RUN_TEST(test_the_metadata_of_a_file_is_read_when_asked);
     RUN_TEST(test_a_picture_is_found_by_the_name_given);
     RUN_TEST(test_what_moves_or_goes_is_forgotten);

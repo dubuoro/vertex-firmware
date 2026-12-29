@@ -9,7 +9,7 @@ namespace
 {
 
 constexpr uint32_t HEAD = 262144; // the pictures of a slicer, some of them large
-constexpr uint32_t TAIL = 65536;  // the settings that follow the estimate take 22 KB in OrcaSlicer
+constexpr uint32_t TAIL = 65536;  // the estimate and the settings take 22 KB in OrcaSlicer
 
 // The value of a digit of base64, -1 when it is none.
 int digitOf(char c)
@@ -58,6 +58,62 @@ uint32_t duration(const char* p)
     return total;
 }
 
+// The number at `p`, 0 when there is none or it is a percentage.
+// shortcut: of a list, one value for each extruder, the first; the machine has one extruder.
+float decimal(const char* p)
+{
+    float value = static_cast<float>(number(p, 1'000'000));
+    if (*p == '.') {
+        ++p;
+        for (float place = 0.1F; *p >= '0' && *p <= '9'; ++p, place *= 0.1F) {
+            value += place * static_cast<float>(*p - '0');
+        }
+    }
+    return *p == '%' ? 0.0F : value;
+}
+
+// The bytes of the UTF-8 character at `p`, 0 when it is none.
+size_t characterAt(const char* p)
+{
+    const auto lead = static_cast<uint8_t>(*p);
+    const size_t length = lead < 0x80U                     ? 1
+                          : lead >= 0xC2U && lead <= 0xDFU ? 2
+                          : lead >= 0xE0U && lead <= 0xEFU ? 3
+                          : lead >= 0xF0U && lead <= 0xF4U ? 4
+                                                           : 0;
+    for (size_t i = 1; i < length; ++i) {
+        if ((static_cast<uint8_t>(p[i]) & 0xC0U) != 0x80U) {
+            return 0;
+        }
+    }
+    const auto next = static_cast<uint8_t>(length > 1 ? p[1] : 0);
+    const bool overlong = (lead == 0xE0U && next < 0xA0U) || (lead == 0xF0U && next < 0x90U);
+    const bool outside = (lead == 0xEDU && next > 0x9FU) || (lead == 0xF4U && next > 0x8FU);
+    return overlong || outside ? 0 : length;
+}
+
+// Copies the text at `p`, the first of a list, up to one of `ends` or between its quotes. What is
+// not UTF-8 becomes '?', as a browser closes the connection at it.
+void copyText(char* out, size_t capacity, const char* p, const char* ends)
+{
+    if (*p == '"') {
+        ++p;
+        ends = "\"";
+    }
+    size_t made = 0;
+    while (*p != '\0' && std::strchr(ends, *p) == nullptr) {
+        const size_t length = characterAt(p);
+        const size_t taken = length == 0 ? 1 : length;
+        if (made + taken >= capacity) {
+            break;
+        }
+        std::memcpy(out + made, length == 0 ? "?" : p, taken);
+        made += taken;
+        p += taken;
+    }
+    out[made] = '\0';
+}
+
 } // namespace
 
 bool MetadataReader::feed(const uint8_t* data, size_t length, bool head)
@@ -73,18 +129,21 @@ bool MetadataReader::feed(const uint8_t* data, size_t length, bool head)
             continue;
         }
         line_[held_] = '\0';
-        const bool more = line_[0] == '\0' || (line_[0] == ';' ? comment(head) : !head);
+        const bool command = line_[0] != '\0' && line_[0] != ';';
+        if (line_[0] == ';') {
+            comment(head);
+        }
         held_ = 0;
         digits_ = 0;
         start_ = offset_;
-        if (!more) {
+        if (command && head) {
             return false;
         }
     }
     return true;
 }
 
-bool MetadataReader::comment(bool head)
+void MetadataReader::comment(bool head)
 {
     const char* text = line_ + 1;
     text += *text == ' ' ? 1 : 0;
@@ -95,19 +154,49 @@ bool MetadataReader::comment(bool head)
         } else {
             taken_ += digits_;
         }
-        return true;
+        return;
     }
     if (mark != nullptr) {
         begin(mark);
-        return true;
+        return;
     }
     if (out_.estimate_s == 0) {
         const char* time = after(text, "estimated printing time (normal mode) = ");
         const char* cura = after(text, "TIME:");
         out_.estimate_s =
             time != nullptr ? duration(time) : (cura != nullptr ? number(cura, 100'000'000) : 0);
+        out_.found = out_.found || out_.estimate_s != 0;
     }
-    return head || out_.estimate_s == 0;
+    setting(text);
+}
+
+// The first that a file says of anything is kept.
+void MetadataReader::setting(const char* text)
+{
+    for (size_t i = 0; i < NUMBER_COUNT; ++i) {
+        const char* value = after(text, NUMBERS[i].key);
+        if (value != nullptr && out_.numbers[i] == 0.0F) {
+            out_.numbers[i] = decimal(value);
+            out_.found = out_.found || out_.numbers[i] != 0.0F;
+        }
+    }
+    const auto keep = [&](char* out, size_t capacity, const char* key, const char* ends) {
+        const char* value = after(text, key);
+        if (value != nullptr && out[0] == '\0') {
+            copyText(out, capacity, value, ends);
+            out_.found = out_.found || out[0] != '\0';
+        }
+    };
+    for (size_t i = 0; i < TEXT_COUNT; ++i) {
+        keep(out_.texts[i], sizeof out_.texts[i], TEXTS[i].key, ";");
+    }
+    keep(out_.colour, sizeof out_.colour, "filament_colour = ", ";");
+    const char* version = after(text, "generated by ");
+    version = version != nullptr ? std::strchr(version, ' ') : nullptr;
+    if (version != nullptr && out_.slicer[0] == '\0') {
+        copyText(out_.version, sizeof out_.version, version + 1, " ");
+    }
+    keep(out_.slicer, sizeof out_.slicer, "generated by ", " ");
 }
 
 // " begin 160x120 1880", "_JPG begin ..." or "_QOI begin ...".
@@ -141,6 +230,7 @@ void MetadataReader::close()
     Picture& place = icon ? out_.small : out_.large;
     if (place.length == 0 || (!icon && place.width < 128 && picture_.width >= 128)) {
         place = picture_;
+        out_.found = true;
     }
 }
 
@@ -157,14 +247,17 @@ bool readMetadata(hal::ICardStore& card, const char* path, uint32_t size, uint8_
                 core::Status::Ok) {
                 return false;
             }
-            if (got == 0 || !(head ? reader.head(piece, got) : reader.tail(piece, got))) {
+            if (got == 0 || (head && !reader.head(piece, got))) {
                 break;
+            }
+            if (!head) {
+                reader.tail(piece, got);
             }
         }
         return true;
     };
     return read(0, size < HEAD ? size : HEAD, true) &&
-           (out.estimate_s != 0 || read(size < TAIL ? 0 : size - TAIL, size, false));
+           read(size < TAIL ? 0 : size - TAIL, size, false);
 }
 
 bool PictureReader::decode(const uint8_t* data, size_t length, uint8_t* out, size_t& made)

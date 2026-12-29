@@ -19,9 +19,42 @@ struct Picture
     bool jpg = false; // PNG otherwise
 };
 
-// What the slicer says of its file.
+// A line that the slicer writes, by its start, and the name that Moonraker gives to its value.
+struct Setting
+{
+    const char* key;
+    const char* name;
+};
+
+// In the words of OrcaSlicer. PrusaSlicer shares those of the end of the file.
+inline constexpr Setting NUMBERS[] = {
+    {"max_z_height: ", "object_height"},
+    {"total layer number: ", "layer_count"},
+    {"layer_height = ", "layer_height"},
+    {"first_layer_height = ", "first_layer_height"},
+    {"nozzle_diameter = ", "nozzle_diameter"},
+    {"first_layer_temperature = ", "first_layer_extr_temp"},
+    {"first_layer_bed_temperature = ", "first_layer_bed_temp"},
+    {"chamber_temperature = ", "chamber_temp"},
+    {"filament used [mm] = ", "filament_total"},
+    {"total filament used [g] = ", "filament_weight_total"},
+};
+inline constexpr Setting TEXTS[] = {
+    {"filament_settings_id = ", "filament_name"},
+    {"filament_type = ", "filament_type"},
+};
+constexpr size_t NUMBER_COUNT = sizeof NUMBERS / sizeof NUMBERS[0];
+constexpr size_t TEXT_COUNT = sizeof TEXTS / sizeof TEXTS[0];
+
+// What the slicer says of its file. A number of 0 and an empty text were not said.
 struct Metadata
 {
+    bool found = false; // any of what follows
+    float numbers[NUMBER_COUNT] = {};
+    char texts[TEXT_COUNT][48] = {}; // UTF-8, cut at a character
+    char colour[8] = {};             // of the filament, #RRGGBB
+    char slicer[24] = {};
+    char version[24] = {};
     uint32_t estimate_s = 0; // 0 when it says none
     Picture small;           // 30 to 64 pixels a side, the icon of Mainsail
     Picture large;           // 128 pixels wide or more, or what there is over an icon
@@ -35,12 +68,13 @@ class MetadataReader
 
     // The start of the file. False once its first command is reached.
     bool head(const uint8_t* data, size_t length) { return feed(data, length, true); }
-    // Any part of it, for the estimate alone. False once it is found.
-    bool tail(const uint8_t* data, size_t length) { return feed(data, length, false); }
+    // Any part of it, for all but the pictures.
+    void tail(const uint8_t* data, size_t length) { (void)feed(data, length, false); }
 
   private:
     bool feed(const uint8_t* data, size_t length, bool head);
-    bool comment(bool head);
+    void comment(bool head);
+    void setting(const char* text);
     void begin(const char* text);
     void close();
 

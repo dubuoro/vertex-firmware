@@ -120,8 +120,12 @@ at once; a further one is refused.
   starts ends there. Listing and download go on.
 - A folder is answered in one message of up to 32 KB; one that does not fit is an error.
 
-The list and `server.files.metadata` also say the estimated time and the pictures that the slicer wrote
-in the comments of a file:
+The date of a file is that of its upload. The clock is set by SNTP from `pool.ntp.org` once the network is up,
+and serves the dates alone; the zone is UTC-3, as FAT holds local time. Nothing waits for it: a file
+written before an answer, or with no internet, has a date of 1980.
+
+The list and `server.files.metadata` also say the estimated time, the settings and the pictures that the slicer
+wrote in the comments of a file:
 
 - A catalog in PSRAM holds them for up to 512 files, from the boot on. A list enters the files it finds
   and opens none. An upload or a delete drops what it changes, a move keeps it under the new name, and
@@ -129,14 +133,19 @@ in the comments of a file:
   without them.
 - With nothing else to do and no job, the card task reads one unknown file every 100 ms and tells the
   clients with `modify_file`. A metadata call reads an unknown file at once, during a job too.
-- The head of a file is read to its first command, 256 KB at most, and its last 64 KB are searched for
-  the time: `estimated printing time (normal mode)`, or the `;TIME:` of Cura in the head.
+- The head of a file is read to its first command, 256 KB at most, and its last 64 KB are read whole.
+  The time is `estimated printing time (normal mode)`, or the `;TIME:` of Cura in the head.
+- The settings are those of the tables in `Metadata.hpp`, in the words of OrcaSlicer: heights, layers, nozzle,
+  temperatures of the first layer, filament and slicer. Of a list of extruders the first is taken. What a
+  file does not say, or says as 0, is left out. A byte that is not UTF-8 is told as `?`.
 - PNG and JPG pictures are taken, one of 30 to 64 pixels a side and one larger. A file with no small one
   offers the large one as 48x48 too, since Mainsail takes its icon from those sizes alone.
 - A picture is `GET /server/files/gcodes/<folder>/.thumbs/<id>`, decoded from the G-code as it is sent.
   Nothing is written to the card. It goes between the pieces of a longer transfer, at the same rate, and
   counts as 15 KB at the least: 10 pictures a second.
-- A list that does not fit with them is sent without them: a folder of about 100 files with pictures.
+- A list that does not fit is sent without the settings, from about 45 files of OrcaSlicer on, and then
+  without the time and the pictures, from about 100. The answer is not made larger: it goes in one message,
+  which a client has 100 ms to take ([resources](resources.md) §1).
 
 ## 9. The bed mesh
 
