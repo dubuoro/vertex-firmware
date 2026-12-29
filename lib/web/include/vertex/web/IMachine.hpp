@@ -69,6 +69,9 @@ struct Snapshot
     float bed_target_c = 0.0F;
     float bed_power = 0.0F;
     float bed_max_target_c = 0.0F;
+    float fan_speed = 0.0F;    // the duty of the part cooler, 0 to 1
+    float speed_factor = 1.0F; // of M220
+    float flow_factor = 1.0F;  // of M221
     JobView job_view;
     ProbeView probe;
     MeshView mesh;

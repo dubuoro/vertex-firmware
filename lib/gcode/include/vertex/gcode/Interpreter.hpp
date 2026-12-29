@@ -31,6 +31,10 @@ class Interpreter
     // Machine position minus the position the file reads.
     float offset(uint8_t axis) const { return offset_mm_[axis]; }
 
+    // The factors of M220 and M221.
+    float speedFactor() const { return factor_; }
+    float flowFactor() const { return flow_; }
+
   private:
     struct Modes
     {

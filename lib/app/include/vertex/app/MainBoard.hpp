@@ -143,6 +143,10 @@ class MainBoard
     float position(uint8_t axis) const { return position_mm_[axis]; }
     // Machine position minus the position a file reads (G92).
     float offset(uint8_t axis) const { return interpreter_.offset(axis); }
+    float speedFactor() const { return interpreter_.speedFactor(); }
+    float flowFactor() const { return interpreter_.flowFactor(); }
+    // The duty of the part cooler, 0 to 1. 0 where the toolhead has cut it.
+    float fanSpeed() const;
     // The mesh being probed by hand: the present height and the nearest ones tried around it.
     struct ProbeInfo
     {

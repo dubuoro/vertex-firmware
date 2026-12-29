@@ -491,8 +491,7 @@ void Session::writeTime(Writer& out) const
     out.raw(digits, sizeof digits);
 }
 
-// The fields the client reads. What the firmware does not have yet is idle, and no heater is
-// listed.
+// The fields the client reads. What the firmware does not have yet is idle.
 void Session::writeStatus(Writer& out, uint32_t objects, bool whole)
 {
     Snapshot machine;
@@ -548,9 +547,12 @@ void Session::writeStatus(Writer& out, uint32_t objects, bool whole)
             out.raw(",\"print_time\":0,\"estimated_print_time\":0,\"extruder\":\"\","
                     "\"minimum_cruise_ratio\":0.5,\"square_corner_velocity\":5,\"stalls\":0");
         } else if (is("gcode_move")) {
-            // shortcut: the factor of M220 and G91 are shown as their defaults, to be read from
-            // the machine when the interface is checked against them (#185).
-            out.raw("\"speed_factor\":1,\"speed\":0,\"extrude_factor\":1,"
+            out.raw("\"speed_factor\":");
+            out.number(machine.speed_factor);
+            out.raw(",\"extrude_factor\":");
+            out.number(machine.flow_factor);
+            // TODO(#363): the modes of G90, G91, M82 and M83 are shown as their defaults.
+            out.raw(",\"speed\":0,"
                     "\"absolute_coordinates\":true,\"absolute_extrude\":true,"
                     "\"homing_origin\":[0,0,");
             out.number(machine.mesh.z_adjust);
@@ -577,7 +579,9 @@ void Session::writeStatus(Writer& out, uint32_t objects, bool whole)
             out.raw(",\"power\":");
             out.number(machine.bed_power);
         } else if (is("fan")) {
-            out.raw("\"speed\":0,\"rpm\":null");
+            out.raw("\"speed\":");
+            out.number(machine.fan_speed);
+            out.raw(",\"rpm\":null");
         } else if (is("idle_timeout")) {
             out.raw("\"state\":\"Idle\",\"printing_time\":0");
         } else if (is("pause_resume")) {
