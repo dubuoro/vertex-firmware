@@ -40,10 +40,10 @@ Alternatives considered:
 
 ## Consequences
 
-- The bed is off for the length of the write, tens of milliseconds, which its temperature does not show.
-- The length of a save on the board was not measured: the time of an erase is that of
-  [ADR 0009](0009-flash-layout.md), and a write of 234 bytes was not timed. It is measured on the
-  bench before the phase closes, with the silence that the toolhead sees.
+- The bed is off for the length of the write, 17.3 to 18.5 ms, which its temperature does not show.
+- The longest time between two `SYNC` was 115.5 ms in 24 saves, cold and hot, against the 300 ms of the
+  toolhead. The period is 100 ms, so that with one erase it stays under about 120 ms wherever the save falls. A
+  save that fails, with its second erase, was not measured.
 - The partition table changes: a board needs it written once, by cable. With the old one the board
   works and does not store a mesh.
 - Revisit if a save is found to come near 300 ms, or if another writer needs the heaters on.
