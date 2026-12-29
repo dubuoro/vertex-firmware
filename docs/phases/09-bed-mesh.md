@@ -58,7 +58,7 @@ What limits these results:
   levelled yet. The mesh of the other checks had 16 made-up heights from 0.10 to 0.85 mm, probed from
   the console with no paper. The two ways of probing work, and a mesh by paper drag is still to be made.
 - The times in a job are for lines of 180 mm at 50 mm/s, where the 256 blocks that are planned last the longest.
-- The job of the budgets ran at Z 1 mm and not at 0.2 mm. Whether Mainsail was connected in it was not checked.
+- The job of the budgets ran at Z 1 mm and not at 0.2 mm. The map of Mainsail was open in it.
 - The limits were in the runbook before each part was run, and were not in the issues, as the plan asks.
 
 ## What broke on the bench
@@ -67,12 +67,12 @@ What limits these results:
   read before a capture, with nothing moving.
 - The SD card did not mount while its wires went through the breadboard, and did in every boot after they
   were made again, as in #305.
+- The map of Mainsail was drawn, but flickered and lost its rotation: the limits of the axes were sent again each
+  second (#348).
 
 ## Open
 
 - A mesh by paper drag, on a levelled bed (#333).
-
-- The map drawn by Mainsail was not confirmed by eye (#334).
 
 - The smallest Z adjustment (#330) was not measured before the correction was built: it was put off,
   and the correction does not depend on it.
