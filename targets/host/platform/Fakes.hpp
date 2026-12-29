@@ -926,6 +926,7 @@ class FakeCardStore final : public hal::ICardStore
     bool fail_read = false;
     int fail_after = -1;              // entries of a folder that are read before the card fails
     int reads = 0;                    // of readAt()
+    uint32_t modified = 0;            // of every file and folder
     std::string stuck;                // a path that is not removed
     std::function<void()> on_removed; // after each thing removed
     uint64_t total = 1000;
@@ -949,6 +950,7 @@ class FakeCardStore final : public hal::ICardStore
             std::snprintf(entry.name, sizeof entry.name, "%s", name.c_str() + prefix.size());
             entry.size = static_cast<uint32_t>(size);
             entry.folder = folder;
+            entry.modified = modified;
             listed_.push_back(entry);
         };
         for (const auto& folder : folders) {
@@ -981,6 +983,7 @@ class FakeCardStore final : public hal::ICardStore
         out = {};
         const auto file = files.find(path);
         out.folder = folders.count(path) != 0;
+        out.modified = modified;
         out.size = file != files.end() ? static_cast<uint32_t>(file->second.size()) : 0U;
         return out.folder || file != files.end() ? core::Status::Ok : core::Status::IoError;
     }

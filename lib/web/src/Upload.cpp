@@ -266,8 +266,10 @@ int Upload::finish(char* reply, size_t reply_size, char* notice, size_t notice_s
         out.raw("}}");
         return status_;
     }
+    hal::CardEntry saved{};
+    (void)store_.find(full, saved); // for its date
     out.raw("{");
-    writeFileChange(out, "create_file", full, size_, 0);
+    writeFileChange(out, "create_file", full, size_, saved.modified);
     // The machine may still refuse it, which the console tells.
     const bool print = std::strcmp(print_, "true") == 0;
     if (print) {
@@ -275,7 +277,7 @@ int Upload::finish(char* reply, size_t reply_size, char* notice, size_t notice_s
     }
     out.raw(print ? ",\"print_started\":true" : ",\"print_started\":false");
     out.raw(",\"print_queued\":false}");
-    writeFileNotice(notice, notice_size, "create_file", full, size_, 0);
+    writeFileNotice(notice, notice_size, "create_file", full, size_, saved.modified);
     return 201;
 }
 

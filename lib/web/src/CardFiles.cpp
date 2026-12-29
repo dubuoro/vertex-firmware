@@ -482,6 +482,7 @@ void runFileCall(hal::ICardStore& card, Catalog& catalog, const FileCall& call,
             refuse(400, "folder not made");
             return;
         }
+        (void)card.find(path, entry); // for its date
         break;
     case FileCall::Kind::DeleteFile:
         if (entry.folder || card.remove(path) != core::Status::Ok) {
@@ -504,7 +505,7 @@ void runFileCall(hal::ICardStore& card, Catalog& catalog, const FileCall& call,
             refuse(job ? 403 : 400, job ? "a job is running" : error);
             // Told as a folder that appears, the clients read it again.
             if (changed) {
-                writeFileNotice(notice, notice_size, "create_dir", path, 0, 0);
+                writeFileNotice(notice, notice_size, "create_dir", path, 0, entry.modified);
             }
             return;
         }
