@@ -551,10 +551,11 @@ void Session::writeStatus(Writer& out, uint32_t objects, bool whole)
             out.number(machine.speed_factor);
             out.raw(",\"extrude_factor\":");
             out.number(machine.flow_factor);
-            // TODO(#363): the modes of G90, G91, M82 and M83 are shown as their defaults.
-            out.raw(",\"speed\":0,"
-                    "\"absolute_coordinates\":true,\"absolute_extrude\":true,"
-                    "\"homing_origin\":[0,0,");
+            out.raw(",\"speed\":0,\"absolute_coordinates\":");
+            out.raw(machine.absolute_coordinates ? "true" : "false");
+            out.raw(",\"absolute_extrude\":");
+            out.raw(machine.absolute_extrude ? "true" : "false");
+            out.raw(",\"homing_origin\":[0,0,");
             out.number(machine.mesh.z_adjust);
             out.raw(",0],\"position\":");
             writeAxes(out, machine.position);

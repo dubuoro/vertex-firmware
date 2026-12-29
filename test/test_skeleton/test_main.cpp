@@ -5601,6 +5601,27 @@ void test_a_job_runs_its_file_to_the_end_with_every_step()
     TEST_ASSERT_FALSE(rig.job_file.is_open);
 }
 
+// What the status of the interface reads (#363): the file's while a job is under way.
+void test_the_board_tells_the_modes_of_the_job_or_of_the_web()
+{
+    Rig rig;
+    rig.boot();
+    typeAndWait(rig, "G91"); // of the serial console, which the interface does not show
+    TEST_ASSERT_TRUE(rig.main.absoluteCoordinates());
+    TEST_ASSERT_TRUE(rig.main.absoluteExtrude());
+    rig.web.type("M83");
+    rig.run(1);
+    TEST_ASSERT_TRUE(rig.main.absoluteCoordinates());
+    TEST_ASSERT_FALSE(rig.main.absoluteExtrude());
+    startJob(rig, "G91\nG4 P2000\n");
+    rig.run(2);
+    TEST_ASSERT_FALSE(rig.main.absoluteCoordinates());
+    TEST_ASSERT_TRUE(rig.main.absoluteExtrude()); // M82 and M83 only, as Klipper tells it
+    runToJobEnd(rig);
+    TEST_ASSERT_TRUE(rig.main.absoluteCoordinates());
+    TEST_ASSERT_FALSE(rig.main.absoluteExtrude());
+}
+
 void test_a_job_tells_its_file_bytes_and_time()
 {
     Rig rig;
@@ -6283,6 +6304,7 @@ int main()
     RUN_TEST(test_a_lost_link_cuts_the_heater);
     RUN_TEST(test_no_heat_before_the_handshake_or_in_error);
     RUN_TEST(test_a_job_runs_its_file_to_the_end_with_every_step);
+    RUN_TEST(test_the_board_tells_the_modes_of_the_job_or_of_the_web);
     RUN_TEST(test_a_job_tells_its_file_bytes_and_time);
     RUN_TEST(test_the_print_time_of_a_job_excludes_its_pauses);
     RUN_TEST(test_a_failed_job_keeps_its_message);

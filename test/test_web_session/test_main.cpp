@@ -284,6 +284,15 @@ void test_the_status_tells_the_fan_and_the_factors()
     ASSERT_HOLDS(rig.sink.last(), "\"fan\":{\"speed\":0.500");
 }
 
+void test_the_status_tells_the_modes()
+{
+    Rig rig;
+    rig.machine.snapshot.absolute_coordinates = false;
+    rig.machine.snapshot.absolute_extrude = false;
+    rig.call("printer.objects.query", "{\"objects\":{\"gcode_move\":null}}");
+    ASSERT_HOLDS(rig.sink.last(), "\"absolute_coordinates\":false,\"absolute_extrude\":false");
+}
+
 constexpr const char* JOB_OBJECTS =
     "{\"objects\":{\"print_stats\":null,\"virtual_sdcard\":null,\"pause_resume\":null,"
     "\"display_status\":null}}";
@@ -1151,6 +1160,7 @@ int main()
     RUN_TEST(test_a_change_of_the_files_is_told_to_every_client);
     RUN_TEST(test_the_stop_is_taken_with_a_file_call_under_way);
     RUN_TEST(test_the_status_tells_the_fan_and_the_factors);
+    RUN_TEST(test_the_status_tells_the_modes);
     RUN_TEST(test_the_status_tells_the_job);
     RUN_TEST(test_the_whole_status_with_the_longest_job_fits);
     RUN_TEST(test_a_job_is_started_paused_resumed_and_cancelled);

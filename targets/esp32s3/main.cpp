@@ -88,6 +88,8 @@ vertex::web::Snapshot snapshotOf(const vertex::app::MainBoard& board)
     out.fan_speed = board.fanSpeed();
     out.speed_factor = board.speedFactor();
     out.flow_factor = board.flowFactor();
+    out.absolute_coordinates = board.absoluteCoordinates();
+    out.absolute_extrude = board.absoluteExtrude();
     const auto probe = board.probeInfo();
     out.probe = {probe.active, probe.z, probe.has_lower, probe.lower, probe.has_upper, probe.upper};
     const auto mesh = board.meshInfo();
