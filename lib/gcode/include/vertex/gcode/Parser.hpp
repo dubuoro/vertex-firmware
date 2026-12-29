@@ -52,6 +52,8 @@ enum class CommandType : uint8_t {
     MeshClear,       // BED_MESH_CLEAR: stop using the mesh
     MeshLoad,        // BED_MESH_PROFILE LOAD=default: use it again
     MeshRemove,      // BED_MESH_PROFILE REMOVE=default: forget it at the next save
+    ZOffset,         // SET_GCODE_OFFSET Z= or Z_ADJUST=, the value in value_mm[2]
+    ZOffsetKeep,     // Z_OFFSET_APPLY_ENDSTOP: the offset is for SAVE_CONFIG to write
     Ignored,         // slicer lines; `name` says which
 };
 
@@ -83,6 +85,8 @@ struct Command
     uint8_t fan_duty = 0; // 0 to 255
     float celsius = 0.0F; // a temperature target, 0 for off
     bool bed = false;     // the heater of a PID_CALIBRATE
+    bool adjust = false;  // the offset is added to the present one
+    bool move = false;    // and Z goes there at once
     Bisect bisect = Bisect::None;
     uint8_t points[2] = {4, 4};    // of a mesh, X and Y
     char name[NAME_CAPACITY] = {}; // the first word, upper case

@@ -20,6 +20,10 @@ A mesh probed by hand, stored and compensated in Z. The exit criteria are in [th
   [ADR 0041](../adr/0041-bed-mesh-saved-with-the-heaters-on.md)). It was not run on the machine nor with
   Mainsail. The next flash of the main board has to include the partition table.
 
+- The Z offset, on the host: `SET_GCODE_OFFSET`, `Z_OFFSET_APPLY_ENDSTOP`, the panel of Mainsail and its
+  save button, kept with the mesh (#335, [ADR 0042](../adr/0042-z-offset-ahead-of-the-queue.md)).
+  It was not run on the machine nor with Mainsail.
+
 ## Measurements
 
 Host, 400 steps/mm on Z, 16 places along each block, on diagonals and sides of the bed.
@@ -31,6 +35,8 @@ Host, 400 steps/mm on Z, 16 places along each block, on diagonals and sides of t
 | 0.2 mm up and down at every point, 7x7, Z 0   | 3.62 steps                        |
 
 ## Open
+
+- The time from a click to the offset at the nozzle, in a job, is estimated and not measured (#335).
 
 - The time of a save on the board, and the silence that the toolhead sees in it, are not measured
   (#334).

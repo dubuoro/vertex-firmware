@@ -25,6 +25,8 @@ bool tunesAJob(gcode::CommandType type)
     case gcode::CommandType::SpeedFactor:
     case gcode::CommandType::Limits:
     case gcode::CommandType::PressureAdvance:
+    case gcode::CommandType::ZOffset:
+    case gcode::CommandType::ZOffsetKeep:
     case gcode::CommandType::ReportTemp:
     case gcode::CommandType::ReportPosition:
     case gcode::CommandType::ReportInfo:

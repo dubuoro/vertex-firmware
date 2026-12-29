@@ -68,6 +68,9 @@ class Motion
     // idle(), so that no drop can lose it. It must be valid(), and stay as it is until idle() is
     // true again after another has been set.
     [[nodiscard]] core::Status setMesh(const BedMesh* mesh);
+    // State context. The offset of Z, mm. It passes the moves still queued here, and acts from the
+    // next one that the planner takes (#335).
+    void setZOffset(float mm) { z_offset_mm_.store(mm); }
     // State context. The job limits, for the moves submitted after; zero leaves one as it is.
     [[nodiscard]] core::Status setLimits(float velocity_mm_s, float accel_mm_s2);
     // State context. The pressure advance, s, for the moves submitted after; 0 is none.
@@ -193,6 +196,7 @@ class Motion
     std::atomic<uint32_t> restarts_{0}; // queued and not yet done
     std::atomic<bool> planning_{false}; // the planner holds blocks
     std::atomic<bool> starved_{false};
+    std::atomic<float> z_offset_mm_{0.0F}; // one writer: the state context
     std::atomic<bool> e_pending_{false};   // E steps not yet taken by the sink
     std::atomic<uint32_t> fills_{0};       // buffers filled or being filled since the restart
     std::atomic<uint32_t> quiet_fills_{0}; // the last ones without a pulse

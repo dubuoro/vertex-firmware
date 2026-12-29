@@ -279,6 +279,27 @@ void test_the_lines_that_use_drop_and_remove_the_mesh()
     }
 }
 
+void test_the_lines_of_the_z_offset()
+{
+    Command c;
+    TEST_ASSERT_EQUAL(Status::Ok, parseLine("SET_GCODE_OFFSET Z_ADJUST=+0.005 MOVE=1", c));
+    TEST_ASSERT_EQUAL(CommandType::ZOffset, c.type);
+    TEST_ASSERT_EQUAL_FLOAT(0.005F, c.value_mm[2]);
+    TEST_ASSERT_TRUE(c.adjust && c.move);
+    TEST_ASSERT_EQUAL(Status::Ok, parseLine("SET_GCODE_OFFSET Z_ADJUST=-0.05 ", c));
+    TEST_ASSERT_EQUAL_FLOAT(-0.05F, c.value_mm[2]);
+    TEST_ASSERT_TRUE(c.adjust && !c.move);
+    TEST_ASSERT_EQUAL(Status::Ok, parseLine("set_gcode_offset z=0 move=0 ; back", c));
+    TEST_ASSERT_FALSE(c.adjust || c.move);
+    TEST_ASSERT_EQUAL(Status::Ok, parseLine("Z_OFFSET_APPLY_ENDSTOP", c));
+    TEST_ASSERT_EQUAL(CommandType::ZOffsetKeep, c.type);
+    for (const char* line : {"SET_GCODE_OFFSET", "SET_GCODE_OFFSET MOVE=1", "SET_GCODE_OFFSET Z",
+                             "SET_GCODE_OFFSET Z=x", "SET_GCODE_OFFSET Z=0 Z_ADJUST=1"}) {
+        TEST_ASSERT_EQUAL_MESSAGE(Status::ParseError, parseLine(line, c), line);
+    }
+    TEST_ASSERT_EQUAL(Status::Unsupported, parseLine("SET_GCODE_OFFSET X=1", c));
+}
+
 void test_the_lines_of_a_mesh_probed_by_hand()
 {
     Command c;
@@ -582,6 +603,7 @@ int main()
     RUN_TEST(test_job_limits_and_the_speed_factor);
     RUN_TEST(test_the_two_lines_of_a_pressure_advance);
     RUN_TEST(test_the_lines_of_a_mesh_probed_by_hand);
+    RUN_TEST(test_the_lines_of_the_z_offset);
     RUN_TEST(test_the_lines_that_use_drop_and_remove_the_mesh);
     RUN_TEST(test_the_two_lines_of_the_part_cooler);
     RUN_TEST(test_fan_and_slicer_lines_are_ignored_by_name);

@@ -37,6 +37,7 @@ core::MachineConfig config()
         a.max_accel_mm_s2 = 4000.0F;
     }
     c.axes[2].steps_per_mm = Z_STEPS;
+    c.axes[2].max_mm = 220.0F;
     c.axes[2].max_speed_mm_s = 50.0F;
     c.axes[2].max_accel_mm_s2 = 500.0F;
     c.extruder_steps_per_mm = 400.0F;
@@ -362,6 +363,129 @@ void test_a_move_refused_for_room_is_the_same_when_it_is_taken()
     TEST_ASSERT_EQUAL_INT32(std::lround(mesh.toMotor(180.0F, 170.0F, 1.0F) * Z_STEPS), w.at[2]);
 }
 
+// With no mesh, X, Y and E stay as they are and Z reaches the offset along the line (#335).
+void test_an_offset_is_spread_along_the_next_move()
+{
+    planner.init(config());
+    plain.init(config());
+    planner.setZOffset(0.1F);
+    for (Planner* p : {&planner, &plain}) {
+        TEST_ASSERT_EQUAL(Status::Ok, add(*p, 99.0F, 0.0F, 0.0F, 4.0F));
+    }
+    motion::PlannedBlock pb;
+    motion::PlannedBlock flat;
+    int32_t z = 0;
+    while (planner.pop(pb)) {
+        TEST_ASSERT_TRUE(plain.pop(flat));
+        TEST_ASSERT_EQUAL_INT32(2, pb.block.steps[2]); // 40 steps in 20 blocks
+        TEST_ASSERT_EQUAL_INT32(flat.block.steps[0], pb.block.steps[0]);
+        TEST_ASSERT_EQUAL_INT32(flat.block.steps[3], pb.block.steps[3]);
+        z += pb.block.steps[2];
+        planner.release(1);
+        plain.release(1);
+    }
+    TEST_ASSERT_EQUAL_INT32(40, z);
+    TEST_ASSERT_EQUAL_FLOAT(0.0F, planner.positionMm(2));
+}
+
+void test_an_offset_adds_to_the_mesh_and_does_not_fade()
+{
+    const BedMesh mesh = warped(4);
+    planner.init(config());
+    planner.setMesh(&mesh);
+    planner.setZOffset(-0.3F);
+    Walk w;
+    TEST_ASSERT_EQUAL(Status::Ok, add(planner, 100.0F, 60.0F, 0.2F));
+    play(planner, w);
+    TEST_ASSERT_FLOAT_WITHIN(0.0026F, mesh.toMotor(100.0F, 60.0F, 0.2F) - 0.3F, w.mm(2));
+    TEST_ASSERT_EQUAL(Status::Ok, add(planner, 100.0F, 60.0F, 50.0F));
+    play(planner, w);
+    TEST_ASSERT_EQUAL_INT32(19880, w.at[2]);
+    TEST_ASSERT_EQUAL_FLOAT(50.0F, planner.positionMm(2));
+}
+
+void test_an_offset_does_not_take_the_motor_past_the_top()
+{
+    planner.init(config());
+    planner.setZOffset(0.5F);
+    Walk w;
+    TEST_ASSERT_EQUAL(Status::Ok, add(planner, HOLD, HOLD, 220.0F));
+    play(planner, w);
+    TEST_ASSERT_EQUAL_INT32(88000, w.at[2]);
+    TEST_ASSERT_EQUAL(Status::Ok, add(planner, HOLD, HOLD, 219.0F));
+    play(planner, w);
+    TEST_ASSERT_EQUAL_INT32(87800, w.at[2]);
+}
+
+void test_a_raw_move_takes_no_offset_and_the_next_one_does()
+{
+    planner.init(config());
+    planner.setZOffset(0.1F);
+    Walk w;
+    const float target[core::AXIS_COUNT] = {HOLD, HOLD, 5.0F};
+    TEST_ASSERT_EQUAL(Status::Ok, planner.addMove(target, 0.0F, 10.0F, true));
+    play(planner, w);
+    TEST_ASSERT_EQUAL_INT32(2000, w.at[2]);
+    TEST_ASSERT_EQUAL(Status::Ok, add(planner, 10.0F, HOLD, HOLD));
+    play(planner, w);
+    TEST_ASSERT_EQUAL_INT32(2040, w.at[2]);
+    // A line of E alone names no axis, and moves none.
+    planner.setZOffset(0.2F);
+    TEST_ASSERT_EQUAL(Status::Ok, add(planner, HOLD, HOLD, HOLD, 1.0F));
+    play(planner, w);
+    TEST_ASSERT_EQUAL_INT32(2040, w.at[2]);
+}
+
+// The homing of X moves raw and holds Z, which keeps its offset: the next line must not take it off
+// and put it back on the way.
+void test_a_raw_move_of_x_keeps_the_offset_that_z_has()
+{
+    const BedMesh mesh = grid(4); // flat: Z has nowhere to go
+    planner.init(config());
+    planner.setMesh(&mesh);
+    planner.setZOffset(0.2F);
+    Walk w;
+    TEST_ASSERT_EQUAL(Status::Ok, add(planner, 100.0F, 60.0F, 0.2F));
+    play(planner, w);
+    TEST_ASSERT_EQUAL_INT32(160, w.at[2]);
+    const float home[core::AXIS_COUNT] = {0.0F, HOLD, HOLD};
+    TEST_ASSERT_EQUAL(Status::Ok, planner.addMove(home, 0.0F, 25.0F, true));
+    TEST_ASSERT_EQUAL(Status::Ok, add(planner, 200.0F, HOLD, HOLD));
+    motion::PlannedBlock pb;
+    while (planner.pop(pb)) {
+        TEST_ASSERT_EQUAL_INT32(0, pb.block.steps[2]);
+        planner.release(1);
+    }
+}
+
+// What is dropped may hold a part of a new offset: the next move still ends at its place.
+void test_a_drop_with_an_offset_leads_to_the_right_z()
+{
+    const BedMesh mesh = warped(4);
+    for (const BedMesh* m : {static_cast<const BedMesh*>(nullptr), &mesh}) {
+        planner.init(config());
+        planner.setMesh(m);
+        Walk w;
+        TEST_ASSERT_EQUAL(Status::Ok, add(planner, 30.0F, 60.0F, 1.0F));
+        play(planner, w);
+        planner.setZOffset(0.4F);
+        TEST_ASSERT_EQUAL(Status::Ok, add(planner, 130.0F, 60.0F, 1.0F));
+        motion::PlannedBlock pb;
+        for (int i = 0; i < 5; ++i) {
+            TEST_ASSERT_TRUE(planner.pop(pb));
+            for (uint8_t a = 0; a < motion::LANES; ++a) {
+                w.at[a] += pb.block.steps[a];
+            }
+            planner.release(1);
+        }
+        planner.drop();
+        TEST_ASSERT_EQUAL(Status::Ok, add(planner, 130.0F, 60.0F, 1.0F));
+        play(planner, w);
+        const float surface = m == nullptr ? 1.0F : m->toMotor(130.0F, 60.0F, 1.0F);
+        TEST_ASSERT_FLOAT_WITHIN(0.0026F, surface + 0.4F, w.mm(2));
+    }
+}
+
 void test_z_does_not_drift_over_many_moves()
 {
     const BedMesh mesh = warped(7);
@@ -401,5 +525,11 @@ int main(int, char**)
     RUN_TEST(test_a_dropped_raw_move_leaves_the_z_of_the_motor);
     RUN_TEST(test_a_move_refused_for_room_is_the_same_when_it_is_taken);
     RUN_TEST(test_z_does_not_drift_over_many_moves);
+    RUN_TEST(test_an_offset_is_spread_along_the_next_move);
+    RUN_TEST(test_an_offset_adds_to_the_mesh_and_does_not_fade);
+    RUN_TEST(test_an_offset_does_not_take_the_motor_past_the_top);
+    RUN_TEST(test_a_raw_move_takes_no_offset_and_the_next_one_does);
+    RUN_TEST(test_a_raw_move_of_x_keeps_the_offset_that_z_has);
+    RUN_TEST(test_a_drop_with_an_offset_leads_to_the_right_z);
     return UNITY_END();
 }

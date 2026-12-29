@@ -7,6 +7,15 @@
 namespace vertex::app
 {
 
+// Copies `text` without its end; returns where the next one goes.
+inline char* add(char* at, const char* text)
+{
+    while (*text != '\0') {
+        *at++ = *text++;
+    }
+    return at;
+}
+
 // `value` with `decimals` places and at least one digit before the point; returns the end.
 inline char* writeFixed(char* at, float value, uint8_t decimals)
 {

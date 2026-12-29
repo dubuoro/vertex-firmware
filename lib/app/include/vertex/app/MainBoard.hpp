@@ -161,7 +161,9 @@ class MainBoard
         bool active;                 // in use
         bool unsaved;                // not as in the flash, a removed one too
         bool gains_unsaved;
-        uint8_t revision; // another one after each change of the others
+        float z_adjust_mm;   // the offset of Z over the saved one
+        bool offset_unsaved; // asked to be saved
+        uint8_t revision;    // another one after each change of the others
     };
     MeshInfo meshInfo() const;
 
@@ -244,6 +246,9 @@ class MainBoard
     void loadMesh();
     [[nodiscard]] core::Status useMesh(bool on);
     [[nodiscard]] core::Status removeMesh();
+    [[nodiscard]] core::Status setZOffset(const gcode::Command& command);
+    [[nodiscard]] core::Status keepZOffset();
+    void tellZOffset(const char* text, float mm);
     [[nodiscard]] core::Status save();
     [[nodiscard]] core::Status saveMesh();
     // Writes a blob to `copy` and reads it into `back` to prove it.
@@ -300,6 +305,9 @@ class MainBoard
     bool mesh_stored_ = false;  // the flash holds one, this or an older one
     bool mesh_unsaved_ = false; // the flash is not as this
     uint8_t mesh_revision_ = 0;
+    float z_offset_mm_ = 0.0F;   // in use: the saved one and the adjustment over it
+    float z_saved_mm_ = 0.0F;    // in the flash
+    float z_to_save_mm_ = 0.0F;  // for the next SAVE_CONFIG
     uint32_t mesh_sequence_ = 0; // of the copy in use
     uint8_t mesh_copy_ = 1;
     enum class ProbeEnd : uint8_t { No, Done, Aborted }; // what the move under way ends

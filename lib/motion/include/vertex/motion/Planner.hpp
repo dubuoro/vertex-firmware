@@ -53,9 +53,12 @@ class Planner
     // it stays as it is while it is set. Setting it moves nothing: the next move that names an axis
     // takes Z to where the mesh says.
     void setMesh(const BedMesh* mesh) { mesh_ = mesh; }
+    // How far the motor of Z stands from the Z asked for, at every height, from the moves added
+    // after on: spread along the first of them.
+    void setZOffset(float mm) { z_offset_ = mm; }
     // Z is the one asked for; the steps carry the correction of the mesh, at the ends of the
-    // blocks. A `raw` move, or one that names no axis, is not corrected, and a held Z is then that
-    // of the motor.
+    // blocks, and the offset. A `raw` move, or one that names no axis, is not corrected, and a held
+    // Z is then that of the motor.
     [[nodiscard]] core::Status addMove(const float target_mm[core::AXIS_COUNT], float e_delta_mm,
                                        float feed_mm_s, bool raw = false);
 
@@ -92,8 +95,9 @@ class Planner
   private:
     static constexpr uint8_t Z = 2;
 
-    // The steps of Z for a Z asked for over a place in steps of X and Y, with a mesh set.
-    int32_t motorZ(int32_t x, int32_t y, float z_mm) const;
+    // The steps of Z for a Z asked for over a place in steps of X and Y.
+    int32_t motorZ(int32_t x, int32_t y, float z_mm, float offset_mm) const;
+    void settleZ(float z_mm, bool named, bool raw, bool z_named);
     float motorMm(uint8_t axis) const
     {
         return static_cast<float>(position_[axis]) / steps_per_mm_[axis];
@@ -116,7 +120,10 @@ class Planner
     int32_t position_[core::AXIS_COUNT] = {}; // of the motors
     float z_mm_ = 0.0F;                       // the Z asked for
     const BedMesh* mesh_ = nullptr;
-    bool corrected_ = false; // the steps of Z carry the correction
+    bool corrected_ = false;   // the steps of Z carry the mesh and the offset
+    float z_offset_ = 0.0F;    // for the next move
+    float z_offset_at_ = 0.0F; // in `position_`
+    float z_max_mm_ = 0.0F;
     float steps_per_mm_[core::AXIS_COUNT] = {};
     float max_speed_[core::AXIS_COUNT] = {}; // the lower of the axis limit and the step rate
     float max_accel_[core::AXIS_COUNT] = {};

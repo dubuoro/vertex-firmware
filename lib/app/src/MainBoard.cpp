@@ -1179,6 +1179,7 @@ void MainBoard::dispatch(const gcode::Command& command)
                      command.type == gcode::CommandType::PidCalibrate ||
                      command.type == gcode::CommandType::MeshCalibrate ||
                      command.type == gcode::CommandType::MeshRemove ||
+                     command.type == gcode::CommandType::ZOffsetKeep ||
                      command.type == gcode::CommandType::ToolheadUpdate ||
                      command.type == gcode::CommandType::ToolheadReset ||
                      command.type == gcode::CommandType::SetPosition)) {
@@ -1254,6 +1255,12 @@ bool MainBoard::mustWait(const gcode::Command& command) const
         // Elsewhere refused at once: a motion that was not started is never idle.
         return (state_ == core::TopState::Idle || state_ == core::TopState::Active) &&
                (underway() || !ports_.motion.idle());
+    case gcode::CommandType::ZOffset:
+        // It passes the moves queued. For an operator that is the point; a file means those after.
+        if (jobActive()) {
+            return reply_ == &job_ && underway();
+        }
+        return homing() || (command.move && moving() && ports_.motion.full());
     case gcode::CommandType::MeshTest:
     case gcode::CommandType::MeshAccept:
     case gcode::CommandType::MeshAbort:
@@ -1325,6 +1332,12 @@ void MainBoard::perform(gcode::Command command)
         break;
     case gcode::CommandType::MeshRemove:
         status = removeMesh();
+        break;
+    case gcode::CommandType::ZOffset:
+        status = setZOffset(command);
+        break;
+    case gcode::CommandType::ZOffsetKeep:
+        status = keepZOffset();
         break;
     case gcode::CommandType::MeshTest:
         status = testMesh(command);

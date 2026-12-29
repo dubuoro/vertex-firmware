@@ -47,3 +47,4 @@ decision supersedes it and says so in its `Status`.
 | [0039](0039-hotend-fault-three-samples.md)            | A fault of the hotend is three bad readings in a row                                        | Accepted           |
 | [0040](0040-bed-mesh-in-the-planner.md)               | The planner corrects Z for the bed mesh                                                     | Accepted           |
 | [0041](0041-bed-mesh-saved-with-the-heaters-on.md)    | The bed mesh is saved with the heaters on                                                   | Accepted           |
+| [0042](0042-z-offset-ahead-of-the-queue.md)           | The Z offset enters at the planner, ahead of the queued lines                               | Accepted           |

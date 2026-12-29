@@ -140,10 +140,10 @@ in the comments of a file:
 
 ## 9. The bed mesh
 
-A blob of 230 bytes in the form of that of the configuration ([configuration](configuration.md) §2):
-the points a side, where the grid starts and ends, and 49 offsets, those not used as zero. It has two
-copies, a save goes to the one that is not in use, and is read back. A blob of no points says that the mesh was
-removed. `SAVE_CONFIG` writes it, with the heaters on and with no reset
+A blob of 234 bytes in the form of that of the configuration ([configuration](configuration.md) §2):
+the points a side, where the grid starts and ends, 49 offsets, those not used as zero, and the Z offset. It has two
+copies, a save goes to the one that is not in use, and is read back. A blob of no points says that there
+is no mesh. `SAVE_CONFIG` writes it, with the heaters on and with no reset
 ([ADR 0041](../adr/0041-bed-mesh-saved-with-the-heaters-on.md)). The time of this save was not
 measured. A board whose partition table has no `mesh` says `// bed mesh: no storage` at boot and works
 without a stored mesh.

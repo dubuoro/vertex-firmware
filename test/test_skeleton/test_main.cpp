@@ -1182,6 +1182,122 @@ void test_a_pause_with_a_mesh_ends_on_the_surface_and_takes_no_other_mesh()
     TEST_ASSERT_EQUAL_INT64(40, rig.endstops.at(2));
 }
 
+// The offset of Z (#335): the motor moves at once at rest, and the Z told stays.
+void test_a_z_offset_moves_the_motor_at_rest_and_not_the_z_told()
+{
+    Rig rig;
+    rig.boot();
+    typeAndWait(rig, "G1 X20 Z1 F6000");
+    finishMoves(rig);
+    typeAndWait(rig, "SET_GCODE_OFFSET Z_ADJUST=+0.05 MOVE=1");
+    finishMoves(rig);
+    typeAndWait(rig, "SET_GCODE_OFFSET Z_ADJUST=-0.15 MOVE=1");
+    finishMoves(rig);
+    TEST_ASSERT_EQUAL_INT64(80 - 8, rig.endstops.at(2));
+    TEST_ASSERT_EQUAL_FLOAT(1.0F, rig.main.position(2));
+    TEST_ASSERT_FLOAT_WITHIN(1.0e-4F, -0.1F, rig.main.meshInfo().z_adjust_mm);
+    // The same again: a move of no steps ends too.
+    typeAndWait(rig, "SET_GCODE_OFFSET Z=-0.1 MOVE=1");
+    finishMoves(rig);
+    TEST_ASSERT_EQUAL_INT64(72, rig.endstops.at(2));
+    // Without MOVE the next line takes it, at any height.
+    typeAndWait(rig, "SET_GCODE_OFFSET Z=0.2");
+    rig.run(20);
+    TEST_ASSERT_EQUAL_INT64(72, rig.endstops.at(2));
+    typeAndWait(rig, "G1 X40 Z20 F6000");
+    finishMoves(rig);
+    TEST_ASSERT_EQUAL_INT64(1600 + 16, rig.endstops.at(2));
+    typeAndWait(rig, "SET_GCODE_OFFSET Z=0 MOVE=1");
+    finishMoves(rig);
+    TEST_ASSERT_EQUAL_INT64(1600, rig.endstops.at(2));
+}
+
+void test_a_z_offset_is_refused_past_its_limit_and_not_homed()
+{
+    Rig rig;
+    rig.boot(false);
+    rig.console.type("SET_GCODE_OFFSET Z=0.1 MOVE=1");
+    rig.run(20);
+    TEST_ASSERT_EQUAL_STRING("!! not homed", rig.console.lastOutput());
+    TEST_ASSERT_EQUAL_FLOAT(0.0F, rig.main.meshInfo().z_adjust_mm);
+    typeAndWait(rig, "M998 X0 Y0 Z0");
+    typeAndWait(rig, "SET_GCODE_OFFSET Z=-1");
+    for (const char* line : {"SET_GCODE_OFFSET Z_ADJUST=-0.05 MOVE=1", "SET_GCODE_OFFSET Z=1.1"}) {
+        rig.console.type(line);
+        rig.run(20);
+        TEST_ASSERT_EQUAL_STRING_MESSAGE("!! travel", rig.console.lastOutput(), line);
+    }
+    TEST_ASSERT_EQUAL_FLOAT(-1.0F, rig.main.meshInfo().z_adjust_mm);
+}
+
+// With an axis not homed the moves are of the motor, and would take the offset off.
+void test_a_z_offset_does_not_move_with_only_z_homed()
+{
+    Rig rig;
+    rig.boot(false);
+    typeAndWait(rig, "M998 Z0");
+    rig.console.type("SET_GCODE_OFFSET Z=0.1 MOVE=1");
+    rig.run(20);
+    TEST_ASSERT_EQUAL_STRING("!! not homed", rig.console.lastOutput());
+    TEST_ASSERT_EQUAL_FLOAT(0.0F, rig.main.meshInfo().z_adjust_mm);
+}
+
+// It passes the lines that wait in front of the planner: those would hold it back for minutes.
+void test_a_z_offset_of_an_operator_passes_the_queued_lines_of_a_job()
+{
+    Rig rig;
+    rig.boot();
+    // 40 lines of 200 mm: 6 fill the planner, 32 wait behind them.
+    std::string file = "G1 Z1 F6000\n";
+    for (int i = 0; i < 20; ++i) {
+        file += "G1 X200\nG1 X0\n";
+    }
+    rig.job_file.content = file;
+    typeAndWait(rig, "SDCARD_PRINT_FILE FILENAME=a.gcode");
+    rig.run(20);
+    TEST_ASSERT_TRUE(rig.motion.full());
+    typeAndWait(rig, "SET_GCODE_OFFSET Z_ADJUST=0.1 MOVE=1");
+    int legs = 0;
+    int64_t last = rig.endstops.at(0);
+    bool rising = true;
+    for (uint32_t i = 0; i < 40'000 && rig.endstops.at(2) < 88; ++i) {
+        rig.run(1);
+        const int64_t x = rig.endstops.at(0);
+        if (x != last && (x > last) != rising) {
+            rising = x > last;
+            ++legs;
+        }
+        last = x;
+    }
+    TEST_ASSERT_EQUAL_INT64(88, rig.endstops.at(2));
+    TEST_ASSERT_LESS_THAN(9, legs);
+    for (uint32_t i = 0; i < 40'000 && rig.main.facets().job != core::JobState::None; ++i) {
+        rig.run(1);
+    }
+    TEST_ASSERT_TRUE(rig.main.jobResult() == core::JobResult::Complete);
+    TEST_ASSERT_EQUAL_INT64(88, rig.endstops.at(2));
+}
+
+// In a file it is of the lines after it.
+void test_a_z_offset_of_a_file_keeps_its_place()
+{
+    Rig rig;
+    rig.boot();
+    rig.job_file.content = "G1 X100 Z1 F6000\nSET_GCODE_OFFSET Z=0.2 MOVE=1\nG1 X0\n";
+    typeAndWait(rig, "SDCARD_PRINT_FILE FILENAME=a.gcode");
+    int64_t highest = 0;
+    for (uint32_t i = 0; i < 20'000 && rig.endstops.at(0) < 8000; ++i) {
+        rig.run(1);
+        highest = std::max(highest, rig.endstops.at(2));
+    }
+    TEST_ASSERT_EQUAL_INT64(80, highest);
+    for (uint32_t i = 0; i < 20'000 && rig.main.facets().job != core::JobState::None; ++i) {
+        rig.run(1);
+    }
+    TEST_ASSERT_TRUE(rig.main.jobResult() == core::JobResult::Complete);
+    TEST_ASSERT_EQUAL_INT64(96, rig.endstops.at(2));
+}
+
 void test_a_cancelled_job_keeps_the_z_asked_for_with_a_mesh()
 {
     Rig rig;
@@ -1371,13 +1487,47 @@ void test_a_mesh_is_cleared_loaded_and_removed()
     TEST_ASSERT_FALSE(after.console.wrote("// bed mesh"));
 }
 
+// Kept only when asked for; the zero shown is then the saved one, and it needs no mesh.
+void test_a_z_offset_is_saved_when_asked_for_and_is_back_after_a_reset()
+{
+    static Rig rig;
+    rig.boot();
+    typeAndWait(rig, "SET_GCODE_OFFSET Z=-0.1");
+    TEST_ASSERT_FALSE(rig.main.meshInfo().offset_unsaved);
+    typeAndWait(rig, "Z_OFFSET_APPLY_ENDSTOP");
+    TEST_ASSERT_TRUE(rig.main.meshInfo().offset_unsaved);
+    typeAndWait(rig, "SET_GCODE_OFFSET Z_ADJUST=0.05"); // after the button: not in what is saved
+    rig.mesh_store.failWrites(true);
+    rig.console.type("SAVE_CONFIG");
+    rig.run(3);
+    TEST_ASSERT_EQUAL_STRING("!! save failed", rig.console.lastOutput());
+    TEST_ASSERT_TRUE(rig.main.meshInfo().offset_unsaved);
+    rig.mesh_store.failWrites(false);
+    typeAndWait(rig, "SAVE_CONFIG");
+    TEST_ASSERT_TRUE(rig.console.wrote("// z offset saved: -0.100"));
+    TEST_ASSERT_FALSE(rig.main.meshInfo().offset_unsaved);
+    TEST_ASSERT_FLOAT_WITHIN(1.0e-4F, 0.05F, rig.main.meshInfo().z_adjust_mm);
+    typeAndWait(rig, "SET_GCODE_OFFSET Z=0"); // the broom: back to the saved one
+    typeAndWait(rig, "G1 X20 Z1 F6000");
+    finishMoves(rig);
+    TEST_ASSERT_EQUAL_INT64(72, rig.endstops.at(2));
+
+    static Rig after;
+    bootWithFlashOf(after, rig);
+    TEST_ASSERT_TRUE(after.console.wrote("// z offset: -0.100"));
+    TEST_ASSERT_EQUAL_FLOAT(0.0F, after.main.meshInfo().z_adjust_mm);
+    // The limit is of the whole: the saved one and the adjustment.
+    probeLine(after, "SET_GCODE_OFFSET Z=-0.95");
+    TEST_ASSERT_EQUAL_STRING("!! travel", after.console.lastOutput());
+}
+
 // The older copy is used; with none whole the board works without a mesh, and says why.
 void test_a_spoiled_copy_of_the_mesh_is_not_used()
 {
     static Rig rig;
-    app::MeshBytes bytes = app::writeMesh(slope(-0.5F, 0.5F), 7);
+    app::MeshBytes bytes = app::writeMesh(slope(-0.5F, 0.5F), 0.0F, 7);
     rig.mesh_store.load(0, bytes.data(), bytes.size());
-    bytes = app::writeMesh(slope(0.5F, -0.5F), 8);
+    bytes = app::writeMesh(slope(0.5F, -0.5F), 0.0F, 8);
     bytes[40] ^= 1U;
     rig.mesh_store.load(1, bytes.data(), bytes.size());
     rig.boot();
@@ -1390,15 +1540,16 @@ void test_a_spoiled_copy_of_the_mesh_is_not_used()
     // The record that there is none is whole: the spoiled copy beside it is nothing to report.
     static Rig removed;
     removed.mesh_store.load(1, bytes.data(), bytes.size());
-    const app::MeshBytes empty = app::writeMesh(motion::BedMesh{}, 7);
+    const app::MeshBytes empty = app::writeMesh(motion::BedMesh{}, 0.0F, 7);
     removed.mesh_store.load(0, empty.data(), empty.size());
     removed.boot();
     TEST_ASSERT_FALSE(removed.console.wrote("// bed mesh"));
     // Whole, and yet out of range: the planner must not get it.
     motion::BedMesh mesh;
+    float z_offset = 0.0F;
     uint32_t sequence = 0;
-    TEST_ASSERT_EQUAL(Status::Rejected,
-                      app::readMesh(app::writeMesh(slope(-3.0F, 0.0F), 1), mesh, sequence));
+    TEST_ASSERT_EQUAL(Status::Rejected, app::readMesh(app::writeMesh(slope(-3.0F, 0.0F), 0.0F, 1),
+                                                      mesh, z_offset, sequence));
     static Rig unread;
     unread.mesh_store.failReads(true);
     unread.boot();
@@ -5934,6 +6085,12 @@ int main()
     RUN_TEST(test_a_declared_z_is_the_one_asked_for_with_a_mesh);
     RUN_TEST(test_a_pause_with_a_mesh_ends_on_the_surface_and_takes_no_other_mesh);
     RUN_TEST(test_a_cancelled_job_keeps_the_z_asked_for_with_a_mesh);
+    RUN_TEST(test_a_z_offset_moves_the_motor_at_rest_and_not_the_z_told);
+    RUN_TEST(test_a_z_offset_is_refused_past_its_limit_and_not_homed);
+    RUN_TEST(test_a_z_offset_does_not_move_with_only_z_homed);
+    RUN_TEST(test_a_z_offset_of_an_operator_passes_the_queued_lines_of_a_job);
+    RUN_TEST(test_a_z_offset_of_a_file_keeps_its_place);
+    RUN_TEST(test_a_z_offset_is_saved_when_asked_for_and_is_back_after_a_reset);
     RUN_TEST(test_a_mesh_probed_by_hand_is_in_use_after_its_last_point);
     RUN_TEST(test_a_mesh_is_saved_with_the_heaters_on_and_is_back_after_a_reset);
     RUN_TEST(test_a_mesh_is_not_saved_in_a_move_and_a_failed_write_keeps_the_stored_one);

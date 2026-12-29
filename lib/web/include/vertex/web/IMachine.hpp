@@ -43,6 +43,8 @@ struct MeshView
     bool active = false;
     bool unsaved = false;
     bool gains_unsaved = false;
+    float z_adjust = 0.0F; // the offset of Z over the saved one
+    bool offset_unsaved = false;
     uint8_t revision = 0;   // another one after each change
     float area_min[2] = {}; // where a probing would go
     float area_max[2] = {};
