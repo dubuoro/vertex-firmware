@@ -218,6 +218,14 @@ void test_job_limits_and_the_speed_factor()
     TEST_ASSERT_EQUAL(CommandType::SpeedFactor, c.type);
     TEST_ASSERT_EQUAL_FLOAT(50.0F, c.percent);
     TEST_ASSERT_EQUAL(Status::ParseError, parseLine("M220 S0", c));
+    TEST_ASSERT_EQUAL(Status::Ok, parseLine("M221 S95", c));
+    TEST_ASSERT_EQUAL(CommandType::FlowFactor, c.type);
+    TEST_ASSERT_EQUAL_FLOAT(95.0F, c.percent);
+    TEST_ASSERT_EQUAL(Status::Ok, parseLine("M221 T0 S95", c)); // the one extruder
+    TEST_ASSERT_EQUAL(Status::Unsupported, parseLine("M221 T1 S95", c));
+    TEST_ASSERT_EQUAL(Status::Unsupported, parseLine("M220 T0 S95", c));
+    TEST_ASSERT_EQUAL(Status::ParseError, parseLine("M221 S0", c));
+    TEST_ASSERT_EQUAL(Status::ParseError, parseLine("M221", c));
 }
 
 void test_the_state_commands_are_read_without_their_words()
@@ -366,7 +374,6 @@ void test_fan_and_slicer_lines_are_ignored_by_name()
 {
     const char* const lines[] = {
         "M73 P1",
-        "M221 S95", // the flow of the extruder, of a sliced file
         "EXCLUDE_OBJECT_START NAME=cube_1",
     };
     Command c;
@@ -497,6 +504,19 @@ void test_the_delta_of_e_follows_m82_m83_and_g91()
     TEST_ASSERT_EQUAL_FLOAT(0.0F, delta("G1 X1")); // no E word
 }
 
+void test_the_flow_factor_scales_the_filament_and_not_the_e_of_the_file()
+{
+    gcode::Interpreter in;
+    const float at[3] = {};
+    (void)run(in, "M221 S50", at);
+    const Command c = run(in, "G1 E12", at, 10.0F);
+    TEST_ASSERT_EQUAL_FLOAT(1.0F, c.e_delta_mm);
+    TEST_ASSERT_EQUAL_FLOAT(12.0F, c.e_end_mm);
+    TEST_ASSERT_EQUAL_FLOAT(-1.0F, run(in, "G1 E8", at, 10.0F).e_delta_mm); // a retraction too
+    (void)run(in, "M83", at);
+    TEST_ASSERT_EQUAL_FLOAT(12.0F, run(in, "G1 E2", at, 10.0F).e_end_mm);
+}
+
 void test_a_code_needs_no_space_and_may_have_leading_zeros()
 {
     Command c;
@@ -598,6 +618,7 @@ int main()
     RUN_TEST(test_a_failed_parse_leaves_no_command_behind);
     RUN_TEST(test_e_is_read_with_its_value);
     RUN_TEST(test_the_delta_of_e_follows_m82_m83_and_g91);
+    RUN_TEST(test_the_flow_factor_scales_the_filament_and_not_the_e_of_the_file);
     RUN_TEST(test_the_modes_the_waits_and_the_reports);
     RUN_TEST(test_g4_waits_p_milliseconds_or_s_seconds);
     RUN_TEST(test_job_limits_and_the_speed_factor);

@@ -78,7 +78,7 @@ A move needs the toolhead up and out of `ESTOP` and `ERROR`, with or without `E`
 | `RESTORE_GCODE_STATE` | not read  | Take them back. Refused with nothing saved. No motion                                                    |
 
 The distance modes and the feed belong to the console that sent them. The offset of `G92` and the
-factor of `M220` are of the machine.
+factors of `M220` and `M221` are of the machine.
 
 ### 3.3 Limits of a job
 
@@ -87,6 +87,7 @@ factor of `M220` are of the machine.
 | `M204`                 | `S P T R`             | Acceleration in mm/s², the least of `S`, `P` and `T`. `R` is ignored, and alone it is `!! parse` |
 | `SET_VELOCITY_LIMIT`   | `VELOCITY=`, `ACCEL=` | Speed and acceleration. Other keys with a numeric value are ignored                              |
 | `M220`                 | `S`                   | Speed factor in percent, above 0, required                                                       |
+| `M221`                 | `T0 S`                | Flow factor in percent, above 0, required. It scales the filament of every move, retractions too |
 | `M900`                 | `K`                   | Pressure advance in seconds. Without `K` the line is ignored                                     |
 | `SET_PRESSURE_ADVANCE` | `ADVANCE=`            | The same. Other keys are ignored                                                                 |
 | `M106`                 | `S P`                 | Part cooler at `S` of 255, full without it. A `P` other than 0 is ignored                        |
@@ -142,7 +143,7 @@ than `T0` and a heater other than `extruder` and `heater_bed` are `!! unsupporte
 ### 3.6 Ignored
 
 These are answered `// ignored:` with the word, then `ok`, and their words are not read: `M73`,
-`M221`, `EXCLUDE_OBJECT_DEFINE`, `EXCLUDE_OBJECT_START` and `EXCLUDE_OBJECT_END`.
+`EXCLUDE_OBJECT_DEFINE`, `EXCLUDE_OBJECT_START` and `EXCLUDE_OBJECT_END`.
 
 ### 3.7 Jobs from the SD card
 
@@ -164,7 +165,7 @@ its own distance modes and feed; comments are dropped before the limit of 95 cha
   `UPDATE_TOOLHEAD`, `M998` and
   `M999` in a file.
 - A console takes, while a job runs: `M112`, `M25`, `M24`, `CANCEL_PRINT`, `M104`, `M140`, `M106`,
-  `M107`, `M220`, `M204`, `SET_VELOCITY_LIMIT`, `M900`, `SET_PRESSURE_ADVANCE`, `SET_GCODE_OFFSET`,
+  `M107`, `M220`, `M221`, `M204`, `SET_VELOCITY_LIMIT`, `M900`, `SET_PRESSURE_ADVANCE`, `SET_GCODE_OFFSET`,
   `Z_OFFSET_APPLY_ENDSTOP`, `M105`, `M114`,
   `M115`, `TURN_OFF_HEATERS` and the ignored lines. Any other line is `!! busy`. One that needs room
   in the queue waits ahead of the next line of the file.

@@ -23,6 +23,7 @@ bool tunesAJob(gcode::CommandType type)
     case gcode::CommandType::HeatersOff:
     case gcode::CommandType::Fan:
     case gcode::CommandType::SpeedFactor:
+    case gcode::CommandType::FlowFactor:
     case gcode::CommandType::Limits:
     case gcode::CommandType::PressureAdvance:
     case gcode::CommandType::ZOffset:
