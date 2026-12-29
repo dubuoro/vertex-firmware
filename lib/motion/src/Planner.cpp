@@ -45,6 +45,9 @@ void Planner::init(const core::MachineConfig& config)
     z_mm_ = 0.0F;
     mesh_ = nullptr;
     corrected_ = false;
+    z_offset_ = 0.0F;
+    z_offset_at_ = 0.0F;
+    z_max_mm_ = config.axes[Z].max_mm;
     for (uint8_t a = 0; a < core::AXIS_COUNT; ++a) {
         const core::AxisConfig& axis = config.axes[a];
         position_[a] = 0;
@@ -62,10 +65,17 @@ void Planner::init(const core::MachineConfig& config)
     e_rem_ = 0.0F;
 }
 
-int32_t Planner::motorZ(int32_t x, int32_t y, float z_mm) const
+int32_t Planner::motorZ(int32_t x, int32_t y, float z_mm, float offset_mm) const
 {
-    const float mm = mesh_->toMotor(static_cast<float>(x) / steps_per_mm_[0],
-                                    static_cast<float>(y) / steps_per_mm_[1], z_mm);
+    float mm = mesh_ == nullptr ? z_mm
+                                : mesh_->toMotor(static_cast<float>(x) / steps_per_mm_[0],
+                                                 static_cast<float>(y) / steps_per_mm_[1], z_mm);
+    // The travel holds for the Z asked for, and a move to its top must not go past it.
+    if (offset_mm > 0.0F && mm + offset_mm > z_max_mm_) {
+        mm = mm > z_max_mm_ ? mm : z_max_mm_;
+    } else {
+        mm += offset_mm;
+    }
     return static_cast<int32_t>(std::lround(mm * steps_per_mm_[Z]));
 }
 
@@ -78,9 +88,10 @@ void Planner::setPosition(const float mm[core::AXIS_COUNT], uint8_t mask, bool r
     }
     if ((mask & (1U << Z)) != 0) {
         z_mm_ = mm[Z];
-        corrected_ = mesh_ != nullptr && !raw;
+        corrected_ = !raw;
+        z_offset_at_ = raw ? 0.0F : z_offset_;
         if (corrected_) {
-            position_[Z] = motorZ(position_[0], position_[1], z_mm_);
+            position_[Z] = motorZ(position_[0], position_[1], z_mm_, z_offset_);
         }
     }
 }
@@ -108,9 +119,9 @@ core::Status Planner::addMove(const float target_mm[core::AXIS_COUNT], float e_d
         named = named || !std::isnan(target_mm[a]);
     }
     const float z_mm = std::isnan(target_mm[Z]) ? z_mm_ : target_mm[Z];
-    const bool corrected = mesh_ != nullptr && named && !raw;
+    const bool corrected = named && !raw;
     if (corrected) {
-        target[Z] = motorZ(target[0], target[1], z_mm);
+        target[Z] = motorZ(target[0], target[1], z_mm, z_offset_);
     }
     for (uint8_t a = 0; a < core::AXIS_COUNT; ++a) {
         delta[a] = target[a] - position_[a];
@@ -124,8 +135,7 @@ core::Status Planner::addMove(const float target_mm[core::AXIS_COUNT], float e_d
     const float e_rem = e_delta_mm == 0.0F ? e_rem_ : e_exact - static_cast<float>(delta[E_LANE]);
     if (!axes_move && delta[E_LANE] == 0) {
         e_rem_ = e_rem;
-        z_mm_ = z_mm;
-        corrected_ = named ? corrected : corrected_;
+        settleZ(z_mm, named, raw, !std::isnan(target_mm[Z]));
         return core::Status::Ok;
     }
     const float length = axes_move ? std::sqrt(length2)
@@ -146,11 +156,12 @@ core::Status Planner::addMove(const float target_mm[core::AXIS_COUNT], float e_d
         bool moves = false;
         for (uint8_t a = 0; a < LANES; ++a) {
             int32_t upto = static_cast<int32_t>(static_cast<int64_t>(delta[a]) * c / chunks);
-            if (corrected && a == Z) {
+            if (corrected && mesh_ != nullptr && a == Z) {
                 const float share = static_cast<float>(c) / static_cast<float>(chunks);
                 upto = c == chunks ? delta[Z]
                                    : motorZ(position_[0] + done[0], position_[1] + done[1],
-                                            z_mm_ + (z_mm - z_mm_) * share) -
+                                            z_mm_ + (z_mm - z_mm_) * share,
+                                            z_offset_at_ + (z_offset_ - z_offset_at_) * share) -
                                          position_[Z];
             }
             part[a] = upto - done[a];
@@ -164,9 +175,23 @@ core::Status Planner::addMove(const float target_mm[core::AXIS_COUNT], float e_d
     for (uint8_t a = 0; a < core::AXIS_COUNT; ++a) {
         position_[a] = target[a];
     }
-    z_mm_ = z_mm;
-    corrected_ = named ? corrected : corrected_;
+    settleZ(z_mm, named, raw, !std::isnan(target_mm[Z]));
     return core::Status::Ok;
+}
+
+// What `position_` of Z stands for after a move. One that names no axis changes only the number.
+void Planner::settleZ(float z_mm, bool named, bool raw, bool z_named)
+{
+    z_mm_ = z_mm;
+    if (named) {
+        corrected_ = !raw;
+    }
+    // A raw move that holds Z, as in the homing of X, leaves the motor with the offset it has.
+    if (named && !raw) {
+        z_offset_at_ = z_offset_;
+    } else if (raw && z_named) {
+        z_offset_at_ = 0.0F;
+    }
 }
 
 void Planner::push(const int32_t delta[LANES], float feed_mm_s, float e_ratio, bool follows)
@@ -407,8 +432,10 @@ void Planner::drop()
             position_[a] -= b.steps[a] < 0 ? -rest : rest;
         }
     }
-    z_mm_ = mesh_ != nullptr && corrected_ ? mesh_->fromMotor(motorMm(0), motorMm(1), motorMm(Z))
-                                           : motorMm(Z);
+    // The offset was perhaps not all put out: the Z told is then the one that the motor stands for
+    // with it.
+    const float z_mm = motorMm(Z) - z_offset_at_;
+    z_mm_ = mesh_ != nullptr && corrected_ ? mesh_->fromMotor(motorMm(0), motorMm(1), z_mm) : z_mm;
     discard();
     have_last_ = false;
     e_rem_ = 0.0F;

@@ -95,6 +95,8 @@ vertex::web::Snapshot snapshotOf(const vertex::app::MainBoard& board)
     out.mesh.active = mesh.active;
     out.mesh.unsaved = mesh.unsaved;
     out.mesh.gains_unsaved = mesh.gains_unsaved;
+    out.mesh.z_adjust = mesh.z_adjust_mm;
+    out.mesh.offset_unsaved = mesh.offset_unsaved;
     out.mesh.revision = mesh.revision;
     for (uint8_t a = 0; a < 2; ++a) {
         out.mesh.area_min[a] = out.axis_minimum[a] + vertex::app::MeshProbe::INSET_MM;

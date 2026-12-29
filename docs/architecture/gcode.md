@@ -160,10 +160,12 @@ its own distance modes and feed; comments are dropped before the limit of 95 cha
 - A command of the file that is not in this document is said as
   `// unknown command at line N: NAME`, and the file goes on.
 - Any other `!!` answer to a line of the file, or a `!!` notice, ends the job. So do `SAVE_CONFIG`,
-  `PID_CALIBRATE`, `BED_MESH_CALIBRATE`, `BED_MESH_PROFILE REMOVE=`, `UPDATE_TOOLHEAD`, `M998` and
+  `PID_CALIBRATE`, `BED_MESH_CALIBRATE`, `BED_MESH_PROFILE REMOVE=`, `Z_OFFSET_APPLY_ENDSTOP`,
+  `UPDATE_TOOLHEAD`, `M998` and
   `M999` in a file.
 - A console takes, while a job runs: `M112`, `M25`, `M24`, `CANCEL_PRINT`, `M104`, `M140`, `M106`,
-  `M107`, `M220`, `M204`, `SET_VELOCITY_LIMIT`, `M900`, `SET_PRESSURE_ADVANCE`, `M105`, `M114`,
+  `M107`, `M220`, `M204`, `SET_VELOCITY_LIMIT`, `M900`, `SET_PRESSURE_ADVANCE`, `SET_GCODE_OFFSET`,
+  `Z_OFFSET_APPLY_ENDSTOP`, `M105`, `M114`,
   `M115`, `TURN_OFF_HEATERS` and the ignored lines. Any other line is `!! busy`. One that needs room
   in the queue waits ahead of the next line of the file.
 - An `M104` or `M140` of a console replaces the target that an `M109` or `M190` of the file waits for.
@@ -188,6 +190,18 @@ in [bed mesh](bed-mesh.md) §3.
 
 `BED_MESH_CLEAR` and `BED_MESH_PROFILE` wait for the moves before them. With no mesh, `LOAD` and
 `REMOVE` are `!! no bed mesh`, and `BED_MESH_CLEAR` is `ok`.
+
+### 3.9 Z offset
+
+| Command                  | Words                       | Behaviour                                                                                       |
+| ------------------------ | --------------------------- | ----------------------------------------------------------------------------------------------- |
+| `SET_GCODE_OFFSET`       | `Z=`, `Z_ADJUST=`, `MOVE=1` | Set the adjustment of Z over the saved offset, or add to the present one, in mm. One of the two |
+| `Z_OFFSET_APPLY_ENDSTOP` | not read                    | Mark the offset in use for the next `SAVE_CONFIG`                                               |
+
+With `MOVE=1` Z goes there at once, which needs the three axes homed; without it the next line that names an axis
+does. During a job the lines of the file do, `MOVE=1` or not. In a file `SET_GCODE_OFFSET` waits for
+the moves before it. An offset over 1 mm is `!! travel`, and a refused line leaves it as it was. Any
+other word is `!! unsupported`. What it does is in [bed mesh](bed-mesh.md) §5.
 
 ## 4. Scripts of the web interface
 

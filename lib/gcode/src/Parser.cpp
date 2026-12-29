@@ -129,6 +129,8 @@ constexpr Code CODES[] = {
     {"BED_MESH_CALIBRATE", CommandType::MeshCalibrate},
     {"BED_MESH_CLEAR", CommandType::MeshClear},
     {"BED_MESH_PROFILE", CommandType::MeshLoad},
+    {"SET_GCODE_OFFSET", CommandType::ZOffset},
+    {"Z_OFFSET_APPLY_ENDSTOP", CommandType::ZOffsetKeep},
     {"TESTZ", CommandType::MeshTest},
     {"ACCEPT", CommandType::MeshAccept},
     {"ABORT", CommandType::MeshAbort},
@@ -229,6 +231,42 @@ core::Status parsePressureAdvance(const char* p, Command& out)
         out.type = CommandType::Ignored; // a line that only sets the window, which is fixed
     }
     return core::Status::Ok;
+}
+
+// Z=0.1 or Z_ADJUST=-0.05, and MOVE=1. There is an offset of Z alone.
+core::Status parseZOffset(const char* p, Command& out)
+{
+    bool found = false;
+    while (*p != '\0' && *p != ';') {
+        if (isSpace(*p)) {
+            ++p;
+            continue;
+        }
+        char key[NAME_CAPACITY] = {};
+        uint8_t length = 0;
+        while (!endsWord(*p) && *p != '=' && length + 1U < NAME_CAPACITY) {
+            key[length++] = upper(*p++);
+        }
+        float number = 0.0F;
+        if (*p++ != '=' || !parseNumber(p, number) || !endsWord(*p)) {
+            return core::Status::ParseError;
+        }
+        if (same(key, "MOVE")) {
+            out.move = number > 0.0F;
+            continue;
+        }
+        const bool adjust = same(key, "Z_ADJUST");
+        if (!adjust && !same(key, "Z")) {
+            return core::Status::Unsupported;
+        }
+        if (found) {
+            return core::Status::ParseError;
+        }
+        out.value_mm[2] = number;
+        out.adjust = adjust;
+        found = true;
+    }
+    return found ? core::Status::Ok : core::Status::ParseError;
 }
 
 // M106 and M107. There is one part cooler, P0: a line for another fan must not drive it.
@@ -597,11 +635,15 @@ core::Status parse(const char* p, Command& out)
                 code.type == CommandType::RestoreState || code.type == CommandType::HeatersOff ||
                 code.type == CommandType::SaveConfig || code.type == CommandType::CancelPrint ||
                 code.type == CommandType::ResetFile || code.type == CommandType::MeshAccept ||
-                code.type == CommandType::MeshAbort || code.type == CommandType::MeshClear) {
+                code.type == CommandType::MeshAbort || code.type == CommandType::MeshClear ||
+                code.type == CommandType::ZOffsetKeep) {
                 return core::Status::Ok;
             }
             if (code.type == CommandType::MeshCalibrate) {
                 return parseMeshCalibrate(p, out);
+            }
+            if (code.type == CommandType::ZOffset) {
+                return parseZOffset(p, out);
             }
             if (code.type == CommandType::MeshLoad) {
                 return parseMeshProfile(p, out);

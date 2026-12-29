@@ -28,6 +28,7 @@ void Motion::init(const core::MachineConfig& config, IExtrusionSink* sink)
     while (requests_.peek(0) != nullptr) {
         requests_.drop();
     }
+    z_offset_mm_.store(0.0F);
     restarts_.store(0);
     pause_state_.store(PauseState::None);
     asked_.store(0);
@@ -245,6 +246,7 @@ bool Motion::restartQueued()
 void Motion::takeRequests()
 {
     while (const Request* r = requests_.peek(0)) {
+        planner_.setZOffset(z_offset_mm_.load()); // after the peek: a move asked for with it has it
         if (r->restart) {
             resetStream();
             restarts_.fetch_sub(1);

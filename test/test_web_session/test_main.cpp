@@ -320,7 +320,7 @@ void test_the_whole_status_with_the_longest_job_fits()
     view.position = view.size = view.total_s = view.print_s = UINT32_MAX;
     // And the largest mesh, of the widest numbers.
     auto& mesh = rig.machine.snapshot.mesh;
-    mesh.known = mesh.active = mesh.unsaved = mesh.gains_unsaved = true;
+    mesh.known = mesh.active = mesh.unsaved = mesh.gains_unsaved = mesh.offset_unsaved = true;
     for (uint8_t side = 0; side < 2; ++side) {
         mesh.mesh.points[side] = 7;
         mesh.mesh.min_mm[side] = 120.125F;
@@ -336,7 +336,8 @@ void test_the_whole_status_with_the_longest_job_fits()
              "\"gcode_move\":null,\"heaters\":null,\"fan\":null,\"idle_timeout\":null,"
              "\"pause_resume\":null,\"display_status\":null,\"virtual_sdcard\":null,"
              "\"motion_report\":null,\"system_stats\":null,\"configfile\":null,"
-             "\"extruder\":null,\"heater_bed\":null,\"manual_probe\":null,\"bed_mesh\":null}}");
+             "\"extruder\":null,\"heater_bed\":null,\"manual_probe\":null,\"bed_mesh\":null,"
+             "\"gcode\":null}}");
     TEST_ASSERT_TRUE(std::strlen(rig.sink.last()) < Session::REPLY - 256);
     ASSERT_HOLDS(rig.sink.last(), "\"id\":7,\"result\":");
     rig.poll(1000);
@@ -661,6 +662,22 @@ void test_the_mesh_is_shown_and_pushed_only_when_it_changes()
     ASSERT_HOLDS(rig.sink.last(), "\"profile_name\":\"\"");
     ASSERT_HOLDS(rig.sink.last(), "\"profiles\":{\"default\":{");
     ASSERT_HOLDS(rig.sink.last(), "\"save_config_pending\":false");
+}
+
+void test_the_z_offset_is_shown_with_its_save_button()
+{
+    Rig rig;
+    auto& view = rig.machine.snapshot.mesh;
+    view.z_adjust = -0.05F;
+    view.offset_unsaved = true;
+    rig.call("printer.objects.subscribe",
+             "{\"objects\":{\"gcode_move\":null,\"gcode\":null,\"configfile\":null}}");
+    ASSERT_HOLDS(rig.sink.last(), "\"homing_origin\":[0,0,-0.050,0]");
+    ASSERT_HOLDS(rig.sink.last(), "\"commands\":{\"Z_OFFSET_APPLY_ENDSTOP\":{}}");
+    ASSERT_HOLDS(rig.sink.last(), "\"save_config_pending_items\":{\"z_offset\":{}}");
+    rig.poll(1500);
+    ASSERT_HOLDS(rig.sink.last(), "\"homing_origin\":[0,0,-0.050,0]");
+    TEST_ASSERT_NULL(std::strstr(rig.sink.last(), "\"commands\""));
 }
 
 void test_a_script_is_run_one_line_at_a_time()
@@ -1125,6 +1142,7 @@ int main()
     RUN_TEST(test_a_cancel_with_no_job_does_not_pass_a_script_that_waits);
     RUN_TEST(test_a_change_of_the_probing_is_pushed_at_once);
     RUN_TEST(test_the_mesh_is_shown_and_pushed_only_when_it_changes);
+    RUN_TEST(test_the_z_offset_is_shown_with_its_save_button);
     RUN_TEST(test_a_script_is_run_one_line_at_a_time);
     RUN_TEST(test_the_first_error_ends_the_script_and_restores_what_it_saved);
     RUN_TEST(test_a_second_script_is_refused_while_one_is_under_way);

@@ -12,7 +12,7 @@ constexpr const char* OBJECTS[] = {
     "webhooks",      "print_stats",  "toolhead",     "gcode_move",     "heaters",
     "fan",           "idle_timeout", "pause_resume", "display_status", "virtual_sdcard",
     "motion_report", "system_stats", "configfile",   "extruder",       "heater_bed",
-    "manual_probe",  "bed_mesh",
+    "manual_probe",  "bed_mesh",     "gcode",
 };
 constexpr uint32_t OBJECT_COUNT = sizeof OBJECTS / sizeof OBJECTS[0];
 
@@ -43,7 +43,7 @@ constexpr uint32_t MESH_OBJECTS = maskOf("bed_mesh") | maskOf("configfile");
 // changes, and a list sent again is a new one to the interface, which draws its chart anew (#278).
 constexpr uint32_t fixedObjects()
 {
-    return maskOf("heaters") | MESH_OBJECTS;
+    return maskOf("heaters") | maskOf("gcode") | MESH_OBJECTS;
 }
 
 // One row for each `y`, each of `nx` heights.
@@ -549,7 +549,9 @@ void Session::writeStatus(Writer& out, uint32_t objects, bool whole)
             // the machine when the interface is checked against them (#185).
             out.raw("\"speed_factor\":1,\"speed\":0,\"extrude_factor\":1,"
                     "\"absolute_coordinates\":true,\"absolute_extrude\":true,"
-                    "\"homing_origin\":[0,0,0,0],\"position\":");
+                    "\"homing_origin\":[0,0,");
+            out.number(machine.mesh.z_adjust);
+            out.raw(",0],\"position\":");
             writeAxes(out, machine.position);
             out.raw(",\"gcode_position\":");
             writeAxes(out, machine.gcode_position);
@@ -620,6 +622,9 @@ void Session::writeStatus(Writer& out, uint32_t objects, bool whole)
             height(probe.has_upper, probe.upper);
         } else if (is("bed_mesh")) {
             writeMesh(out, machine.mesh);
+        } else if (is("gcode")) {
+            // The interface shows the save button of the Z offset only with this command listed.
+            out.raw("\"commands\":{\"Z_OFFSET_APPLY_ENDSTOP\":{}}");
         } else if (is("system_stats")) {
             out.raw("\"sysload\":0,\"cputime\":0,\"memavail\":0");
         } else {
@@ -642,12 +647,15 @@ void Session::writeStatus(Writer& out, uint32_t objects, bool whole)
             }
             const bool mesh = machine.mesh.unsaved;
             const bool gains = machine.mesh.gains_unsaved;
-            out.raw(mesh || gains ? "\"save_config_pending\":true"
-                                  : "\"save_config_pending\":false");
+            const bool offset = machine.mesh.offset_unsaved;
+            out.raw(mesh || gains || offset ? "\"save_config_pending\":true"
+                                            : "\"save_config_pending\":false");
             out.raw(",\"save_config_pending_items\":{");
             out.raw(mesh ? "\"bed_mesh default\":{}" : "");
             out.raw(mesh && gains ? "," : "");
             out.raw(gains ? "\"heaters\":{}" : "");
+            out.raw(offset && (mesh || gains) ? "," : "");
+            out.raw(offset ? "\"z_offset\":{}" : "");
             out.raw("}");
         }
         out.raw("}");

@@ -58,6 +58,19 @@ The web interface gets the object `bed_mesh`, with the probed points and the sur
 or three steps from a point to the next, and `configfile` with what is left to save. Both are sent when
 they change and not each second.
 
-## 5. Not decided
+## 5. The Z offset
 
-- The Z offset, with the thickness of the paper (#335).
+How far the motor of Z stands from the Z asked for, beside the mesh and with or without one
+([ADR 0042](../adr/0042-z-offset-ahead-of-the-queue.md)). The heights of a mesh include the thickness
+of the paper, which the offset takes away: there is no parameter for it.
+
+- It is the saved offset and an adjustment over it, within 1 mm in all on each side. The web interface
+  shows the adjustment, and `SET_GCODE_OFFSET Z=0` goes back to the saved one.
+- It is the same at every height, and takes the motor no higher than the top of the travel. Every Z
+  above the planner stays the one asked for, as with the mesh (§2).
+- During a job it passes the lines that wait, and acts after the blocks that are planned. The change is spread along
+  one move.
+- Moves of a probing or a homing, and those with an axis not homed, do not have it.
+- `Z_OFFSET_APPLY_ENDSTOP` marks the present offset, and `SAVE_CONFIG` writes it with the mesh, under the same
+  conditions (§4). The adjustment is then zero. Unsaved, it is lost at a reset.
+- A stored offset is in use from the boot, and the console says `// z offset: -0.100`.

@@ -14,14 +14,6 @@ namespace
 constexpr float TRAVEL_MM_S = 100.0F;
 constexpr float Z_MM_S = 5.0F;
 
-char* add(char* at, const char* text)
-{
-    while (*text != '\0') {
-        *at++ = *text++;
-    }
-    return at;
-}
-
 } // namespace
 
 bool MainBoard::probing() const
