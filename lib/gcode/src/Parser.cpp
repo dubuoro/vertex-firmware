@@ -582,6 +582,8 @@ core::Status parseWords(const char* p, Command& out)
             }
             out.advance_s = number;
             has_value = true;
+        } else if (type == CommandType::FlowFactor && letter == 'T' && number == 0.0F) {
+            continue; // the one extruder
         } else if ((type == CommandType::SpeedFactor || type == CommandType::FlowFactor) &&
                    letter == 'S') {
             out.percent = number;

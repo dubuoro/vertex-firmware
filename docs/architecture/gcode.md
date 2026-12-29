@@ -87,7 +87,7 @@ factors of `M220` and `M221` are of the machine.
 | `M204`                 | `S P T R`             | Acceleration in mm/s², the least of `S`, `P` and `T`. `R` is ignored, and alone it is `!! parse` |
 | `SET_VELOCITY_LIMIT`   | `VELOCITY=`, `ACCEL=` | Speed and acceleration. Other keys with a numeric value are ignored                              |
 | `M220`                 | `S`                   | Speed factor in percent, above 0, required                                                       |
-| `M221`                 | `S`                   | Flow factor in percent, above 0, required. It scales the filament of every move, retractions too |
+| `M221`                 | `T0 S`                | Flow factor in percent, above 0, required. It scales the filament of every move, retractions too |
 | `M900`                 | `K`                   | Pressure advance in seconds. Without `K` the line is ignored                                     |
 | `SET_PRESSURE_ADVANCE` | `ADVANCE=`            | The same. Other keys are ignored                                                                 |
 | `M106`                 | `S P`                 | Part cooler at `S` of 255, full without it. A `P` other than 0 is ignored                        |

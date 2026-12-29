@@ -221,6 +221,9 @@ void test_job_limits_and_the_speed_factor()
     TEST_ASSERT_EQUAL(Status::Ok, parseLine("M221 S95", c));
     TEST_ASSERT_EQUAL(CommandType::FlowFactor, c.type);
     TEST_ASSERT_EQUAL_FLOAT(95.0F, c.percent);
+    TEST_ASSERT_EQUAL(Status::Ok, parseLine("M221 T0 S95", c)); // the one extruder
+    TEST_ASSERT_EQUAL(Status::Unsupported, parseLine("M221 T1 S95", c));
+    TEST_ASSERT_EQUAL(Status::Unsupported, parseLine("M220 T0 S95", c));
     TEST_ASSERT_EQUAL(Status::ParseError, parseLine("M221 S0", c));
     TEST_ASSERT_EQUAL(Status::ParseError, parseLine("M221", c));
 }
