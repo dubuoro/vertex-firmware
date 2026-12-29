@@ -24,6 +24,8 @@ core::Status Interpreter::apply(Command& command, const float (&position_mm)[AXE
         modes.e_relative = true;
     } else if (command.type == CommandType::SpeedFactor) {
         factor_ = command.percent / 100.0F;
+    } else if (command.type == CommandType::FlowFactor) {
+        flow_ = command.percent / 100.0F;
     }
     for (uint8_t axis = 0; axis < AXES; ++axis) {
         if ((command.axis_mask & (1U << axis)) == 0) {
@@ -40,7 +42,9 @@ core::Status Interpreter::apply(Command& command, const float (&position_mm)[AXE
     }
     if (command.has_e) {
         const bool relative = modes.relative || modes.e_relative;
-        command.e_delta_mm = relative ? command.value_e : command.value_e - e_mm;
+        const float asked = relative ? command.value_e : command.value_e - e_mm;
+        command.e_delta_mm = asked * flow_;
+        command.e_end_mm = e_mm + asked;
     }
     // A feed that is not positive is refused by the mover, and does not replace the last good one.
     if (command.has_feed && command.feed_mm_min > 0.0F) {

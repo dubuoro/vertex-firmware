@@ -887,6 +887,7 @@ float fileE(const char* path)
     bool relative = false;
     bool e_relative = false;
     float e = 0.0F;
+    float flow = 1.0F;
     double total = 0.0;
     while (std::fgets(line, sizeof line, file) != nullptr) {
         line[std::strcspn(line, ";\r\n")] = '\0';
@@ -895,6 +896,8 @@ float fileE(const char* path)
             e_relative = line[2] == '3';
         } else if (std::strncmp(line, "G90", 3) == 0 || std::strncmp(line, "G91", 3) == 0) {
             relative = line[2] == '1';
+        } else if (std::strncmp(line, "M221 S", 6) == 0) {
+            flow = std::strtof(line + 6, nullptr) / 100.0F;
         }
         const char* word = std::strstr(line, " E");
         if (word == nullptr) {
@@ -906,7 +909,7 @@ float fileE(const char* path)
         } else if (move) {
             const float delta = relative || e_relative ? value : value - e;
             e += delta;
-            total += static_cast<double>(delta);
+            total += static_cast<double>(delta * flow);
         }
     }
     std::fclose(file);
@@ -1038,6 +1041,19 @@ void test_g92_e0_and_the_modes_keep_the_total_exact()
     }
     finishMoves(rig);
     TEST_ASSERT_EQUAL_INT32(1200, rig.extruded.steps);
+}
+
+// M221 scales what the motor feeds: the E of the file stays, and an absolute E does not drift.
+void test_the_flow_factor_scales_the_extrusion()
+{
+    Rig rig;
+    rig.boot();
+    runUntilSynced(rig);
+    for (const char* line : {"M221 S50", "G1 E2 F600", "G1 E4", "M221 S100", "G1 E6"}) {
+        typeAndWait(rig, line);
+    }
+    finishMoves(rig);
+    TEST_ASSERT_EQUAL_INT32(1600, rig.extruded.steps); // 1 + 1 + 2 mm at 400 steps/mm
 }
 
 void test_an_e_move_longer_than_a_line_is_refused()
@@ -5794,7 +5810,7 @@ void test_an_operator_tunes_a_job_and_moves_nothing()
     rig.boot();
     startJob(rig, zigzag(60));
     rig.run(30);
-    for (const char* line : {"M104 S0", "M220 S100", "M140 S0"}) {
+    for (const char* line : {"M104 S0", "M220 S100", "M221 S100", "M140 S0"}) {
         typeAndWait(rig, line);
     }
     typeAndWait(rig, "M106 S128"); // needs room in the queue: waits ahead of the file
@@ -6112,6 +6128,7 @@ int main()
     RUN_TEST(test_a_held_line_extrudes_once);
     RUN_TEST(test_a_refused_line_leaves_e_where_it_was);
     RUN_TEST(test_g92_e0_and_the_modes_keep_the_total_exact);
+    RUN_TEST(test_the_flow_factor_scales_the_extrusion);
     RUN_TEST(test_an_e_move_longer_than_a_line_is_refused);
     RUN_TEST(test_many_absolute_extrusions_add_up_to_the_last_e);
     RUN_TEST(test_a_stop_inside_a_pass_answers_the_held_line_as_a_stop);

@@ -8,7 +8,7 @@ namespace vertex::gcode
 {
 
 // The modal state of the lines: absolute or relative, the feed, the G92 offset and the speed
-// factor. The first two belong to the source of the line; the others are of the machine.
+// and flow factors. The first two belong to the source of the line; the others are of the machine.
 class Interpreter
 {
   public:
@@ -43,6 +43,7 @@ class Interpreter
     bool has_saved_[SOURCES]{};
     uint8_t source_ = 0;
     float factor_ = 1.0F;
+    float flow_ = 1.0F;
     float offset_mm_[AXES] = {0.0F, 0.0F, 0.0F};
 };
 

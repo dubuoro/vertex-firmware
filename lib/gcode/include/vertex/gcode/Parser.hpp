@@ -30,6 +30,7 @@ enum class CommandType : uint8_t {
     ReportInfo,      // M115
     Limits,          // M204, SET_VELOCITY_LIMIT: a zero field leaves that limit as it is
     SpeedFactor,     // M220
+    FlowFactor,      // M221
     PressureAdvance, // M900, SET_PRESSURE_ADVANCE
     SaveState,       // SAVE_GCODE_STATE: keep the distance mode and the feed
     RestoreState,    // RESTORE_GCODE_STATE: take back what was saved
@@ -77,6 +78,7 @@ struct Command
     bool has_e = false;
     float value_e = 0.0F;    // the E word as read
     float e_delta_mm = 0.0F; // set by the interpreter on a move: the filament it feeds
+    float e_end_mm = 0.0F;   // and the E the file reads at its end, without the flow factor
     float dwell_ms = 0.0F;
     float velocity_mm_s = 0.0F;
     float accel_mm_s2 = 0.0F;

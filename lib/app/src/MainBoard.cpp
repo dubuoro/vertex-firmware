@@ -702,7 +702,9 @@ core::Status MainBoard::startMove(const gcode::Command& command)
     for (uint8_t axis = 0; axis < core::AXIS_COUNT; ++axis) {
         position_mm_[axis] = target[axis];
     }
-    e_mm_ += command.e_delta_mm;
+    if (command.has_e) {
+        e_mm_ = command.e_end_mm;
+    }
     extruding_ =
         (queued && extruding_) || command.e_delta_mm != 0.0F; // a new run of moves starts clean
     return core::Status::Ok;
@@ -1299,6 +1301,7 @@ void MainBoard::perform(gcode::Command command)
     case gcode::CommandType::ExtrudeAbsolute:
     case gcode::CommandType::ExtrudeRelative:
     case gcode::CommandType::SpeedFactor:
+    case gcode::CommandType::FlowFactor:
     case gcode::CommandType::SaveState:
     case gcode::CommandType::RestoreState:
         status = interpreter_.apply(command, position_mm_, e_mm_);

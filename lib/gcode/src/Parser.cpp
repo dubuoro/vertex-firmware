@@ -109,7 +109,7 @@ constexpr Code CODES[] = {
     {"M190", CommandType::BedWait},
     {"M204", CommandType::Limits},
     {"M220", CommandType::SpeedFactor},
-    {"M221", CommandType::Ignored}, // the extruder is not in this phase
+    {"M221", CommandType::FlowFactor},
     {"M400", CommandType::Finish},
     {"M900", CommandType::PressureAdvance},
     {"M998", CommandType::SetPosition},
@@ -527,7 +527,7 @@ core::Status parseWords(const char* p, Command& out)
     const CommandType type = out.type;
     const bool axes = type == CommandType::Move || type == CommandType::Home ||
                       type == CommandType::SetOffset || type == CommandType::SetPosition;
-    bool has_value = false; // G4, M204 or M220 got one
+    bool has_value = false; // G4, M204, M220 or M221 got one
     float accel = 0.0F;
     while (*p != '\0' && *p != ';') {
         if (isSpace(*p)) {
@@ -582,7 +582,8 @@ core::Status parseWords(const char* p, Command& out)
             }
             out.advance_s = number;
             has_value = true;
-        } else if (type == CommandType::SpeedFactor && letter == 'S') {
+        } else if ((type == CommandType::SpeedFactor || type == CommandType::FlowFactor) &&
+                   letter == 'S') {
             out.percent = number;
             has_value = number > 0.0F;
         } else {
@@ -592,7 +593,9 @@ core::Status parseWords(const char* p, Command& out)
     if (type == CommandType::Limits) {
         out.accel_mm_s2 = accel;
     }
-    if ((type == CommandType::Limits || type == CommandType::SpeedFactor) && !has_value) {
+    if ((type == CommandType::Limits || type == CommandType::SpeedFactor ||
+         type == CommandType::FlowFactor) &&
+        !has_value) {
         return core::Status::ParseError;
     }
     if (type == CommandType::PressureAdvance && !has_value) {
