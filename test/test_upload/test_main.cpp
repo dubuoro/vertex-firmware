@@ -81,6 +81,7 @@ void test_a_file_is_written_wherever_the_chunks_are_cut()
     }
     Rig rig;
     rig.card.folders.insert("dir");
+    rig.card.modified = 1798519650;
     TEST_ASSERT_EQUAL(201, rig.send(sent, 1, 1));
     TEST_ASSERT_TRUE(rig.card.files["dir/a b.gcode"] == DATA);
     ASSERT_HOLDS(rig.reply, "{\"item\":{\"path\":\"dir/a b.gcode\",\"root\":\"gcodes\"");
@@ -88,6 +89,8 @@ void test_a_file_is_written_wherever_the_chunks_are_cut()
     ASSERT_HOLDS(rig.reply, "\"print_started\":false,\"print_queued\":false}");
     ASSERT_HOLDS(rig.reply, "\"action\":\"create_file\"");
     ASSERT_HOLDS(rig.notice, "notify_filelist_changed");
+    ASSERT_HOLDS(rig.reply, "\"modified\":1798519650");
+    ASSERT_HOLDS(rig.notice, "\"modified\":1798519650");
 }
 
 void test_a_large_file_in_large_chunks()

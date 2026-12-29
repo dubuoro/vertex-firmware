@@ -134,12 +134,15 @@ void test_a_path_outside_the_root_is_refused()
 void test_a_folder_is_made_and_told()
 {
     Rig rig;
+    rig.card.modified = 1798519650;
     rig.call(web::FileCall::Kind::MakeDir, "gcodes/new");
     TEST_ASSERT_EQUAL(1, rig.card.folders.count("new"));
     ASSERT_HOLDS(rig.reply, "\"item\":{\"path\":\"new\",\"root\":\"gcodes\"");
     ASSERT_HOLDS(rig.reply, "\"action\":\"create_dir\"");
     ASSERT_HOLDS(rig.notice, "\"method\":\"notify_filelist_changed\",\"params\":[{");
     ASSERT_HOLDS(rig.notice, "\"action\":\"create_dir\"");
+    ASSERT_HOLDS(rig.reply, "\"modified\":1798519650");
+    ASSERT_HOLDS(rig.notice, "\"modified\":1798519650");
     for (const char* bad :
          {"gcodes", "gcodes/new", "gcodes/a/../b", "gcodes/.x", "gcodes/new/.x"}) {
         rig.call(web::FileCall::Kind::MakeDir, bad);

@@ -51,14 +51,9 @@ void writePicture(Writer& out, const CatalogEntry& entry, const Picture& picture
     out.raw(picture.jpg ? ".jpg\"}" : ".png\"}");
 }
 
-// What the slicer says, as members that follow others.
-void writeMetadata(Writer& out, const CatalogEntry& entry)
+void writePictures(Writer& out, const CatalogEntry& entry)
 {
     const Metadata& data = entry.data;
-    if (data.estimate_s != 0) {
-        out.raw(",\"estimated_time\":");
-        out.integer(data.estimate_s);
-    }
     const bool large = data.large.length != 0;
     const bool small = data.small.length != 0;
     if (!large && !small) {
@@ -73,6 +68,50 @@ void writeMetadata(Writer& out, const CatalogEntry& entry)
         writePicture(out, entry, data.large, true, false);
     }
     out.raw("]");
+}
+
+void writeName(Writer& out, const char* name)
+{
+    out.raw(",\"");
+    out.raw(name);
+    out.raw("\":");
+}
+
+// What the slicer says, as members that follow others.
+void writeMetadata(Writer& out, const CatalogEntry& entry, bool settings)
+{
+    const Metadata& data = entry.data;
+    if (data.estimate_s != 0) {
+        writeName(out, "estimated_time");
+        out.integer(data.estimate_s);
+    }
+    writePictures(out, entry);
+    if (!settings) {
+        return;
+    }
+    for (size_t i = 0; i < NUMBER_COUNT; ++i) {
+        if (data.numbers[i] != 0.0F) {
+            writeName(out, NUMBERS[i].name);
+            out.number(data.numbers[i]);
+        }
+    }
+    const auto text = [&out](const char* name, const char* value) {
+        if (value[0] != '\0') {
+            writeName(out, name);
+            out.text(value);
+        }
+    };
+    for (size_t i = 0; i < TEXT_COUNT; ++i) {
+        text(TEXTS[i].name, data.texts[i]);
+    }
+    text("slicer", data.slicer);
+    text("slicer_version", data.version);
+    if (data.colour[0] != '\0') {
+        writeName(out, "filament_colors");
+        out.raw("[");
+        out.text(data.colour);
+        out.raw("]");
+    }
 }
 
 // The path of `name` in `folder`; false when it does not fit.
@@ -94,7 +133,7 @@ bool join(char (&out)[gcode::PATH_CAPACITY], const char* folder, const char* nam
 // The folders, or the files, of `path` as the members of a list. With a catalog, the files say what
 // it knows, and those it does not are entered.
 bool writeEntries(Writer& out, hal::ICardStore& card, Catalog* catalog, const char* path,
-                  bool folders)
+                  bool folders, bool settings)
 {
     if (card.openDir(path) != core::Status::Ok) {
         return false;
@@ -120,7 +159,7 @@ bool writeEntries(Writer& out, hal::ICardStore& card, Catalog* catalog, const ch
         if (catalog != nullptr && !folders && join(full, path, entry.name)) {
             const CatalogEntry* known = catalog->enter(full, entry.size, entry.modified);
             if (known != nullptr) {
-                writeMetadata(out, *known);
+                writeMetadata(out, *known, settings);
             }
         }
         out.raw("}");
@@ -129,7 +168,7 @@ bool writeEntries(Writer& out, hal::ICardStore& card, Catalog* catalog, const ch
 }
 
 void list(hal::ICardStore& card, Catalog* catalog, const FileCall& call, const char* path,
-          char* reply, size_t size)
+          char* reply, size_t size, bool settings = true)
 {
     uint64_t total = 0;
     uint64_t free = 0;
@@ -137,9 +176,9 @@ void list(hal::ICardStore& card, Catalog* catalog, const FileCall& call, const c
     out.raw("{\"jsonrpc\":\"2.0\",\"id\":");
     out.raw(call.id);
     out.raw(",\"result\":{\"dirs\":[");
-    bool read = writeEntries(out, card, nullptr, path, true);
+    bool read = writeEntries(out, card, nullptr, path, true, false);
     out.raw("],\"files\":[");
-    read = read && writeEntries(out, card, catalog, path, false) &&
+    read = read && writeEntries(out, card, catalog, path, false, settings) &&
            card.space(total, free) == core::Status::Ok;
     out.raw("],\"disk_usage\":{\"total\":");
     out.wide(total);
@@ -150,6 +189,8 @@ void list(hal::ICardStore& card, Catalog* catalog, const FileCall& call, const c
     out.raw("},\"root_info\":{\"name\":\"gcodes\",\"permissions\":\"rw\"}}}");
     if (!read) {
         writeError(reply, size, call.id, 400, "folder not read");
+    } else if (!out.ok() && catalog != nullptr && settings) {
+        list(card, catalog, call, path, reply, size, false);
     } else if (!out.ok() && catalog != nullptr) {
         list(card, nullptr, call, path, reply, size); // the names alone may fit
     } else if (!out.ok()) {
@@ -219,7 +260,7 @@ void describe(hal::ICardStore& card, Catalog& catalog, const FileCall& call, con
     out.raw(",\"modified\":");
     out.integer(file.modified);
     if (entry != nullptr) {
-        writeMetadata(out, *entry);
+        writeMetadata(out, *entry, true);
     }
     out.raw("}}");
 }
@@ -366,8 +407,7 @@ bool readNextFile(hal::ICardStore& card, Catalog& catalog, char* notice, size_t 
     if (!catalog.read(card, *entry)) {
         return true;
     }
-    const Metadata& data = entry->data;
-    if (data.estimate_s != 0 || data.small.length != 0 || data.large.length != 0) {
+    if (entry->data.found) {
         writeFileNotice(notice, notice_size, "modify_file", entry->path, entry->size,
                         entry->modified);
     }
@@ -442,6 +482,7 @@ void runFileCall(hal::ICardStore& card, Catalog& catalog, const FileCall& call,
             refuse(400, "folder not made");
             return;
         }
+        (void)card.find(path, entry); // for its date
         break;
     case FileCall::Kind::DeleteFile:
         if (entry.folder || card.remove(path) != core::Status::Ok) {
@@ -464,7 +505,7 @@ void runFileCall(hal::ICardStore& card, Catalog& catalog, const FileCall& call,
             refuse(job ? 403 : 400, job ? "a job is running" : error);
             // Told as a folder that appears, the clients read it again.
             if (changed) {
-                writeFileNotice(notice, notice_size, "create_dir", path, 0, 0);
+                writeFileNotice(notice, notice_size, "create_dir", path, 0, entry.modified);
             }
             return;
         }

@@ -4,12 +4,15 @@
 
 #    include <atomic>
 #    include <cstdio>
+#    include <cstdlib>
 #    include <cstring>
+#    include <ctime>
 
 #    include "esp_attr.h"
 #    include "esp_event.h"
 #    include "esp_log.h"
 #    include "esp_netif.h"
+#    include "esp_netif_sntp.h"
 #    include "esp_wifi.h"
 
 #    include "net_secrets.hpp"
@@ -86,6 +89,18 @@ bool startStation()
            esp_wifi_set_ps(WIFI_PS_NONE) == ESP_OK && esp_wifi_connect() == ESP_OK;
 }
 
+// The clock of the dates of the files, alone: the machine runs on its ticks (time.md). Without an
+// answer it stays wrong and nothing waits for it.
+void startClock()
+{
+    // FAT holds local time, and so does what a PC wrote to the card. UTC-3, with no summer time.
+    (void)setenv("TZ", "<-03>3", 1);
+    tzset();
+    esp_sntp_config_t config = ESP_NETIF_SNTP_DEFAULT_CONFIG("pool.ntp.org");
+    config.wait_for_sync = false;
+    (void)esp_netif_sntp_init(&config);
+}
+
 } // namespace
 
 core::Status startNetwork()
@@ -100,6 +115,9 @@ core::Status startNetwork()
     const bool started = startStation();
     core::leaveGuarded(start_mark);
     station_started = started;
+    if (started) {
+        startClock();
+    }
     return started ? core::Status::Ok : core::Status::IoError;
 }
 
