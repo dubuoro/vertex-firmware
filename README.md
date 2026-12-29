@@ -24,6 +24,7 @@ Phase 9 (Bed mesh) is open. Progress and exit criteria are in
 | G-code from the serial console or from Mainsail, served over Wi-Fi                            |
 | Jobs from the SD card, with pause, resume and cancel, and the browser closed or not           |
 | Files of the card in Mainsail: upload, folders, rename, delete, thumbnails and estimated time |
+| Settings of Mainsail, the dashboard layout included, kept on the SD card                      |
 | CAN link to the toolhead, with its watchdog and its update over the cable                     |
 | The extruder in step with XYZ, with pressure advance (no filament yet)                        |
 | Extruder steps on the toolhead, within 22 us of the X steps of the main one                   |
