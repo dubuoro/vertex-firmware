@@ -181,18 +181,18 @@ class BoardReset final : public hal::IBoardReset
 class BlobStore final : public hal::IBlobStore
 {
   public:
-    [[nodiscard]] core::Status init();
+    [[nodiscard]] core::Status init(const char* label);
     [[nodiscard]] core::Status read(uint8_t copy, uint8_t* out, size_t size) override;
 
   private:
     const esp_partition_t* partition_ = nullptr;
 };
 
-// The `config` partition for writing, through storage::FlashGate only (ADR 0014).
+// A data partition for writing, `config` or `mesh`, through storage::FlashGate only (ADR 0014).
 class Flash final : public hal::IFlash
 {
   public:
-    [[nodiscard]] core::Status init();
+    [[nodiscard]] core::Status init(const char* label);
     [[nodiscard]] core::Status erase(uint32_t sector) override;
     [[nodiscard]] core::Status write(uint32_t offset, const uint8_t* data, size_t size) override;
 

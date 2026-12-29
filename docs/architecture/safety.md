@@ -87,8 +87,11 @@ A calibration (`PID_CALIBRATE`) replaces the PID of one heater by a relay and ch
 the faults above act during it, its target is cleared as any other, and the main board ends it
 after 20 minutes.
 
-A flash write suspends both cores, so none is made while the machine moves or the bed has a target:
-the motion claim and the flash claim exclude each other ([ADR 0014](../adr/0014-flash-write-gate.md)).
+A flash write suspends both cores, so none is made while the machine moves or the gate of the bed can
+be on: the motion claim, which a bed target holds too, and the flash claim exclude each other
+([ADR 0014](../adr/0014-flash-write-gate.md)). To save the bed mesh, the state task holds the gate low
+and gives the claim back until the write ends, with the target kept. The hotend stays on meanwhile,
+under the protection of the toolhead ([ADR 0041](../adr/0041-bed-mesh-saved-with-the-heaters-on.md)).
 
 ## 3. Latencies
 

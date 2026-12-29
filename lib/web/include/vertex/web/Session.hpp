@@ -18,7 +18,7 @@ namespace vertex::web
 class Session
 {
   public:
-    static constexpr size_t REPLY = 4096;
+    static constexpr size_t REPLY = 6144; // the whole status with a mesh of 7x7
     static constexpr size_t SCRIPT = 512;
     static constexpr size_t LINE = 96; // the longest line the board takes
     static constexpr uint8_t CLIENTS = 2;
@@ -60,7 +60,8 @@ class Session
     void notifyState(ISink& sink);
     void take(const char* line, ISink& sink);
     void finishScript(ISink& sink, const char* error);
-    void writeStatus(Writer& out, uint32_t objects);
+    // `whole` with the parts that never change, as the answer to a client that asks.
+    void writeStatus(Writer& out, uint32_t objects, bool whole);
     uint32_t objectsOf(int params) const;
     void writeTime(Writer& out) const;
     // A line of the console, to one client or to all of them.
@@ -88,13 +89,15 @@ class Session
     size_t next_ = 0;
     char id_[48] = {}; // room for a UUID with its quotes
     bool running_ = false;
-    bool waiting_ = false; // a line was handed over and is not answered
-    bool saved_ = false;   // the script saved the modes and has not restored them
-    bool restore_ = false; // the saved modes are to be restored
-    bool busy_ = false;    // a script of this message was refused as busy: the console is told
-    bool down_ = false;    // as last told: the board shut down or in error
-    ProbeView probe_{};    // as last seen: a change is pushed at once
-    uint8_t unowned_ = 0;  // answers still to come that no script waits for
+    bool waiting_ = false;      // a line was handed over and is not answered
+    bool saved_ = false;        // the script saved the modes and has not restored them
+    bool restore_ = false;      // the saved modes are to be restored
+    bool busy_ = false;         // a script of this message was refused as busy: the console is told
+    bool down_ = false;         // as last told: the board shut down or in error
+    ProbeView probe_{};         // as last seen: a change is pushed at once
+    uint8_t mesh_revision_ = 0; // as last seen
+    bool mesh_due_[CLIENTS] = {}; // a change to push
+    uint8_t unowned_ = 0;         // answers still to come that no script waits for
 
     char reply_[REPLY] = {};
 };

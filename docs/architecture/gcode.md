@@ -120,7 +120,7 @@ X and Y, an acceleration below 50 mm/s² and an advance above the configured max
 | `SET_HEATER_TEMPERATURE` | `HEATER=`, `TARGET=` | As `M104` with `HEATER=extruder`, as `M140` with `heater_bed`                            |
 | `TURN_OFF_HEATERS`       | not read             | Both targets 0                                                                           |
 | `PID_CALIBRATE`          | `HEATER=`, `TARGET=` | Tune a heater, both words required. Answered with the gains when the relay ends          |
-| `SAVE_CONFIG`            | not read             | Write the calibrated gains to the configuration and reset the board                      |
+| `SAVE_CONFIG`            | not read             | Write the bed mesh, or the calibrated gains, which resets the board                      |
 
 `PID_CALIBRATE` is taken in `IDLE` with nothing under way and both heaters off, and holds the line
 as `M109` does. The heater is at full power under the target and off over it, 1 °C each side; the
@@ -130,7 +130,8 @@ Klipper. The bed takes no derivative and three times the integral of that formul
 `TURN_OFF_HEATERS`, a stop, a lost target or 20 minutes end it. A gain over 1000 is refused and
 not kept.
 
-`SAVE_CONFIG` is taken in `IDLE` with a gain calibrated since boot, nothing under way and both
+`SAVE_CONFIG` writes a bed mesh that is not stored yet, with the heaters on and no reset
+([bed mesh](bed-mesh.md) §4). For the gains it is taken in `IDLE` with one calibrated since boot, nothing under way and both
 heaters off. It changes the gains and no other value, and the board reads them after its reset
 ([configuration](configuration.md) §4).
 
@@ -159,7 +160,8 @@ its own distance modes and feed; comments are dropped before the limit of 95 cha
 - A command of the file that is not in this document is said as
   `// unknown command at line N: NAME`, and the file goes on.
 - Any other `!!` answer to a line of the file, or a `!!` notice, ends the job. So do `SAVE_CONFIG`,
-  `PID_CALIBRATE`, `BED_MESH_CALIBRATE`, `UPDATE_TOOLHEAD`, `M998` and `M999` in a file.
+  `PID_CALIBRATE`, `BED_MESH_CALIBRATE`, `BED_MESH_PROFILE REMOVE=`, `UPDATE_TOOLHEAD`, `M998` and
+  `M999` in a file.
 - A console takes, while a job runs: `M112`, `M25`, `M24`, `CANCEL_PRINT`, `M104`, `M140`, `M106`,
   `M107`, `M220`, `M204`, `SET_VELOCITY_LIMIT`, `M900`, `SET_PRESSURE_ADVANCE`, `M105`, `M114`,
   `M115`, `TURN_OFF_HEATERS` and the ignored lines. Any other line is `!! busy`. One that needs room
@@ -174,6 +176,8 @@ its own distance modes and feed; comments are dropped before the limit of 95 cha
 | `TESTZ`              | `Z=`                       | Move Z by this many mm, or by a sign                                                                   |
 | `ACCEPT`             | not read                   | Keep the height of this point and go to the next                                                       |
 | `ABORT`              | not read                   | Lift the nozzle and end without a mesh                                                                 |
+| `BED_MESH_CLEAR`     | not read                   | Stop using the mesh                                                                                    |
+| `BED_MESH_PROFILE`   | `LOAD=`, `REMOVE=`         | Use the mesh again, or forget it. The name is `default`; another, and `SAVE=`, are `!! unsupported`    |
 
 `TESTZ Z=-` goes half way down to the nearest height tried at this point, and `Z=--` all of it; `+`
 and `++` do the same upwards. None goes more than 0.2 mm, which is also the step with nothing tried on that
@@ -181,6 +185,9 @@ side. Each is answered `ok` when its move starts, and `// Z position: 0.000 --> 
 follows at the end of it, with the nearest heights tried on each side. The start of a point is said as
 `// bed mesh: point 1 of 16`, and the end as `// bed mesh: done` or `// bed mesh: aborted`. The heights are
 in [bed mesh](bed-mesh.md) §3.
+
+`BED_MESH_CLEAR` and `BED_MESH_PROFILE` wait for the moves before them. With no mesh, `LOAD` and
+`REMOVE` are `!! no bed mesh`, and `BED_MESH_CLEAR` is `ok`.
 
 ## 4. Scripts of the web interface
 

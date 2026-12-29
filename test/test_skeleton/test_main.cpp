@@ -13,6 +13,7 @@
 #include "../test_toolhead_update/FakeKatapult.hpp"
 #include "vertex/app/ExtrusionStream.hpp"
 #include "vertex/app/MainBoard.hpp"
+#include "vertex/app/MeshBlob.hpp"
 #include "vertex/core/BuildId.hpp"
 #include "vertex/proto/Messages.hpp"
 #include "vertex/proto/StepSegments.hpp"
@@ -90,9 +91,10 @@ struct Rig
     explicit Rig(uint32_t tool_version = VERSION, bool with_config = true,
                  uint32_t image_bytes = TOOL_IMAGE_BYTES)
         : main_dog(clock), endstops(steps), tool_dog(tool_clock),
-          main({clock,    bus.a(),    main_drivers, tmc,      main_dog,   main_reset, steps,
-                store,    flash,      console,      web,      main_latch, interlock,  motion,
-                endstops, bed_sensor, bed_heater,   job_file, &extruded,  &stream},
+          main({clock,      bus.a(),    main_drivers, tmc,        main_dog,   main_reset,
+                steps,      store,      flash,        mesh_store, mesh_flash, console,
+                web,        main_latch, interlock,    motion,     endstops,   bed_sensor,
+                bed_heater, job_file,   &extruded,    &stream},
                {VERSION, core::Ticks(2'000'000), 110, {TOOL_IMAGE, image_bytes}}),
           tool({tool_clock, bus.b(), extruder, tool_dog, tool_reset, tool_boot, tool_latch,
                 tool_steps, tool_tmc, tool_sensor, tool_heater, tool_part_fan, tool_hotend_fan},
@@ -210,6 +212,8 @@ struct Rig
     core::EstopLatch main_latch;
     core::FlashInterlock interlock;
     storage::FlashGate flash{store, interlock};
+    host::FakeBlobStore mesh_store;
+    storage::FlashGate mesh_flash{mesh_store, interlock};
     motion::Motion::Store motion_store;
     motion::Motion motion{motion_store};
     host::FakeDriverEnable extruder;
@@ -1273,6 +1277,132 @@ void test_a_mesh_probed_by_hand_is_in_use_after_its_last_point()
         finishMoves(rig);
         TEST_ASSERT_EQUAL_INT64(fifths[i] * 16, rig.endstops.at(2));
     }
+}
+
+namespace
+{
+
+// A mesh of four points, -0.2 mm at the left and 0.2 mm at the right, in use and not saved.
+void probeMesh(Rig& rig)
+{
+    startProbing(rig);
+    for (const int fifths : {-1, 1, 1, -1}) {
+        lowerTo(rig, fifths);
+        probeLine(rig, "ACCEPT");
+    }
+    TEST_ASSERT_EQUAL(TopState::Idle, rig.main.state());
+}
+
+// The board after a reset: another one with the same flash.
+void bootWithFlashOf(Rig& after, Rig& before)
+{
+    for (uint8_t copy = 0; copy < hal::BLOB_COPY_COUNT; ++copy) {
+        app::MeshBytes bytes{};
+        TEST_ASSERT_EQUAL(Status::Ok, before.mesh_store.read(copy, bytes.data(), bytes.size()));
+        after.mesh_store.load(copy, bytes.data(), bytes.size());
+    }
+    after.boot();
+}
+
+int64_t motorAtZero(Rig& rig, const char* x)
+{
+    char line[32];
+    std::snprintf(line, sizeof line, "G1 X%s Y20 Z0 F6000", x);
+    typeAndWait(rig, line);
+    finishMoves(rig);
+    return rig.endstops.at(2);
+}
+
+} // namespace
+
+void test_a_mesh_is_not_saved_in_a_move_and_a_failed_write_keeps_the_stored_one()
+{
+    static Rig rig;
+    probeMesh(rig);
+    typeAndWait(rig, "SAVE_CONFIG");
+    typeAndWait(rig, "BED_MESH_PROFILE REMOVE=\"default\"");
+    typeAndWait(rig, "G1 X100 F600");
+    rig.console.type("SAVE_CONFIG");
+    rig.run(3);
+    TEST_ASSERT_EQUAL_STRING("!! rejected", rig.console.lastOutput());
+    finishMoves(rig);
+    rig.mesh_store.failWrites(true);
+    rig.console.type("SAVE_CONFIG");
+    rig.run(3);
+    TEST_ASSERT_EQUAL_STRING("!! save failed", rig.console.lastOutput());
+    TEST_ASSERT_TRUE(rig.main.meshInfo().unsaved);
+    static Rig after;
+    bootWithFlashOf(after, rig);
+    TEST_ASSERT_TRUE(after.main.meshInfo().active);
+}
+
+void test_a_mesh_is_cleared_loaded_and_removed()
+{
+    static Rig rig;
+    rig.boot();
+    for (const char* line : {"BED_MESH_PROFILE LOAD=default", "BED_MESH_PROFILE REMOVE=default"}) {
+        rig.console.type(line);
+        rig.run(2);
+        TEST_ASSERT_EQUAL_STRING_MESSAGE("!! no bed mesh", rig.console.lastOutput(), line);
+    }
+    typeAndWait(rig, "BED_MESH_CLEAR"); // with none, as the start of a print does
+    static Rig meshed;
+    probeMesh(meshed);
+    typeAndWait(meshed, "SAVE_CONFIG");
+    TEST_ASSERT_EQUAL_INT64(-16, motorAtZero(meshed, "20"));
+    // Typed in a move: it waits for its end.
+    typeAndWait(meshed, "G1 X30 F600");
+    typeAndWait(meshed, "BED_MESH_CLEAR");
+    TEST_ASSERT_FALSE(meshed.main.meshInfo().active);
+    TEST_ASSERT_NOT_NULL(meshed.main.meshInfo().mesh);
+    TEST_ASSERT_FALSE(meshed.main.meshInfo().unsaved);
+    TEST_ASSERT_EQUAL_INT64(0, motorAtZero(meshed, "20"));
+    typeAndWait(meshed, "BED_MESH_PROFILE LOAD=\"default\"");
+    TEST_ASSERT_EQUAL_INT64(-16, motorAtZero(meshed, "20"));
+    typeAndWait(meshed, "BED_MESH_PROFILE REMOVE=\"default\"");
+    TEST_ASSERT_NULL(meshed.main.meshInfo().mesh);
+    TEST_ASSERT_TRUE(meshed.main.meshInfo().unsaved);
+    TEST_ASSERT_EQUAL_INT64(0, motorAtZero(meshed, "20"));
+    typeAndWait(meshed, "SAVE_CONFIG");
+    TEST_ASSERT_FALSE(meshed.main.meshInfo().unsaved);
+    static Rig after;
+    bootWithFlashOf(after, meshed);
+    TEST_ASSERT_NULL(after.main.meshInfo().mesh);
+    TEST_ASSERT_FALSE(after.console.wrote("// bed mesh"));
+}
+
+// The older copy is used; with none whole the board works without a mesh, and says why.
+void test_a_spoiled_copy_of_the_mesh_is_not_used()
+{
+    static Rig rig;
+    app::MeshBytes bytes = app::writeMesh(slope(-0.5F, 0.5F), 7);
+    rig.mesh_store.load(0, bytes.data(), bytes.size());
+    bytes = app::writeMesh(slope(0.5F, -0.5F), 8);
+    bytes[40] ^= 1U;
+    rig.mesh_store.load(1, bytes.data(), bytes.size());
+    rig.boot();
+    TEST_ASSERT_EQUAL_INT64(80, motorAtZero(rig, "200")); // up from the low side
+    static Rig none;
+    none.mesh_store.load(0, bytes.data(), bytes.size());
+    none.boot();
+    TEST_ASSERT_TRUE(none.console.wrote("// bed mesh: the stored one is not valid"));
+    TEST_ASSERT_EQUAL_INT64(0, motorAtZero(none, "200"));
+    // The record that there is none is whole: the spoiled copy beside it is nothing to report.
+    static Rig removed;
+    removed.mesh_store.load(1, bytes.data(), bytes.size());
+    const app::MeshBytes empty = app::writeMesh(motion::BedMesh{}, 7);
+    removed.mesh_store.load(0, empty.data(), empty.size());
+    removed.boot();
+    TEST_ASSERT_FALSE(removed.console.wrote("// bed mesh"));
+    // Whole, and yet out of range: the planner must not get it.
+    motion::BedMesh mesh;
+    uint32_t sequence = 0;
+    TEST_ASSERT_EQUAL(Status::Rejected,
+                      app::readMesh(app::writeMesh(slope(-3.0F, 0.0F), 1), mesh, sequence));
+    static Rig unread;
+    unread.mesh_store.failReads(true);
+    unread.boot();
+    TEST_ASSERT_TRUE(unread.console.wrote("// bed mesh: no storage"));
 }
 
 void test_testz_is_held_to_the_range_and_to_small_steps_near_the_bed()
@@ -5127,6 +5257,66 @@ void test_save_config_is_refused_and_a_failed_write_keeps_the_copy()
     TEST_ASSERT_EQUAL_STRING("ok", answer(rig, "SAVE_CONFIG"));
 }
 
+// The gate of the bed is low for each write, the targets stay and the board does not reset (#334).
+void test_a_mesh_is_saved_with_the_heaters_on_and_is_back_after_a_reset()
+{
+    static Rig rig;
+    probeMesh(rig);
+    TEST_ASSERT_TRUE(rig.main.meshInfo().active && rig.main.meshInfo().unsaved);
+    typeAndWait(rig, "M104 S200");
+    typeAndWait(rig, "M140 S60");
+    for (uint32_t i = 0; i < passesFor(rig, 2.0F) && !rig.bed_heater.on(); ++i) {
+        rig.run(1);
+    }
+    TEST_ASSERT_TRUE(rig.bed_heater.on());
+    int writes = 0;
+    bool heated = false;
+    rig.mesh_store.onWrite([&] {
+        ++writes;
+        heated = heated || rig.bed_heater.on();
+    });
+    typeAndWait(rig, "SAVE_CONFIG");
+    TEST_ASSERT_EQUAL(2, writes); // an erase and a write
+    TEST_ASSERT_FALSE(heated);
+    TEST_ASSERT_FALSE(rig.main.meshInfo().unsaved);
+    TEST_ASSERT_EQUAL_FLOAT(60.0F, rig.main.bedTarget());
+    TEST_ASSERT_EQUAL_UINT8(200, rig.main.hotendTarget());
+    TEST_ASSERT_TRUE(rig.interlock.claimFlash() != Status::Ok); // the bed has its claim again
+    rig.run(passesFor(rig, 0.5F));
+    TEST_ASSERT_TRUE(rig.bed_heater.on());
+    TEST_ASSERT_EQUAL_UINT32(0, rig.main_reset.count());
+    TEST_ASSERT_EQUAL(TopState::Idle, rig.main.state());
+
+    static Rig after;
+    bootWithFlashOf(after, rig);
+    TEST_ASSERT_TRUE(after.console.wrote("// bed mesh: loaded"));
+    TEST_ASSERT_FALSE(after.main.meshInfo().unsaved);
+    // From the Z that M998 declared over the low side, where the motor stands for -0.2 mm.
+    TEST_ASSERT_EQUAL_INT64(0, motorAtZero(after, "20"));
+    TEST_ASSERT_EQUAL_INT64(32, motorAtZero(after, "200"));
+}
+
+// The mesh is written hot; the gains wait for a cold machine, with its reset.
+void test_save_config_of_a_mesh_and_gains_on_a_hot_machine_writes_the_mesh_alone()
+{
+    static Rig rig;
+    probeMesh(rig);
+    rig.run(passesFor(rig, 0.6F));
+    calibrateBed(rig);
+    TEST_ASSERT_TRUE(rig.main.meshInfo().gains_unsaved);
+    TEST_ASSERT_EQUAL_STRING("ok", answer(rig, "M104 S50"));
+    TEST_ASSERT_EQUAL_STRING("ok", answer(rig, "SAVE_CONFIG"));
+    TEST_ASSERT_TRUE(rig.console.wrote("// gains not saved: turn the heaters off first"));
+    TEST_ASSERT_FALSE(rig.main.meshInfo().unsaved);
+    TEST_ASSERT_TRUE(rig.main.meshInfo().gains_unsaved);
+    rig.run(passesFor(rig, 0.2F));
+    TEST_ASSERT_EQUAL_UINT32(0, rig.main_reset.count());
+    TEST_ASSERT_EQUAL_STRING("ok", answer(rig, "M104 S0"));
+    TEST_ASSERT_EQUAL_STRING("ok", answer(rig, "SAVE_CONFIG"));
+    rig.run(passesFor(rig, 0.2F));
+    TEST_ASSERT_EQUAL_UINT32(1, rig.main_reset.count());
+}
+
 // The next line is read before the pass that would have told the toolhead its target of 0.
 void test_a_calibration_right_after_another_runs_its_own_relay()
 {
@@ -5745,6 +5935,10 @@ int main()
     RUN_TEST(test_a_pause_with_a_mesh_ends_on_the_surface_and_takes_no_other_mesh);
     RUN_TEST(test_a_cancelled_job_keeps_the_z_asked_for_with_a_mesh);
     RUN_TEST(test_a_mesh_probed_by_hand_is_in_use_after_its_last_point);
+    RUN_TEST(test_a_mesh_is_saved_with_the_heaters_on_and_is_back_after_a_reset);
+    RUN_TEST(test_a_mesh_is_not_saved_in_a_move_and_a_failed_write_keeps_the_stored_one);
+    RUN_TEST(test_a_mesh_is_cleared_loaded_and_removed);
+    RUN_TEST(test_a_spoiled_copy_of_the_mesh_is_not_used);
     RUN_TEST(test_testz_is_held_to_the_range_and_to_small_steps_near_the_bed);
     RUN_TEST(test_the_signs_of_testz_halve_the_way_to_the_nearest_height);
     RUN_TEST(test_a_way_up_passes_the_height_and_comes_back);
@@ -5837,6 +6031,7 @@ int main()
     RUN_TEST(test_a_calibration_that_does_not_end_times_out);
     RUN_TEST(test_a_calibration_right_after_another_runs_its_own_relay);
     RUN_TEST(test_save_config_that_cannot_verify_leaves_no_new_copy);
+    RUN_TEST(test_save_config_of_a_mesh_and_gains_on_a_hot_machine_writes_the_mesh_alone);
     RUN_TEST(test_a_lost_driver_ends_a_calibration_and_says_so);
     RUN_TEST(test_save_config_writes_the_gains_to_the_other_copy_and_resets);
     RUN_TEST(test_save_config_is_refused_and_a_failed_write_keeps_the_copy);

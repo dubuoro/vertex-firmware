@@ -5,6 +5,7 @@
 
 #include "vertex/core/State.hpp"
 #include "vertex/gcode/Parser.hpp"
+#include "vertex/motion/BedMesh.hpp"
 
 namespace vertex::web
 {
@@ -34,6 +35,19 @@ struct ProbeView
     float upper = 0.0F;
 };
 
+// The bed mesh, and what SAVE_CONFIG has to write.
+struct MeshView
+{
+    motion::BedMesh mesh;
+    bool known = false; // there is one, in use or not
+    bool active = false;
+    bool unsaved = false;
+    bool gains_unsaved = false;
+    uint8_t revision = 0;   // another one after each change
+    float area_min[2] = {}; // where a probing would go
+    float area_max[2] = {};
+};
+
 // What the interface shows of the machine, read at one moment.
 struct Snapshot
 {
@@ -55,6 +69,7 @@ struct Snapshot
     float bed_max_target_c = 0.0F;
     JobView job_view;
     ProbeView probe;
+    MeshView mesh;
 };
 
 // The machine as the web layer sees it, implemented by the composition root. No call blocks.

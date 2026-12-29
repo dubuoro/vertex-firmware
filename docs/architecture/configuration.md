@@ -56,6 +56,7 @@ at or beside `web`, converts to `MachineConfig`, validates, and writes the blob.
 
 ## 4. Change
 
+- The bed mesh is not in the configuration: it has a blob of its own ([storage](storage.md) §9).
 - The blob changes only while the machine is stopped, behind the single flash-write gate
   (non-negotiable 2, #35). A change replaces the whole blob, never a field.
 - A new configuration takes effect at the next `init()`. Modules never see it change.

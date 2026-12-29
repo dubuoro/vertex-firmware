@@ -318,12 +318,26 @@ void test_the_whole_status_with_the_longest_job_fits()
     std::memset(view.message, 'm', sizeof view.message - 1);
     view.result = vertex::core::JobResult::Error;
     view.position = view.size = view.total_s = view.print_s = UINT32_MAX;
+    // And the largest mesh, of the widest numbers.
+    auto& mesh = rig.machine.snapshot.mesh;
+    mesh.known = mesh.active = mesh.unsaved = mesh.gains_unsaved = true;
+    for (uint8_t side = 0; side < 2; ++side) {
+        mesh.mesh.points[side] = 7;
+        mesh.mesh.min_mm[side] = 120.125F;
+        mesh.mesh.max_mm[side] = 200.125F;
+    }
+    for (auto& row : mesh.mesh.offset_mm) {
+        for (float& mm : row) {
+            mm = -0.875F;
+        }
+    }
     rig.call("printer.objects.subscribe",
              "{\"objects\":{\"webhooks\":null,\"print_stats\":null,\"toolhead\":null,"
              "\"gcode_move\":null,\"heaters\":null,\"fan\":null,\"idle_timeout\":null,"
              "\"pause_resume\":null,\"display_status\":null,\"virtual_sdcard\":null,"
              "\"motion_report\":null,\"system_stats\":null,\"configfile\":null,"
-             "\"extruder\":null,\"heater_bed\":null,\"manual_probe\":null}}");
+             "\"extruder\":null,\"heater_bed\":null,\"manual_probe\":null,\"bed_mesh\":null}}");
+    TEST_ASSERT_TRUE(std::strlen(rig.sink.last()) < Session::REPLY - 256);
     ASSERT_HOLDS(rig.sink.last(), "\"id\":7,\"result\":");
     rig.poll(1000);
     ASSERT_HOLDS(rig.sink.last(), "\"method\":\"notify_status_update\"");
@@ -606,6 +620,49 @@ void test_a_change_of_the_probing_is_pushed_at_once()
     TEST_ASSERT_EQUAL(sent + 1, rig.sink.count);
 }
 
+void test_the_mesh_is_shown_and_pushed_only_when_it_changes()
+{
+    Rig rig;
+    rig.machine.snapshot.mesh.area_min[0] = 20.0F;
+    rig.machine.snapshot.mesh.area_max[0] = 200.0F;
+    rig.call("printer.objects.subscribe", "{\"objects\":{\"bed_mesh\":null,\"configfile\":null}}");
+    ASSERT_HOLDS(rig.sink.last(), "\"profile_name\":\"\"");
+    ASSERT_HOLDS(rig.sink.last(), "\"probed_matrix\":[[]],\"mesh_matrix\":[[]],\"profiles\":{}");
+    ASSERT_HOLDS(rig.sink.last(), "\"bed_mesh\":{\"probe_count\":[4,4],\"mesh_min\":[20.000,0.000],"
+                                  "\"mesh_max\":[200.000,0.000]}");
+    ASSERT_HOLDS(rig.sink.last(), "\"save_config_pending\":false,\"save_config_pending_items\":{}");
+    rig.poll();
+
+    auto& view = rig.machine.snapshot.mesh;
+    view.mesh.points[0] = 3; // more in X than in Y: a row is one Y
+    view.mesh.points[1] = 2;
+    view.mesh.max_mm[0] = 200.0F;
+    view.mesh.max_mm[1] = 100.0F;
+    view.mesh.offset_mm[0][2] = 0.25F;
+    view.mesh.offset_mm[1][0] = -0.5F;
+    view.known = view.active = view.unsaved = true;
+    ++view.revision;
+    rig.poll(1);
+    ASSERT_HOLDS(rig.sink.last(), "\"method\":\"notify_status_update\"");
+    ASSERT_HOLDS(rig.sink.last(), "\"profile_name\":\"default\"");
+    ASSERT_HOLDS(rig.sink.last(), "\"mesh_max\":[200.000,100.000]");
+    ASSERT_HOLDS(rig.sink.last(), "\"probed_matrix\":[[0.000,0.000,0.250],[-0.500,0.000,0.000]]");
+    ASSERT_HOLDS(rig.sink.last(), "\"profiles\":{\"default\":{\"points\":[[0.000,0.000,0.250],");
+    ASSERT_HOLDS(rig.sink.last(), "\"configfile\":{\"save_config_pending\":true,"
+                                  "\"save_config_pending_items\":{\"bed_mesh default\":{}}");
+    rig.poll(1500);
+    TEST_ASSERT_NULL(std::strstr(rig.sink.last(), "\"profiles\""));
+    TEST_ASSERT_NULL(std::strstr(rig.sink.last(), "\"configfile\""));
+
+    // Not in use: out of the map, and still in the list.
+    view.active = view.unsaved = false;
+    ++view.revision;
+    rig.poll(1);
+    ASSERT_HOLDS(rig.sink.last(), "\"profile_name\":\"\"");
+    ASSERT_HOLDS(rig.sink.last(), "\"profiles\":{\"default\":{");
+    ASSERT_HOLDS(rig.sink.last(), "\"save_config_pending\":false");
+}
+
 void test_a_script_is_run_one_line_at_a_time()
 {
     Rig rig;
@@ -734,8 +791,8 @@ void test_a_line_that_answers_no_script_is_passed_on()
 void test_a_message_that_does_not_fit_the_answer_is_an_error()
 {
     Rig rig;
-    static char message[6000];
-    static char value[5000];
+    static char message[Session::REPLY + 1000];
+    static char value[Session::REPLY];
     std::memset(value, 'a', sizeof value - 1);
     std::snprintf(message, sizeof message,
                   "{\"method\":\"server.database.post_item\",\"params\":{\"value\":\"%s\"},"
@@ -1067,6 +1124,7 @@ int main()
     RUN_TEST(test_a_cancel_passes_a_script_that_waits);
     RUN_TEST(test_a_cancel_with_no_job_does_not_pass_a_script_that_waits);
     RUN_TEST(test_a_change_of_the_probing_is_pushed_at_once);
+    RUN_TEST(test_the_mesh_is_shown_and_pushed_only_when_it_changes);
     RUN_TEST(test_a_script_is_run_one_line_at_a_time);
     RUN_TEST(test_the_first_error_ends_the_script_and_restores_what_it_saved);
     RUN_TEST(test_a_second_script_is_refused_while_one_is_under_way);
