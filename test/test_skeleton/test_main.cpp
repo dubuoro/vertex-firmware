@@ -5693,6 +5693,45 @@ void expectJobError(Rig& rig, const char* said)
     TEST_ASSERT_EQUAL_FLOAT(0.0F, rig.main.bedTarget());
 }
 
+// The pause is at its place in the file: the move before it is whole, the one after not started.
+void test_a_pause_of_the_file_is_taken_after_the_moves_before_it()
+{
+    for (const char* pause : {"M0", "M600 X10 Y10", "PAUSE", "M25"}) {
+        Rig rig;
+        rig.boot();
+        startJob(rig, std::string("G1 X1 F600\n") + pause + "\nG1 X0 F600\n");
+        rig.run(1000);
+        TEST_ASSERT_EQUAL_MESSAGE(core::JobState::Paused, rig.main.facets().job, pause);
+        TEST_ASSERT_EQUAL_UINT32_MESSAGE(80, rig.steps.edges(), pause);
+        rig.console.type("M24");
+        runToJobEnd(rig);
+        TEST_ASSERT_TRUE_MESSAGE(rig.main.jobResult() == app::JobResult::Complete, pause);
+        TEST_ASSERT_EQUAL_UINT32_MESSAGE(160, rig.steps.edges(), pause);
+    }
+}
+
+void test_a_pause_in_the_last_line_holds_the_job()
+{
+    Rig rig;
+    rig.boot();
+    startJob(rig, "M600\n");
+    rig.run(50);
+    TEST_ASSERT_EQUAL(core::JobState::Paused, rig.main.facets().job);
+    rig.console.type("M24");
+    runToJobEnd(rig);
+    TEST_ASSERT_TRUE(rig.main.jobResult() == app::JobResult::Complete);
+}
+
+void test_a_command_that_cannot_be_skipped_ends_the_job()
+{
+    for (const char* line : {"G2 X1 Y1 I1", "G3 X1 Y1 I1", "G10", "G11", "G20"}) {
+        Rig rig;
+        rig.boot();
+        startJob(rig, std::string("M140 S60\n") + line + "\nG1 X1 F600\n");
+        expectJobError(rig, "!! job error at line 2");
+    }
+}
+
 void test_a_refused_line_ends_the_job_and_the_heat()
 {
     Rig rig;
@@ -6227,6 +6266,9 @@ int main()
     RUN_TEST(test_the_web_starts_a_file_by_its_path);
     RUN_TEST(test_a_job_starts_from_idle_alone);
     RUN_TEST(test_an_unknown_command_is_said_and_the_job_goes_on);
+    RUN_TEST(test_a_pause_of_the_file_is_taken_after_the_moves_before_it);
+    RUN_TEST(test_a_pause_in_the_last_line_holds_the_job);
+    RUN_TEST(test_a_command_that_cannot_be_skipped_ends_the_job);
     RUN_TEST(test_a_refused_line_ends_the_job_and_the_heat);
     RUN_TEST(test_a_card_that_fails_or_a_line_too_long_ends_the_job);
     RUN_TEST(test_an_estop_ends_the_job_as_an_error);

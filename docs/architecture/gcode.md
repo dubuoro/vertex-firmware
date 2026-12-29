@@ -158,7 +158,10 @@ its own distance modes and feed; comments are dropped before the limit of 95 cha
 `M24` pause and resume it, with the head where it stops. What the job becomes is in
 [state](state.md) §8.
 
-- A command of the file that is not in this document is said as
+- `M0`, `M600` and `PAUSE` in a file pause it, and their words are not read. A pause in a file, `M25`
+  included, waits for the moves before it; `M25` of a console brakes at once.
+- `G2`, `G3`, `G10`, `G11` and `G20` in a file end the job.
+- Any other command of the file that is not in this document is said as
   `// unknown command at line N: NAME`, and the file goes on.
 - Any other `!!` answer to a line of the file, or a `!!` notice, ends the job. So do `SAVE_CONFIG`,
   `PID_CALIBRATE`, `BED_MESH_CALIBRATE`, `BED_MESH_PROFILE REMOVE=`, `Z_OFFSET_APPLY_ENDSTOP`,
