@@ -85,6 +85,9 @@ vertex::web::Snapshot snapshotOf(const vertex::app::MainBoard& board)
     out.bed_power = bed.power;
     out.bed_target_c = board.bedTarget();
     out.bed_max_target_c = board.bedHighestTarget();
+    out.fan_speed = board.fanSpeed();
+    out.speed_factor = board.speedFactor();
+    out.flow_factor = board.flowFactor();
     const auto probe = board.probeInfo();
     out.probe = {probe.active, probe.z, probe.has_lower, probe.lower, probe.has_upper, probe.upper};
     const auto mesh = board.meshInfo();

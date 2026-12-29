@@ -2610,6 +2610,26 @@ void test_a_stop_says_no_fan()
     TEST_ASSERT_EQUAL_INT(-1, fanSaid(rig, 150)); // nothing: the toolhead cuts it itself
 }
 
+// What the status of the interface reads (#357).
+void test_the_board_tells_the_fan_and_the_factors()
+{
+    Rig rig;
+    rig.boot();
+    TEST_ASSERT_EQUAL_FLOAT(0.0F, rig.main.fanSpeed());
+    TEST_ASSERT_EQUAL_FLOAT(1.0F, rig.main.speedFactor());
+    TEST_ASSERT_EQUAL_FLOAT(1.0F, rig.main.flowFactor());
+    for (const char* line : {"M106 S255", "M220 S50", "M221 S105"}) {
+        rig.console.type(line);
+        rig.run(2);
+    }
+    TEST_ASSERT_EQUAL_FLOAT(1.0F, rig.main.fanSpeed());
+    TEST_ASSERT_EQUAL_FLOAT(0.5F, rig.main.speedFactor());
+    TEST_ASSERT_EQUAL_FLOAT(1.05F, rig.main.flowFactor());
+    rig.console.type("M112");
+    rig.run(2);
+    TEST_ASSERT_EQUAL_FLOAT(0.0F, rig.main.fanSpeed()); // the toolhead has cut it
+}
+
 void test_a_lost_driver_report_lost_in_a_bus_off_is_sent_again()
 {
     Rig rig;
@@ -6230,6 +6250,7 @@ int main()
     RUN_TEST(test_a_hotend_that_does_not_warm_stops_both_boards);
     RUN_TEST(test_the_fan_of_a_job_is_told_to_the_toolhead);
     RUN_TEST(test_a_stop_says_no_fan);
+    RUN_TEST(test_the_board_tells_the_fan_and_the_factors);
     RUN_TEST(test_the_part_cooler_is_kicked_at_a_start_from_rest_only);
     RUN_TEST(test_a_lost_link_and_a_stop_turn_the_part_cooler_off);
     RUN_TEST(test_the_hotend_fan_follows_the_temperature_with_no_main_board);
