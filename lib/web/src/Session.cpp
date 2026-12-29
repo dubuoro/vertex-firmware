@@ -534,10 +534,13 @@ void Session::writeStatus(Writer& out, uint32_t objects, bool whole)
                     out.raw(&"xyz"[a], 1);
                 }
             }
-            out.raw("\",\"axis_minimum\":");
-            writeAxes(out, machine.axis_minimum);
-            out.raw(",\"axis_maximum\":");
-            writeAxes(out, machine.axis_maximum);
+            out.raw("\"");
+            if (whole) { // sent again, they make the map of the mesh be drawn anew (#348)
+                out.raw(",\"axis_minimum\":");
+                writeAxes(out, machine.axis_minimum);
+                out.raw(",\"axis_maximum\":");
+                writeAxes(out, machine.axis_maximum);
+            }
             out.raw(",\"max_velocity\":");
             out.number(machine.max_velocity);
             out.raw(",\"max_accel\":");

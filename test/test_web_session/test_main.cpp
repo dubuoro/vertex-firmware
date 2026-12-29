@@ -975,14 +975,19 @@ void test_an_m105_script_ends_at_its_report()
 void test_a_push_leaves_out_what_never_changes()
 {
     Rig rig;
-    rig.call("printer.objects.subscribe",
-             "{\"objects\":{\"extruder\":null,\"heaters\":null,\"configfile\":null}}");
+    rig.call(
+        "printer.objects.subscribe",
+        "{\"objects\":{\"extruder\":null,\"heaters\":null,\"configfile\":null,\"toolhead\":null}}");
     ASSERT_HOLDS(rig.sink.last(), "\"heaters\":{");
     ASSERT_HOLDS(rig.sink.last(), "\"configfile\":{");
+    ASSERT_HOLDS(rig.sink.last(), "\"axis_minimum\":[");
+    ASSERT_HOLDS(rig.sink.last(), "\"axis_maximum\":[");
     rig.poll(1500);
     ASSERT_HOLDS(rig.sink.last(), "\"extruder\":{");
     TEST_ASSERT_NULL(std::strstr(rig.sink.last(), "\"heaters\":{"));
     TEST_ASSERT_NULL(std::strstr(rig.sink.last(), "\"configfile\":{"));
+    ASSERT_HOLDS(rig.sink.last(), "\"homed_axes\":");
+    TEST_ASSERT_NULL(std::strstr(rig.sink.last(), "\"axis_m")); // the map of the mesh (#348)
 }
 
 void test_a_long_comment_does_not_refuse_the_script()
