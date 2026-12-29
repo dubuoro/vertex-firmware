@@ -34,6 +34,9 @@ class Interpreter
     // The factors of M220 and M221.
     float speedFactor() const { return factor_; }
     float flowFactor() const { return flow_; }
+    // The modes of a source; G91 does not change what relativeE() tells.
+    bool relative(uint8_t source) const { return modes_[source].relative; }
+    bool relativeE(uint8_t source) const { return modes_[source].e_relative; }
 
   private:
     struct Modes

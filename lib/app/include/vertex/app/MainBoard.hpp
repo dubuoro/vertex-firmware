@@ -145,6 +145,9 @@ class MainBoard
     float offset(uint8_t axis) const { return interpreter_.offset(axis); }
     float speedFactor() const { return interpreter_.speedFactor(); }
     float flowFactor() const { return interpreter_.flowFactor(); }
+    // The modes of the file while a job is under way, else those of the web console.
+    bool absoluteCoordinates() const { return !interpreter_.relative(shownSource()); }
+    bool absoluteExtrude() const { return !interpreter_.relativeE(shownSource()); }
     // The duty of the part cooler, 0 to 1. 0 where the toolhead has cut it.
     float fanSpeed() const;
     // The mesh being probed by hand: the present height and the nearest ones tried around it.
@@ -193,6 +196,8 @@ class MainBoard
     void finishJob(JobResult result);
     void pollJob();
     bool jobActive() const { return facets_.job != core::JobState::None; }
+    // The sources of interpreter_: 0 the serial console, 1 the web one, 2 the file.
+    uint8_t shownSource() const { return jobActive() ? 2U : 1U; }
     // Answers the line being run, on the console it came from.
     void reply(const char* text) { reply_->writeLine(text); }
     // A line that answers no command goes to every console.
