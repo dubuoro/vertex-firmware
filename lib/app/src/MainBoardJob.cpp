@@ -270,7 +270,7 @@ void MainBoard::pollJob()
         return;
     }
     if (job_.finished()) {
-        if (!underway()) {
+        if (!underway() && facets_.job == core::JobState::Running) {
             setJobMessage("// job complete");
             finishJob(JobResult::Complete);
         }

@@ -1,7 +1,9 @@
 #include "vertex/app/MainBoard.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <initializer_list>
 
 #include "vertex/app/config_validation.hpp"
 #include "vertex/app/fixed_text.hpp"
@@ -1131,6 +1133,17 @@ void MainBoard::notify(const char* text)
     }
 }
 
+namespace
+{
+
+bool isAnyOf(const char* name, std::initializer_list<const char*> names)
+{
+    return std::any_of(names.begin(), names.end(),
+                       [name](const char* other) { return std::strcmp(name, other) == 0; });
+}
+
+} // namespace
+
 void MainBoard::runLine(const char* line, hal::IConsole& from)
 {
     reply_ = &from;
@@ -1138,8 +1151,16 @@ void MainBoard::runLine(const char* line, hal::IConsole& from)
     const core::Status parsed = gcode::parseLine(line, command);
     const bool from_job = &from == &job_;
     if (parsed != core::Status::Ok) {
-        // As Klipper: a command not known is said, and the file goes on.
-        if (from_job && command.unknown) {
+        // The slicer's ways to ask for a pause; their words are not read.
+        if (from_job && command.unknown && isAnyOf(command.name, {"M0", "M600", "PAUSE"})) {
+            command.type = gcode::CommandType::Pause;
+            dispatch(command);
+            return;
+        }
+        // As Klipper: a command not known is said, and the file goes on. One that shapes the print
+        // is refused: skipped, the job would end as complete with the part wrong.
+        if (from_job && command.unknown &&
+            !isAnyOf(command.name, {"G2", "G3", "G10", "G11", "G20"})) {
             char text[96];
             composeJobText(text, sizeof text, "// unknown command at line ", job_.line(),
                            command.name);
@@ -1229,7 +1250,6 @@ bool MainBoard::mustWait(const gcode::Command& command) const
     }
     switch (command.type) {
     case gcode::CommandType::EmergencyStop:
-    case gcode::CommandType::Pause:
     case gcode::CommandType::Resume:
     case gcode::CommandType::ReportTemp:
     case gcode::CommandType::HeatersOff:
@@ -1237,6 +1257,9 @@ bool MainBoard::mustWait(const gcode::Command& command) const
     case gcode::CommandType::SaveConfig:
     case gcode::CommandType::CancelPrint:
         return false; // refused at once when it cannot run
+    case gcode::CommandType::Pause:
+        // A console brakes at once; a file is read ahead, and pauses where the line is.
+        return reply_ == &job_ && underway();
     case gcode::CommandType::Move:
         return homing() || (moving() && ports_.motion.full());
     case gcode::CommandType::Limits:
