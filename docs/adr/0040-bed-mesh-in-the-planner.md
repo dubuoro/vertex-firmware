@@ -35,4 +35,4 @@ and past the points that of the nearest edge counts. An offset over 1 mm is not 
   not corrected, and a line leaves the axes it does not name to the planner.
 - After a cancelled job the Z asked for is worked out from the steps where the axes stopped.
 - E is what the file asks for: the filament does not follow the gap that the fade leaves.
-- The cost on the board is not measured (#336).
+- The cost on the board is in [resources](../architecture/resources.md) §3: 1.5% of core 1 for the fill.

@@ -1,7 +1,8 @@
 # Phase 9: bench runbook
 
 The bench checks of #333, #334, #290, #335 and #336 in one session, on the assembled machine. #330 is
-put off and is not part of it. Nothing here was run yet.
+put off and is not part of it. It was run on 2026-12-28 and 29; the results are in
+[09-bed-mesh](09-bed-mesh.md), with where the run was not as written here.
 
 **Each part of §4 to §10 needs its own approval before it starts.** They run in this order, and a part that
 fails stops the session. The limits are written in the issues before the part is run.

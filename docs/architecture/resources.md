@@ -72,6 +72,10 @@ separate measurements. 18 interrupts are free, and 3 of the 5 AHB DMA channels.
 The job ran X and Y at the speeds of a sliced file, with Mainsail connected. The two figures of core 1
 are bounds, from the longest fill, 51 us, in every 512 us buffer.
 
+With the correction of a [bed mesh](bed-mesh.md) of 4x4 points, in a job of 276 s from the card: 62,000 B of
+internal RAM, core 0 at least 86.1% idle in every second, 1.5% of core 1 for the fill, 72 us at the longest,
+under 6% for the whole core in its worst second, and a gap of 518 us. Here the fill is the mean of 12 s, not a bound.
+
 The largest free block is 31 KB and is not covered by the RAM budget. The ring and its descriptors
 take about 65 KB of internal RAM. An upload held to 150 KB/s leaves core 0 at
 least 78% idle. With the whole page of Mainsail loading it is 42%, its lowest second 34%, with the card not
