@@ -134,6 +134,25 @@ bool seek(const char* text, size_t length, size_t from, const char* name, size_t
     return false;
 }
 
+// Whether a value from a client ends where it says: jsmn takes a bracket or a quote inside a
+// primitive, which in the document would open it up and lead set() out of its buffer.
+bool whole(const char* text, size_t length)
+{
+    if (length == 0) {
+        return false;
+    }
+    if (text[0] == '"' || text[0] == '{' || text[0] == '[') {
+        return value(text, length, 0) == length;
+    }
+    for (size_t i = 0; i < length; ++i) {
+        if (static_cast<unsigned char>(text[i]) <= ' ' ||
+            std::strchr("\"{}[],:", text[i]) != nullptr) {
+            return false;
+        }
+    }
+    return true;
+}
+
 size_t segment(const char* key)
 {
     const char* dot = std::strchr(key, '.');
@@ -193,7 +212,7 @@ const char* Settings::find(const char* key, size_t& length) const
 
 bool Settings::set(const char* key, const char* value_text, size_t length)
 {
-    if (!good(key) || length == 0) {
+    if (!good(key) || !whole(value_text, length)) {
         return false;
     }
     // What is put around the value, and what it takes the place of.

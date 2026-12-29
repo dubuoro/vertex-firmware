@@ -11,7 +11,7 @@ class Settings
 {
   public:
     static constexpr size_t CAPACITY = 32768; // of the document on the board
-    static constexpr size_t ENVELOPE = 512;   // of an answer, around the document
+    static constexpr size_t ENVELOPE = 1024; // of an answer: a key of 127 written in escapes, an id
     static constexpr size_t KEY = 128;
 
     // `document` holds the object. `answer` is for a whole one sent to a client, which does not fit

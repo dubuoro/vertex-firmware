@@ -437,6 +437,9 @@ size_t readSettings(hal::ICardStore& card, char* out, size_t capacity)
             }
             length += got;
         }
+        if (path == SETTINGS_PART) {
+            (void)card.rename(SETTINGS_PART, SETTINGS); // the next save empties the temporary one
+        }
         return length;
     }
     return 0;

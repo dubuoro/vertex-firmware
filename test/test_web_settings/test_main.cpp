@@ -101,6 +101,18 @@ void test_a_bad_key_is_refused()
     is("{}", rig.at(""));
 }
 
+// jsmn takes brackets and quotes inside a primitive: kept, they would open the document.
+void test_a_value_that_does_not_end_is_refused()
+{
+    const char* const broken[] = {"1{", "1{}", "1\"", "tx]", "1,2", "[1{]", "{}}", "\"a", "\"a\"b"};
+    for (const char* text : broken) {
+        Rig rig;
+        TEST_ASSERT_FALSE_MESSAGE(rig.set("a", text), text);
+        TEST_ASSERT_TRUE(rig.set("b", "-1.5e+3"));
+        is("{\"b\":-1.5e+3}", rig.at(""));
+    }
+}
+
 void test_a_stored_text_that_is_not_one_object_is_empty()
 {
     const char* const broken[] = {"",    "{\"a\":1", "{\"a\":\"x}", "[1]",
@@ -127,6 +139,7 @@ int main()
     RUN_TEST(test_a_key_is_removed_with_its_comma);
     RUN_TEST(test_what_does_not_fit_changes_nothing);
     RUN_TEST(test_a_bad_key_is_refused);
+    RUN_TEST(test_a_value_that_does_not_end_is_refused);
     RUN_TEST(test_a_stored_text_that_is_not_one_object_is_empty);
     return UNITY_END();
 }

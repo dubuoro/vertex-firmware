@@ -84,6 +84,9 @@ void test_settings_left_by_a_cut_save_are_read()
     rig.card.files[".mainsail.tmp"] = "{}";
     char stored[64] = {};
     TEST_ASSERT_EQUAL(2, web::readSettings(rig.card, stored, sizeof stored));
+    // Under its name again: the next save starts by emptying the temporary one.
+    TEST_ASSERT_EQUAL(1, rig.card.files.count(".mainsail.json"));
+    TEST_ASSERT_EQUAL(0, rig.card.files.count(".mainsail.tmp"));
 }
 
 void fillFolder(host::FakeCardStore& card)

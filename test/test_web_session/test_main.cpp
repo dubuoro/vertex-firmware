@@ -896,6 +896,25 @@ void test_settings_longer_than_an_answer_are_read_whole()
     TEST_ASSERT_TRUE(rig.sink.whole.find(value + "}}") != std::string::npos);
 }
 
+void test_settings_read_by_a_key_written_in_escapes_are_read_whole()
+{
+    Rig rig;
+    std::string escaped;
+    for (size_t i = 0; i + 1 < Settings::KEY; ++i) {
+        escaped += "\\u0061";
+    }
+    const std::string key(Settings::KEY - 1, 'a');
+    const std::string value =
+        "\"" + std::string(Settings::CAPACITY - Settings::KEY - 16, 'x') + "\"";
+    TEST_ASSERT_TRUE(rig.settings.set(key.c_str(), value.c_str(), value.size()));
+    const std::string message =
+        "{\"method\":\"server.database.get_item\",\"params\":{\"namespace\":"
+        "\"mainsail\",\"key\":\"" +
+        escaped + "\"},\"id\":7}";
+    rig.send(message.c_str());
+    TEST_ASSERT_TRUE(rig.sink.whole.find(value + "}}") != std::string::npos);
+}
+
 void test_a_setting_that_does_not_fit_is_an_error()
 {
     Rig rig;
@@ -1294,6 +1313,7 @@ int main()
     RUN_TEST(test_a_setting_deleted_or_never_posted_is_an_error);
     RUN_TEST(test_another_namespace_keeps_nothing);
     RUN_TEST(test_settings_longer_than_an_answer_are_read_whole);
+    RUN_TEST(test_settings_read_by_a_key_written_in_escapes_are_read_whole);
     RUN_TEST(test_a_setting_that_does_not_fit_is_an_error);
     RUN_TEST(test_a_change_is_saved_two_seconds_after_the_last);
     RUN_TEST(test_a_change_waits_for_the_job_to_end);
