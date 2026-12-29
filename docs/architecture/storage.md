@@ -156,3 +156,20 @@ is no mesh. `SAVE_CONFIG` writes it, with the heaters on and with no reset
 ([ADR 0041](../adr/0041-bed-mesh-saved-with-the-heaters-on.md)). The answer comes in 31 to 32 ms,
 measured cold and hot. A board whose partition table has no `mesh` says `// bed mesh: no storage` at boot and works
 without a stored mesh.
+
+## 10. The settings of the interface
+
+The `mainsail` namespace of Moonraker's database, the layout of the dashboard with it, is one JSON
+object of 32 KB at most in PSRAM, read and changed by dotted key. It is kept on the card as
+`.mainsail.json`, neither listed nor uploaded for the point of its name; the other namespaces keep
+nothing.
+
+- It is read at boot, before the web server starts. A file that is missing, cut or not one object is
+  read as an empty one.
+- A change is written 2 s after the last one, and during a job when it ends. The card task writes a
+  temporary file of its own, `.mainsail.tmp`, as an upload may be under way, and renames it; a
+  temporary file left alone by a cut is read at boot.
+- A write that fails is told on the console once, and the next change tries again. With no card a
+  change lasts until the restart.
+- A message of the browser over 2 KB closes the connection and one of more than 128 JSON tokens is
+  refused, so the restore of a whole backup of the interface does not fit.

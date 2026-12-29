@@ -43,9 +43,8 @@ class Server final : public web::ISink
     // `document` and `answer` are of web::Settings, and hold what the card task read at boot.
     Server(web::IMachine& machine, CardTask& files, FileQueue& queue, const hal::ITickSource& clock,
            char* document, char* answer)
-        : card(files),
-          settings_(document, web::Settings::CAPACITY, answer,
-                    web::Settings::CAPACITY + web::Settings::ENVELOPE),
+        : card(files), settings_(document, web::Settings::CAPACITY, answer,
+                                 web::Settings::CAPACITY + web::Settings::ENVELOPE),
           session_(machine, files, queue, settings_), clock_(clock)
     {
         size_t length = 0;
@@ -336,8 +335,7 @@ core::Status startWebServer(web::IMachine& machine, CardTask& card, const hal::I
     if (queue == nullptr || memory == nullptr || document == nullptr || answer == nullptr) {
         return core::Status::IoError;
     }
-    static Server& server =
-        *new (memory) Server(machine, card, *queue, clock, document, answer);
+    static Server& server = *new (memory) Server(machine, card, *queue, clock, document, answer);
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wmissing-field-initializers"
     httpd_config_t config = HTTPD_DEFAULT_CONFIG();

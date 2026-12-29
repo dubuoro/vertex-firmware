@@ -857,8 +857,7 @@ void test_a_setting_posted_is_read_back()
     rig.call("server.database.get_item", "{\"namespace\":\"mainsail\"}");
     ASSERT_HOLDS(rig.sink.last(), "\"result\":{\"namespace\":\"mainsail\",\"key\":null,"
                                   "\"value\":{\"dashboard\":{\"one\":[{\"name\":\"a\"}]}}}");
-    rig.call("server.database.get_item",
-             "{\"namespace\":\"mainsail\",\"key\":\"dashboard.one\"}");
+    rig.call("server.database.get_item", "{\"namespace\":\"mainsail\",\"key\":\"dashboard.one\"}");
     ASSERT_HOLDS(rig.sink.last(), "\"value\":[{\"name\":\"a\"}]}");
 }
 
@@ -880,8 +879,7 @@ void test_a_setting_deleted_or_never_posted_is_an_error()
 void test_another_namespace_keeps_nothing()
 {
     Rig rig;
-    rig.call("server.database.post_item",
-             "{\"namespace\":\"webcams\",\"key\":\"a\",\"value\":1}");
+    rig.call("server.database.post_item", "{\"namespace\":\"webcams\",\"key\":\"a\",\"value\":1}");
     ASSERT_HOLDS(rig.sink.last(), "\"value\":1}");
     rig.call("server.database.get_item", "{\"namespace\":\"webcams\"}");
     ASSERT_HOLDS(rig.sink.last(), "\"value\":{}}");

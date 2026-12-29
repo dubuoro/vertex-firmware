@@ -1,7 +1,6 @@
-#include <unity.h>
-
 #include <cstring>
 #include <string>
+#include <unity.h>
 
 #include "vertex/web/Settings.hpp"
 

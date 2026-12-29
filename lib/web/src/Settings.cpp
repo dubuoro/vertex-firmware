@@ -147,8 +147,8 @@ bool good(const char* key)
     size_t i = 0;
     for (; key[i] != '\0'; ++i) {
         const char c = key[i];
-        if (i + 1 >= Settings::KEY || c == '"' || c == '\\' || static_cast<unsigned char>(c) < 0x20 ||
-            (c == '.' && before == '.')) {
+        if (i + 1 >= Settings::KEY || c == '"' || c == '\\' ||
+            static_cast<unsigned char>(c) < 0x20 || (c == '.' && before == '.')) {
             return false;
         }
         before = c;
