@@ -2610,26 +2610,6 @@ void test_a_stop_says_no_fan()
     TEST_ASSERT_EQUAL_INT(-1, fanSaid(rig, 150)); // nothing: the toolhead cuts it itself
 }
 
-// What the status of the interface reads (#357).
-void test_the_board_tells_the_fan_and_the_factors()
-{
-    Rig rig;
-    rig.boot();
-    TEST_ASSERT_EQUAL_FLOAT(0.0F, rig.main.fanSpeed());
-    TEST_ASSERT_EQUAL_FLOAT(1.0F, rig.main.speedFactor());
-    TEST_ASSERT_EQUAL_FLOAT(1.0F, rig.main.flowFactor());
-    for (const char* line : {"M106 S255", "M220 S50", "M221 S105"}) {
-        rig.console.type(line);
-        rig.run(2);
-    }
-    TEST_ASSERT_EQUAL_FLOAT(1.0F, rig.main.fanSpeed());
-    TEST_ASSERT_EQUAL_FLOAT(0.5F, rig.main.speedFactor());
-    TEST_ASSERT_EQUAL_FLOAT(1.05F, rig.main.flowFactor());
-    rig.console.type("M112");
-    rig.run(2);
-    TEST_ASSERT_EQUAL_FLOAT(0.0F, rig.main.fanSpeed()); // the toolhead has cut it
-}
-
 void test_a_lost_driver_report_lost_in_a_bus_off_is_sent_again()
 {
     Rig rig;
@@ -5193,6 +5173,29 @@ void test_a_lost_link_cuts_the_heater()
     rig.run(passesFor(rig, 0.4f), false);
     TEST_ASSERT_EQUAL(EstopReason::LinkLost, rig.tool_latch.reason());
     TEST_ASSERT_FALSE(rig.tool_heater.on());
+}
+
+// What the status of the interface reads (#357).
+void test_the_board_tells_the_fan_and_the_factors()
+{
+    Rig rig;
+    rig.boot();
+    TEST_ASSERT_EQUAL_FLOAT(0.0F, rig.main.fanSpeed());
+    TEST_ASSERT_EQUAL_FLOAT(1.0F, rig.main.speedFactor());
+    TEST_ASSERT_EQUAL_FLOAT(1.0F, rig.main.flowFactor());
+    for (const char* line : {"M106 S255", "M220 S50", "M221 S105"}) {
+        rig.console.type(line);
+        rig.run(2);
+    }
+    TEST_ASSERT_EQUAL_FLOAT(1.0F, rig.main.fanSpeed());
+    TEST_ASSERT_EQUAL_FLOAT(0.5F, rig.main.speedFactor());
+    TEST_ASSERT_EQUAL_FLOAT(1.05F, rig.main.flowFactor());
+    rig.bus.cut(); // the toolhead cuts its fan by itself
+    rig.run(100);
+    TEST_ASSERT_EQUAL_FLOAT(0.0F, rig.main.fanSpeed());
+    rig.console.type("M112");
+    rig.run(2);
+    TEST_ASSERT_EQUAL_FLOAT(0.0F, rig.main.fanSpeed()); // the toolhead has cut it
 }
 
 // A main board that resets and is back within the silence the toolhead allows is told apart only by

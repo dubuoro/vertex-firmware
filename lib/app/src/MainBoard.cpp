@@ -465,7 +465,8 @@ void MainBoard::sendFan()
 float MainBoard::fanSpeed() const
 {
     const bool running = state_ == core::TopState::Idle || state_ == core::TopState::Active;
-    return running ? static_cast<float>(ports_.motion.fan()) / 255.0F : 0.0F;
+    const bool heard = running && !updating() && toolheadStatus() == core::Status::Ok;
+    return heard ? static_cast<float>(ports_.motion.fan()) / 255.0F : 0.0F;
 }
 
 core::Status MainBoard::setHotendTarget(uint8_t celsius)
