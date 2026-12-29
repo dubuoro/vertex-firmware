@@ -36,6 +36,10 @@ const char* onCard(const char* path)
 
 constexpr char PICTURES[] = "/.thumbs/";
 
+// Names that start with a point: neither listed, downloaded nor uploaded.
+constexpr char SETTINGS[] = ".mainsail.json";
+constexpr char SETTINGS_PART[] = ".mainsail.tmp";
+
 void writePicture(Writer& out, const CatalogEntry& entry, const Picture& picture, bool large,
                   bool as_icon)
 {
@@ -414,6 +418,33 @@ bool readNextFile(hal::ICardStore& card, Catalog& catalog, char* notice, size_t 
     return true;
 }
 
+size_t readSettings(hal::ICardStore& card, char* out, size_t capacity)
+{
+    // The temporary one is what a save cut between its two last steps left.
+    const char* const paths[] = {SETTINGS, SETTINGS_PART};
+    for (const char* path : paths) {
+        hal::CardEntry file{};
+        if (card.find(path, file) != core::Status::Ok || file.size > capacity) {
+            continue;
+        }
+        size_t length = 0;
+        size_t got = 1;
+        while (got != 0 && length < file.size) {
+            if (card.readAt(path, static_cast<uint32_t>(length),
+                            reinterpret_cast<uint8_t*>(out) + length, file.size - length,
+                            got) != core::Status::Ok) {
+                return 0;
+            }
+            length += got;
+        }
+        if (path == SETTINGS_PART) {
+            (void)card.rename(SETTINGS_PART, SETTINGS); // the next save empties the temporary one
+        }
+        return length;
+    }
+    return 0;
+}
+
 bool isPicture(const char* uri)
 {
     return std::strstr(uri, PICTURES) != nullptr;
@@ -447,6 +478,14 @@ void runFileCall(hal::ICardStore& card, Catalog& catalog, const FileCall& call,
     const auto refuse = [&](int code, const char* message) {
         writeError(reply, reply_size, call.id, code, message);
     };
+    if (call.kind == FileCall::Kind::Save) {
+        const bool saved =
+            card.save(SETTINGS, SETTINGS_PART, reinterpret_cast<const uint8_t*>(call.data),
+                      call.length) == core::Status::Ok;
+        Writer out(reply, reply_size);
+        out.raw(saved ? "ok" : "failed");
+        return;
+    }
     const char* path = onCard(call.path);
     if (path == nullptr) {
         refuse(400, "bad path");
@@ -476,6 +515,7 @@ void runFileCall(hal::ICardStore& card, Catalog& catalog, const FileCall& call,
     case FileCall::Kind::List:
     case FileCall::Kind::Metadata:
     case FileCall::Kind::Metascan:
+    case FileCall::Kind::Save:
         break;
     case FileCall::Kind::MakeDir:
         if (card.makeDir(path) != core::Status::Ok) {

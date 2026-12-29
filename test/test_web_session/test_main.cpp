@@ -9,6 +9,7 @@
 using vertex::core::Tick;
 using vertex::core::TopState;
 using vertex::web::Session;
+using vertex::web::Settings;
 
 void setUp() {}
 void tearDown() {}
@@ -123,6 +124,7 @@ class Sink final : public vertex::web::ISink
         to_[count % 8] = client;
         TEST_ASSERT_EQUAL(std::strlen(message), length);
         std::snprintf(messages[count++ % 8], sizeof messages[0], "%s", message);
+        whole = message;
     }
     const char* last() const { return count == 0 ? "" : messages[(count - 1) % 8]; }
     const char* before() const { return count < 2 ? "" : messages[(count - 2) % 8]; }
@@ -133,11 +135,12 @@ class Sink final : public vertex::web::ISink
     char messages[8][Session::REPLY] = {};
     uint8_t to_[8] = {};
     size_t count = 0;
+    std::string whole; // the last message, however long
 };
 
 struct Rig
 {
-    Rig() : session(machine, files, queue)
+    Rig() : session(machine, files, queue, settings)
     {
         machine.snapshot.state = TopState::Idle;
         for (int a = 0; a < 3; ++a) {
@@ -169,6 +172,9 @@ struct Rig
     FakeFiles files;
     vertex::web::FileCall queue[Session::FILE_QUEUE] = {};
     Sink sink;
+    char document[Settings::CAPACITY] = {};
+    char answer[Settings::CAPACITY + Settings::ENVELOPE] = {};
+    Settings settings{document, sizeof document, answer, sizeof answer};
     Session session;
     Tick now{};
     uint8_t from = 0; // the client that send() speaks for
@@ -840,6 +846,130 @@ void test_a_message_that_does_not_fit_the_answer_is_an_error()
     ASSERT_HOLDS(rig.sink.last(), "\"error\"");
 }
 
+constexpr const char* LAYOUT =
+    "{\"namespace\":\"mainsail\",\"key\":\"dashboard.one\",\"value\":[{\"name\":\"a\"}]}";
+
+void test_a_setting_posted_is_read_back()
+{
+    Rig rig;
+    rig.call("server.database.post_item", LAYOUT);
+    ASSERT_HOLDS(rig.sink.last(), "\"value\":[{\"name\":\"a\"}]}");
+    rig.call("server.database.get_item", "{\"namespace\":\"mainsail\"}");
+    ASSERT_HOLDS(rig.sink.last(), "\"result\":{\"namespace\":\"mainsail\",\"key\":null,"
+                                  "\"value\":{\"dashboard\":{\"one\":[{\"name\":\"a\"}]}}}");
+    rig.call("server.database.get_item", "{\"namespace\":\"mainsail\",\"key\":\"dashboard.one\"}");
+    ASSERT_HOLDS(rig.sink.last(), "\"value\":[{\"name\":\"a\"}]}");
+}
+
+void test_a_setting_deleted_or_never_posted_is_an_error()
+{
+    Rig rig;
+    const char* key = "{\"namespace\":\"mainsail\",\"key\":\"dashboard.one\"}";
+    rig.call("server.database.get_item", key);
+    ASSERT_HOLDS(rig.sink.last(), "\"code\":404");
+    rig.call("server.database.post_item", LAYOUT);
+    rig.call("server.database.delete_item", key);
+    ASSERT_HOLDS(rig.sink.last(), "\"result\"");
+    rig.call("server.database.get_item", key);
+    ASSERT_HOLDS(rig.sink.last(), "\"code\":404");
+    rig.call("server.database.delete_item", key);
+    ASSERT_HOLDS(rig.sink.last(), "\"code\":404");
+}
+
+void test_another_namespace_keeps_nothing()
+{
+    Rig rig;
+    rig.call("server.database.post_item", "{\"namespace\":\"webcams\",\"key\":\"a\",\"value\":1}");
+    ASSERT_HOLDS(rig.sink.last(), "\"value\":1}");
+    rig.call("server.database.get_item", "{\"namespace\":\"webcams\"}");
+    ASSERT_HOLDS(rig.sink.last(), "\"value\":{}}");
+    TEST_ASSERT_EQUAL(2, rig.settings.size());
+}
+
+void test_settings_longer_than_an_answer_are_read_whole()
+{
+    Rig rig;
+    const std::string value = "\"" + std::string(Session::REPLY, 'x') + "\"";
+    TEST_ASSERT_TRUE(rig.settings.set("a", value.c_str(), value.size()));
+    rig.call("server.database.get_item", "{\"namespace\":\"mainsail\"}");
+    TEST_ASSERT_TRUE(rig.sink.whole.size() > value.size());
+    TEST_ASSERT_TRUE(rig.sink.whole.find(value + "}}") != std::string::npos);
+}
+
+void test_settings_read_by_a_key_written_in_escapes_are_read_whole()
+{
+    Rig rig;
+    std::string escaped;
+    for (size_t i = 0; i + 1 < Settings::KEY; ++i) {
+        escaped += "\\u0061";
+    }
+    const std::string key(Settings::KEY - 1, 'a');
+    const std::string value =
+        "\"" + std::string(Settings::CAPACITY - Settings::KEY - 16, 'x') + "\"";
+    TEST_ASSERT_TRUE(rig.settings.set(key.c_str(), value.c_str(), value.size()));
+    const std::string message =
+        "{\"method\":\"server.database.get_item\",\"params\":{\"namespace\":"
+        "\"mainsail\",\"key\":\"" +
+        escaped + "\"},\"id\":7}";
+    rig.send(message.c_str());
+    TEST_ASSERT_TRUE(rig.sink.whole.find(value + "}}") != std::string::npos);
+}
+
+void test_a_setting_that_does_not_fit_is_an_error()
+{
+    Rig rig;
+    const std::string value = "\"" + std::string(Settings::CAPACITY - 16, 'x') + "\"";
+    TEST_ASSERT_TRUE(rig.settings.set("a", value.c_str(), value.size()));
+    rig.call("server.database.post_item", LAYOUT);
+    ASSERT_HOLDS(rig.sink.last(), "\"error\"");
+}
+
+void test_a_change_is_saved_two_seconds_after_the_last()
+{
+    Rig rig;
+    rig.poll();
+    rig.call("server.database.post_item", LAYOUT);
+    rig.poll(1500);
+    rig.call("server.database.post_item", LAYOUT);
+    rig.poll(1500);
+    TEST_ASSERT_EQUAL(0, rig.files.requests);
+    rig.poll(600);
+    TEST_ASSERT_EQUAL(1, rig.files.requests);
+    TEST_ASSERT_TRUE(rig.files.last.kind == vertex::web::FileCall::Kind::Save);
+    TEST_ASSERT_EQUAL(rig.settings.size(), rig.files.last.length);
+    const size_t sent = rig.sink.count;
+    rig.files.answer("ok");
+    rig.poll(3000);
+    TEST_ASSERT_EQUAL(sent, rig.sink.count); // no client asked
+    TEST_ASSERT_EQUAL(1, rig.files.requests);
+}
+
+void test_a_change_waits_for_the_job_to_end()
+{
+    Rig rig;
+    rig.machine.snapshot.job = vertex::core::JobState::Paused;
+    rig.call("server.database.post_item", LAYOUT);
+    rig.poll(5000);
+    TEST_ASSERT_EQUAL(0, rig.files.requests);
+    rig.machine.snapshot.job = vertex::core::JobState::None;
+    rig.poll();
+    TEST_ASSERT_EQUAL(1, rig.files.requests);
+}
+
+void test_a_save_that_fails_is_told_once()
+{
+    Rig rig;
+    for (int i = 0; i < 2; ++i) {
+        rig.call("server.database.post_item", LAYOUT);
+        const size_t before = rig.sink.count;
+        rig.poll(2500);
+        rig.files.answer("failed");
+        rig.poll();
+        TEST_ASSERT_EQUAL(i == 0 ? before + Session::CLIENTS : before, rig.sink.count);
+    }
+    TEST_ASSERT_EQUAL(2, rig.files.requests);
+}
+
 // The board answers no blank and no comment line, so none may be waited for.
 void test_lines_the_board_does_not_answer_are_not_handed_over()
 {
@@ -1179,6 +1309,15 @@ int main()
     RUN_TEST(test_a_script_that_cannot_be_taken_is_refused);
     RUN_TEST(test_a_line_that_answers_no_script_is_passed_on);
     RUN_TEST(test_a_message_that_does_not_fit_the_answer_is_an_error);
+    RUN_TEST(test_a_setting_posted_is_read_back);
+    RUN_TEST(test_a_setting_deleted_or_never_posted_is_an_error);
+    RUN_TEST(test_another_namespace_keeps_nothing);
+    RUN_TEST(test_settings_longer_than_an_answer_are_read_whole);
+    RUN_TEST(test_settings_read_by_a_key_written_in_escapes_are_read_whole);
+    RUN_TEST(test_a_setting_that_does_not_fit_is_an_error);
+    RUN_TEST(test_a_change_is_saved_two_seconds_after_the_last);
+    RUN_TEST(test_a_change_waits_for_the_job_to_end);
+    RUN_TEST(test_a_save_that_fails_is_told_once);
     RUN_TEST(test_lines_the_board_does_not_answer_are_not_handed_over);
     RUN_TEST(test_a_stop_is_found_in_a_script_that_is_refused);
     RUN_TEST(test_a_client_that_goes_away_leaves_the_modes_restored);

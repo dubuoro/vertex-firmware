@@ -40,9 +40,16 @@ using FileQueue = web::FileCall[web::Session::FILE_QUEUE];
 class Server final : public web::ISink
 {
   public:
-    Server(web::IMachine& machine, CardTask& files, FileQueue& queue, const hal::ITickSource& clock)
-        : card(files), session_(machine, files, queue), clock_(clock)
+    // `document` and `answer` are of web::Settings, and hold what the card task read at boot.
+    Server(web::IMachine& machine, CardTask& files, FileQueue& queue, const hal::ITickSource& clock,
+           char* document, char* answer)
+        : card(files), settings_(document, web::Settings::CAPACITY, answer,
+                                 web::Settings::CAPACITY + web::Settings::ENVELOPE),
+          session_(machine, files, queue, settings_), clock_(clock)
     {
+        size_t length = 0;
+        const char* stored = files.settings(length);
+        settings_.load(stored, length);
     }
 
     void send(uint8_t client, const char* message, size_t length) override
@@ -121,6 +128,7 @@ class Server final : public web::ISink
     std::atomic<bool> queued{false};
 
   private:
+    web::Settings settings_;
     web::Session session_;
     const hal::ITickSource& clock_;
     web::Clients clients_;
@@ -320,10 +328,14 @@ core::Status startWebServer(web::IMachine& machine, CardTask& card, const hal::I
     // 9 KB, which the internal RAM does not have to spare (resources §3.2).
     static void* const memory =
         heap_caps_aligned_alloc(alignof(Server), sizeof(Server), MALLOC_CAP_SPIRAM);
-    if (queue == nullptr || memory == nullptr) {
+    static auto* const document =
+        static_cast<char*>(heap_caps_malloc(web::Settings::CAPACITY, MALLOC_CAP_SPIRAM));
+    static auto* const answer = static_cast<char*>(
+        heap_caps_malloc(web::Settings::CAPACITY + web::Settings::ENVELOPE, MALLOC_CAP_SPIRAM));
+    if (queue == nullptr || memory == nullptr || document == nullptr || answer == nullptr) {
         return core::Status::IoError;
     }
-    static Server& server = *new (memory) Server(machine, card, *queue, clock);
+    static Server& server = *new (memory) Server(machine, card, *queue, clock, document, answer);
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wmissing-field-initializers"
     httpd_config_t config = HTTPD_DEFAULT_CONFIG();

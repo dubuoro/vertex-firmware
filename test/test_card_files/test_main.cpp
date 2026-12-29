@@ -56,6 +56,39 @@ struct Rig
     char notice[512] = {};
 };
 
+void test_the_settings_are_saved_and_read_back()
+{
+    Rig rig;
+    char stored[64] = {};
+    TEST_ASSERT_EQUAL(0, web::readSettings(rig.card, stored, sizeof stored));
+    web::FileCall save{};
+    save.kind = web::FileCall::Kind::Save;
+    save.data = "{\"a\":1}";
+    save.length = 7;
+    web::runFileCall(rig.card, rig.catalog, save, rig.job, rig.reply, sizeof rig.reply, rig.notice,
+                     sizeof rig.notice);
+    TEST_ASSERT_EQUAL_STRING("ok", rig.reply);
+    TEST_ASSERT_EQUAL_STRING("", rig.notice);
+    TEST_ASSERT_EQUAL(7, web::readSettings(rig.card, stored, sizeof stored));
+    TEST_ASSERT_EQUAL_MEMORY("{\"a\":1}", stored, 7);
+    TEST_ASSERT_EQUAL(0, web::readSettings(rig.card, stored, 6)); // larger than its place
+    rig.card.fail_write = true;
+    web::runFileCall(rig.card, rig.catalog, save, rig.job, rig.reply, sizeof rig.reply, rig.notice,
+                     sizeof rig.notice);
+    TEST_ASSERT_EQUAL_STRING("failed", rig.reply);
+}
+
+void test_settings_left_by_a_cut_save_are_read()
+{
+    Rig rig;
+    rig.card.files[".mainsail.tmp"] = "{}";
+    char stored[64] = {};
+    TEST_ASSERT_EQUAL(2, web::readSettings(rig.card, stored, sizeof stored));
+    // Under its name again: the next save starts by emptying the temporary one.
+    TEST_ASSERT_EQUAL(1, rig.card.files.count(".mainsail.json"));
+    TEST_ASSERT_EQUAL(0, rig.card.files.count(".mainsail.tmp"));
+}
+
 void fillFolder(host::FakeCardStore& card)
 {
     card.folders = {"dir", "dir/deep", "dir/deep/er", "other"};
@@ -362,6 +395,8 @@ int main(int, char**)
 {
     UNITY_BEGIN();
     RUN_TEST(test_a_folder_is_listed_without_its_hidden_names);
+    RUN_TEST(test_the_settings_are_saved_and_read_back);
+    RUN_TEST(test_settings_left_by_a_cut_save_are_read);
     RUN_TEST(test_the_space_of_a_large_card_does_not_wrap);
     RUN_TEST(test_a_folder_of_100_is_listed_whole_and_one_too_large_is_an_error);
     RUN_TEST(test_a_folder_that_fails_to_be_read_is_an_error);

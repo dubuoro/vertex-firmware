@@ -1,9 +1,12 @@
 #include "CardTask.hpp"
 
 #include <cstdio>
+#include <cstring>
 
 #include "esp_heap_caps.h"
 #include "esp_timer.h"
+
+#include "vertex/web/Settings.hpp"
 
 namespace vertex::platform
 {
@@ -45,15 +48,18 @@ core::Status CardTask::init()
 {
     reply_ = static_cast<char*>(heap_caps_malloc(REPLY, MALLOC_CAP_SPIRAM));
     receive_ = static_cast<uint8_t*>(heap_caps_malloc(RECEIVE, MALLOC_CAP_SPIRAM));
+    settings_ = static_cast<char*>(heap_caps_malloc(web::Settings::CAPACITY, MALLOC_CAP_SPIRAM));
     auto* const entries = static_cast<web::CatalogEntry*>(
         heap_caps_malloc(web::Catalog::CAPACITY * sizeof(web::CatalogEntry), MALLOC_CAP_SPIRAM));
     // What was received is written before anything else is done, so that its memory is free then.
     catalog_.begin(entries, receive_, RECEIVE);
     work_ = xQueueCreate(1 + TRANSFERS, sizeof(Work)); // a call and the transfers
-    if (reply_ == nullptr || receive_ == nullptr || entries == nullptr || work_ == nullptr ||
-        store_.init() != core::Status::Ok) {
+    if (reply_ == nullptr || receive_ == nullptr || settings_ == nullptr || entries == nullptr ||
+        work_ == nullptr || store_.init() != core::Status::Ok) {
         return core::Status::IoError;
     }
+    // Before the task, which is then the only one that uses the card.
+    stored_ = web::readSettings(store_, settings_, web::Settings::CAPACITY);
     return xTaskCreatePinnedToCore(task, "card", STACK, this, PRIORITY, &handle_, 1) == pdPASS
                ? core::Status::Ok
                : core::Status::IoError;
@@ -66,6 +72,10 @@ bool CardTask::request(const web::FileCall& call)
         return false;
     }
     call_ = call;
+    if (call.kind == web::FileCall::Kind::Save) {
+        std::memcpy(settings_, call.data, call.length);
+        call_.data = settings_;
+    }
     const Work work{nullptr};
     // Ahead of a transfer that waits, where runWaiting() looks.
     calling_ = xQueueSendToFront(work_, &work, 0) == pdTRUE;

@@ -182,6 +182,39 @@ core::Status CardStore::commit(const char* path)
     return core::Status::IoError;
 }
 
+core::Status CardStore::save(const char* path, const char* temporary, const uint8_t* data,
+                             size_t length)
+{
+    char full[PATH];
+    char part[PATH];
+    if (block_ == nullptr || !onMount(full, sizeof full, path) ||
+        !onMount(part, sizeof part, temporary)) {
+        return core::Status::IoError;
+    }
+    // block_ holds what an upload under way has not yet written, as in readAt().
+    if (file_ >= 0 && !flush()) {
+        discard();
+    }
+    const int file = ::open(part, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+    if (file < 0) {
+        return core::Status::IoError;
+    }
+    bool written = true;
+    while (written && length != 0) {
+        const size_t piece = length < BLOCK ? length : BLOCK;
+        std::memcpy(block_, data, piece);
+        written = ::write(file, block_, piece) == static_cast<ssize_t>(piece);
+        data += piece;
+        length -= piece;
+    }
+    if (::close(file) != 0 || !written) {
+        (void)::unlink(part);
+        return core::Status::IoError;
+    }
+    (void)::unlink(full); // FAT renames over no file
+    return ::rename(part, full) == 0 ? core::Status::Ok : core::Status::IoError;
+}
+
 void CardStore::discard()
 {
     if (file_ >= 0) {

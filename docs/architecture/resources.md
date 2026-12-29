@@ -114,16 +114,14 @@ The flash is read in QIO at 80 MHz: by the copy at boot, for the constants and f
 ### 3.2 PSRAM
 
 The module has 8 MB of octal PSRAM. It holds the code (§3.1), what WiFi and lwIP allocate, which try it first, and
-the queue of the planner and the E parts, and the buffers of the files of the web (32 KB of answer
-and 8 KB of upload) and the catalog of the card, 176 KB, allocated at boot. The object of the WebSocket server, with its answer and its
-message, and the stacks of the two `esp_http_server` tasks, 8,192 and 4,096 B, are there too: neither
-task writes the flash. The stack and the write buffer of the card task stay internal, since the SD
-driver gives both to DMA and would copy them through internal RAM taken from the heap at each command.
-The project's `malloc` stays internal, but for the copies of the requests that the web server hands to
-the card task.
-The SPI master of the SD card is not in IRAM, and the WiFi buffers, internal, are pinned at 10
-static RX, 6 static TX and an RX block ack window of 6
-([ADR 0036](../adr/0036-psram-for-network-and-planner-queue.md)).
+the queue of the planner and the E parts, and the buffers of the files of the web (32 KB of answer and 8 KB of
+upload), the catalog of the card, 176 KB, and three buffers of 32 KB for the settings, at boot. The object of the
+WebSocket server, with its answer and its message, and the stacks of the two `esp_http_server` tasks, 8,192 and 4,096
+B, are there too: neither task writes the flash. The stack and the write buffer of the card task stay internal, since
+the SD driver gives both to DMA and would copy them through internal RAM taken from the heap at each command. The
+project's `malloc` stays internal, but for the copies of the requests that the web server hands to the card task. The
+SPI master of the SD card is not in IRAM, and the WiFi buffers, internal, are pinned at 10 static RX, 6 static TX and
+an RX block ack window of 6 ([ADR 0036](../adr/0036-psram-for-network-and-planner-queue.md)).
 
 The internal RAM free, lowest since boot, is 58,996 B over page loads, uploads and downloads of 1 MB,
 five or six pictures at once and a job of dwells from the web, with the card mounted, on a build with

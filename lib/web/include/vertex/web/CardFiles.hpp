@@ -25,12 +25,16 @@ struct FileCall
         DeleteFile,
         DeleteDir,
         Move,
+        Save, // the settings of Mainsail, answered "ok" or "failed" to no client
     };
     Kind kind = Kind::List;
     uint8_t client = 0;
     char id[48] = {};    // of the JSON-RPC request, as written
     char path[104] = {}; // as Moonraker names it: "gcodes" and the path on the card
     char dest[104] = {}; // of a move, named the same way
+    // Of a save: the document, which the taker of the call copies before request() returns.
+    const char* data = nullptr;
+    uint32_t length = 0;
 };
 
 // What the card task has done: the answer of a call, to its client, or "" for an upload; and a
@@ -63,6 +67,9 @@ class IFiles
 void runFileCall(hal::ICardStore& card, Catalog& catalog, const FileCall& call,
                  const std::atomic<bool>& job_active, char* reply, size_t reply_size, char* notice,
                  size_t notice_size);
+
+// The stored settings into `out`; 0 when there are none or they are larger than it.
+size_t readSettings(hal::ICardStore& card, char* out, size_t capacity);
 
 // Reads one file that the catalog does not know, and writes the notification that makes Mainsail
 // ask for what it says, or "" when it says nothing. False when every file is known.

@@ -1052,6 +1052,15 @@ class FakeCardStore final : public hal::ICardStore
         temporary.append(reinterpret_cast<const char*>(data), length);
         return core::Status::Ok;
     }
+    core::Status save(const char* path, const char* /*temporary*/, const uint8_t* data,
+                      size_t length) override
+    {
+        if (fail_write) {
+            return core::Status::IoError;
+        }
+        files[path].assign(reinterpret_cast<const char*>(data), length);
+        return core::Status::Ok;
+    }
     core::Status commit(const char* path) override
     {
         const std::string name = path;
