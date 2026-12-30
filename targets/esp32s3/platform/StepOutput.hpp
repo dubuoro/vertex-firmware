@@ -12,6 +12,9 @@
 #include "hal/dma_types.h"
 #pragma GCC diagnostic pop
 #include "freertos/FreeRTOS.h"
+#ifdef VERTEX_BENCH
+#    include "driver/pulse_cnt.h"
+#endif
 
 #include "Platform.hpp"
 #include "vertex/core/RamCode.hpp"
@@ -76,6 +79,10 @@ class StepOutput final : public hal::IStepOutput
         longest_pass_cycles_.store(0, std::memory_order_relaxed);
     }
     FillStats fillStats() const;
+    // The rising edges on the STEP pins of X, Y and Z since the last call, +1 with DIR high and -1
+    // with it low (#368, #369). The PCNT reads the pads, so this is what left the chip. The state
+    // task's. A unit for each axis leaves no room for a total: the chip has four.
+    void takePinSteps(int32_t (&out)[3]);
     uint32_t fillCycles() const { return fill_cycles_.load(std::memory_order_relaxed); }
     // The motion task's alone.
     void countService(uint32_t cycles)
@@ -89,6 +96,9 @@ class StepOutput final : public hal::IStepOutput
 
   private:
     core::Status setUp();
+#ifdef VERTEX_BENCH
+    core::Status setUpPinCounters();
+#endif
     // ISR-SAFE
     VERTEX_RAM_CODE __attribute__((flatten)) static bool
     onBufferSent(gdma_channel_handle_t channel, gdma_event_data_t* event, void* context);
@@ -112,6 +122,8 @@ class StepOutput final : public hal::IStepOutput
     std::atomic<uint32_t> underruns_{0};
 #ifdef VERTEX_BENCH
     uint32_t filled_at_ = 0; // cycle count of core 1, the interrupt's alone
+    pcnt_unit_handle_t pcnt_[3] = {};
+    uint32_t pin_steps_taken_[3] = {};
     std::atomic<uint32_t> fills_{0};
     std::atomic<uint32_t> gap_cycles_{0};
     std::atomic<uint32_t> longest_cycles_{0};

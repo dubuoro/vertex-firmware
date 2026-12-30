@@ -53,6 +53,7 @@ struct Stream
     std::vector<uint64_t> edges[core::AXIS_COUNT];
     std::vector<uint64_t> dir_changes[core::AXIS_COUNT];
     uint32_t pulses_not_four_ticks = 0;
+    int32_t net[core::AXIS_COUNT] = {}; // +1 with DIR high at the rising edge, -1 low, as the PCNT
     uint64_t ticks = 0;
     uint64_t high_since[core::AXIS_COUNT] = {};
     bool step[core::AXIS_COUNT] = {};
@@ -65,6 +66,7 @@ struct Stream
                 const bool now = (byte & motion::stepLane(a)) != 0;
                 if (now && !step[a]) {
                     edges[a].push_back(ticks);
+                    net[a] += (byte & motion::dirLane(a)) != 0 ? 1 : -1;
                     high_since[a] = ticks;
                 } else if (!now && step[a] && ticks - high_since[a] != motion::PULSE_TICKS) {
                     ++pulses_not_four_ticks;
@@ -555,6 +557,31 @@ void test_pause_holds_and_resume_keeps_the_count()
         TEST_ASSERT_EQUAL_UINT32(0, s.pulses_not_four_ticks);
         TEST_ASSERT_FALSE(engine.starved());
     }
+}
+
+// What the bench compares with the pins (#368): the pulses with their direction, pauses and turns
+// included, and an axis with its DIR inverted.
+void test_the_step_count_equals_the_pulses_of_the_stream()
+{
+    core::MachineConfig c = config();
+    c.axes[1].invert_direction = true;
+    engine.init(c);
+    int32_t steps[core::AXIS_COUNT] = {};
+    engine.takeSteps(steps); // what earlier tests left
+    TEST_ASSERT_EQUAL(Status::Ok, submit(100.0F, 30.0F, 0.0F));
+    TEST_ASSERT_EQUAL(Status::Ok, submit(20.0F, 0.0F, 1.0F));
+    Stream s;
+    pauseAfter(s, 70);
+    TEST_ASSERT_EQUAL(Status::Ok, engine.resume());
+    run(s);
+    engine.takeSteps(steps);
+    TEST_ASSERT_EQUAL_INT32(1600, steps[0]); // 20 mm
+    TEST_ASSERT_EQUAL_INT32(0, steps[1]);    // there and back
+    for (uint8_t a = 0; a < core::AXIS_COUNT; ++a) {
+        TEST_ASSERT_EQUAL_INT32(s.net[a], steps[a]);
+    }
+    engine.takeSteps(steps);
+    TEST_ASSERT_EQUAL_INT32(0, steps[0]);
 }
 
 void test_pause_brakes_within_the_ring_and_the_acceleration()
@@ -1292,6 +1319,7 @@ int main()
     RUN_TEST(test_a_brake_of_many_parts_with_a_full_sink_runs_to_its_end);
     RUN_TEST(test_no_allocation_in_service_or_fill);
     RUN_TEST(test_pause_holds_and_resume_keeps_the_count);
+    RUN_TEST(test_the_step_count_equals_the_pulses_of_the_stream);
     RUN_TEST(test_pause_brakes_within_the_ring_and_the_acceleration);
     RUN_TEST(test_pause_at_random_points_of_a_path);
     RUN_TEST(test_pause_among_reversals);

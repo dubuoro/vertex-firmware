@@ -105,6 +105,11 @@ class Motion
     PauseState pauseState() const { return pause_state_.load(); }
     // From the request to the end of the last brake, 0 before one.
     uint32_t lastPauseTicks() const { return last_pause_ticks_.load(); }
+    // State context. The STEP pulses written into buffers since the last call, per axis, each +1
+    // or -1 by the DIR level its part asks for, to compare with what the pins did (#368, #369). Up
+    // to a ring ahead of them until the machine is at rest, and for good after an abort (homing,
+    // probing, stop): the unplayed pulses stay counted.
+    void takeSteps(int32_t (&out)[core::AXIS_COUNT]);
     // Nothing queued or held, and the last pulse has reached the pins.
     bool idle() const;
     // The stream ran past a part that ends moving before the next one was prepared.
@@ -200,6 +205,8 @@ class Motion
     std::atomic<bool> e_pending_{false};   // E steps not yet taken by the sink
     std::atomic<uint32_t> fills_{0};       // buffers filled or being filled since the restart
     std::atomic<uint32_t> quiet_fills_{0}; // the last ones without a pulse
+    std::atomic<uint32_t> steps_[core::AXIS_COUNT] = {}; // one writer: the step interrupt
+    uint32_t steps_taken_[core::AXIS_COUNT] = {};        // the state context's
 
     std::atomic<uint8_t> fan_{0}; // one writer: the motion context
 

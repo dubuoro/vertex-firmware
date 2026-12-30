@@ -36,7 +36,7 @@ struct BenchPorts
     storage::FlashGate& gate;
     core::EstopLatch& latch;
     platform::StepOutput& steps;
-    const motion::Motion& motion;
+    motion::Motion& motion;
     hal::IDriverBus& drivers; // used from the state task only, which is where the lines are read
 };
 

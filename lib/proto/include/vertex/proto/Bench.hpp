@@ -42,6 +42,7 @@ enum class BenchCommand : uint8_t {
     ThDriver,    // the registers of the extruder driver, read back (#228)
     ThHeat,      // a hotend target of `arg` degC, 0 off, held by the control (#261)
     ThAdc,       // the count of the hotend sensor now, and the last one out of range (#258)
+    Steps,       // the STEP pulses generated and seen on the pins since the last one (#368)
 };
 
 // Longest stall of each command, in ms. The main board's is under its interrupt watchdog of 300 ms;
@@ -167,6 +168,8 @@ inline core::Status parseBenchLine(const char* line, BenchLine& out)
         out = {BenchCommand::ThAssert, 0};
     } else if (n == 1 && detail::is(w[0], "fill")) {
         out = {BenchCommand::Fill, 0};
+    } else if (n == 1 && detail::is(w[0], "steps")) {
+        out = {BenchCommand::Steps, 0};
     } else if (n == 1 && detail::is(w[0], "pause")) {
         out = {BenchCommand::Pause, 0};
     } else if (n == 1 && detail::is(w[0], "counters")) {

@@ -32,6 +32,9 @@ namespace
 constexpr gpio_num_t STEP_X = GPIO_NUM_15;
 constexpr gpio_num_t STEP_Y = GPIO_NUM_6;
 constexpr gpio_num_t STEP_Z = GPIO_NUM_4;
+constexpr gpio_num_t DIR_X = GPIO_NUM_16;
+constexpr gpio_num_t DIR_Y = GPIO_NUM_7;
+constexpr gpio_num_t DIR_Z = GPIO_NUM_5;
 constexpr uint32_t STEP_MASK = (1U << STEP_X) | (1U << STEP_Y) | (1U << STEP_Z);
 static_assert(STEP_X < 32 && STEP_Y < 32 && STEP_Z < 32, "the first of the two output registers");
 constexpr int AXES = 3;
@@ -119,17 +122,22 @@ core::Status StepOutput::setUp()
 
     // STEP low from the GPIO register until the first stream; DIR follows the LCD_CAM.
     gpio_config_t pins{};
-    pins.pin_bit_mask =
-        STEP_MASK | (1ULL << GPIO_NUM_16) | (1ULL << GPIO_NUM_7) | (1ULL << GPIO_NUM_5);
+    pins.pin_bit_mask = STEP_MASK | (1ULL << DIR_X) | (1ULL << DIR_Y) | (1ULL << DIR_Z);
     pins.mode = GPIO_MODE_OUTPUT;
     REG_WRITE(GPIO_OUT_W1TC_REG, STEP_MASK);
     if (gpio_config(&pins) != ESP_OK) {
         return core::Status::IoError;
     }
+#ifdef VERTEX_BENCH
+    // After gpio_config, which would turn the input of the pads off again.
+    if (setUpPinCounters() != core::Status::Ok) {
+        return core::Status::IoError;
+    }
+#endif
     forceStepsLow();
-    connectToLcd(GPIO_NUM_16, AXES + 0);
-    connectToLcd(GPIO_NUM_7, AXES + 1);
-    connectToLcd(GPIO_NUM_5, AXES + 2);
+    connectToLcd(DIR_X, AXES + 0);
+    connectToLcd(DIR_Y, AXES + 1);
+    connectToLcd(DIR_Z, AXES + 2);
 
     gdma_channel_alloc_config_t channel{};
     // The fill goes on while the cache is off (phase 0 report, experiment 3).
@@ -262,6 +270,50 @@ void StepOutput::refill()
 }
 
 #ifdef VERTEX_BENCH
+core::Status StepOutput::setUpPinCounters()
+{
+    constexpr int pins[AXES] = {STEP_X, STEP_Y, STEP_Z};
+    constexpr int dirs[AXES] = {DIR_X, DIR_Y, DIR_Z};
+    for (int a = 0; a < AXES; ++a) {
+        pcnt_unit_config_t unit{};
+        unit.low_limit = -32767;
+        unit.high_limit = 32767;
+        // A 16-bit counter: the driver adds it up in the interrupt of the two watch points.
+#    pragma GCC diagnostic push
+#    pragma GCC diagnostic ignored "-Wconversion" // IDF declares the flag as a 1-bit field
+        unit.flags.accum_count = 1;
+#    pragma GCC diagnostic pop
+        pcnt_chan_config_t input{};
+        input.edge_gpio_num = pins[a];
+        input.level_gpio_num = dirs[a];
+        pcnt_channel_handle_t channel = nullptr;
+        if (pcnt_new_unit(&unit, &pcnt_[a]) != ESP_OK ||
+            pcnt_new_channel(pcnt_[a], &input, &channel) != ESP_OK ||
+            pcnt_channel_set_edge_action(channel, PCNT_CHANNEL_EDGE_ACTION_INCREASE,
+                                         PCNT_CHANNEL_EDGE_ACTION_HOLD) != ESP_OK ||
+            pcnt_channel_set_level_action(channel, PCNT_CHANNEL_LEVEL_ACTION_KEEP,
+                                          PCNT_CHANNEL_LEVEL_ACTION_INVERSE) != ESP_OK ||
+            pcnt_unit_add_watch_point(pcnt_[a], unit.high_limit) != ESP_OK ||
+            pcnt_unit_add_watch_point(pcnt_[a], unit.low_limit) != ESP_OK ||
+            pcnt_unit_enable(pcnt_[a]) != ESP_OK || pcnt_unit_clear_count(pcnt_[a]) != ESP_OK ||
+            pcnt_unit_start(pcnt_[a]) != ESP_OK) {
+            return core::Status::IoError;
+        }
+    }
+    return core::Status::Ok;
+}
+
+void StepOutput::takePinSteps(int32_t (&out)[3])
+{
+    for (int a = 0; a < AXES; ++a) {
+        int count = 0;
+        (void)pcnt_unit_get_count(pcnt_[a], &count); // fails only for a null unit
+        const uint32_t total = static_cast<uint32_t>(count);
+        out[a] = static_cast<int32_t>(total - pin_steps_taken_[a]);
+        pin_steps_taken_[a] = total;
+    }
+}
+
 StepOutput::FillStats StepOutput::fillStats() const
 {
     const uint32_t per_us = esp_rom_get_cpu_ticks_per_us();

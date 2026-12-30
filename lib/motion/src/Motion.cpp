@@ -42,6 +42,15 @@ void Motion::init(const core::MachineConfig& config, IExtrusionSink* sink)
     resetStream();
 }
 
+void Motion::takeSteps(int32_t (&out)[core::AXIS_COUNT])
+{
+    for (uint8_t a = 0; a < core::AXIS_COUNT; ++a) {
+        const uint32_t total = steps_[a].load(std::memory_order_relaxed);
+        out[a] = static_cast<int32_t>(total - steps_taken_[a]); // right across a wrap
+        steps_taken_[a] = total;
+    }
+}
+
 // Only with the output stopped: it writes what the interrupt owns.
 void Motion::resetStream()
 {
@@ -803,6 +812,7 @@ void Motion::fill(uint8_t* buffer)
         }
         for (uint8_t a = 0; a < core::AXIS_COUNT; ++a) {
             const uint8_t step_bit = stepLane(a);
+            const int32_t first = p.k_next[a];
             while (p.k_next[a] <= p.timing.k_last[a] && p.next_tick[a] < limit) {
                 uint64_t s = p.next_tick[a];
                 if (s < next_allowed_[a]) {
@@ -829,6 +839,12 @@ void Motion::fill(uint8_t* buffer)
                     p.next_tick[a] = stepTick(p.timing, a, p.k_next[a]);
                 }
             }
+            // By the direction the part asks for, not by the DIR bytes: a wrong DIR shows.
+            const bool high = (p.timing.dir[a] > 0) != invert_[a];
+            const int32_t placed = high ? p.k_next[a] - first : first - p.k_next[a];
+            steps_[a].store(steps_[a].load(std::memory_order_relaxed) +
+                                static_cast<uint32_t>(placed),
+                            std::memory_order_relaxed);
         }
     }
 

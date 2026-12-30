@@ -416,6 +416,18 @@ void BenchConsole::run(const char* line)
         inner_.writeLine(text);
         return;
     }
+    case proto::BenchCommand::Steps: {
+        int32_t made[core::AXIS_COUNT] = {};
+        int32_t seen[core::AXIS_COUNT] = {};
+        ports_.motion.takeSteps(made);
+        ports_.steps.takePinSteps(seen);
+        std::snprintf(text, sizeof text, "steps gen %d %d %d pin %d %d %d",
+                      static_cast<int>(made[0]), static_cast<int>(made[1]),
+                      static_cast<int>(made[2]), static_cast<int>(seen[0]),
+                      static_cast<int>(seen[1]), static_cast<int>(seen[2]));
+        inner_.writeLine(text);
+        return;
+    }
     case proto::BenchCommand::Pause:
         // A request leaves no mark on an analyser: the time comes from the counters of the fill.
         std::snprintf(
