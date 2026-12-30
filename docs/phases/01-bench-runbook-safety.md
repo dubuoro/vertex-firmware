@@ -74,6 +74,7 @@ are the list of #106.
 | `!th stall <ms>` | Bench frame 0x3F0: the state task of the toolhead stalled, at most 800 ms |
 | `!th rx`         | Bench frame 0x3F0, the answer on 0x3F1: frames the toolhead ring refused  |
 | `!counters`      | Refused flash writes, and the reason of the latch (0 not tripped)         |
+| `!steps`         | Net STEP pulses, made and on the pins; not across a homing or stop        |
 
 Each prints `ok` when it has done what it does, or the status that refused it.
 
